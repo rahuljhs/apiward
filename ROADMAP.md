@@ -10,7 +10,7 @@ Requirement IDs and decisions (D1–D8) refer to [docs/requirements.md](docs/req
 - [x] Name: Apiward (D1); npm `apiward@0.0.1` placeholder published 2026-12-17; `@apiward` scope owned (npm account `apiward`)
 - [x] Open questions resolved (D2–D8)
 - [x] No domain needed: permanent URLs via the npm package + jsDelivr, schema in SchemaStore (D9)
-- [ ] Appeal the GitHub org `apiward` suspension (optional; GitHub Pages can stay on the personal account)
+- [ ] GitHub name `apiward`: appeal filed to convert the suspended account into an organization (optional; GitHub Pages can stay on the personal account)
 - [ ] Interview 3–5 teams that used Optic or Spectral + oasdiff (requirements §8)
 
 ## Phase 1: End-to-end on JSON
