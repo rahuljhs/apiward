@@ -1,0 +1,15 @@
+openapi: 3.1.0
+info:
+  title: Mixed formats
+  version: "1.0"
+paths:
+  /pets/{petId}:
+    get:
+      operationId: getPet
+      responses:
+        "200":
+          description: A pet
+          content:
+            application/json:
+              schema:
+                $ref: ./pet.json

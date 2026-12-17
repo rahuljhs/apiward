@@ -153,9 +153,29 @@ describe("openapi pack: versions and formats", () => {
     assert.equal(exitCode(result), 1);
   });
 
-  it("reports YAML as not supported yet", async () => {
+  it("reads YAML specs", async () => {
     const { issues } = await run("petstore.yaml");
-    assert.deepEqual(issues, [["yaml/unsupported", "petstore.yaml", ""]]);
+    assert.deepEqual(issues, []);
+  });
+
+  it("warns about unquoted YAML values that tools read differently (FR-CP-3)", async () => {
+    const { result, messages } = await run("ambiguous.yaml");
+    assert.deepEqual(
+      result.issues.filter((i) => i.ruleId === "apiward/yaml-ambiguous-scalar").map((i) => i.location.pointer),
+      ["/info/x-release", "/info/x-country", "/info/x-mode", "/info/x-window"],
+    );
+    assert.ok(messages.some((m) => m.startsWith('3.10 is read as the number 3.1')), messages.join("\n"));
+    assert.ok(messages.some((m) => m.includes("boolean false in YAML 1.1")), messages.join("\n"));
+  });
+
+  it("reports YAML findings at the right line, across JSON and YAML files", async () => {
+    const { result, issues } = await run("mixed/openapi.yaml");
+    assert.deepEqual(issues, [
+      ["oas3.1/path-params-declared", "mixed/openapi.yaml", "/paths/~1pets~1{petId}/get"],
+      ["oas3.1/examples-valid", "mixed/pet.json", "/example/age"],
+    ]);
+    const yamlIssue = result.issues[0];
+    assert.equal(yamlIssue?.location.range.start.line, 7, "line of the `get:` key in the YAML file");
   });
 
   it("detects OpenAPI 3 in JSON and YAML, Swagger 2 with lower confidence", () => {
@@ -175,8 +195,12 @@ describe("openapi pack: versions and formats", () => {
   it("uses version-prefixed, locked compliance rules with spec citations", () => {
     for (const [version, prefix] of [["3.0.3", "oas3.0/"], ["3.1.0", "oas3.1/"]] as const) {
       const rules = openapiPack.compliance(version);
-      assert.equal(rules.length, 8);
+      assert.equal(rules.length, 9);
       for (const r of rules) {
+        if (r.meta.id === "apiward/yaml-ambiguous-scalar") {
+          assert.equal(r.meta.severity, "warn");
+          continue;
+        }
         assert.ok(r.meta.id.startsWith(prefix), r.meta.id);
         // examples-valid is a SHOULD in the spec: a warning that can be turned off
         assert.equal(r.meta.locked, !r.meta.id.endsWith("/examples-valid"), r.meta.id);

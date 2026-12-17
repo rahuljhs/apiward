@@ -1,0 +1,5 @@
+{
+  "type": "object",
+  "properties": { "name": { "type": "string" }, "age": { "type": "integer" } },
+  "example": { "name": "Rex", "age": "three" }
+}

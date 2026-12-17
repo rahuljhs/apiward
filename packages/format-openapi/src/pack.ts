@@ -1,4 +1,4 @@
-import { get, isString, parseJson, type FormatPack, type ParseResult } from "@apiward/engine";
+import { get, isString, parseJson, parseYaml, type FormatPack, type ParseResult } from "@apiward/engine";
 import { assemble } from "./assemble.ts";
 import { complianceRules } from "./rules/index.ts";
 import { familyOf, typesFor } from "./types.ts";
@@ -11,20 +11,9 @@ function isYaml(uri: string): boolean {
   return path.endsWith(".yaml") || path.endsWith(".yml");
 }
 
+/** JSON or YAML, chosen by file extension (`.yaml`/`.yml` → YAML). */
 function parse(text: string, uri: string): ParseResult {
-  if (isYaml(uri)) {
-    return {
-      diagnostics: [
-        {
-          ruleId: "yaml/unsupported",
-          uri,
-          message: "YAML support arrives in the next phase; convert this file to JSON for now",
-          why: "Apiward can't read YAML yet, so this file was not checked.",
-        },
-      ],
-    };
-  }
-  return parseJson(text, uri);
+  return isYaml(uri) ? parseYaml(text, uri) : parseJson(text, uri);
 }
 
 function family(version: string) {
