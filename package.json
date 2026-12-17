@@ -1,0 +1,23 @@
+{
+  "name": "apiward-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test \"packages/*/test/**/*.test.ts\"",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.core.json",
+    "check:deps": "node scripts/check-deps.ts",
+    "bench:fetch": "node bench/fetch-specs.ts",
+    "bench": "node bench/run.ts",
+    "ci": "npm run typecheck && npm run check:deps && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}

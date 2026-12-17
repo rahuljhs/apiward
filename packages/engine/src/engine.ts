@@ -1,0 +1,423 @@
+import type { ApiGraph, Diagnostic, FormatPack, Target } from "./format.ts";
+import { HostError, type Host } from "./host.ts";
+import { compareIssues, fingerprint, type Category, type Issue, type Severity } from "./issue.ts";
+import { encodePointer, getEntry, positionAt, type Document, type Node, type PointerSegment } from "./model.ts";
+import { severityFor, type Rule, type RuleContext, type RuleVisitors, type Visit } from "./rules.ts";
+
+export interface ApiSpec {
+  readonly id: string;
+  /** URI of the entry file, e.g. file:///repo/specs/orders.json */
+  readonly entry: string;
+  /** Format pack ID; auto-detected when omitted. */
+  readonly format?: string;
+}
+
+export interface CheckOptions {
+  readonly host: Host;
+  readonly packs: readonly FormatPack[];
+  /** Severity context (FR-RU-5); default "dev". */
+  readonly context?: string;
+  /** Extra rules on top of the packs' compliance rules. */
+  readonly rules?: readonly Rule[];
+  /** Project root URI; fingerprints use paths relative to it so they are portable. */
+  readonly root?: string;
+}
+
+export interface ApiResult {
+  readonly api: string;
+  readonly format?: string;
+  readonly version?: string;
+  readonly issues: readonly Issue[];
+  /** Problems with the tool's input itself (missing file, unknown format): exit code 3. */
+  readonly toolErrors: readonly string[];
+  readonly stats: { readonly documents: number; readonly nodesVisited: number };
+}
+
+export interface CheckResult {
+  readonly apis: readonly ApiResult[];
+  readonly issues: readonly Issue[];
+}
+
+/** Exit codes (FR-OUT-5): 0 ok, 1 rule violations, 3 tool or config error. (2 = breaking changes, later.) */
+export function exitCode(result: CheckResult): 0 | 1 | 3 {
+  if (result.apis.some((a) => a.toolErrors.length > 0)) return 3;
+  if (result.issues.some((i) => i.severity === "error")) return 1;
+  return 0;
+}
+
+export async function check(apis: readonly ApiSpec[], options: CheckOptions): Promise<CheckResult> {
+  const host = cachingHost(options.host);
+  const results: ApiResult[] = [];
+  for (const api of apis) results.push(await checkApi(api, { ...options, host }));
+  const issues = results.flatMap((r) => r.issues).sort(compareIssues);
+  return { apis: results, issues };
+}
+
+export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<ApiResult> {
+  const context = options.context ?? "dev";
+  const empty = { documents: 0, nodesVisited: 0 };
+
+  let text: string;
+  try {
+    text = await options.host.readText(api.entry);
+  } catch (err) {
+    const reason = err instanceof HostError && err.code === "not-found" ? "file not found" : String(err);
+    return { api: api.id, issues: [], toolErrors: [`${api.entry}: ${reason}`], stats: empty };
+  }
+
+  const pack = pickPack(api, text, options.packs);
+  if (pack === undefined) {
+    const known = options.packs.map((p) => p.id).join(", ");
+    return {
+      api: api.id,
+      issues: [],
+      toolErrors: [`${api.entry}: not a recognized API description (supported formats: ${known})`],
+      stats: empty,
+    };
+  }
+
+  const graph = await pack.assemble(api.entry, options.host);
+  const reporter = new Reporter(api.id, pack.id, options.root);
+  for (const d of graph.diagnostics) reporter.diagnostic(d, graph.documents.get(d.uri));
+
+  const base = { api: api.id, format: pack.id, toolErrors: [] as string[] };
+  const entry = graph.entry;
+  if (entry === undefined) {
+    return { ...base, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } };
+  }
+  const version = pack.version(graph);
+  if (version === undefined) {
+    if (graph.diagnostics.length === 0) {
+      reporter.diagnostic(
+        {
+          ruleId: "apiward/version-missing",
+          uri: entry.uri,
+          message: `Could not determine the ${pack.id} version of this document`,
+        },
+        entry,
+      );
+    }
+    return { ...base, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } };
+  }
+  if (!pack.supports(version)) {
+    reporter.diagnostic(
+      { ruleId: "apiward/unsupported-version", uri: entry.uri, message: `${pack.id} ${version} is not supported yet` },
+      entry,
+    );
+    return { ...base, version, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } };
+  }
+
+  const rules = [...pack.compliance(version), ...(options.rules ?? [])].filter(
+    (r) => r.meta.formats === undefined || r.meta.formats.includes(pack.id),
+  );
+  const nodesVisited = walk(graph, entry, pack, version, rules, context, reporter, { id: api.id, format: pack.id, version });
+  return { ...base, version, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited } };
+}
+
+function pickPack(api: ApiSpec, text: string, packs: readonly FormatPack[]): FormatPack | undefined {
+  if (api.format !== undefined) return packs.find((p) => p.id === api.format);
+  let best: FormatPack | undefined;
+  let bestScore = 0.5; // require reasonable confidence
+  for (const p of packs) {
+    const score = p.detect(api.entry, text);
+    if (score > bestScore) {
+      best = p;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------------------
+// Single-pass typed walk (ADR 0005)
+
+interface ActiveRule {
+  readonly rule: Rule;
+  readonly severity: Severity;
+  readonly visitors: RuleVisitors;
+}
+
+function walk(
+  graph: ApiGraph,
+  entry: Document,
+  pack: FormatPack,
+  version: string,
+  rules: readonly Rule[],
+  context: string,
+  reporter: Reporter,
+  api: RuleContext["api"],
+): number {
+  const tree = pack.types(version);
+  const active: ActiveRule[] = [];
+  for (const rule of rules) {
+    let severity = severityFor(rule.meta.severity, context);
+    if (severity === "off") {
+      if (!rule.meta.locked) continue;
+      severity = "error"; // locked rules can't be turned off (FR-SC-5)
+    }
+    const ctx: RuleContext = {
+      api,
+      graph,
+      report: (visit, r) => {
+        const node = r.node ?? visit.node;
+        const pointer = r.path ? [...visit.pointer, ...r.path] : visit.pointer;
+        reporter.rule(rule, severity, visit.doc, pointer, node, r.message, r.onKey);
+      },
+      reportAt: (doc, pointer, node, message, keyOf) => reporter.rule(rule, severity, doc, pointer, node, message, keyOf),
+      resolve: (doc, node) => {
+        const ref = pack.refOf(node);
+        return ref === undefined ? undefined : graph.resolve(doc, ref);
+      },
+    };
+    active.push({ rule, severity, visitors: guardVisitors(rule, ctx, entry, reporter) });
+  }
+
+  const byType = new Map<string, { visitor: (n: Node, v: Visit) => void }[]>();
+  const refListeners: NonNullable<RuleVisitors["reference"]>[] = [];
+  for (const a of active) {
+    for (const [type, fn] of Object.entries(a.visitors.visit)) {
+      let list = byType.get(type);
+      if (list === undefined) byType.set(type, (list = []));
+      list.push({ visitor: fn as (n: Node, v: Visit) => void });
+    }
+    if (a.visitors.reference) refListeners.push(a.visitors.reference);
+  }
+
+  const seen = new WeakMap<Node, Set<string>>();
+  const pointer: PointerSegment[] = [];
+  const ancestors: { type: string; node: Node; key: PointerSegment }[] = [];
+  let count = 0;
+
+  const visitNode = (doc: Document, node: Node, type: string): void => {
+    // Each (node, type) pair is visited once: stops $ref cycles and repeat work.
+    let types = seen.get(node);
+    if (types === undefined) seen.set(node, (types = new Set()));
+    if (types.has(type)) return;
+    types.add(type);
+
+    const ref = pack.refOf(node);
+    if (ref !== undefined) {
+      const target = graph.resolve(doc, ref);
+      if (refListeners.length > 0) {
+        const v = makeVisit(doc, node, type);
+        for (const l of refListeners) l(node, ref, v, target);
+      }
+      if (target !== undefined) {
+        const saved = pointer.splice(0, pointer.length, ...target.pointer);
+        visitNode(target.doc, target.node, type);
+        pointer.splice(0, pointer.length, ...saved);
+      }
+      return;
+    }
+    count++;
+
+    const listeners = byType.get(type);
+    if (listeners !== undefined) {
+      const v = makeVisit(doc, node, type);
+      for (const l of listeners) l.visitor(node, v);
+    }
+
+    const def = tree.types[type];
+    if (def === undefined) return;
+    if (node.kind === "object") {
+      for (const entry of node.entries) {
+        const childType =
+          def.properties?.[entry.key] ??
+          (def.additionalProperties !== undefined && (def.keyPattern === undefined || def.keyPattern.test(entry.key))
+            ? def.additionalProperties
+            : undefined);
+        if (childType === undefined) continue;
+        pointer.push(entry.key);
+        ancestors.push({ type, node, key: entry.key });
+        visitNode(doc, entry.value, childType);
+        ancestors.pop();
+        pointer.pop();
+      }
+    } else if (node.kind === "array" && def.items !== undefined) {
+      for (let i = 0; i < node.items.length; i++) {
+        pointer.push(i);
+        ancestors.push({ type, node, key: i });
+        visitNode(doc, node.items[i] as Node, def.items);
+        ancestors.pop();
+        pointer.pop();
+      }
+    }
+  };
+
+  const makeVisit = (doc: Document, node: Node, type: string): Visit => ({
+    doc,
+    node,
+    type,
+    pointer: pointer.slice(),
+    ancestors: ancestors.slice(),
+  });
+
+  visitNode(entry, entry.root, tree.root);
+  for (const a of active) a.visitors.end?.();
+  return count;
+}
+
+/** A crashing rule becomes an issue instead of aborting the run. */
+function guardVisitors(rule: Rule, ctx: RuleContext, entry: Document, reporter: Reporter): RuleVisitors {
+  const crashed = (err: unknown, doc: Document, pointer: readonly PointerSegment[], node: Node) =>
+    reporter.crash(rule, doc, pointer, node, err);
+  let visitors: RuleVisitors;
+  try {
+    visitors = rule.create(ctx);
+  } catch (err) {
+    reporter.crash(rule, entry, [], entry.root, err);
+    return { visit: {} };
+  }
+  const visit: Record<string, (n: Node, v: Visit) => void> = {};
+  for (const [type, fn] of Object.entries(visitors.visit)) {
+    visit[type] = (n, v) => {
+      try {
+        fn(n, v);
+      } catch (err) {
+        crashed(err, v.doc, v.pointer, n);
+      }
+    };
+  }
+  const ref = visitors.reference;
+  const end = visitors.end;
+  return {
+    visit,
+    ...(ref && {
+      reference: (n: Node, r: string, v: Visit, t: Target | undefined) => {
+        try {
+          ref(n, r, v, t);
+        } catch (err) {
+          crashed(err, v.doc, v.pointer, n);
+        }
+      },
+    }),
+    ...(end && {
+      end: () => {
+        try {
+          end();
+        } catch (err) {
+          crashed(err, entry, [], entry.root);
+        }
+      },
+    }),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Turning findings into issues
+
+class Reporter {
+  private readonly byFingerprint = new Map<string, Issue>();
+  private readonly api: string;
+  private readonly format: string;
+  private readonly root: string | undefined;
+  constructor(api: string, format: string, root: string | undefined) {
+    this.api = api;
+    this.format = format;
+    this.root = root;
+  }
+
+  rule(
+    rule: Rule,
+    severity: Severity,
+    doc: Document,
+    pointer: readonly PointerSegment[],
+    node: Node,
+    message: string,
+    keyOf?: string,
+  ): void {
+    const range = keyOf !== undefined ? (getEntry(node, keyOf)?.keyRange ?? node.range) : node.range;
+    this.add({
+      ruleId: rule.meta.id,
+      severity,
+      category: rule.meta.category,
+      message,
+      why: rule.meta.why,
+      docs: rule.meta.docs,
+      doc,
+      pointer: encodePointer(keyOf !== undefined ? [...pointer, keyOf] : pointer),
+      start: range.start,
+      end: range.end,
+    });
+  }
+
+  diagnostic(d: Diagnostic, doc: Document | undefined): void {
+    this.add({
+      ruleId: d.ruleId,
+      severity: "error",
+      category: d.ruleId.endsWith("/syntax") ? "syntax" : "compliance",
+      message: d.message,
+      why: d.why ?? "Tools can't read the contract reliably until this is fixed.",
+      docs: d.docs ?? "",
+      doc: doc ?? { uri: d.uri, text: "", root: { kind: "scalar", value: null, range: { file: d.uri, start: 0, end: 0 } } },
+      pointer: "",
+      start: d.start ?? 0,
+      end: d.end ?? d.start ?? 0,
+    });
+  }
+
+  crash(rule: Rule, doc: Document, pointer: readonly PointerSegment[], node: Node, err: unknown): void {
+    const detail = err instanceof Error ? err.message : String(err);
+    this.add({
+      ruleId: "apiward/rule-crashed",
+      severity: "error",
+      category: "governance",
+      message: `Rule ${rule.meta.id} crashed: ${detail}`,
+      why: "A crashing rule can hide real problems; report this to the rule's author.",
+      docs: rule.meta.docs,
+      doc,
+      pointer: encodePointer(pointer),
+      start: node.range.start,
+      end: node.range.end,
+    });
+  }
+
+  issues(): Issue[] {
+    return [...this.byFingerprint.values()].sort(compareIssues);
+  }
+
+  private add(f: {
+    ruleId: string;
+    severity: Severity;
+    category: Category;
+    message: string;
+    why: string;
+    docs: string;
+    doc: Document;
+    pointer: string;
+    start: number;
+    end: number;
+  }): void {
+    const relative = this.root !== undefined && f.doc.uri.startsWith(this.root) ? f.doc.uri.slice(this.root.length) : f.doc.uri;
+    const fp = fingerprint([f.ruleId, this.api, relative, f.pointer, f.message]);
+    if (this.byFingerprint.has(fp)) return;
+    this.byFingerprint.set(fp, {
+      ruleId: f.ruleId,
+      severity: f.severity,
+      category: f.category,
+      message: f.message,
+      why: f.why,
+      docs: f.docs,
+      api: this.api,
+      format: this.format,
+      location: {
+        uri: f.doc.uri,
+        pointer: f.pointer,
+        range: { start: positionAt(f.doc, f.start), end: positionAt(f.doc, f.end) },
+      },
+      fingerprint: fp,
+    });
+  }
+}
+
+/** Avoid re-reading the same file when detection and assembly both need it. */
+function cachingHost(host: Host): Host {
+  const cache = new Map<string, Promise<string>>();
+  return {
+    readText(uri) {
+      let p = cache.get(uri);
+      if (p === undefined) cache.set(uri, (p = host.readText(uri)));
+      return p;
+    },
+  };
+}

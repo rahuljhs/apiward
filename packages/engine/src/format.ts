@@ -1,0 +1,77 @@
+import type { Host } from "./host.ts";
+import type { Document, Node, PointerSegment } from "./model.ts";
+import type { Rule } from "./rules.ts";
+
+/** A problem found while reading or assembling an API, before rules run. */
+export interface Diagnostic {
+  readonly ruleId: string;
+  readonly message: string;
+  readonly uri: string;
+  /** Offset range in the file (UTF-16 offsets); omit when unknown. */
+  readonly start?: number;
+  readonly end?: number;
+  readonly why?: string;
+  readonly docs?: string;
+}
+
+export interface ParseResult {
+  /** Missing when the file could not be parsed at all. */
+  readonly doc?: Document;
+  readonly diagnostics: readonly Diagnostic[];
+}
+
+/** Where a reference points to. */
+export interface Target {
+  readonly doc: Document;
+  readonly node: Node;
+  readonly pointer: readonly PointerSegment[];
+}
+
+/** One API, assembled from its files (ADR 0004). */
+export interface ApiGraph {
+  /** Missing when the entry file could not be read or parsed (see diagnostics). */
+  readonly entry?: Document;
+  readonly documents: ReadonlyMap<string, Document>;
+  /** Problems found while loading files (parse errors, missing files). */
+  readonly diagnostics: readonly Diagnostic[];
+  /** Resolve a reference string found in `from`. Undefined if it can't be resolved. */
+  resolve(from: Document, ref: string): Target | undefined;
+}
+
+/**
+ * Semantic type tree (ADR 0005, 0007): how the walker knows what each node *is*.
+ * Type names are format-specific ("Operation", "Schema", …).
+ */
+export interface TypeDef {
+  /** Known keys and the type of their value. */
+  readonly properties?: Readonly<Record<string, string>>;
+  /** Type of the values of all other keys (maps such as `paths` or `schemas`). */
+  readonly additionalProperties?: string;
+  /** Only keys matching this pattern use `additionalProperties`. */
+  readonly keyPattern?: RegExp;
+  /** Type of array items. */
+  readonly items?: string;
+}
+
+export interface SemanticTypeTree {
+  readonly root: string;
+  readonly types: Readonly<Record<string, TypeDef>>;
+}
+
+export interface FormatPack {
+  readonly id: string;
+  /** Confidence 0–1 that this text is in this format. */
+  detect(uri: string, text: string): number;
+  parse(text: string, uri: string): ParseResult;
+  /** Load the entry file and everything it references. */
+  assemble(entryUri: string, host: Host): Promise<ApiGraph>;
+  /** Format version, e.g. "3.1.0"; undefined if it can't be determined. */
+  version(graph: ApiGraph): string | undefined;
+  /** Versions this pack understands; others produce an "unsupported version" issue. */
+  supports(version: string): boolean;
+  types(version: string): SemanticTypeTree;
+  /** The reference string if this node is a reference (e.g. OpenAPI `$ref`). */
+  refOf(node: Node): string | undefined;
+  /** Built-in, locked spec-compliance rules. */
+  compliance(version: string): readonly Rule[];
+}

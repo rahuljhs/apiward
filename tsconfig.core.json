@@ -1,0 +1,6 @@
+{
+  "//": "Engine and format packs: no Node or DOM types, so runtime-specific APIs fail to type-check (ADR 0006).",
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "lib": ["es2024"], "types": [] },
+  "include": ["packages/engine/src", "packages/format-*/src"]
+}

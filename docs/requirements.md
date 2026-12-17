@@ -200,7 +200,7 @@ See [ADR 0008](adr/0008-contract-aware-mocking.md). Ships after v1.2 as `@apiwar
 | NFR-PERF-3 | Incremental re-check after editing one file of a split spec: **< 300 ms** p95. | S |
 | NFR-PERF-4 | Benchmarks (Stripe and GitHub specs, JSON and YAML) run in CI; a regression of more than 10% fails the build. | M |
 | NFR-DEP-1 | **Zero runtime dependencies** in the shipped engine and CLI. CI enforces an empty `dependencies` field. | M |
-| NFR-DEP-2 | Dev dependencies limited to the TypeScript compiler. | M |
+| NFR-DEP-2 | Dev dependencies limited to the TypeScript compiler and `@types/node` (types only, never shipped). | M |
 | NFR-DEP-3 | Official test suites (yaml-test-suite, JSON-Schema-Test-Suite, JSONPath CTS, JSONTestSuite) and OAI meta-schemas are vendored as data, with their licenses. | M |
 | NFR-PORT-1 | The engine core uses no runtime-specific APIs (no `node:*`); all I/O goes through a host interface. | M |
 | NFR-PORT-2 | Runs on Node (current LTS), Bun and Deno, and in modern browsers (Web Worker). | M |
