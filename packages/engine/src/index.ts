@@ -7,3 +7,4 @@ export * from "./engine.ts";
 export * from "./schema.ts";
 export { parseJson } from "./syntax/json.ts";
 export * from "./report/index.ts";
+export * from "./jsonpath/index.ts";
