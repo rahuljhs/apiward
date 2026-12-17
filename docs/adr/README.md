@@ -1,0 +1,12 @@
+# Architecture decision records
+
+Each ADR records one decision, its context and its consequences. New ADRs use [template.md](template.md). An accepted ADR is never edited to change the decision; write a new one that supersedes it.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-typescript-core.md) | TypeScript for the engine core | Accepted |
+| [0002](0002-zero-runtime-dependencies.md) | Zero runtime dependencies | Accepted |
+| [0003](0003-apache-2-license.md) | Apache-2.0 license | Accepted |
+| [0004](0004-api-as-unit-of-validation.md) | APIs, not files, are the unit of validation | Accepted |
+| [0005](0005-single-pass-visitor-engine.md) | Single-pass typed visitor rule engine | Accepted |
+| [0006](0006-host-interface.md) | All I/O through a host interface | Accepted |
