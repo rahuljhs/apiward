@@ -23,9 +23,9 @@ Prove the architecture end to end on real data before building the remaining par
 6. [x] **GitHub spec against the budget (< 3 s, < 1 GB): 159 ms, 268 MB** (bench job in CI)
 
 ## Phase 2: Foundations
-7. [ ] RFC 9535 JSONPath + selector compiler (JSONPath CTS)
-8. [ ] JSON Schema validator: 2020-12, OAS 3.0 dialect, draft-04 (JSON-Schema-Test-Suite)
-9. [ ] YAML 1.2 parser with positions (yaml-test-suite), alias-expansion limits, ambiguous-scalar warnings (FR-CP-3)
+7. [x] RFC 9535 JSONPath (CTS 753/753); selector compiler moves to Phase 3 with Tier 1 rules
+8. [x] JSON Schema validator: 2020-12, OAS 3.0 dialect, draft-04 (official suite: 100% of applicable cases); used by `schema-valid` (FR-SC-1) and `examples-valid` (FR-SC-3)
+9. [x] YAML 1.2 parser with positions (yaml-test-suite 402/402), alias-expansion limits, ambiguous-scalar warnings (FR-CP-3)
 10. [ ] GraphQL spike (types + change catalog only) to validate the `FormatPack` interface (NFR-EXT-3)
 
 ## Phase 3: v1.0, "the Optic replacement" (OpenAPI)
