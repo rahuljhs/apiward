@@ -1,15 +1,19 @@
 # Specward
 
-**Guards your API contracts.** Specward is an open-source OpenAPI validator for API developers and reviewers. It tells you whether a contract is spec-compliant, *what it is missing*, and whether a change breaks consumers. It runs the same way in your editor, in CI, in a desktop app and in a static web page.
+**Guards your API contracts.** Specward is an open-source API contract validator for API developers and reviewers. It tells you whether a contract is spec-compliant, *what it is missing*, and whether a change breaks consumers. It runs the same way in your editor, in CI, in a desktop app and in a static web page.
+
+**OpenAPI first, not OpenAPI only.** The engine is format-neutral; OpenAPI ships first, and AsyncAPI and GraphQL follow as format packs ([ADR 0007](docs/adr/0007-format-packs.md)).
 
 > **Status: design phase.** No code yet. This repo contains the requirements, architecture, decision records and mockups. See [ROADMAP.md](ROADMAP.md).
 
 ## Why another validator?
 
-Spectral, Redocly and Postman already exist. Specward focuses on the gaps:
+Every feature below exists *somewhere*, but spread across separate tools: Spectral or vacuum for linting, oasdiff for breaking changes, separate baseline and waiver tools, and a different set again for GraphQL. Optic, the tool that combined linting and breaking changes, was archived in January 2026. buf shows what one integrated tool looks like for protobuf; **Specward aims to be that for OpenAPI, then for other API formats.** See the [landscape review](docs/landscape.md).
 
 | Gap today | Specward |
 |---|---|
+| Lint and breaking changes are separate tools with separate configs | **One engine, one config**: compliance, custom rules, breaking changes, baselines, waivers |
+| Each API format needs its own toolchain | **Format packs**: the same rules, baselines, waivers and reports for OpenAPI, AsyncAPI and GraphQL |
 | "Line 42: invalid" | Every issue explains **why it matters**, cites the **spec section** or rule doc, and offers a **quick fix** where possible |
 | Split files linted standalone give false errors | **APIs are the unit**, not files: validation starts at each entry point and follows `$ref`s |
 | Legacy APIs drown in violations | **Baselines**: CI fails only on *new* violations |
@@ -35,6 +39,7 @@ extends: [specward:recommended, github:acme/api-standards@v2]
 apis:
   orders-v1: { entry: specs/orders/v1/openapi.yaml, status: deprecated }
   orders-v2: { entry: specs/orders/v2/openapi.yaml, supersedes: orders-v1 }
+  orders-graph: { format: graphql, files: ["schema/orders/**/*.graphql"] }   # v1.x
 shared: [specs/common/**]
 ```
 
@@ -44,11 +49,12 @@ Open the visual mockups in [`docs/mockups/`](docs/mockups/index.html) in a brows
 
 | Document | Contents |
 |---|---|
+| [Landscape](docs/landscape.md) | Existing tools (OpenAPI, GraphQL, AsyncAPI, protobuf), feature matrix, positioning |
 | [Requirements](docs/requirements.md) | Users, functional and non-functional requirements, MVP scope |
 | [Architecture](docs/architecture.md) | Engine pipeline, components, host interface, performance and zero-dependency strategy |
 | [Rules](docs/rules.md) | Rule model, the three authoring tiers, rule packs, tests |
 | [Configuration](docs/configuration.md) | `.specward.yaml` reference (draft) |
-| [Decision records](docs/adr/) | Why TypeScript, zero dependencies, Apache-2.0, and more |
+| [Decision records](docs/adr/) | Why TypeScript, zero dependencies, Apache-2.0, format packs, and more |
 | [Benchmarks](docs/benchmarks/2026-12-baseline.md) | Measurements of existing tools that set our targets |
 | [Mockups](docs/mockups/) | Desktop/web app, CLI, CI and playground mockups |
 
