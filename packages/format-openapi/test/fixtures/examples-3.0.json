@@ -1,0 +1,23 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Ex", "version": "1" },
+  "paths": {
+    "/pets": {
+      "post": {
+        "requestBody": { "content": { "application/json": {
+          "schema": { "$ref": "#/components/schemas/Pet" },
+          "example": { "id": 7, "name": "Rex", "age": "three" }
+        } } },
+        "responses": { "200": { "description": "ok", "content": { "application/json": {
+          "schema": { "$ref": "#/components/schemas/Pet" },
+          "examples": { "good": { "value": { "id": 1, "name": "Tom" } }, "bad": { "value": { "name": 5 } } }
+        } } } }
+      }
+    }
+  },
+  "components": { "schemas": { "Pet": {
+    "type": "object", "required": ["name"],
+    "properties": { "id": { "type": "integer", "readOnly": true }, "name": { "type": "string" }, "age": { "type": "integer", "nullable": true } },
+    "example": { "name": "ok", "age": null }
+  } } }
+}

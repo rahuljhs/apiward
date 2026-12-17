@@ -110,6 +110,30 @@ describe("openapi pack: compliance rules", () => {
   });
 });
 
+describe("openapi pack: official schema and examples", () => {
+  it("schema-valid reports misspelled and misplaced fields against the official schema", async () => {
+    const { issues, messages } = await run("schema-invalid-3.1.json");
+    assert.deepEqual(issues, [
+      ["oas3.1/schema-valid", "schema-invalid-3.1.json", "/info/titel"],
+      ["oas3.1/schema-valid", "schema-invalid-3.1.json", "/paths/~1orders/get/parameters/0/in"],
+    ]);
+    assert.ok(messages.some((m) => m.includes('property "titel" is not allowed')), messages.join("\n"));
+    assert.ok(messages.some((m) => m.includes('must be one of: "query"')), messages.join("\n"));
+  });
+
+  it("examples-valid checks examples against their schemas, with request/response direction", async () => {
+    const { result, issues, messages } = await run("examples-3.0.json");
+    assert.deepEqual(issues, [
+      ["oas3.0/examples-valid", "examples-3.0.json", "/paths/~1pets/post/requestBody/content/application~1json/example/id"],
+      ["oas3.0/examples-valid", "examples-3.0.json", "/paths/~1pets/post/requestBody/content/application~1json/example/age"],
+      ["oas3.0/examples-valid", "examples-3.0.json", "/paths/~1pets/post/responses/200/content/application~1json/examples/bad/value/name"],
+    ]);
+    assert.ok(messages[0]?.includes("read-only"), messages[0]);
+    assert.ok(result.issues.every((i) => i.severity === "warn"));
+    assert.equal(exitCode(result), 0, "warnings don't fail the run");
+  });
+});
+
 describe("openapi pack: multi-file APIs", () => {
   it("follows relative refs, survives cycles and reports in the referenced file", async () => {
     const { result, issues, messages } = await run("split/openapi.json");
@@ -151,10 +175,11 @@ describe("openapi pack: versions and formats", () => {
   it("uses version-prefixed, locked compliance rules with spec citations", () => {
     for (const [version, prefix] of [["3.0.3", "oas3.0/"], ["3.1.0", "oas3.1/"]] as const) {
       const rules = openapiPack.compliance(version);
-      assert.equal(rules.length, 6);
+      assert.equal(rules.length, 8);
       for (const r of rules) {
         assert.ok(r.meta.id.startsWith(prefix), r.meta.id);
-        assert.equal(r.meta.locked, true);
+        // examples-valid is a SHOULD in the spec: a warning that can be turned off
+        assert.equal(r.meta.locked, !r.meta.id.endsWith("/examples-valid"), r.meta.id);
         assert.match(r.meta.docs, /^https:\/\/spec\.openapis\.org\/oas\/v3\.[01]\.\d#/);
         assert.ok(r.meta.why.length > 20);
       }

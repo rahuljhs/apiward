@@ -5,6 +5,8 @@ import { pathParamsDeclared } from "./path-params-declared.ts";
 import { refResolvable } from "./ref-resolvable.ts";
 import { requiredFields } from "./required-fields.ts";
 import { responseCodesValid } from "./response-codes-valid.ts";
+import { schemaValid } from "./schema-valid.ts";
+import { examplesValid } from "./examples-valid.ts";
 import { securitySchemesDefined } from "./security-schemes-defined.ts";
 
 const cache = new Map<Family, readonly Rule[]>();
@@ -20,6 +22,8 @@ export function complianceRules(family: Family): readonly Rule[] {
       refResolvable(family),
       securitySchemesDefined(family),
       responseCodesValid(family),
+      schemaValid(family),
+      examplesValid(family),
     ];
     cache.set(family, rules);
   }
