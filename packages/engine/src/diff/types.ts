@@ -1,0 +1,76 @@
+import type { ApiGraph } from "../format.ts";
+import type { Document, Node, PointerSegment } from "../model.ts";
+
+/**
+ * Breaking-change contract (FR-BC, FR-FMT-7, architecture §3.6).
+ *
+ * A format pack finds *what* changed and says in which direction the changed
+ * element flows; the core classifies it from the change kind's rule for that
+ * direction, applies lineage policy (FR-BC-3) and acknowledgements (FR-BC-4),
+ * and reports it.
+ */
+
+/** Which way data flows through the changed element. */
+export type ChangeDirection = "input" | "output" | "both" | "none";
+
+/** `breaking` fails CI within one API version; `risky` warns; `safe` is informational. */
+export type ChangeClass = "breaking" | "risky" | "safe";
+
+export interface ChangeKind {
+  /** Stable ID within the format, e.g. "response-property-removed", "field-removed". */
+  readonly id: string;
+  /** One-line description for docs and `apiward explain`. */
+  readonly description: string;
+  /**
+   * Classification by direction. A single class applies to every direction.
+   * Example: "property-type-narrowed" → { input: "breaking", output: "safe", both: "breaking" }.
+   */
+  readonly classify: ChangeClass | Readonly<Partial<Record<ChangeDirection, ChangeClass>>>;
+  /** Why it is (or isn't) breaking, in plain language. */
+  readonly why: string;
+}
+
+/** One side of a change: where the element is in that revision. */
+export interface ChangeSide {
+  readonly doc: Document;
+  readonly pointer: readonly PointerSegment[];
+  readonly node: Node;
+}
+
+/** A change as found by a format pack, before classification and policy. */
+export interface RawChange {
+  readonly kind: string;
+  readonly direction: ChangeDirection;
+  /** Plain-language message, e.g. `Response property "id" was removed from GET /orders 200`. */
+  readonly message: string;
+  /** Location in the base revision (missing for additions). */
+  readonly before?: ChangeSide;
+  /** Location in the new revision (missing for removals). */
+  readonly after?: ChangeSide;
+  /**
+   * Stable identity of the changed element, independent of line numbers, e.g.
+   * "GET /orders 200 application/json $.id" or "Query.orders(status)". Used by
+   * acknowledgements (FR-BC-4) and changelogs (FR-BC-5).
+   */
+  readonly subject: string;
+}
+
+export interface DiffInput {
+  readonly before: ApiGraph;
+  readonly after: ApiGraph;
+  readonly beforeVersion: string;
+  readonly afterVersion: string;
+}
+
+export interface ChangeCatalog {
+  readonly kinds: readonly ChangeKind[];
+  /** Find all semantic changes between two assembled revisions of one API. */
+  diff(input: DiffInput): RawChange[];
+}
+
+/** Resolve a kind's class for a direction. Unknown directions fall back to "both", then "breaking". */
+export function classify(kind: ChangeKind, direction: ChangeDirection): ChangeClass {
+  const c = kind.classify;
+  if (typeof c === "string") return c;
+  return c[direction] ?? c.both ?? "breaking";
+}

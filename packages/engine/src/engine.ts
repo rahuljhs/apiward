@@ -6,8 +6,10 @@ import { severityFor, type Rule, type RuleContext, type RuleVisitors, type Visit
 
 export interface ApiSpec {
   readonly id: string;
-  /** URI of the entry file, e.g. file:///repo/specs/orders.json */
-  readonly entry: string;
+  /** URI of the entry file, e.g. file:///repo/specs/orders.json (entry-plus-references formats). */
+  readonly entry?: string;
+  /** URIs of every file of a file-set API (GraphQL); used instead of `entry`. */
+  readonly files?: readonly string[];
   /** Format pack ID; auto-detected when omitted. */
   readonly format?: string;
 }
@@ -19,6 +21,8 @@ export interface CheckOptions {
   readonly context?: string;
   /** Extra rules on top of the packs' compliance rules. */
   readonly rules?: readonly Rule[];
+  /** Also run each pack's `apiward:recommended` rules (FR-CP-1). Default false. */
+  readonly recommended?: boolean;
   /** Project root URI; fingerprints use paths relative to it so they are portable. */
   readonly root?: string;
 }
@@ -57,15 +61,19 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
   const context = options.context ?? "dev";
   const empty = { documents: 0, nodesVisited: 0 };
 
+  const first = api.files !== undefined ? api.files[0] : api.entry;
+  if (first === undefined) {
+    return { api: api.id, issues: [], toolErrors: [api.files ? "no files matched" : "no entry file given"], stats: empty };
+  }
   let text: string;
   try {
-    text = await options.host.readText(api.entry);
+    text = await options.host.readText(first);
   } catch (err) {
-    const reason = err instanceof HostError && err.code === "not-found" ? "file not found" : String(err);
-    return { api: api.id, issues: [], toolErrors: [reason], stats: empty };
+    const reason = err instanceof HostError && err.code === "not-found" ? `file not found: ${first}` : String(err);
+    return { api: api.id, issues: [], toolErrors: [api.files ? reason : reason.replace(/: .*$/, "")], stats: empty };
   }
 
-  const pack = pickPack(api, text, options.packs);
+  const pack = pickPack(api, first, text, options.packs);
   if (pack === undefined) {
     const known = options.packs.map((p) => p.id).join(", ");
     return {
@@ -76,7 +84,13 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
     };
   }
 
-  const graph = await pack.assemble(api.entry, options.host);
+  if (api.files !== undefined && pack.assembleFiles === undefined) {
+    return { api: api.id, issues: [], toolErrors: [`${pack.id} APIs need an entry file, not a file list`], stats: empty };
+  }
+  const graph =
+    api.files !== undefined && pack.assembleFiles !== undefined
+      ? await pack.assembleFiles(api.files, options.host)
+      : await pack.assemble(first, options.host);
   const reporter = new Reporter(api.id, pack.id, options.root);
   for (const d of graph.diagnostics) reporter.diagnostic(d, graph.documents.get(d.uri));
 
@@ -107,19 +121,20 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
     return { ...base, version, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } };
   }
 
-  const rules = [...pack.compliance(version), ...(options.rules ?? [])].filter(
+  const recommended = options.recommended === true ? (pack.recommended?.(version) ?? []) : [];
+  const rules = [...pack.compliance(version), ...recommended, ...(options.rules ?? [])].filter(
     (r) => r.meta.formats === undefined || r.meta.formats.includes(pack.id),
   );
   const nodesVisited = walk(graph, entry, pack, version, rules, context, reporter, { id: api.id, format: pack.id, version });
   return { ...base, version, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited } };
 }
 
-function pickPack(api: ApiSpec, text: string, packs: readonly FormatPack[]): FormatPack | undefined {
+function pickPack(api: ApiSpec, uri: string, text: string, packs: readonly FormatPack[]): FormatPack | undefined {
   if (api.format !== undefined) return packs.find((p) => p.id === api.format);
   let best: FormatPack | undefined;
   let bestScore = 0.5; // require reasonable confidence
   for (const p of packs) {
-    const score = p.detect(api.entry, text);
+    const score = p.detect(uri, text);
     if (score > bestScore) {
       best = p;
       bestScore = score;
@@ -252,7 +267,7 @@ function walk(
     ancestors: ancestors.slice(),
   });
 
-  visitNode(entry, entry.root, tree.root);
+  for (const root of graph.roots ?? [entry]) visitNode(root, root.root, tree.root);
   for (const a of active) a.visitors.end?.();
   return count;
 }

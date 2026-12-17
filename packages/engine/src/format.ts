@@ -1,5 +1,6 @@
 import type { Host } from "./host.ts";
 import type { Document, Node, PointerSegment } from "./model.ts";
+import type { ChangeCatalog } from "./diff/types.ts";
 import type { Rule } from "./rules.ts";
 
 /** A problem found while reading or assembling an API, before rules run. */
@@ -34,6 +35,11 @@ export interface ApiGraph {
   readonly documents: ReadonlyMap<string, Document>;
   /** Problems found while loading files (parse errors, missing files). */
   readonly diagnostics: readonly Diagnostic[];
+  /**
+   * File-set formats (GraphQL SDL): every document whose root is walked as the
+   * root type. Omitted for entry-plus-references formats, where only `entry` is.
+   */
+  readonly roots?: readonly Document[];
   /** Resolve a reference string found in `from`. Undefined if it can't be resolved. */
   resolve(from: Document, ref: string): Target | undefined;
 }
@@ -74,4 +80,10 @@ export interface FormatPack {
   refOf(node: Node): string | undefined;
   /** Built-in, locked spec-compliance rules. */
   compliance(version: string): readonly Rule[];
+  /** Load an API that is a set of files rather than an entry plus references (GraphQL). */
+  assembleFiles?(uris: readonly string[], host: Host): Promise<ApiGraph>;
+  /** Rules in the `apiward:recommended` pack for this format (FR-CP-1); not locked. */
+  recommended?(version: string): readonly Rule[];
+  /** Breaking-change detection (FR-BC, FR-FMT-7). */
+  readonly diff?: ChangeCatalog;
 }
