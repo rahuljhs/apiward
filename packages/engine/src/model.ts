@@ -37,6 +37,8 @@ export interface ScalarNode {
   readonly kind: "scalar";
   readonly value: ScalarValue;
   readonly range: Range;
+  /** How the scalar was written. Set by the YAML parser; used by FR-CP-3 (ambiguous YAML 1.1 values). */
+  readonly style?: "plain" | "single" | "double" | "literal" | "folded";
 }
 
 export type Node = ObjectNode | ArrayNode | ScalarNode;

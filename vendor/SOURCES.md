@@ -8,6 +8,7 @@ The files under `vendor/` are **test data, not code**. They are never shipped or
 | `jsonpath-compliance-test-suite/` | https://github.com/jsonpath-standard/jsonpath-compliance-test-suite | `9c3681e0822c4ac3c806c5c9b07c3737bc7d82be` | BSD-2-Clause (`LICENSE`, `NOTICE`) | 2026-12-17 | `cts.json` (753 cases), `LICENSE`, `NOTICE` |
 | `JSON-Schema-Test-Suite/` | https://github.com/json-schema-org/JSON-Schema-Test-Suite | `b529d5fbf5e200f4723c3a7f895ca1e8aeb07572` | MIT (`LICENSE`) | 2026-12-17 | `validation/tests/*.json` (required tests only) → `tests/` |
 | `oai-schemas/` | https://github.com/OAI/spec.openapis.org | `20c5433b4dbc51e5052207ab9b88565bfa96d81c` | Apache-2.0 (`LICENSE`) | 2026-12-17 | OAS 3.0 schema (2024-10-18), OAS 3.1 schema (2026-11-05), dialect and meta (2024-11-10); see `oai-schemas/SOURCE.md` |
+| `yaml-test-suite/` | https://github.com/yaml/yaml-test-suite (branch `data`) | `6ad3d2c62885d82fc349026c136ef560838fdf3d` | MIT (`LICENSE`) | 2026-12-17 | `tests/` (402 cases: in.yaml, in.json, error, === name) |
 
 ## Updating
 
