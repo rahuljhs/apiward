@@ -65,6 +65,16 @@ remote:
 
 output:
   ci: [sarif:apiward.sarif, markdown:apiward.md]
+
+mock:                            # (after v1.2) apiward mock, ADR 0008
+  host: 127.0.0.1                # default; never 0.0.0.0 unless set explicitly
+  port: 4010
+  seed: 42                       # deterministic generated data
+  apis: [orders-v1, orders-v2]   # mounted by server URL path (/v1, /v2)
+  invalidRequestStatus: 422      # or 400
+  proxy:
+    upstream: https://staging.acme.example   # enables validation proxy mode
+    report: [json:apiward-proxy.json]
 ```
 
 ## Fields
@@ -89,6 +99,11 @@ output:
 | `waivers` | path | `.apiward/waivers.yaml` | See below |
 | `formats` | list | built-ins | Extra format packs (trusted code, installed explicitly) |
 | `remote.allow` | bool | `false` | Network access for refs and packs |
+| `mock.host` / `mock.port` | string / int | `127.0.0.1` / `4010` | Where `apiward mock` listens |
+| `mock.seed` | int | `0` | Seed for generated data |
+| `mock.apis` | list | all APIs | Which APIs to serve |
+| `mock.invalidRequestStatus` | int | `422` | Status for requests that break the contract |
+| `mock.proxy.upstream` | URL | — | Turns on validation proxy mode |
 | `output.<context>` | list | text to stdout | `format:path` entries |
 
 ## Waivers file

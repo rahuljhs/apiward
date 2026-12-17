@@ -40,6 +40,7 @@ Key decisions (each has an ADR):
 | Single-pass visitor rule engine | [0005](adr/0005-single-pass-visitor-engine.md) |
 | Host interface for all I/O | [0006](adr/0006-host-interface.md) |
 | Format packs; OpenAPI is the first one | [0007](adr/0007-format-packs.md) |
+| Contract-aware mocking as a separate package | [0008](adr/0008-contract-aware-mocking.md) |
 
 ---
 
@@ -62,6 +63,7 @@ apiward/
 │   ├── format-openapi/  # OpenAPI 2.0/3.0/3.1/3.2: types, $ref resolution, compliance, change catalog
 │   ├── format-asyncapi/ # (later) reuses syntax/ and schema/
 │   ├── format-graphql/  # (later) own SDL parser, types, compliance, change catalog
+│   ├── mock/            # (after v1.2) @apiward/mock: mock server + validation proxy (node:http)
 │   ├── cli/             # @apiward/cli: NodeHost, commands, watch, single binary
 │   ├── lsp/             # @apiward/lsp: hand-written JSON-RPC + LSP subset
 │   ├── vscode/          # VS Code extension (thin LSP client)
@@ -187,6 +189,7 @@ interface FormatPack {
   compliance(version: string): Rule[];          // locked, cited
   diff: ChangeCatalog;                          // change kinds + direction rules
   printer?: SourceEditor;                       // source-preserving edits for quick fixes
+  mock?: MockCapability;                        // optional: route matching, response selection (ADR 0008)
 }
 ```
 
@@ -226,6 +229,37 @@ A concept is only added when at least two formats have a clear equivalent.
 | `protobuf` (proto3, editions) | Own parser | Medium; buf already covers lint and breaking well | later |
 
 Format packs are trusted, in-process code. Rule packs are untrusted and sandboxed (§7). Third-party format packs must be installed explicitly; a rule pack can never pull one in.
+
+### Contract-aware mocking (ADR 0008)
+
+Mocking is a separate package, `@apiward/mock`, that the CLI loads only for `apiward mock`. It reuses the engine:
+
+```
+                       ┌──────────────── @apiward/mock ────────────────┐
+ client ──request──▶   │ route match (format pack mock capability)      │
+                       │   → validateInstance(request) ── issues ──▶ 422 problem+json
+                       │   → pick response: Prefer header → example → generateExample(seed)
+                       │   → validateInstance(response) ── never serve invalid
+ client ◀─response──   │   + Deprecation / Sunset headers from API lineage │
+                       └────────────────────────────────────────────────┘
+
+ Proxy mode:  client ──▶ apiward mock --proxy ──▶ real upstream
+                          validates both directions, reports issues, never alters traffic
+```
+
+Engine APIs it depends on (public from v1.0, NFR-EXT-4):
+
+```ts
+generateExample(schema: SchemaRef, opts: { seed: number; prefer?: "examples" | "generated" }): unknown;
+validateInstance(schema: SchemaRef, value: unknown, opts?: { direction: "input" | "output" }): Issue[];
+```
+
+`direction` matters because `readOnly` properties are not allowed in requests and `writeOnly` properties are not allowed in responses. The same direction model drives breaking-change classification (§3.6).
+
+| Host | Mock transport |
+|---|---|
+| NodeHost | `node:http` / `node:https`, bound to `127.0.0.1` by default |
+| BrowserHost | Service Worker intercepting `fetch` in the web app (later) |
 
 ---
 

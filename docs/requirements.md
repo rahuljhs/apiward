@@ -168,6 +168,27 @@ See [ADR 0007](adr/0007-format-packs.md).
 | FR-FMT-11 | **Protobuf** pack. | L |
 | FR-FMT-12 | Third-party format packs can be installed explicitly; rule packs can never install them. | L |
 
+### 4.10 Contract-aware mocking
+
+See [ADR 0008](adr/0008-contract-aware-mocking.md). Ships after v1.2 as `@apiward/mock`, run with `apiward mock`.
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-MOCK-1 | `apiward mock <api…>` serves HTTP mocks for OpenAPI APIs defined in `.apiward.yaml`, using the same engine and config as `check`. | S |
+| FR-MOCK-2 | Responses use explicit examples first, then data generated from the schema; generation is deterministic for a given seed. | S |
+| FR-MOCK-3 | Scenario selection with `Prefer: code=<status>, example=<name>, dynamic=true`, with a query-string fallback for clients that can't set headers. | S |
+| FR-MOCK-4 | Requests are validated against the contract; violations return `422` (configurable) `application/problem+json` listing issues in the standard issue format, and are logged. | S |
+| FR-MOCK-5 | Every response is validated before it is sent; an invalid example produces a clear error (with the issue) instead of an invalid response. | S |
+| FR-MOCK-6 | Several APIs and versions can be served together (mounted by server URL path or by port); deprecated APIs send `Deprecation` and `Sunset` headers. | S |
+| FR-MOCK-7 | Security schemes are honoured: a request missing the credentials an operation requires gets `401`/`403` as described in the contract. | S |
+| FR-MOCK-8 | Mocks reload when the spec changes. | S |
+| FR-MOCK-9 | **Validation proxy:** `--proxy <upstream>` forwards traffic unchanged and reports every request and response that breaks the contract (live log plus JSON/SARIF summary). | S |
+| FR-MOCK-10 | Proxy findings use rule IDs and fingerprints, so baselines and waivers apply to them as to lint issues. | L |
+| FR-MOCK-11 | Latency and failure injection (fixed or random delay, error rate per operation). | L |
+| FR-MOCK-12 | In-browser mocks in the web app via a Service Worker. | L |
+| FR-MOCK-13 | Format packs can provide an optional `mock` capability: GraphQL (resolvers with generated data), AsyncAPI (publish example messages). | L |
+| FR-MOCK-14 | Stateful mocks (resources created by `POST` can be read back). | L |
+
 ---
 
 ## 5. Non-functional requirements
@@ -195,6 +216,10 @@ See [ADR 0007](adr/0007-format-packs.md).
 | NFR-EXT-1 | The engine core contains no format-specific code; CI fails if `packages/engine` imports from a format pack. | M |
 | NFR-EXT-2 | Format packs follow the same zero-dependency, runtime-neutral and performance rules as the engine. | M |
 | NFR-EXT-3 | Before the format-pack interface is frozen at v1.0, a GraphQL spike (types and change catalog) validates it. | M |
+| NFR-EXT-4 | The engine exposes `generateExample(schema, { seed })` and `validateInstance(schema, value)` as public APIs, designed in v1.0 (used by quick fixes and FR-SC-3, later by mocking). | M |
+| NFR-MOCK-1 | The mock server and proxy have zero runtime dependencies (`node:http`, `node:https`). | S |
+| NFR-MOCK-2 | Safe defaults: bind to `127.0.0.1`; proxy mode never stores request or response bodies; credentials (`Authorization`, cookies, API-key parameters) are redacted in logs and reports. | S |
+| NFR-MOCK-3 | Proxy overhead < 5 ms p95 per request for payloads under 100 KB. | S |
 | NFR-OSS-1 | License Apache-2.0; public roadmap; contribution guide; rule docs generated from rule metadata. | M |
 
 ---
@@ -209,7 +234,7 @@ v1.0 is the smallest release a team running Optic, or Spectral plus oasdiff, cou
 
 v1.0 ships the OpenAPI format only, on a format-neutral core (ADR 0007).
 
-**Explicitly not in v1.0:** LSP and editor extensions, watch mode, PR comment, GitHub Action, Spectral import, Tier 2 expressions, waivers, web playground, Swagger 2.0, OpenAPI 3.2, health score, other formats. See [ROADMAP.md](../ROADMAP.md).
+**Explicitly not in v1.0:** LSP and editor extensions, watch mode, PR comment, GitHub Action, Spectral import, Tier 2 expressions, waivers, web playground, Swagger 2.0, OpenAPI 3.2, health score, other formats, mocking and the validation proxy. See [ROADMAP.md](../ROADMAP.md).
 
 ### Additional requirement from the decisions below
 
