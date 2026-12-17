@@ -1,0 +1,11 @@
+openapi: 3.1.0
+info:
+  title: Ambiguous values
+  version: "1.10"
+  x-release: 3.10
+  x-country: NO
+  x-mode: 0755
+  x-window: 1:20
+  x-quoted: "yes"
+  x-fine: 1.5
+paths: {}
