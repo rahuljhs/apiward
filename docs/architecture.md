@@ -6,15 +6,18 @@ Status: **Draft v0.1** · Last updated: 2026-12-17 · Requirements: [requirement
 
 ## 1. Overview
 
-Specward is **one engine with several thin front-ends**. The engine is a pure TypeScript library with no runtime dependencies and no runtime-specific APIs. Everything that touches the outside world (files, network, clock, sandboxing) is provided by a **host**.
+Specward is **one engine with several thin front-ends**. The engine is a pure TypeScript library with no runtime dependencies and no runtime-specific APIs. Everything that touches the outside world (files, network, clock, sandboxing) is provided by a **host**. Everything specific to an API description format (OpenAPI, GraphQL, AsyncAPI…) is provided by a **format pack** (§4, ADR 0007). The core knows about neither.
 
 ```
                          .specward.yaml   (committed, pinned versions)
                                  │
  ┌───────────────────────────────┴────────────────────────────────┐
- │                        @specward/engine                         │
- │  load → parse → resolve → detect → validate → rules → diff →   │
+ │                  @specward/engine  (format-neutral)             │
+ │  load → parse → assemble → detect → validate → rules → diff →  │
  │                    baseline/waivers → report                    │
+ │ ┌─────────────────────── Format packs ─────────────────────────┐│
+ │ │ openapi (v1.0) │ asyncapi │ graphql │ arazzo │ protobuf │ …  ││
+ │ └──────────────────────────────────────────────────────────────┘│
  └──────┬───────────────┬───────────────┬───────────────┬─────────┘
         │ Host API      │               │               │
  ┌──────┴─────┐  ┌──────┴─────┐  ┌──────┴──────┐  ┌─────┴────────┐
@@ -36,6 +39,7 @@ Key decisions (each has an ADR):
 | APIs, not files, are the unit of validation | [0004](adr/0004-api-as-unit-of-validation.md) |
 | Single-pass visitor rule engine | [0005](adr/0005-single-pass-visitor-engine.md) |
 | Host interface for all I/O | [0006](adr/0006-host-interface.md) |
+| Format packs; OpenAPI is the first one | [0007](adr/0007-format-packs.md) |
 
 ---
 
@@ -44,16 +48,20 @@ Key decisions (each has an ADR):
 ```
 specward/
 ├── packages/
-│   ├── engine/          # @specward/engine: pure TS, zero deps, no node:* imports
-│   │   ├── parse/       #   json.ts, yaml/ (lexer, parser, composer), source-map.ts
-│   │   ├── resolve/     #   ref graph, cycle handling, API assembly
-│   │   ├── schema/      #   JSON Schema validator (2020-12, OAS 3.0 dialect, draft-04 for 2.0)
+│   ├── engine/          # @specward/engine: pure TS, zero deps, no node:* imports, format-neutral
+│   │   ├── model/       #   shared Node tree, ranges, source maps, shared concepts
+│   │   ├── syntax/      #   json.ts, yaml/ (lexer, parser, composer): shared by JSON/YAML formats
+│   │   ├── graph/       #   API graph, cycle handling, reverse index (file → APIs)
+│   │   ├── schema/      #   JSON Schema validator (2020-12, OAS 3.0 dialect, draft-04)
 │   │   ├── jsonpath/    #   RFC 9535 implementation + compiler to visitor selectors
-│   │   ├── rules/       #   rule model, registry, layering, built-in functions
-│   │   ├── compliance/  #   built-in spec-compliance rules per OAS version
-│   │   ├── diff/        #   semantic diff + breaking-change classifier
+│   │   ├── rules/       #   rule model, registry, layering, built-in functions, typed walker
+│   │   ├── diff/        #   diff framework: input/output direction, classification, lineage policy
 │   │   ├── baseline/    #   fingerprints, baseline + waiver application
+│   │   ├── format/      #   FormatPack interface + registry
 │   │   └── report/      #   text, json, sarif, junit, markdown
+│   ├── format-openapi/  # OpenAPI 2.0/3.0/3.1/3.2: types, $ref resolution, compliance, change catalog
+│   ├── format-asyncapi/ # (later) reuses syntax/ and schema/
+│   ├── format-graphql/  # (later) own SDL parser, types, compliance, change catalog
 │   ├── cli/             # @specward/cli: NodeHost, commands, watch, single binary
 │   ├── lsp/             # @specward/lsp: hand-written JSON-RPC + LSP subset
 │   ├── vscode/          # VS Code extension (thin LSP client)
@@ -88,7 +96,7 @@ The engine asks the host for files by URI (`file:///…`, `https://…`, `mem://
 
 ### 3.2 Parse → `Node` tree with positions
 
-Both parsers produce the same compact tree, which is what every later stage uses. There is no second "plain object" copy.
+The format pack chooses the parser: OpenAPI, AsyncAPI and Arazzo use the shared JSON/YAML parsers; GraphQL and protobuf packs bring their own. Every parser produces the same compact tree, which is what every later stage uses. There is no second "plain object" copy. Parsers for non-JSON syntaxes also record each node's original syntax kind (e.g. `ObjectTypeDefinition`) so messages and fixes can speak the format's language.
 
 ```ts
 type Node =
@@ -103,7 +111,9 @@ type Range = { file: FileId; start: number; end: number };   // byte offsets; li
 - **YAML 1.2 parser:** hand-written lexer → parser → composer, core schema only (YAML 1.1 booleans optionally warned). Anchors/aliases are resolved with expansion limits (NFR-SEC-2). Today's position-tracking YAML parsers cost about 1.1 s on the GitHub spec (see [benchmarks](benchmarks/2026-12-baseline.md)). This is the main performance lever and the main correctness risk; yaml-test-suite gates every release.
 - Line/column is computed from a per-file line-start index only when an issue is reported, so parsing stays cheap.
 
-### 3.3 Resolve → API graph
+### 3.3 Assemble → API graph
+
+The format pack decides how files form an API (`FormatPack.assemble`): OpenAPI and AsyncAPI follow `$ref`s from an entry file; GraphQL combines a set of `.graphql` files (`files:` globs) and merges `extend type` definitions; protobuf follows `import`s. For OpenAPI:
 
 - Build a graph of files and `$ref` edges, starting at each API's entry point (ADR 0004).
 - `$ref`s are **not inlined or cloned**. A `Ref` edge points to the target `Node`, and visitors follow it on demand. This is the main reason we avoid Spectral's memory blow-up (2.8 GB).
@@ -112,16 +122,16 @@ type Range = { file: FileId; start: number; end: number };   // byte offsets; li
 - A fragment file can belong to several APIs; results are reported per API, deduplicated per file location.
 - The reverse index (file → APIs) powers impact analysis (FR-SF-10) and incremental re-checks.
 
-### 3.4 Detect version
+### 3.4 Detect format and version
 
-Read `openapi` / `swagger` from the entry document and select the meta-schema, the JSON Schema dialect and the compliance rule set.
+The format comes from config (`apis.<id>.format`) or from asking each registered pack's `detect()` (file extension plus the first bytes, e.g. an `openapi:` or `asyncapi:` key, or `type Query`). The pack then reports the version. For OpenAPI: read `openapi` / `swagger` from the entry document and select the meta-schema, the JSON Schema dialect and the compliance rule set.
 
 ### 3.5 Validate: one pass, all rules (ADR 0005)
 
 The Spectral benchmark shows that making a separate pass over the spec for each rule (with `$ref` resolution on top) is what makes it slow. Instead:
 
 1. **Compile** every active rule's `given` JSONPath into a selector that can be matched **during a single walk** of the tree. Most OpenAPI-oriented paths (`$.paths[*][*].responses`, `$..properties`) compile to a small state machine.
-2. **Group** selectors by the OpenAPI *semantic type* they reach (Operation, Parameter, Schema, Response…). A typed walker knows each node's semantic type from the OAS structure (like Redocly's type-tree visitor), so a rule on `Schema` only fires at schemas, wherever they appear and however they are reached via `$ref`.
+2. **Group** selectors by the *semantic type* they reach. The format pack supplies the type tree (OpenAPI: Operation, Parameter, Schema, Response…; GraphQL: ObjectType, Field, Argument…) and maps types onto shared concepts (`Operation`, `Type`, `Field`, `Argument`, `EnumValue`, `Deprecation`, `Description`). A typed walker knows each node's semantic type (like Redocly's type-tree visitor), so a rule on `Schema` only fires at schemas, wherever they appear and however they are reached via `$ref`, and a rule on the shared concept `Field` fires on OpenAPI properties and GraphQL fields alike. Rules declare which formats they apply to (see [rules.md](rules.md)).
 3. **Walk once** per API. At each node, run the matching rules. Schema nodes reached via several `$ref`s are visited once per *context* only if a rule needs the context, otherwise once.
 4. Rare selectors that can't compile (filters with complex expressions) fall back to evaluating JSONPath on the tree after the walk. They are reported in `--timings` so rule authors can see the cost.
 
@@ -129,7 +139,7 @@ Spec compliance is implemented as built-in rules on the same engine, plus the me
 
 ### 3.6 Diff (optional)
 
-When `--base <ref>` is given, the host provides the files at that revision (e.g. via `git show`). Both revisions are parsed and resolved, then compared **semantically** per operation, parameter, request body, response and schema, following `$ref`s. Each change is classified as `breaking` / `risky` / `safe`, with separate request and response rules (FR-BC-2). Version lineage (`supersedes`) decides whether a break fails CI (FR-BC-3).
+When `--base <ref>` is given, the host provides the files at that revision (e.g. via `git show`). Both revisions are parsed and assembled, then compared **semantically** per semantic type, following references. The core diff framework handles matching, direction and policy; the format pack's change catalog names the changes (e.g. OpenAPI `response-property-removed`, GraphQL `field-removed`, `argument-required-added`). Each change is classified as `breaking` / `risky` / `safe` by **direction**: inputs (OpenAPI requests, GraphQL arguments and input types) may widen but not narrow; outputs (responses, GraphQL object fields) may grow but not shrink (FR-BC-2). Version lineage (`supersedes`) decides whether a break fails CI (FR-BC-3).
 
 ### 3.7 Baseline and waivers
 
@@ -149,7 +159,8 @@ interface Issue {
   why: string;                 // why it matters
   docs: string;                // spec section or rule doc URL
   api: string;                 // "orders-v2"
-  location: { uri: string; pointer: string; range: { start: Pos; end: Pos } };
+  format: string;              // "openapi", "graphql", …
+  location: { uri: string; pointer: string; range: { start: Pos; end: Pos } };  // pointer: JSON pointer or a format's path (e.g. "Query.order(id)")
   fix?: Fix;                   // structured edit, applied by CLI --fix or LSP quick fix
   state: "new" | "baselined" | "waived" | "expired-waiver";
   fingerprint: string;
@@ -160,7 +171,65 @@ Outputs: text, JSON, SARIF 2.1.0, JUnit, Markdown, and LSP diagnostics. Output i
 
 ---
 
-## 4. The host interface (ADR 0006)
+## 4. Format packs (ADR 0007)
+
+The core is format-neutral. A format pack provides everything that depends on the API description format:
+
+```ts
+interface FormatPack {
+  id: string;                                   // "openapi", "graphql", "asyncapi"
+  detect(uri: string, head: Uint8Array): number;// confidence 0–1
+  parse(bytes: Uint8Array, uri: string): ParseResult;
+  references(doc: Document): Reference[];       // $ref, `extend type`, proto imports
+  assemble(api: ApiSpec, host: Host): ApiGraph; // entry + refs, or a file set
+  version(graph: ApiGraph): string;
+  types: SemanticTypeTree;                      // format types + shared-concept mapping
+  compliance(version: string): Rule[];          // locked, cited
+  diff: ChangeCatalog;                          // change kinds + direction rules
+  printer?: SourceEditor;                       // source-preserving edits for quick fixes
+}
+```
+
+| Part | Core (format-neutral) | Format pack |
+|---|---|---|
+| Files, cache, watch, sandbox | ✅ via Host | — |
+| Syntax | JSON, YAML (shared) | Own parser if not JSON/YAML (GraphQL SDL, protobuf) |
+| References and API assembly | Graph, cycles, reverse index | What a reference is; how files form an API |
+| Meaning of nodes | Typed walker, shared concepts | Semantic type tree |
+| Compliance | Rule engine, locking | The rules, with spec citations |
+| Custom rules, layering, baselines, waivers | ✅ | — |
+| Breaking changes | Matching, input/output direction, lineage policy | Change catalog |
+| Reports, LSP, web | ✅ | Optional syntax highlighting grammar |
+
+### Shared concepts
+
+| Concept | OpenAPI | GraphQL | AsyncAPI | Protobuf |
+|---|---|---|---|---|
+| `Operation` | operation | Query / Mutation / Subscription field | operation | rpc |
+| `Type` | schema | object / input / interface / union | payload schema | message |
+| `Field` | property | field / input field | payload property | field |
+| `Argument` | parameter | argument | channel parameter | — |
+| `EnumValue` | enum entry | enum value | enum entry | enum value |
+| `Deprecation` | `deprecated: true` | `@deprecated` | `deprecated: true` | `deprecated = true` |
+| `Description` | `description` | description string | `description` | leading comment |
+
+A concept is only added when at least two formats have a clear equivalent.
+
+### Planned packs
+
+| Pack | Syntax | Effort | Order |
+|---|---|---|---|
+| `openapi` (2.0, 3.0, 3.1, 3.2) | JSON/YAML + JSON Schema | Main MVP work | v1.0 |
+| `asyncapi` (2.x, 3.x) | JSON/YAML + JSON Schema, reused | Low: types, compliance, catalog | v1.x |
+| `graphql` (SDL, Oct 2021 spec) | Own SDL parser (~1.5–2k lines) | Medium | v1.x |
+| `arazzo` (1.0, 1.1) | JSON/YAML | Low; cross-document rules against OpenAPI APIs | later |
+| `protobuf` (proto3, editions) | Own parser | Medium; buf already covers lint and breaking well | later |
+
+Format packs are trusted, in-process code. Rule packs are untrusted and sandboxed (§7). Third-party format packs must be installed explicitly; a rule pack can never pull one in.
+
+---
+
+## 5. The host interface (ADR 0006)
 
 The engine never imports `node:*` or touches globals such as `fetch` or `Date`. Each environment implements:
 
@@ -171,7 +240,7 @@ interface Host {
   readAtRevision?(uri: string, rev: string): Promise<Uint8Array>; // --base (git)
   fetch?(url: string): Promise<Uint8Array>;               // only if remote refs are allowed
   watch?(uris: string[], onChange: (uri: string) => void): Disposable;
-  runRule(code: RuleModule, input: RuleInput): Promise<RuleOutput>; // sandboxed (see §6)
+  runRule(code: RuleModule, input: RuleInput): Promise<RuleOutput>; // sandboxed (see §7)
   now(): Date;                                            // waiver expiry; fixed in tests
   cache?: KeyValueStore;                                  // parsed-file cache
 }
@@ -186,7 +255,7 @@ interface Host {
 
 ---
 
-## 5. Zero-dependency strategy (ADR 0002)
+## 6. Zero-dependency strategy (ADR 0002)
 
 | Need | Source |
 |---|---|
@@ -194,6 +263,8 @@ interface Host {
 | YAML 1.2 parser with positions | **Own** (~3–4k lines) · tested with yaml-test-suite |
 | JSON Schema validator (draft-04, OAS 3.0 dialect, 2020-12) | **Own** (~2–3k lines) · tested with JSON-Schema-Test-Suite |
 | JSONPath (RFC 9535) + compiler | **Own** (~1–1.5k lines) · tested with the JSONPath compliance test suite |
+| GraphQL SDL parser (format pack, later) | **Own** (~1.5–2k lines) · tested against the GraphQL spec grammar and a corpus of public schemas |
+| Protobuf parser (format pack, later) | **Own** · tested against a corpus of public `.proto` files |
 | LSP (JSON-RPC over stdio) | **Own** subset (~800 lines) |
 | SARIF / JUnit / Markdown writers | **Own** (~300 lines) |
 | Semver for rule-pack pins | **Own** (~150 lines) |
@@ -204,11 +275,11 @@ interface Host {
 
 Vendored **data** (not code) lives in `vendor/` with upstream licenses and a `vendor/SOURCES.md` listing pinned commits: yaml-test-suite, JSON-Schema-Test-Suite, JSONPath CTS, JSONTestSuite, the OAI meta-schemas.
 
-**Enforcement:** CI fails if `dependencies` in any published `package.json` is non-empty, or if `packages/engine` imports `node:*` or any bare specifier.
+**Enforcement:** CI fails if `dependencies` in any published `package.json` is non-empty, or if `packages/engine` or any `packages/format-*` imports `node:*` or any bare specifier. A further check fails if `packages/engine` mentions a format-specific concept (e.g. imports from a format pack), which keeps the core format-neutral.
 
 ---
 
-## 6. Custom-rule execution
+## 7. Custom-rule execution
 
 - **Tier 1 (YAML)** and **Tier 2 (expressions)** run inside the engine. They are data, so they need no sandbox. Tier 2 expressions are parsed by our own small expression parser (no `eval`).
 - **Tier 3 (JS/TS)** runs in the host's sandbox:
@@ -220,7 +291,7 @@ See [rules.md](rules.md).
 
 ---
 
-## 7. Performance strategy
+## 8. Performance strategy
 
 Budgets (NFR-PERF): GitHub spec cold check **< 3 s, < 1 GB**; incremental **< 300 ms**.
 
@@ -238,7 +309,7 @@ The `bench/` harness runs the Stripe and GitHub specs (JSON and YAML) in CI and 
 
 ---
 
-## 8. Determinism and caching
+## 9. Determinism and caching
 
 - Output ordering: API ID → file URI → position → rule ID.
 - Rule packs and remote `$ref`s are pinned by version and content hash in `specward.lock` (generated, committed).
@@ -247,7 +318,7 @@ The `bench/` harness runs the Stripe and GitHub specs (JSON and YAML) in CI and 
 
 ---
 
-## 9. Testing strategy
+## 10. Testing strategy
 
 | Layer | How |
 |---|---|
@@ -261,7 +332,7 @@ The `bench/` harness runs the Stripe and GitHub specs (JSON and YAML) in CI and 
 
 ---
 
-## 10. Risks
+## 11. Risks
 
 | Risk | Mitigation |
 |---|---|
@@ -270,3 +341,5 @@ The `bench/` harness runs the Stripe and GitHub specs (JSON and YAML) in CI and 
 | Building parsers delays product value | Order the work: JSON → JSONPath → JSON Schema → YAML, so JSON specs work early |
 | JS rules too slow over worker boundaries | Batching, compact node views, timings; move hot community rules into Tier 1 functions |
 | Performance budget missed in TypeScript | Swappable parser interface; a WASM parser is possible later without changing the engine API (ADR 0001) |
+| Format-pack interface shaped too closely around OpenAPI | Write a GraphQL pack spike (types + change catalog, no full parser) before freezing the interface at v1.0 |
+| Shared concepts become a lowest common denominator | Keep them few; format-specific types remain the default for rules; add a concept only when two formats need it |

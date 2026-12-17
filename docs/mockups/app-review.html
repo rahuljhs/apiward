@@ -47,11 +47,11 @@
             <table>
               <thead><tr><th>Class</th><th>Change</th><th>Where</th><th>Rule</th></tr></thead>
               <tbody>
-                <tr><td><span class="badge b-break">breaking</span></td><td>Response field <code>total</code> removed from <code>Order</code></td><td class="mono">GET /orders/{orderId} 200</td><td class="mono">diff/response-property-removed</td></tr>
-                <tr><td><span class="badge b-warn">risky</span></td><td>Enum <code>OrderStatus</code> gained value <code>on_hold</code></td><td class="mono">schemas/order.yaml</td><td class="mono">diff/response-enum-added</td></tr>
-                <tr><td><span class="badge b-warn">risky</span></td><td><code>limit</code> maximum lowered 500 → 100</td><td class="mono">GET /orders</td><td class="mono">diff/param-range-narrowed</td></tr>
-                <tr><td><span class="badge b-ok">safe</span></td><td>Operation added</td><td class="mono">POST /orders/{orderId}/items</td><td class="mono">diff/operation-added</td></tr>
-                <tr><td><span class="badge b-ok">safe</span></td><td>Optional request field <code>giftMessage</code> added</td><td class="mono">PATCH /orders/{orderId}</td><td class="mono">diff/request-property-added</td></tr>
+                <tr><td><span class="badge b-break">breaking</span></td><td>Response field <code>total</code> removed from <code>Order</code></td><td class="mono">GET /orders/{orderId} 200</td><td class="mono">diff/openapi/response-property-removed</td></tr>
+                <tr><td><span class="badge b-warn">risky</span></td><td>Enum <code>OrderStatus</code> gained value <code>on_hold</code></td><td class="mono">schemas/order.yaml</td><td class="mono">diff/openapi/response-enum-added</td></tr>
+                <tr><td><span class="badge b-warn">risky</span></td><td><code>limit</code> maximum lowered 500 → 100</td><td class="mono">GET /orders</td><td class="mono">diff/openapi/param-range-narrowed</td></tr>
+                <tr><td><span class="badge b-ok">safe</span></td><td>Operation added</td><td class="mono">POST /orders/{orderId}/items</td><td class="mono">diff/openapi/operation-added</td></tr>
+                <tr><td><span class="badge b-ok">safe</span></td><td>Optional request field <code>giftMessage</code> added</td><td class="mono">PATCH /orders/{orderId}</td><td class="mono">diff/openapi/request-property-added</td></tr>
               </tbody>
             </table>
           </div>
@@ -148,7 +148,7 @@
 
         <h3 class="mt" style="margin-bottom:8px">Waiver request</h3>
         <div class="card">
-          <div class="card-h"><span class="badge b-break">breaking</span><span class="mono small">diff/response-property-removed</span><span class="spacer"></span><span class="badge b-warn">pending</span></div>
+          <div class="card-h"><span class="badge b-break">breaking</span><span class="mono small">diff/openapi/response-property-removed</span><span class="spacer"></span><span class="badge b-warn">pending</span></div>
           <div class="card-b">
             <div class="field"><label>Target</label><div class="val mono small">orders-v2 · GET /orders/{orderId} 200 · Order.total</div></div>
             <div class="field"><label>Reason</label><div class="val small"><code>total</code> was never populated in production (always null since 2.0); no known consumers read it. Confirmed via gateway logs (OPS-2291).</div></div>

@@ -24,6 +24,7 @@ Later layers win, except that layers 2–4 can never set a compliance rule to `o
 rules:
   acme/error-format:                # stable ID: <namespace>/<name>
     category: design                # compliance|security|design|naming|docs|governance|lifecycle
+    formats: [openapi]              # optional; see §3a
     severity: { dev: warn, ci: error }   # or a single value: error|warn|info|hint|off
     message: "{{method}} {{path}} {{code}} must use application/problem+json"
     why: >
@@ -113,6 +114,42 @@ export default rule({
 
 `ctx` API: `report`, `pointer`, `resolve(ref)`, `api` (ID, status, version lineage), `version` (`3.0` / `3.1` / …), `context` (`dev` / `ci`), `options` (from config).
 
+## 3a. Rules across API formats
+
+Specward is format-neutral ([ADR 0007](adr/0007-format-packs.md)). A rule reaches nodes in one of three ways:
+
+| Selector | Example | Runs on |
+|---|---|---|
+| **Shared concept** | `given: { concept: Field }` | Every format that maps the concept: OpenAPI properties, GraphQL fields, AsyncAPI payload properties, protobuf fields |
+| **Format type** | `given: { type: ObjectType }` with `formats: [graphql]` | That format only |
+| **JSONPath** | `given: $.paths[*]` | Formats whose tree has that shape; declare `formats:` to be explicit |
+
+```yaml
+# One naming rule for REST and GraphQL
+acme/field-casing:
+  category: naming
+  given: { concept: Field }
+  then: { function: casing, type: camel }
+  message: "Field {{name}} should be camelCase"
+
+# One deprecation rule everywhere: OpenAPI `deprecated: true`, GraphQL @deprecated, proto `deprecated = true`
+acme/deprecation-has-reason:
+  given: { concept: Deprecation }
+  assert: "reason != null && reason.length > 10"
+  message: "Deprecations must say what to use instead"
+
+# GraphQL only
+acme/mutations-return-payload:
+  formats: [graphql]
+  given: { type: Field, parent: Mutation }
+  assert: "returnType.name.endsWith('Payload')"
+  message: "Mutation {{name}} should return a {{name}}Payload type"
+```
+
+Tier 3 functions receive `ctx.format` and the node's `concept` and `type`, so one function can handle several formats or decline the ones it doesn't support.
+
+If no `formats:` is declared, the engine works out from the selector which formats a rule can run on and reports a hint when a rule silently matches nothing in a project (`specward rules lint`).
+
 ## 4. Cross-API and lifecycle rules (v1.x)
 
 Rules with `scope: project` receive every API in the project:
@@ -172,6 +209,8 @@ specward rules lint               # missing why/docs/tests, slow selectors, ID c
 
 ## 9. Naming conventions
 
-- `oas2/…`, `oas3.0/…`, `oas3.1/…`, `oas3.2/…`: built-in compliance rules (locked)
+- `oas2/…`, `oas3.0/…`, `oas3.1/…`, `oas3.2/…`: built-in OpenAPI compliance rules (locked)
+- `asyncapi2/…`, `asyncapi3/…`, `graphql/…`, `arazzo1/…`, `proto/…`: built-in compliance rules of other format packs (locked)
+- `diff/<format>/…`: change-catalog entries (e.g. `diff/openapi/response-property-removed`, `diff/graphql/field-removed`)
 - `specward/…`: built-in recommended rules
 - `<org>/…`: custom rules; the namespace should match the pack name

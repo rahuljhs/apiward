@@ -15,7 +15,10 @@ API teams write OpenAPI contracts by hand (spec-first) or generate them from cod
 - make adoption on legacy APIs painful (hundreds of existing violations, no ratchet);
 - give different results locally and in CI;
 - are slow or memory-hungry on large specs (Spectral: 21 s and 2.8 GB on GitHub's spec, see [benchmarks](benchmarks/2026-12-baseline.md));
-- pull in large dependency trees.
+- pull in large dependency trees;
+- cover one format each: teams with OpenAPI *and* GraphQL (or AsyncAPI) run separate linters and diff tools, with separate configs, rules and reports.
+
+See [landscape.md](landscape.md) for the tool-by-tool comparison.
 
 ## 2. Users
 
@@ -36,6 +39,7 @@ Out of scope as users: API *consumers* (they use docs portals, not validators).
 4. **Adoptable on day one.** Legacy APIs can adopt without fixing everything first.
 5. **Fast and small.** Performance and memory budgets are requirements, not wishes.
 6. **No runtime dependencies.** We own our supply chain.
+7. **OpenAPI first, not OpenAPI only.** The core is format-neutral; formats plug in (ADR 0007).
 
 ---
 
@@ -145,6 +149,25 @@ See [rules.md](rules.md) for the full model.
 | FR-SF-9 | Pre-commit hook integration. | S |
 | FR-SF-10 | Impact analysis: when a shared fragment changes, report which APIs are affected. | S |
 
+### 4.9 API formats (format packs)
+
+See [ADR 0007](adr/0007-format-packs.md).
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-FMT-1 | All format-specific behaviour (parsing, references, API assembly, semantic types, compliance rules, change catalog, source edits) lives behind the `FormatPack` interface. | M |
+| FR-FMT-2 | OpenAPI is delivered as a format pack using only the public interface. | M |
+| FR-FMT-3 | Each API in config has a format, given explicitly (`format:`) or auto-detected. | M |
+| FR-FMT-4 | Rules can target shared concepts (`Operation`, `Type`, `Field`, `Argument`, `EnumValue`, `Deprecation`, `Description`) and run on every format that maps them. | S |
+| FR-FMT-5 | Rules declare the formats they apply to (`formats: [openapi]`); rules without a declaration apply only to formats that support their selectors. | M |
+| FR-FMT-6 | One project can mix formats; reports, baselines, waivers and exit codes cover all of them together. | S |
+| FR-FMT-7 | Breaking-change classification uses a shared input/output direction model; each pack supplies its change catalog. | M |
+| FR-FMT-8 | **AsyncAPI** 2.x/3.x pack. | S |
+| FR-FMT-9 | **GraphQL** SDL pack: schemas split across files, `extend type`, directives, descriptions; compliance with the GraphQL spec's type-system validation; breaking/dangerous/safe change catalog. | S |
+| FR-FMT-10 | **Arazzo** pack, with rules that check workflow steps against the referenced OpenAPI APIs. | L |
+| FR-FMT-11 | **Protobuf** pack. | L |
+| FR-FMT-12 | Third-party format packs can be installed explicitly; rule packs can never install them. | L |
+
 ---
 
 ## 5. Non-functional requirements
@@ -169,15 +192,20 @@ See [rules.md](rules.md) for the full model.
 | NFR-CORR-1 | Parsers and validators pass 100% of the applicable official test suites (documented exclusions only). | M |
 | NFR-PRIV-1 | The playground and desktop app never upload specs; all processing is local. | M |
 | NFR-UX-1 | Every error message is actionable and written in plain language; parse errors include a code frame. | M |
+| NFR-EXT-1 | The engine core contains no format-specific code; CI fails if `packages/engine` imports from a format pack. | M |
+| NFR-EXT-2 | Format packs follow the same zero-dependency, runtime-neutral and performance rules as the engine. | M |
+| NFR-EXT-3 | Before the format-pack interface is frozen at v1.0, a GraphQL spike (types and change catalog) validates it. | M |
 | NFR-OSS-1 | License Apache-2.0; public roadmap; contribution guide; rule docs generated from rule metadata. | M |
 
 ---
 
 ## 6. MVP (v1.0) scope
 
-**In:** FR-IN-1/2/5–12 · FR-SC-1–6 · FR-CP-1 · FR-RU-1/3–9/13/14 · FR-BL-1–3 · FR-BC-1–3 · FR-OUT-1–3/5/6 · FR-SF-1/3 · all **M** NFRs.
+**In:** FR-IN-1/2/5–12 · FR-SC-1–6 · FR-CP-1 · FR-RU-1/3–9/13/14 · FR-BL-1–3 · FR-BC-1–3 · FR-OUT-1–3/5/6 · FR-SF-1/3 · FR-FMT-1/2/3/5/7 · all **M** NFRs.
 
-**Out (next):** LSP/VS Code, PR comment, GitHub Action, Spectral import, waivers, playground (v1.1–v1.2); desktop app, drift check (later). See [ROADMAP.md](../ROADMAP.md).
+v1.0 ships the OpenAPI format only, on a format-neutral core.
+
+**Out (next):** LSP/VS Code, PR comment, GitHub Action, Spectral import, waivers, playground, AsyncAPI and GraphQL packs (v1.1–v1.3); desktop app, drift check, Arazzo, protobuf (later). See [ROADMAP.md](../ROADMAP.md).
 
 ## 7. Open questions
 
@@ -188,3 +216,6 @@ See [rules.md](rules.md) for the full model.
 | Q3 | Inline expression language for Tier 2: JS expression subset or our own mini-language? | Must stay sandboxable in the browser |
 | Q4 | Support YAML 1.1 quirks (e.g. `yes`/`no` booleans) as warnings? | Specs written for older tools may rely on them |
 | Q5 | Is remote rule-pack fetching in scope for v1, or only local paths and npm? | Affects NFR-DET-2 |
+| Q6 | GraphQL: lint only the schema, or also client operations (`.graphql` queries) against it? | Operations need a second document kind in the GraphQL pack |
+| Q7 | GraphQL federation (subgraphs composed into a supergraph): in scope for the GraphQL pack? | Composition rules are a large area; Apollo and Hive cover it commercially |
+| Q8 | Cross-format consistency rules (e.g. REST `Order` schema matches GraphQL `Order` type)? | Needs an explicit mapping between APIs in config |

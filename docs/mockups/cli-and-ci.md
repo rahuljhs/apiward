@@ -88,10 +88,10 @@ Changed files: specs/orders/v2/openapi.yaml, specs/orders/v2/schemas/order.yaml
 Affected APIs: orders-v2   (orders-v1, payments-v1 unaffected: skipped)
 
 orders-v2
-  BREAKING  GET /orders/{orderId} 200: response property `total` removed       diff/response-property-removed
+  BREAKING  GET /orders/{orderId} 200: response property `total` removed       diff/openapi/response-property-removed
             within major version v2: not allowed (orders-v2 supersedes orders-v1; use v3 or a waiver)
-  risky     OrderStatus enum gained `on_hold` (response)                       diff/response-enum-added
-  risky     GET /orders query `limit` maximum lowered 500 → 100                diff/param-range-narrowed
+  risky     OrderStatus enum gained `on_hold` (response)                       diff/openapi/response-enum-added
+  risky     GET /orders query `limit` maximum lowered 500 → 100                diff/openapi/param-range-narrowed
 
   NEW  error  openapi.yaml:34:3   `orderId` not declared on POST               oas3.1/path-params-declared
   NEW  error  openapi.yaml:31:13  422 missing application/problem+json         acme/error-format   (warn in dev → error in ci)

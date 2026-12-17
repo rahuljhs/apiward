@@ -10,3 +10,4 @@ Each ADR records one decision, its context and its consequences. New ADRs use [t
 | [0004](0004-api-as-unit-of-validation.md) | APIs, not files, are the unit of validation | Accepted |
 | [0005](0005-single-pass-visitor-engine.md) | Single-pass typed visitor rule engine | Accepted |
 | [0006](0006-host-interface.md) | All I/O through a host interface | Accepted |
+| [0007](0007-format-packs.md) | Format packs: format-neutral core, OpenAPI first | Accepted |

@@ -33,6 +33,16 @@ apis:
     entry: build/openapi/payments.json   # code-generated spec; validated the same way
     generated: true                      # informs drift check (later) and messages
 
+  orders-graph:                  # (v1.x) GraphQL format pack
+    format: graphql              # optional; auto-detected from .graphql files
+    files: [schema/orders/**/*.graphql]  # GraphQL schemas are a file set, not entry + $refs
+
+  order-events:                  # (v1.x) AsyncAPI format pack
+    entry: specs/events/asyncapi.yaml
+
+formats:                         # optional; built-in packs are always available
+  - ./tools/specward-format-internal-rpc   # third-party/in-house pack, installed explicitly
+
 shared:
   - specs/common/**              # fragments: validated only through the APIs that use them
 
@@ -65,7 +75,9 @@ output:
 | `extends` | list | `[specward:recommended]` | Rule packs, applied in order |
 | `context` | string | `dev` | Picks per-context severities |
 | `apis` | map | discovered | Required for multi-API repos; `init` generates it |
-| `apis.<id>.entry` | path | required | Root document of the API |
+| `apis.<id>.format` | string | auto-detected | `openapi`, `asyncapi`, `graphql`, … (ADR 0007) |
+| `apis.<id>.entry` | path | required for `$ref`-based formats | Root document of the API |
+| `apis.<id>.files` | globs | required for file-set formats | e.g. GraphQL schemas split across `.graphql` files |
 | `apis.<id>.status` | enum | `active` | Drives lifecycle rules |
 | `apis.<id>.sunset` | date | — | Required by `specward/deprecated-has-sunset` when deprecated |
 | `apis.<id>.supersedes` | API ID | — | Version lineage for breaking-change policy |
@@ -75,6 +87,7 @@ output:
 | `shared` | globs | — | Fragment files never validated standalone |
 | `rules` | map | — | New rules or severity overrides |
 | `waivers` | path | `.specward/waivers.yaml` | See below |
+| `formats` | list | built-ins | Extra format packs (trusted code, installed explicitly) |
 | `remote.allow` | bool | `false` | Network access for refs and packs |
 | `output.<context>` | list | text to stdout | `format:path` entries |
 
