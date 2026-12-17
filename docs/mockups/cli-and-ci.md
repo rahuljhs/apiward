@@ -24,7 +24,7 @@ Shared fragments (referenced by more than one API, never validated alone):
 
 ? Mark orders-v2 as superseding orders-v1?            › Yes
 ? Create a baseline for existing violations?           › Yes (orders-v1: 41, orders-v2: 0, payments-v1: 3)
-? Extend an org ruleset? (blank for none)              › github:acme/api-standards@v2
+? Extend an org ruleset? (blank for none)              › npm:@acme/api-standards@^2
 
 Wrote .apiward.yaml
 Wrote .apiward.lock                       (acme/api-standards 2.1.0, sha256:9f3c…)

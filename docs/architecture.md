@@ -22,8 +22,8 @@ Apiward is **one engine with several thin front-ends**. The engine is a pure Typ
         │ Host API      │               │               │
  ┌──────┴─────┐  ┌──────┴─────┐  ┌──────┴──────┐  ┌─────┴────────┐
  │ CLI / CI   │  │ LSP server │  │ Desktop app │  │ Web playground│
- │ NodeHost   │  │ NodeHost   │  │ (SwiftUI or │  │ BrowserHost   │
- │ (Bun/Deno) │  │ → VS Code, │  │  Tauri) via │  │ (Web Worker,  │
+ │ NodeHost   │  │ NodeHost   │  │ (SwiftUI,   │  │ BrowserHost   │
+ │ (Bun/Deno) │  │ → VS Code, │  │  later) via │  │ (Web Worker,  │
  │ single bin │  │ JetBrains, │  │  LSP/JSON-  │  │  static site) │
  │            │  │ Xcode, vim │  │  RPC        │  │               │
  └────────────┘  └────────────┘  └─────────────┘  └───────────────┘

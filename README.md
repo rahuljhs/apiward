@@ -35,7 +35,7 @@ apiward rules test                             # run your custom rules' tests
 
 ```yaml
 # .apiward.yaml
-extends: [apiward:recommended, github:acme/api-standards@v2]
+extends: [apiward:recommended, npm:@acme/api-standards@^2]
 apis:
   orders-v1: { entry: specs/orders/v1/openapi.yaml, status: deprecated }
   orders-v2: { entry: specs/orders/v2/openapi.yaml, supersedes: orders-v1 }

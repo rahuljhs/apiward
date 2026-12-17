@@ -12,7 +12,7 @@ apiward: "^1.0"                 # engine version range; CI fails if the installe
 
 extends:
   - apiward:recommended
-  - github:acme/api-standards@v2.3.0
+  - npm:@acme/api-standards@^2
 
 context: dev                     # default context; CLI --context overrides (dev|ci|<custom>)
 

@@ -199,23 +199,39 @@ See [ADR 0007](adr/0007-format-packs.md).
 
 ---
 
-## 6. MVP (v1.0) scope
+## 6. MVP (v1.0) scope: "the Optic replacement"
 
-**In:** FR-IN-1/2/5–12 · FR-SC-1–6 · FR-CP-1 · FR-RU-1/3–9/13/14 · FR-BL-1–3 · FR-BC-1–3 · FR-OUT-1–3/5/6 · FR-SF-1/3 · FR-FMT-1/2/3/5/7 · all **M** NFRs.
+v1.0 is the smallest release a team running Optic, or Spectral plus oasdiff, could switch to:
 
-v1.0 ships the OpenAPI format only, on a format-neutral core.
+> **OpenAPI 3.0/3.1 (JSON and YAML) · locked spec compliance · custom rules (YAML + TS) · baselines · lineage-aware breaking-change diff · CLI with text/JSON/SARIF**
 
-**Out (next):** LSP/VS Code, PR comment, GitHub Action, Spectral import, waivers, playground, AsyncAPI and GraphQL packs (v1.1–v1.3); desktop app, drift check, Arazzo, protobuf (later). See [ROADMAP.md](../ROADMAP.md).
+**In:** FR-IN-1/2/5–12 · FR-SC-1–6 · FR-CP-1/3 · FR-RU-1/3–9/13/14 (FR-RU-8: local paths and npm only, see D5) · FR-BL-1–3 · FR-BC-1–3 · FR-OUT-1–3/5/6 · FR-SF-1/3 · FR-FMT-1/2/3/5/7 · all **M** NFRs.
 
-## 7. Open questions
+v1.0 ships the OpenAPI format only, on a format-neutral core (ADR 0007).
 
-| # | Question | Notes |
+**Explicitly not in v1.0:** LSP and editor extensions, watch mode, PR comment, GitHub Action, Spectral import, Tier 2 expressions, waivers, web playground, Swagger 2.0, OpenAPI 3.2, health score, other formats. See [ROADMAP.md](../ROADMAP.md).
+
+### Additional requirement from the decisions below
+
+| ID | Requirement | Pri |
 |---|---|---|
-| Q1 | Final project name and npm/GitHub availability of `apiward` | Check before first publish |
-| Q2 | Desktop app: SwiftUI (native macOS, no third-party deps) vs Tauri (cross-platform) | Decide before v1.2; the engine interface supports both |
-| Q3 | Inline expression language for Tier 2: JS expression subset or our own mini-language? | Must stay sandboxable in the browser |
-| Q4 | Support YAML 1.1 quirks (e.g. `yes`/`no` booleans) as warnings? | Specs written for older tools may rely on them |
-| Q5 | Is remote rule-pack fetching in scope for v1, or only local paths and npm? | Affects NFR-DET-2 |
-| Q6 | GraphQL: lint only the schema, or also client operations (`.graphql` queries) against it? | Operations need a second document kind in the GraphQL pack |
-| Q7 | GraphQL federation (subgraphs composed into a supergraph): in scope for the GraphQL pack? | Composition rules are a large area; Apollo and Hive cover it commercially |
-| Q8 | Cross-format consistency rules (e.g. REST `Order` schema matches GraphQL `Order` type)? | Needs an explicit mapping between APIs in config |
+| FR-CP-3 | `apiward/yaml-ambiguous-scalar` warns about YAML 1.1-style values that YAML 1.2 reads differently (`on`/`off`/`yes`/`no`/`y`/`n`, `NO` as a country code, `version: 3.10` read as the number 3.1, leading-zero numbers). The engine never reinterprets them. | M |
+
+## 7. Decisions
+
+Resolved on 2026-12-17.
+
+| # | Question | Decision | Reason |
+|---|---|---|---|
+| D1 | Project name | **Apiward** (`apiward` on npm, `@apiward/*` scope, github.com/rahuljhs/apiward) | `specward` was taken on npm by a related spec-driven development CLI, and the GitHub org was taken; "api" fits the multi-format scope. Domain not yet checked |
+| D2 | Desktop app | **Web app first** (static, same engine); a **native SwiftUI Mac app later** if there is demand, talking to the CLI over JSON-RPC | The web app covers macOS, Windows and Linux for free; SwiftUI keeps zero third-party dependencies, whereas Tauri would add a framework |
+| D3 | Tier 2 expressions | **Not in v1.0** | Tier 1 YAML and Tier 3 TS cover all cases; design the expression language from real rules later |
+| D4 | YAML 1.1 quirks | **Warn, never reinterpret** (FR-CP-3) | Ambiguous scalars cause real bugs in real specs; silently reinterpreting them would hide the bug |
+| D5 | Remote rule packs | **Local paths and npm only in v1.0**, pinned with hashes in `apiward.lock`; git refs later | Determinism and supply-chain safety |
+| D6 | GraphQL client operations | **Schema only** in the first GraphQL pack | Different audience (client developers); graphql-eslint covers operations |
+| D7 | GraphQL federation | **Out of scope**; each subgraph is linted as its own API | Composition is the core business of Apollo and Hive |
+| D8 | Cross-format consistency rules | **Later; no decision needed now** | Adds a new config key when built; existing configs keep working |
+
+## 8. Validate demand before and during Phase 1
+
+Interview 3–5 teams that ran Optic in CI or combine Spectral with oasdiff. Check that "one tool, baselines, breaking changes that know API versions" is enough reason to switch, and record what they would need on day one. Adjust §6 if it isn't.

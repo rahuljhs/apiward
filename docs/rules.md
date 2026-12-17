@@ -10,7 +10,7 @@ Rules come from layers. Each layer can add rules or tighten severities. **Only w
 
 ```
 1. Spec compliance        built-in, locked          oas3.1/*, oas3.0/*, swagger2/*
-2. Extended packs         extends: [...]            apiward:recommended, github:acme/api-standards@v2
+2. Extended packs         extends: [...]            apiward:recommended, npm:@acme/api-standards@^2
 3. Project rules          .apiward.yaml rules:     acme/plural-collections
 4. Per-API overrides      apis.<id>.rules:          orders-v2 → acme/error-format: error
 5. Waivers                x-apiward-waive / file   one issue, reason + owner + expiry
@@ -193,7 +193,7 @@ fixes: fixes/*.ts
 docs: docs/
 ```
 
-Referenced as `npm:@acme/api-standards@^2`, `github:acme/api-standards@v2.3.0`, or `./standards`. Resolved versions are pinned with content hashes in `apiward.lock`.
+Referenced as `npm:@acme/api-standards@^2` or a local path such as `./standards`; git refs (`github:acme/api-standards@v2.3.0`) come after v1.0 (D5). Resolved versions are pinned with content hashes in `apiward.lock`.
 
 ## 7. Testing rules
 
