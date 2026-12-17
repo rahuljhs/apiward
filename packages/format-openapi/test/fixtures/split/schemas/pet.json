@@ -1,0 +1,24 @@
+{
+  "Pet": {
+    "type": "object",
+    "properties": {
+      "owner": {
+        "$ref": "#/Owner"
+      },
+      "friend": {
+        "$ref": "#/Pet"
+      },
+      "bad": {
+        "$ref": "#/Nope"
+      }
+    }
+  },
+  "Owner": {
+    "type": "object",
+    "properties": {
+      "pet": {
+        "$ref": "#/Pet"
+      }
+    }
+  }
+}

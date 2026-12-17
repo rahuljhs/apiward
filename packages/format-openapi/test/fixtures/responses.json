@@ -1,0 +1,37 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "t",
+    "version": "1"
+  },
+  "paths": {
+    "/a": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "2xx": {
+            "description": "OK"
+          },
+          "600": {
+            "description": "OK"
+          },
+          "x-note": {
+            "any": "thing"
+          }
+        }
+      }
+    },
+    "/b": {
+      "get": {
+        "description": "no responses"
+      }
+    },
+    "/c": {
+      "get": {
+        "responses": {}
+      }
+    }
+  }
+}

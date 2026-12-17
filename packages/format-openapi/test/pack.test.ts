@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { describe, it } from "node:test";
+import { check, exitCode, HostError, type Host } from "@apiward/engine";
+import { familyOf, openapiPack } from "../src/index.ts";
+
+const FIXTURES = new URL("./fixtures/", import.meta.url).href;
+
+/** Test-only host reading file:// URIs from disk. */
+const fileHost: Host = {
+  async readText(uri) {
+    try {
+      return await readFile(new URL(uri), "utf8");
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      throw new HostError(code === "ENOENT" ? "not-found" : "io", uri);
+    }
+  },
+};
+
+async function run(fixture: string) {
+  const result = await check([{ id: fixture, entry: FIXTURES + fixture }], {
+    host: fileHost,
+    packs: [openapiPack],
+    root: FIXTURES,
+  });
+  const issues = result.issues.map((i) => [i.ruleId, i.location.uri.slice(FIXTURES.length), i.location.pointer]);
+  return { result, issues, messages: result.issues.map((i) => i.message) };
+}
+
+describe("openapi pack: clean specs", () => {
+  for (const fixture of ["clean-3.0.json", "clean-3.1.json"]) {
+    it(`${fixture} has no issues`, async () => {
+      const { result, issues } = await run(fixture);
+      assert.deepEqual(issues, []);
+      assert.equal(exitCode(result), 0);
+      assert.ok((result.apis[0]?.stats.nodesVisited ?? 0) > 30, "walker visited the typed tree");
+    });
+  }
+});
+
+describe("openapi pack: compliance rules", () => {
+  it("required-fields (3.0)", async () => {
+    const { issues, messages } = await run("required-fields-3.0.json");
+    assert.deepEqual(issues, [
+      ["oas3.0/required-fields", "required-fields-3.0.json", ""],
+      ["oas3.0/required-fields", "required-fields-3.0.json", "/info"],
+    ]);
+    assert.deepEqual(messages.toSorted(), ['Missing required field "info.version"', 'Missing required field "paths"']);
+  });
+
+  it("required-fields (3.1 needs paths, components or webhooks)", async () => {
+    const { issues } = await run("required-fields-3.1.json");
+    assert.deepEqual(issues, [["oas3.1/required-fields", "required-fields-3.1.json", ""]]);
+  });
+
+  it("path-params-declared", async () => {
+    const { issues, messages } = await run("path-params.json");
+    assert.deepEqual(issues.toSorted(), [
+      ["oas3.1/path-params-declared", "path-params.json", "/paths/~1pets~1{petId}/get"],
+      ["oas3.1/path-params-declared", "path-params.json", "/paths/~1users~1{userId}/get/parameters/0"],
+      ["oas3.1/path-params-declared", "path-params.json", "/paths/~1users~1{userId}/parameters/0"],
+    ]);
+    assert.ok(messages.includes('GET /pets/{petId} uses {petId} but declares no "in: path" parameter named "petId"'));
+    assert.ok(messages.includes('Path parameter "other" does not appear in the path template "/users/{userId}"'));
+    assert.ok(messages.includes('Path parameter "userId" must be marked "required: true"'));
+  });
+
+  it("operation-id-unique reports every duplicate with the other location", async () => {
+    const { issues, messages } = await run("operation-id.json");
+    assert.deepEqual(issues.toSorted(), [
+      ["oas3.1/operation-id-unique", "operation-id.json", "/paths/~1animals/get/operationId"],
+      ["oas3.1/operation-id-unique", "operation-id.json", "/paths/~1pets/get/operationId"],
+    ]);
+    assert.deepEqual(messages.toSorted(), [
+      'operationId "list" is also used by GET /animals',
+      'operationId "list" is also used by GET /pets',
+    ]);
+  });
+
+  it("ref-resolvable explains why a $ref fails", async () => {
+    const { issues, messages } = await run("refs.json");
+    const base = "/paths/~1pets/get/responses/200/content/application~1json/schema/properties";
+    assert.deepEqual(issues.toSorted(), [
+      ["oas3.0/ref-resolvable", "refs.json", `${base}/a/$ref`],
+      ["oas3.0/ref-resolvable", "refs.json", `${base}/b/$ref`],
+      ["oas3.0/ref-resolvable", "refs.json", `${base}/c/$ref`],
+    ]);
+    assert.ok(messages.some((m) => m.endsWith('"#/components/schemas/Nope" does not exist in this document')));
+    assert.ok(messages.some((m) => m.endsWith('file "./missing.json" not found')));
+    assert.ok(messages.some((m) => m.endsWith("remote references are disabled")));
+  });
+
+  it("security-schemes-defined", async () => {
+    const { issues } = await run("security.json");
+    assert.deepEqual(issues.toSorted(), [
+      ["oas3.1/security-schemes-defined", "security.json", "/paths/~1pets/get/security/1/basic"],
+      ["oas3.1/security-schemes-defined", "security.json", "/security/0/oauth"],
+    ]);
+  });
+
+  it("response-codes-valid", async () => {
+    const { issues } = await run("responses.json");
+    assert.deepEqual(issues.toSorted(), [
+      ["oas3.0/response-codes-valid", "responses.json", "/paths/~1a/get/responses/2xx"],
+      ["oas3.0/response-codes-valid", "responses.json", "/paths/~1a/get/responses/600"],
+      ["oas3.0/response-codes-valid", "responses.json", "/paths/~1b/get"],
+      ["oas3.0/response-codes-valid", "responses.json", "/paths/~1c/get/responses"],
+    ]);
+  });
+});
+
+describe("openapi pack: multi-file APIs", () => {
+  it("follows relative refs, survives cycles and reports in the referenced file", async () => {
+    const { result, issues, messages } = await run("split/openapi.json");
+    assert.deepEqual(issues, [
+      ["oas3.1/ref-resolvable", "split/openapi.json", "/paths/~1owners/get/responses/200/content/application~1json/schema/$ref"],
+      ["oas3.1/ref-resolvable", "split/schemas/pet.json", "/Pet/properties/bad/$ref"],
+    ]);
+    assert.ok(messages.some((m) => m.endsWith('file "schemas/missing.json" not found')));
+    assert.equal(result.apis[0]?.stats.documents, 2);
+  });
+});
+
+describe("openapi pack: versions and formats", () => {
+  it("recognizes Swagger 2.0 and reports it as unsupported", async () => {
+    const { result, issues } = await run("swagger-2.0.json");
+    assert.deepEqual(issues, [["apiward/unsupported-version", "swagger-2.0.json", ""]]);
+    assert.equal(exitCode(result), 1);
+  });
+
+  it("reports YAML as not supported yet", async () => {
+    const { issues } = await run("petstore.yaml");
+    assert.deepEqual(issues, [["yaml/unsupported", "petstore.yaml", ""]]);
+  });
+
+  it("detects OpenAPI 3 in JSON and YAML, Swagger 2 with lower confidence", () => {
+    assert.equal(openapiPack.detect("a.json", '{ "openapi" : "3.1.0" }'), 1);
+    assert.equal(openapiPack.detect("a.yaml", "info: {}\nopenapi: '3.0.3'\n"), 1);
+    assert.equal(openapiPack.detect("a.json", '{"swagger":"2.0"}'), 0.9);
+    assert.equal(openapiPack.detect("a.json", '{"asyncapi":"3.0.0"}'), 0);
+  });
+
+  it("supports 3.0.x and 3.1.x only", () => {
+    assert.equal(familyOf("3.0.3"), "3.0");
+    assert.equal(familyOf("3.1.1"), "3.1");
+    assert.equal(openapiPack.supports("3.2.0"), false);
+    assert.equal(openapiPack.supports("2.0"), false);
+  });
+
+  it("uses version-prefixed, locked compliance rules with spec citations", () => {
+    for (const [version, prefix] of [["3.0.3", "oas3.0/"], ["3.1.0", "oas3.1/"]] as const) {
+      const rules = openapiPack.compliance(version);
+      assert.equal(rules.length, 6);
+      for (const r of rules) {
+        assert.ok(r.meta.id.startsWith(prefix), r.meta.id);
+        assert.equal(r.meta.locked, true);
+        assert.match(r.meta.docs, /^https:\/\/spec\.openapis\.org\/oas\/v3\.[01]\.\d#/);
+        assert.ok(r.meta.why.length > 20);
+      }
+    }
+  });
+});
