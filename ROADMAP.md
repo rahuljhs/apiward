@@ -7,7 +7,7 @@ Requirement IDs and decisions (D1–D8) refer to [docs/requirements.md](docs/req
 - [x] Baseline benchmarks of existing tools
 - [x] Landscape review of existing tools ([docs/landscape.md](docs/landscape.md))
 - [x] Format-neutral core with format packs ([ADR 0007](docs/adr/0007-format-packs.md))
-- [x] Name: Apiward; npm and GitHub available (D1)
+- [x] Name: Apiward (D1); npm `apiward@0.0.1` placeholder published 2026-12-17; `@apiward` scope owned (npm account `apiward`)
 - [x] Open questions resolved (D2–D8)
 - [ ] Domain check
 - [ ] Interview 3–5 teams that used Optic or Spectral + oasdiff (requirements §8)
