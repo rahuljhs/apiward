@@ -1,6 +1,6 @@
 # Baseline benchmark: existing tools (2026-12-17)
 
-These measurements set Specward's performance budgets (NFR-PERF-1/2).
+These measurements set Apiward's performance budgets (NFR-PERF-1/2).
 
 ## Setup
 
@@ -47,4 +47,4 @@ echo 'extends: ["spectral:oas"]' > .spectral.yaml
 /usr/bin/time -l npx vacuum lint github.json
 ```
 
-These tools are installed only for benchmarking, never as Specward dependencies.
+These tools are installed only for benchmarking, never as Apiward dependencies.

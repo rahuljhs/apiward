@@ -1,4 +1,4 @@
-# Landscape: existing tools and where Specward fits
+# Landscape: existing tools and where Apiward fits
 
 Status: researched 2026-12-17. Tool capabilities change quickly, so re-check before quoting this externally. Vendor claims are marked as such.
 
@@ -6,15 +6,15 @@ Status: researched 2026-12-17. Tool capabilities change quickly, so re-check bef
 
 ## 1. Summary
 
-Every individual feature Specward plans exists *somewhere*. **No open-source tool combines them in one engine with one config.** The tool that came closest, Optic (linting and breaking changes together, with rules that apply only to new surface area), was **archived in January 2026** with no announced successor.
+Every individual feature Apiward plans exists *somewhere*. **No open-source tool combines them in one engine with one config.** The tool that came closest, Optic (linting and breaking changes together, with rules that apply only to new surface area), was **archived in January 2026** with no announced successor.
 
 In 2026 the API-governance community is saying this out loud. Kin Lane's July 2026 post is titled *"There is no platform for API governance"*. It lists the gaps Spectral leaves at scale: no shared rulesets across repos, no health over time, no drift detection, pass/fail only so "everything is a warning and the real issue drowns", and review that is "hostile to the non-engineers".
 
-For protobuf, **buf** already shows what an integrated tool looks like: lint and breaking-change detection with one config, run from the CLI, editor and CI. **Specward aims to be that integrated tool for OpenAPI first, and then for other API formats** (ADR 0007).
+For protobuf, **buf** already shows what an integrated tool looks like: lint and breaking-change detection with one config, run from the CLI, editor and CI. **Apiward aims to be that integrated tool for OpenAPI first, and then for other API formats** (ADR 0007).
 
 ## 2. OpenAPI tools
 
-| Tool | Lang / license | Strengths | Gaps relative to Specward |
+| Tool | Lang / license | Strengths | Gaps relative to Apiward |
 |---|---|---|---|
 | **vacuum** (pb33f) | Go · MIT | Spectral-compatible; OpenAPI 3.0/3.1/3.2, AsyncAPI 3, Arazzo; language server; `--fix`; custom functions in Go or JS; offline HTML report; dashboard; 12 output formats incl. SARIF, JUnit; online demo | No API/version-lineage model; no baseline found; 2.3 GB peak on GitHub's spec in [our benchmark](benchmarks/2026-12-baseline.md) |
 | **Speakeasy `openapi` linter** | Go · open-sourced Feb 2026 | 64 rules (style, semantic, OWASP, schema); custom rules in TypeScript (esbuild + goja); `--fix`, `--dry-run`, `list-rules`; single binary. *Vendor benchmark:* 1.67 s / 376 MB on Plaid's 81k-line spec vs Spectral 30 s | No JSONPath selectors, no watch mode; SARIF/JUnit "on the roadmap"; no breaking changes |
@@ -28,19 +28,19 @@ For protobuf, **buf** already shows what an integrated tool looks like: lint and
 
 ## 3. Other API formats
 
-| Format | Main tools | What they cover | Notes for Specward |
+| Format | Main tools | What they cover | Notes for Apiward |
 |---|---|---|---|
 | **GraphQL** | **graphql-inspector** (The Guild / Hive): diff with breaking / dangerous / non-breaking, CLI, GitHub Action. **graphql-eslint**: schema and operation linting with custom rules; powers Hive's Schema Policy. **graphql-schema-linter**: standalone linter. Apollo GraphOS: commercial schema checks | Strong, but linting and breaking changes are **separate tools** with separate configs; breaking-change detection can't express custom or domain-specific semantics (open Hive issue) | Same gap as OpenAPI: no single engine combining lint, breaking changes, baseline and waivers |
 | **Protobuf / gRPC** | **buf**: 40+ lint rules, 50+ breaking-change rules, `buf breaking --against '.git#branch=main'`, editor + CI + registry; stable v1.x | **Already integrated**, the model to learn from | Low priority. If added, it would serve cross-format rules and reviews, not compete with buf on its own |
 | **AsyncAPI** | AsyncAPI CLI `validate`; Spectral's AsyncAPI ruleset; vacuum (AsyncAPI 3) | Validation and linting | Closest to OpenAPI (JSON/YAML, JSON Schema), so the cheapest format to add |
 | **Arazzo** | vacuum; Spectral rulesets | Validation and linting of workflows | Workflows reference OpenAPI operations: cross-document rules |
-| **JSON Schema** | Many validators | Validation | Specward already needs a JSON Schema validator internally |
+| **JSON Schema** | Many validators | Validation | Apiward already needs a JSON Schema validator internally |
 
 ## 4. Feature matrix
 
 ✅ yes · ◐ partial or separate tool · ❌ no · ? not verified
 
-| Capability | Specward (planned) | vacuum | Speakeasy | Redocly | Spectral | oasdiff | Optic | API Commons |
+| Capability | Apiward (planned) | vacuum | Speakeasy | Redocly | Spectral | oasdiff | Optic | API Commons |
 |---|---|---|---|---|---|---|---|---|
 | Spec compliance | ✅ locked, cited | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
 | Custom rules (declarative) | ✅ | ✅ | ? | ✅ | ✅ | ❌ | ✅ | ✅ |

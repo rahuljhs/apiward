@@ -5,9 +5,9 @@
 
 ## Context
 
-Specward starts with OpenAPI, but teams also describe APIs in GraphQL SDL, AsyncAPI, Arazzo and protobuf. For each format, linting and breaking-change detection are usually separate tools with separate configs (see [landscape](../landscape.md)): graphql-eslint plus graphql-inspector, Spectral plus oasdiff. buf shows that one tool can do both well for one format.
+Apiward starts with OpenAPI, but teams also describe APIs in GraphQL SDL, AsyncAPI, Arazzo and protobuf. For each format, linting and breaking-change detection are usually separate tools with separate configs (see [landscape](../landscape.md)): graphql-eslint plus graphql-inspector, Spectral plus oasdiff. buf shows that one tool can do both well for one format.
 
-The parts of Specward that make it different (rule layering, baselines, waivers, version lineage, reports, LSP, the browser host) have nothing to do with a specific format. Only parsing, references, the meaning of each node, spec compliance and breaking-change rules do.
+The parts of Apiward that make it different (rule layering, baselines, waivers, version lineage, reports, LSP, the browser host) have nothing to do with a specific format. Only parsing, references, the meaning of each node, spec compliance and breaking-change rules do.
 
 If the core assumes OpenAPI (`$ref`, `paths`, JSON/YAML only), adding GraphQL later means a rewrite.
 

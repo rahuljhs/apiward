@@ -1,6 +1,6 @@
-# Contributing to Specward
+# Contributing to Apiward
 
-Specward is in the **design phase**. The most useful contributions right now are feedback on the [requirements](docs/requirements.md), [architecture](docs/architecture.md) and [mockups](docs/mockups/): open an issue or discussion.
+Apiward is in the **design phase**. The most useful contributions right now are feedback on the [requirements](docs/requirements.md), [architecture](docs/architecture.md) and [mockups](docs/mockups/): open an issue or discussion.
 
 ## Ground rules
 

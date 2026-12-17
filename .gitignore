@@ -1,7 +1,7 @@
 node_modules/
 dist/
 coverage/
-.specward/cache/
+.apiward/cache/
 *.log
 .DS_Store
 bench/specs/*.json

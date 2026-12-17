@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Specward Playground (mockup)</title>
+<title>Apiward Playground (mockup)</title>
 <link rel="stylesheet" href="mockups.css">
 </head>
 <body>
@@ -11,10 +11,10 @@
   <div class="mock-note"><span>Design mockup — non-functional, sample data.</span><a href="index.html">All mockups</a></div>
 
   <header class="topbar">
-    <div class="brand"><span class="logo">S</span>Specward <span class="muted" style="font-weight:400">Playground</span></div>
+    <div class="brand"><span class="logo">A</span>Apiward <span class="muted" style="font-weight:400">Playground</span></div>
     <span class="spacer"></span>
     <span class="privacy">🔒 Runs entirely in your browser — nothing uploaded</span>
-    <select class="select"><option>Ruleset: specward:recommended</option><option>Ruleset: paste .specward.yaml…</option></select>
+    <select class="select"><option>Ruleset: apiward:recommended</option><option>Ruleset: paste .apiward.yaml…</option></select>
     <button class="btn">Share link</button>
   </header>
 
@@ -30,7 +30,7 @@
       </div>
       <ul class="tree">
         <li><span>▾</span><span class="name mono">orders-service/</span></li>
-        <li class="l1"><span class="name mono">.specward.yaml</span><span class="badge b-mute">config</span></li>
+        <li class="l1"><span class="name mono">.apiward.yaml</span><span class="badge b-mute">config</span></li>
         <li class="l1"><span>▾</span><span class="name mono">specs/orders/v2/</span></li>
         <li class="l2 sel"><span class="name mono">openapi.yaml</span><span class="badge b-err">2</span></li>
         <li class="l2"><span class="name mono">paths/orders.yaml</span><span class="badge b-err">1</span></li>
@@ -67,7 +67,7 @@
 35 │     post:</pre>
         </div>
         <div class="issue">
-          <div class="row"><span class="dot err"></span><span class="rid">specward/error-responses</span><span class="loc">specs/orders/v2/paths/orders.yaml:4</span></div>
+          <div class="row"><span class="dot err"></span><span class="rid">apiward/error-responses</span><span class="loc">specs/orders/v2/paths/orders.yaml:4</span></div>
           <p><code>POST /orders</code> defines no 4xx response.</p>
           <p class="why">Why it matters: consumers can't tell what a rejected order looks like.</p>
         </div>
@@ -76,7 +76,7 @@
           <p>Example for <code>Order.createdAt</code> is <code>"yesterday"</code>, which does not match <code>format: date-time</code>.</p>
         </div>
         <div class="issue">
-          <div class="row"><span class="dot warn"></span><span class="rid">specward/no-apikey-in-query</span><span class="loc">specs/orders/v2/openapi.yaml:51</span></div>
+          <div class="row"><span class="dot warn"></span><span class="rid">apiward/no-apikey-in-query</span><span class="loc">specs/orders/v2/openapi.yaml:51</span></div>
           <p>Security scheme <code>partnerKey</code> sends the API key in the query string.</p>
         </div>
         <p class="small muted">+ 9 more · <a href="#">show all</a></p>

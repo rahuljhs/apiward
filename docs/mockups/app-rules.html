@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Specward — Rules (mockup)</title>
+<title>Apiward — Rules (mockup)</title>
 <link rel="stylesheet" href="mockups.css">
 </head>
 <body>
@@ -11,7 +11,7 @@
   <div class="mock-note"><span>Design mockup — non-functional, sample data.</span><a href="index.html">All mockups</a></div>
 
   <header class="topbar">
-    <div class="brand"><span class="logo">S</span>Specward</div>
+    <div class="brand"><span class="logo">A</span>Apiward</div>
     <nav class="tabs">
       <a href="app-validate.html">Validate</a>
       <a href="app-review.html">Review</a>
@@ -36,17 +36,17 @@
           <div class="layer-arrow">↓ adds / tightens</div>
           <div class="layer sel">
             <span>📦</span>
-            <div><b>acme/api-standards</b><div class="meta mono">github:acme/api-standards@v2 → 2.1.0</div><div class="meta">31 rules · pinned in .specward.lock</div></div>
+            <div><b>acme/api-standards</b><div class="meta mono">github:acme/api-standards@v2 → 2.1.0</div><div class="meta">31 rules · pinned in .apiward.lock</div></div>
           </div>
           <div class="layer-arrow">↓</div>
           <div class="layer">
             <span>📄</span>
-            <div><b>Project</b><div class="meta mono">.specward.yaml</div><div class="meta">4 rules · 6 overrides</div></div>
+            <div><b>Project</b><div class="meta mono">.apiward.yaml</div><div class="meta">4 rules · 6 overrides</div></div>
           </div>
           <div class="layer-arrow">↓</div>
           <div class="layer">
             <span>⏳</span>
-            <div><b>Waivers</b><div class="meta mono">.specward/waivers.yaml</div><div class="meta">2 active · 1 expiring soon</div></div>
+            <div><b>Waivers</b><div class="meta mono">.apiward/waivers.yaml</div><div class="meta">2 active · 1 expiring soon</div></div>
           </div>
         </div>
         <p class="small muted mt">Later layers can add rules and raise or lower severity, but can never remove a spec compliance rule — only waive a specific occurrence, with a reason and an expiry.</p>
@@ -74,8 +74,8 @@
           <tr><td class="mono">acme/operation-id-camel</td><td>naming</td><td><span class="badge b-warn">warn</span></td><td><span class="badge b-warn">warn</span></td><td class="small">📦 acme@2.1.0</td><td class="small">YAML</td></tr>
           <tr><td class="mono">acme/id-readonly</td><td>design</td><td><span class="badge b-info">info</span></td><td><span class="badge b-warn">warn</span></td><td class="small">📦 acme@2.1.0</td><td class="small">TS</td></tr>
           <tr><td class="mono">acme/sunset-for-deprecated</td><td>governance</td><td><span class="badge b-info">info</span></td><td><span class="badge b-err">error</span></td><td class="small">📦 acme@2.1.0</td><td class="small">expression</td></tr>
-          <tr><td class="mono">specward/no-apikey-in-query</td><td>security</td><td><span class="badge b-warn">warn</span></td><td><span class="badge b-warn">warn</span></td><td class="small">built-in recommended</td><td class="small">YAML</td></tr>
-          <tr><td class="mono">specward/operation-description</td><td>docs</td><td><span class="badge b-warn">warn</span></td><td><span class="badge b-info">info</span></td><td class="small">📄 project override</td><td class="small">YAML</td></tr>
+          <tr><td class="mono">apiward/no-apikey-in-query</td><td>security</td><td><span class="badge b-warn">warn</span></td><td><span class="badge b-warn">warn</span></td><td class="small">built-in recommended</td><td class="small">YAML</td></tr>
+          <tr><td class="mono">apiward/operation-description</td><td>docs</td><td><span class="badge b-warn">warn</span></td><td><span class="badge b-info">info</span></td><td class="small">📄 project override</td><td class="small">YAML</td></tr>
           <tr><td class="mono">checkout/money-shared-schema</td><td>governance</td><td><span class="badge b-err">error</span></td><td><span class="badge b-err">error</span></td><td class="small">📄 project</td><td class="small">TS · cross-API</td></tr>
           <tr><td class="mono">diff/openapi/response-property-removed</td><td>compliance</td><td><span class="badge b-mute">—</span></td><td><span class="badge b-break">breaking</span></td><td class="small">built-in diff</td><td class="small">built-in</td></tr>
         </tbody>
@@ -134,7 +134,7 @@
 
         <h3 class="mt" style="margin-bottom:6px">Effect on orders-v2</h3>
         <p class="small">1 occurrence · 0 waived · <a href="app-validate.html">show in Validate</a></p>
-        <div class="flex mt"><button class="btn small">Override severity in .specward.yaml…</button><button class="btn small">Waive occurrence…</button></div>
+        <div class="flex mt"><button class="btn small">Override severity in .apiward.yaml…</button><button class="btn small">Waive occurrence…</button></div>
       </div>
     </aside>
   </div>
@@ -142,7 +142,7 @@
   <footer class="statusbar">
     <span>112 effective rules · 64 locked</span>
     <span class="spacer"></span>
-    <span>.specward.lock up to date</span>
+    <span>.apiward.lock up to date</span>
   </footer>
 </div>
 </body>

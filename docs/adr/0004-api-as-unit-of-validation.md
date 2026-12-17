@@ -12,7 +12,7 @@ Repos contain several APIs (`orders/v1`, `orders/v2`) and APIs split across file
 - Config declares APIs with an entry file each. An API is its entry file plus every file reached through `$ref`.
 - Fragment files are validated only in the context of the APIs that use them; `shared` globs mark them explicitly.
 - APIs can declare `supersedes` (lineage) and `status` (lifecycle).
-- `specward init` discovers root specs automatically.
+- `apiward init` discovers root specs automatically.
 
 ## Consequences
 

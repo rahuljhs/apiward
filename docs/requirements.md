@@ -1,4 +1,4 @@
-# Specward requirements
+# Apiward requirements
 
 Status: **Draft v0.1** · Last updated: 2026-12-17
 
@@ -27,7 +27,7 @@ See [landscape.md](landscape.md) for the tool-by-tool comparison.
 | **API developer** | Write a correct, complete contract quickly; get feedback while typing | Editor (LSP), CLI watch mode, pre-commit |
 | **API reviewer** | Judge a contract change: is it compliant, does it break consumers, are waivers justified? | PR comment, desktop/web review app |
 | **Platform / governance owner** | Define org-wide API standards once and enforce them everywhere | Rule packs, CI, compliance reports |
-| **Rule author** (often the platform owner) | Write, test and publish custom rules | YAML/TS rules, `specward rules test`, playground |
+| **Rule author** (often the platform owner) | Write, test and publish custom rules | YAML/TS rules, `apiward rules test`, playground |
 
 Out of scope as users: API *consumers* (they use docs portals, not validators).
 
@@ -58,7 +58,7 @@ Out of scope as users: API *consumers* (they use docs portals, not validators).
 | FR-IN-7 | Declare several APIs in one repo (e.g. `orders-v1`, `orders-v2`) with an entry file each. | M |
 | FR-IN-8 | Declare shared fragment files that are never validated standalone, only in the context of APIs that use them. | M |
 | FR-IN-9 | Resolve local, relative-file and (opt-in) remote `$ref`s, including circular references. | M |
-| FR-IN-10 | `specward init` discovers root specs (documents with an `openapi`/`swagger` key that no other spec references) and writes a starter config. | M |
+| FR-IN-10 | `apiward init` discovers root specs (documents with an `openapi`/`swagger` key that no other spec references) and writes a starter config. | M |
 | FR-IN-11 | Declare version lineage between APIs (`supersedes`) and lifecycle status (`active`, `deprecated`, `retired`). | M |
 | FR-IN-12 | Validate code-generated specs exactly like hand-written ones. | M |
 
@@ -77,7 +77,7 @@ Out of scope as users: API *consumers* (they use docs portals, not validators).
 
 | ID | Requirement | Pri |
 |---|---|---|
-| FR-CP-1 | Built-in `specward:recommended` ruleset flags missing descriptions, error responses (4xx/5xx), examples, servers, security, tags, and request/response schemas. | M |
+| FR-CP-1 | Built-in `apiward:recommended` ruleset flags missing descriptions, error responses (4xx/5xx), examples, servers, security, tags, and request/response schemas. | M |
 | FR-CP-2 | Compute a health score per API (0–100) and a completeness checklist. | S |
 
 ### 4.4 Custom rules
@@ -91,7 +91,7 @@ See [rules.md](rules.md) for the full model.
 | FR-RU-3 | **Tier 3:** rule functions in JavaScript or TypeScript with a typed helper API. | M |
 | FR-RU-4 | Rules run sandboxed: no file system or network access beyond what the host grants. | M |
 | FR-RU-5 | Severity can differ per context (e.g. `dev: warn`, `ci: error`). | M |
-| FR-RU-6 | Rules can carry fixtures; `specward rules test` runs them. | M |
+| FR-RU-6 | Rules can carry fixtures; `apiward rules test` runs them. | M |
 | FR-RU-7 | Rules carry docs, good/bad examples and an optional quick fix. | M |
 | FR-RU-8 | Rule packs are distributed as npm packages or git refs, version-pinned in config. | M |
 | FR-RU-9 | Rule layering: spec compliance → `extends` packs → project config → per-API overrides → waivers. Lower layers may add or tighten rules, never remove compliance rules. | M |
@@ -105,10 +105,10 @@ See [rules.md](rules.md) for the full model.
 
 | ID | Requirement | Pri |
 |---|---|---|
-| FR-BL-1 | `specward baseline` records the current violations per API to a committed file. | M |
+| FR-BL-1 | `apiward baseline` records the current violations per API to a committed file. | M |
 | FR-BL-2 | With a baseline, only new violations fail; fixed violations are reported as progress and can be pruned automatically. | M |
 | FR-BL-3 | Baseline entries match on rule ID plus a stable location fingerprint (JSON pointer, not line numbers), so unrelated edits don't invalidate them. | M |
-| FR-WV-1 | Waive an individual issue with reason, owner and optional expiry, inline (`x-specward-waive`) or in a waivers file. | S |
+| FR-WV-1 | Waive an individual issue with reason, owner and optional expiry, inline (`x-apiward-waive`) or in a waivers file. | S |
 | FR-WV-2 | Expired waivers turn back into violations and are reported as expired. | S |
 | FR-WV-3 | Reports list all active waivers. | S |
 
@@ -132,7 +132,7 @@ See [rules.md](rules.md) for the full model.
 | FR-OUT-3 | Output formats: human text, JSON, SARIF 2.1.0. | M |
 | FR-OUT-4 | Output formats: JUnit XML, Markdown (PR comment). | S |
 | FR-OUT-5 | Exit codes: `0` ok, `1` rule violations, `2` breaking changes, `3` tool or config error. | M |
-| FR-OUT-6 | `specward explain <rule-id>` prints the rule's rationale, examples and fix. | M |
+| FR-OUT-6 | `apiward explain <rule-id>` prints the rule's rationale, examples and fix. | M |
 
 ### 4.8 Surfaces
 
@@ -174,7 +174,7 @@ See [ADR 0007](adr/0007-format-packs.md).
 
 | ID | Requirement | Pri |
 |---|---|---|
-| NFR-PERF-1 | Cold `check` of the GitHub REST spec (14 MB, ~380k lines, JSON) with `specward:recommended`: **< 3 s** on a 2024-class laptop. | M |
+| NFR-PERF-1 | Cold `check` of the GitHub REST spec (14 MB, ~380k lines, JSON) with `apiward:recommended`: **< 3 s** on a 2024-class laptop. | M |
 | NFR-PERF-2 | Same run: **peak memory < 1 GB**. | M |
 | NFR-PERF-3 | Incremental re-check after editing one file of a split spec: **< 300 ms** p95. | S |
 | NFR-PERF-4 | Benchmarks (Stripe and GitHub specs, JSON and YAML) run in CI; a regression of more than 10% fails the build. | M |
@@ -211,7 +211,7 @@ v1.0 ships the OpenAPI format only, on a format-neutral core.
 
 | # | Question | Notes |
 |---|---|---|
-| Q1 | Final project name and npm/GitHub availability of `specward` | Check before first publish |
+| Q1 | Final project name and npm/GitHub availability of `apiward` | Check before first publish |
 | Q2 | Desktop app: SwiftUI (native macOS, no third-party deps) vs Tauri (cross-platform) | Decide before v1.2; the engine interface supports both |
 | Q3 | Inline expression language for Tier 2: JS expression subset or our own mini-language? | Must stay sandboxable in the browser |
 | Q4 | Support YAML 1.1 quirks (e.g. `yes`/`no` booleans) as warnings? | Specs written for older tools may rely on them |

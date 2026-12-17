@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Specward — Validate (mockup)</title>
+<title>Apiward — Validate (mockup)</title>
 <link rel="stylesheet" href="mockups.css">
 </head>
 <body>
@@ -11,7 +11,7 @@
   <div class="mock-note"><span>Design mockup — non-functional, sample data.</span><a href="index.html">All mockups</a></div>
 
   <header class="topbar">
-    <div class="brand"><span class="logo">S</span>Specward</div>
+    <div class="brand"><span class="logo">A</span>Apiward</div>
     <nav class="tabs">
       <a class="active" href="app-validate.html">Validate</a>
       <a href="app-review.html">Review</a>
@@ -178,7 +178,7 @@
         <div class="cat">
           <h3><span>Security</span><span class="badge b-warn">1</span></h3>
           <div class="issue">
-            <div class="row"><span class="dot warn"></span><span class="rid">specward/no-apikey-in-query</span><span class="loc">openapi.yaml:51</span></div>
+            <div class="row"><span class="dot warn"></span><span class="rid">apiward/no-apikey-in-query</span><span class="loc">openapi.yaml:51</span></div>
             <p>Security scheme <code>partnerKey</code> sends the API key in the query string.</p>
             <p class="why">Why it matters: query strings end up in proxy and server logs.</p>
           </div>
@@ -196,7 +196,7 @@
         <div class="cat">
           <h3><span>Docs</span><span class="badge b-warn">3</span></h3>
           <div class="issue">
-            <div class="row"><span class="dot warn"></span><span class="rid">specward/operation-description</span><span class="loc">openapi.yaml:21</span></div>
+            <div class="row"><span class="dot warn"></span><span class="rid">apiward/operation-description</span><span class="loc">openapi.yaml:21</span></div>
             <p><code>PATCH /orders/{orderId}</code> has no <code>description</code>.</p>
           </div>
           <div class="small muted">+ 2 more in schemas/order.yaml</div>
@@ -219,7 +219,7 @@
     <span>Parsed 38 ms · rules 61 ms</span>
     <span>Engine 0.1.0 · zero runtime dependencies</span>
     <span class="spacer"></span>
-    <span>.specward.yaml</span>
+    <span>.apiward.yaml</span>
   </footer>
 </div>
 </body>

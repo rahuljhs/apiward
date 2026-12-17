@@ -1,17 +1,17 @@
-# `.specward.yaml` reference
+# `.apiward.yaml` reference
 
 Status: **Draft v0.1**. Field names may change before v1.0.
 
-Specward looks for `.specward.yaml` (or `.specward.json`) in the current directory and its parents. `specward init` writes a starter file.
+Apiward looks for `.apiward.yaml` (or `.apiward.json`) in the current directory and its parents. `apiward init` writes a starter file.
 
 ## Full example
 
 ```yaml
-# yaml-language-server: $schema=https://specward.dev/schema/config-v1.json
-specward: "^1.0"                 # engine version range; CI fails if the installed engine doesn't match
+# yaml-language-server: $schema=https://apiward.dev/schema/config-v1.json
+apiward: "^1.0"                 # engine version range; CI fails if the installed engine doesn't match
 
 extends:
-  - specward:recommended
+  - apiward:recommended
   - github:acme/api-standards@v2.3.0
 
 context: dev                     # default context; CLI --context overrides (dev|ci|<custom>)
@@ -21,7 +21,7 @@ apis:
     entry: specs/orders/v1/openapi.yaml
     status: deprecated           # active (default) | deprecated | retired
     sunset: 2027-06-30
-    baseline: .specward/baselines/orders-v1.json
+    baseline: .apiward/baselines/orders-v1.json
 
   orders-v2:
     entry: specs/orders/v2/openapi.yaml
@@ -41,7 +41,7 @@ apis:
     entry: specs/events/asyncapi.yaml
 
 formats:                         # optional; built-in packs are always available
-  - ./tools/specward-format-internal-rpc   # third-party/in-house pack, installed explicitly
+  - ./tools/apiward-format-internal-rpc   # third-party/in-house pack, installed explicitly
 
 shared:
   - specs/common/**              # fragments: validated only through the APIs that use them
@@ -53,40 +53,40 @@ rules:
     given: $.paths[*]~
     then: { function: pattern, match: "^/[a-z-]+s(/|$)" }
     message: "Collection path {{value}} should use a plural noun"
-  specward/operation-description: { severity: { dev: info, ci: warn } }
-  specward/tags-defined: off     # allowed: not a compliance rule
+  apiward/operation-description: { severity: { dev: info, ci: warn } }
+  apiward/tags-defined: off     # allowed: not a compliance rule
   # oas3.1/path-params-declared: off   ← rejected: compliance rules can only be waived
 
-waivers: .specward/waivers.yaml
+waivers: .apiward/waivers.yaml
 
 remote:
   allow: false                   # remote $refs and packs need explicit opt-in
   hosts: [schemas.acme.example]
 
 output:
-  ci: [sarif:specward.sarif, markdown:specward.md]
+  ci: [sarif:apiward.sarif, markdown:apiward.md]
 ```
 
 ## Fields
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `specward` | semver range | any | Pins the engine version for identical dev/CI results |
-| `extends` | list | `[specward:recommended]` | Rule packs, applied in order |
+| `apiward` | semver range | any | Pins the engine version for identical dev/CI results |
+| `extends` | list | `[apiward:recommended]` | Rule packs, applied in order |
 | `context` | string | `dev` | Picks per-context severities |
 | `apis` | map | discovered | Required for multi-API repos; `init` generates it |
 | `apis.<id>.format` | string | auto-detected | `openapi`, `asyncapi`, `graphql`, … (ADR 0007) |
 | `apis.<id>.entry` | path | required for `$ref`-based formats | Root document of the API |
 | `apis.<id>.files` | globs | required for file-set formats | e.g. GraphQL schemas split across `.graphql` files |
 | `apis.<id>.status` | enum | `active` | Drives lifecycle rules |
-| `apis.<id>.sunset` | date | — | Required by `specward/deprecated-has-sunset` when deprecated |
+| `apis.<id>.sunset` | date | — | Required by `apiward/deprecated-has-sunset` when deprecated |
 | `apis.<id>.supersedes` | API ID | — | Version lineage for breaking-change policy |
-| `apis.<id>.baseline` | path | `.specward/baselines/<id>.json` | Created by `specward baseline` |
+| `apis.<id>.baseline` | path | `.apiward/baselines/<id>.json` | Created by `apiward baseline` |
 | `apis.<id>.rules` | map | — | Per-API overrides |
 | `apis.<id>.generated` | bool | `false` | Marks code-generated specs |
 | `shared` | globs | — | Fragment files never validated standalone |
 | `rules` | map | — | New rules or severity overrides |
-| `waivers` | path | `.specward/waivers.yaml` | See below |
+| `waivers` | path | `.apiward/waivers.yaml` | See below |
 | `formats` | list | built-ins | Extra format packs (trusted code, installed explicitly) |
 | `remote.allow` | bool | `false` | Network access for refs and packs |
 | `output.<context>` | list | text to stdout | `format:path` entries |
@@ -105,7 +105,7 @@ output:
 Inline form, on any node:
 
 ```yaml
-x-specward-waive:
+x-apiward-waive:
   - rule: acme/error-format
     reason: Legacy clients parse the old error shape
     owner: "@payments-team"
@@ -116,6 +116,6 @@ x-specward-waive:
 
 | File | Commit? | Purpose |
 |---|---|---|
-| `specward.lock` | yes | Pinned pack versions and remote content hashes |
-| `.specward/baselines/*.json` | yes | Known existing violations per API |
-| `.specward/cache/` | no | Parse cache (add to `.gitignore`) |
+| `apiward.lock` | yes | Pinned pack versions and remote content hashes |
+| `.apiward/baselines/*.json` | yes | Known existing violations per API |
+| `.apiward/cache/` | no | Parse cache (add to `.gitignore`) |

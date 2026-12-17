@@ -1,4 +1,4 @@
-# Specward rules
+# Apiward rules
 
 Status: **Draft v0.1** · Requirements: FR-RU-1 … FR-RU-14
 
@@ -10,10 +10,10 @@ Rules come from layers. Each layer can add rules or tighten severities. **Only w
 
 ```
 1. Spec compliance        built-in, locked          oas3.1/*, oas3.0/*, swagger2/*
-2. Extended packs         extends: [...]            specward:recommended, github:acme/api-standards@v2
-3. Project rules          .specward.yaml rules:     acme/plural-collections
+2. Extended packs         extends: [...]            apiward:recommended, github:acme/api-standards@v2
+3. Project rules          .apiward.yaml rules:     acme/plural-collections
 4. Per-API overrides      apis.<id>.rules:          orders-v2 → acme/error-format: error
-5. Waivers                x-specward-waive / file   one issue, reason + owner + expiry
+5. Waivers                x-apiward-waive / file   one issue, reason + owner + expiry
 ```
 
 Later layers win, except that layers 2–4 can never set a compliance rule to `off`.
@@ -46,7 +46,7 @@ rules:
           expect: [{ pointer: "/paths/~1orders/post/responses/422" }]
 ```
 
-Required fields: `given`, one of `then` / `assert` / `function`, and `message`. Recommended: `why`, `docs`, `tests`. `specward rules lint` warns when they are missing.
+Required fields: `given`, one of `then` / `assert` / `function`, and `message`. Recommended: `why`, `docs`, `tests`. `apiward rules lint` warns when they are missing.
 
 ## 3. The three tiers
 
@@ -77,7 +77,7 @@ given: { type: Parameter, in: query }
 
 ### Tier 2: expressions
 
-For small logic without writing a file. Expressions use a safe JS-like subset parsed by Specward (no `eval`, no I/O).
+For small logic without writing a file. Expressions use a safe JS-like subset parsed by Apiward (no `eval`, no I/O).
 
 ```yaml
 acme/paginated-lists:
@@ -93,7 +93,7 @@ For anything else. Runs sandboxed: no files, network or processes.
 
 ```ts
 // rules/id-readonly.ts
-import { rule } from "@specward/rule-api";   // types only, erased at runtime
+import { rule } from "@apiward/rule-api";   // types only, erased at runtime
 
 export default rule({
   id: "acme/id-readonly",
@@ -116,7 +116,7 @@ export default rule({
 
 ## 3a. Rules across API formats
 
-Specward is format-neutral ([ADR 0007](adr/0007-format-packs.md)). A rule reaches nodes in one of three ways:
+Apiward is format-neutral ([ADR 0007](adr/0007-format-packs.md)). A rule reaches nodes in one of three ways:
 
 | Selector | Example | Runs on |
 |---|---|---|
@@ -148,7 +148,7 @@ acme/mutations-return-payload:
 
 Tier 3 functions receive `ctx.format` and the node's `concept` and `type`, so one function can handle several formats or decline the ones it doesn't support.
 
-If no `formats:` is declared, the engine works out from the selector which formats a rule can run on and reports a hint when a rule silently matches nothing in a project (`specward rules lint`).
+If no `formats:` is declared, the engine works out from the selector which formats a rule can run on and reports a hint when a rule silently matches nothing in a project (`apiward rules lint`).
 
 ## 4. Cross-API and lifecycle rules (v1.x)
 
@@ -160,7 +160,7 @@ acme/shared-money-identical:
   function: identicalSchemas
   args: { pointer: "/components/schemas/Money" }
 
-specward/removed-must-be-deprecated:      # built-in lifecycle rule
+apiward/removed-must-be-deprecated:      # built-in lifecycle rule
   scope: lineage                          # runs on each (predecessor, successor) pair
 ```
 
@@ -177,40 +177,40 @@ type Fix =
   | { named: string; args?: unknown };                // e.g. add-problem-json-response
 ```
 
-Fixes are applied by `specward check --fix` and offered as LSP code actions. When editing YAML, comments and formatting are preserved, because the parser keeps exact source ranges.
+Fixes are applied by `apiward check --fix` and offered as LSP code actions. When editing YAML, comments and formatting are preserved, because the parser keeps exact source ranges.
 
 ## 6. Rule packs
 
-A pack is a folder or package with a `specward-pack.yaml`:
+A pack is a folder or package with a `apiward-pack.yaml`:
 
 ```yaml
 name: "@acme/api-standards"
 version: 2.3.0
-specward: ">=1.0 <2"        # compatible engine range
-extends: [specward:recommended]
+apiward: ">=1.0 <2"        # compatible engine range
+extends: [apiward:recommended]
 rules: { ... }              # or rules/*.yaml + rules/*.ts
 fixes: fixes/*.ts
 docs: docs/
 ```
 
-Referenced as `npm:@acme/api-standards@^2`, `github:acme/api-standards@v2.3.0`, or `./standards`. Resolved versions are pinned with content hashes in `specward.lock`.
+Referenced as `npm:@acme/api-standards@^2`, `github:acme/api-standards@v2.3.0`, or `./standards`. Resolved versions are pinned with content hashes in `apiward.lock`.
 
 ## 7. Testing rules
 
 ```bash
-specward rules test               # runs tests: blocks of every project/local-pack rule
-specward rules test acme/error-format --watch
-specward rules lint               # missing why/docs/tests, slow selectors, ID collisions
+apiward rules test               # runs tests: blocks of every project/local-pack rule
+apiward rules test acme/error-format --watch
+apiward rules lint               # missing why/docs/tests, slow selectors, ID collisions
 ```
 
 ## 8. Spectral compatibility (v1.x)
 
-`specward import spectral .spectral.yaml` converts `given`/`then`/core functions to Tier 1, maps `spectral:oas` rules to their Specward equivalents, and wraps JS custom functions as Tier 3 rules where they only use the document and options. Anything that can't be converted is listed with a reason.
+`apiward import spectral .spectral.yaml` converts `given`/`then`/core functions to Tier 1, maps `spectral:oas` rules to their Apiward equivalents, and wraps JS custom functions as Tier 3 rules where they only use the document and options. Anything that can't be converted is listed with a reason.
 
 ## 9. Naming conventions
 
 - `oas2/…`, `oas3.0/…`, `oas3.1/…`, `oas3.2/…`: built-in OpenAPI compliance rules (locked)
 - `asyncapi2/…`, `asyncapi3/…`, `graphql/…`, `arazzo1/…`, `proto/…`: built-in compliance rules of other format packs (locked)
 - `diff/<format>/…`: change-catalog entries (e.g. `diff/openapi/response-property-removed`, `diff/graphql/field-removed`)
-- `specward/…`: built-in recommended rules
+- `apiward/…`: built-in recommended rules
 - `<org>/…`: custom rules; the namespace should match the pack name

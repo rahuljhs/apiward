@@ -1,4 +1,4 @@
-# Specward architecture
+# Apiward architecture
 
 Status: **Draft v0.1** · Last updated: 2026-12-17 · Requirements: [requirements.md](requirements.md)
 
@@ -6,13 +6,13 @@ Status: **Draft v0.1** · Last updated: 2026-12-17 · Requirements: [requirement
 
 ## 1. Overview
 
-Specward is **one engine with several thin front-ends**. The engine is a pure TypeScript library with no runtime dependencies and no runtime-specific APIs. Everything that touches the outside world (files, network, clock, sandboxing) is provided by a **host**. Everything specific to an API description format (OpenAPI, GraphQL, AsyncAPI…) is provided by a **format pack** (§4, ADR 0007). The core knows about neither.
+Apiward is **one engine with several thin front-ends**. The engine is a pure TypeScript library with no runtime dependencies and no runtime-specific APIs. Everything that touches the outside world (files, network, clock, sandboxing) is provided by a **host**. Everything specific to an API description format (OpenAPI, GraphQL, AsyncAPI…) is provided by a **format pack** (§4, ADR 0007). The core knows about neither.
 
 ```
-                         .specward.yaml   (committed, pinned versions)
+                         .apiward.yaml   (committed, pinned versions)
                                  │
  ┌───────────────────────────────┴────────────────────────────────┐
- │                  @specward/engine  (format-neutral)             │
+ │                  @apiward/engine  (format-neutral)             │
  │  load → parse → assemble → detect → validate → rules → diff →  │
  │                    baseline/waivers → report                    │
  │ ┌─────────────────────── Format packs ─────────────────────────┐│
@@ -46,9 +46,9 @@ Key decisions (each has an ADR):
 ## 2. Repository layout (planned)
 
 ```
-specward/
+apiward/
 ├── packages/
-│   ├── engine/          # @specward/engine: pure TS, zero deps, no node:* imports, format-neutral
+│   ├── engine/          # @apiward/engine: pure TS, zero deps, no node:* imports, format-neutral
 │   │   ├── model/       #   shared Node tree, ranges, source maps, shared concepts
 │   │   ├── syntax/      #   json.ts, yaml/ (lexer, parser, composer): shared by JSON/YAML formats
 │   │   ├── graph/       #   API graph, cycle handling, reverse index (file → APIs)
@@ -62,11 +62,11 @@ specward/
 │   ├── format-openapi/  # OpenAPI 2.0/3.0/3.1/3.2: types, $ref resolution, compliance, change catalog
 │   ├── format-asyncapi/ # (later) reuses syntax/ and schema/
 │   ├── format-graphql/  # (later) own SDL parser, types, compliance, change catalog
-│   ├── cli/             # @specward/cli: NodeHost, commands, watch, single binary
-│   ├── lsp/             # @specward/lsp: hand-written JSON-RPC + LSP subset
+│   ├── cli/             # @apiward/cli: NodeHost, commands, watch, single binary
+│   ├── lsp/             # @apiward/lsp: hand-written JSON-RPC + LSP subset
 │   ├── vscode/          # VS Code extension (thin LSP client)
 │   ├── web/             # static playground: BrowserHost, hand-written code viewer
-│   └── rules-recommended/  # specward:recommended rule pack
+│   └── rules-recommended/  # apiward:recommended rule pack
 ├── conformance/         # public corpus: valid/invalid specs per compliance rule
 ├── vendor/              # official test suites + OAI meta-schemas (data only, with licenses)
 ├── bench/               # Stripe/GitHub specs, perf harness, budgets
@@ -144,7 +144,7 @@ When `--base <ref>` is given, the host provides the files at that revision (e.g.
 ### 3.7 Baseline and waivers
 
 - **Fingerprint** = rule ID + API ID + JSON pointer of the nearest semantic node (e.g. `/paths/~1orders/post/responses`) + a normalized hash of the message arguments. Line numbers are never part of the fingerprint, so unrelated edits don't invalidate a baseline (FR-BL-3).
-- Waivers match on the same fingerprint, or on a JSON pointer prefix for inline `x-specward-waive`.
+- Waivers match on the same fingerprint, or on a JSON pointer prefix for inline `x-apiward-waive`.
 
 ### 3.8 Report
 
@@ -285,7 +285,7 @@ Vendored **data** (not code) lives in `vendor/` with upstream licenses and a `ve
 - **Tier 3 (JS/TS)** runs in the host's sandbox:
   - Rule modules are loaded once per worker. The engine sends compact node views (not the whole tree) and gets back reports and fixes.
   - Calls are batched per walk to keep message overhead low; budgeted with a per-rule time limit (default 2 s per API) and reported in `--timings`.
-  - Helper API (`@specward/rule-api`, types only) provides `ctx.report`, `ctx.resolve(ref)`, `ctx.pointer`, `ctx.api`, `ctx.version`.
+  - Helper API (`@apiward/rule-api`, types only) provides `ctx.report`, `ctx.resolve(ref)`, `ctx.pointer`, `ctx.api`, `ctx.version`.
 
 See [rules.md](rules.md).
 
@@ -312,7 +312,7 @@ The `bench/` harness runs the Stripe and GitHub specs (JSON and YAML) in CI and 
 ## 9. Determinism and caching
 
 - Output ordering: API ID → file URI → position → rule ID.
-- Rule packs and remote `$ref`s are pinned by version and content hash in `specward.lock` (generated, committed).
+- Rule packs and remote `$ref`s are pinned by version and content hash in `apiward.lock` (generated, committed).
 - No network access by default; `--allow-remote` or config opt-in.
 - `host.now()` is injectable, so waiver-expiry behaviour is testable.
 
@@ -324,7 +324,7 @@ The `bench/` harness runs the Stripe and GitHub specs (JSON and YAML) in CI and 
 |---|---|
 | Parsers, JSON Schema, JSONPath | Official test suites in `vendor/`, 100% pass, exclusions documented |
 | Compliance rules | `conformance/`: one valid and one invalid spec per rule, with expected issues |
-| Rules (built-in and custom) | Fixtures declared on the rule, run by `specward rules test` |
+| Rules (built-in and custom) | Fixtures declared on the rule, run by `apiward rules test` |
 | Diff / breaking changes | Paired before/after specs with expected classifications |
 | End-to-end | Golden-file outputs (text/JSON/SARIF) for sample repos with multiple APIs and split files |
 | Performance | `bench/` budgets in CI |

@@ -24,7 +24,7 @@ Built in this order so JSON specs work early:
 - [ ] Project model: config, APIs, entry resolution, shared fragments, `init` (FR-IN)
 - [ ] Spec compliance 3.0 + 3.1 with citations, conformance corpus (FR-SC)
 - [ ] Single-pass rule engine; Tier 1 + Tier 3 rules; rule tests (FR-RU)
-- [ ] `specward:recommended` completeness rules (FR-CP-1)
+- [ ] `apiward:recommended` completeness rules (FR-CP-1)
 - [ ] Baselines (FR-BL)
 - [ ] Breaking-change diff with lineage (FR-BC-1–3)
 - [ ] CLI: `init`, `check`, `explain`, `baseline`, `rules test`, `diff`; text/JSON/SARIF; exit codes
