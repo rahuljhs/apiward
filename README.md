@@ -31,6 +31,8 @@ apiward check                                  # validate all APIs (dev context)
 apiward check --context ci --base origin/main  # CI: diff-aware, breaking changes, SARIF
 apiward explain acme/error-format              # why a rule exists, examples, fix
 apiward rules test                             # run your custom rules' tests
+apiward mock orders-v2                         # later: contract-aware mock server
+apiward mock orders-v2 --proxy https://staging # later: check real traffic against the contract
 ```
 
 ```yaml
@@ -54,7 +56,7 @@ Open the visual mockups in [`docs/mockups/`](docs/mockups/index.html) in a brows
 | [Architecture](docs/architecture.md) | Engine pipeline, components, host interface, performance and zero-dependency strategy |
 | [Rules](docs/rules.md) | Rule model, the three authoring tiers, rule packs, tests |
 | [Configuration](docs/configuration.md) | `.apiward.yaml` reference (draft) |
-| [Decision records](docs/adr/) | Why TypeScript, zero dependencies, Apache-2.0, format packs, and more |
+| [Decision records](docs/adr/) | Why TypeScript, zero dependencies, Apache-2.0, format packs, mocking, and more |
 | [Benchmarks](docs/benchmarks/2026-12-baseline.md) | Measurements of existing tools that set our targets |
 | [Mockups](docs/mockups/) | Desktop/web app, CLI, CI and playground mockups |
 

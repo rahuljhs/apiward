@@ -67,6 +67,10 @@ For protobuf, **buf** already shows what an integrated tool looks like: lint and
 4. **One engine everywhere.** Same results in CLI, CI, editor and browser, with zero dependencies and specs that never leave the machine.
 5. **One governance model across API formats.** The same rules, baselines, waivers and reports for OpenAPI, GraphQL and AsyncAPI, while the single-format tools stay separate.
 
+### Mocking (not yet researched in depth)
+
+Mock servers that work from OpenAPI include Prism, Microcks, WireMock, Mockoon and Postman mock servers. Apiward's mock (ADR 0008) is not meant to compete on breadth. Its angle is that it uses **the same engine and config as the linter**, rejects contract-breaking requests with rule-level explanations, respects API version lineage, and offers a **validation proxy** that checks real traffic against the contract. Research these tools properly before mocking work starts (Phase 7).
+
 ## 6. What we should learn from them
 
 | From | Lesson |

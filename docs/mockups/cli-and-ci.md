@@ -215,3 +215,53 @@ The block below is the literal Markdown Apiward writes; it renders as a PR comme
 
 <sub>apiward 0.1.0 · ruleset acme/api-standards@2.1.0 · context ci · 0.9 s · `apiward check --base origin/main` to reproduce locally</sub>
 ````
+
+## `apiward mock orders-v1 orders-v2` (after v1.2, ADR 0008)
+
+```text
+$ apiward mock orders-v1 orders-v2 --seed 42
+apiward mock 0.1.0 · listening on http://127.0.0.1:4010
+  /v1  orders-v1  deprecated · Sunset: 2027-06-30   14 operations
+  /v2  orders-v2  active                              17 operations
+  examples first, then generated (seed 42) · requests validated · watching specs
+
+15:02:11  GET   /v2/orders/ord_123            200  example "default"            4 ms
+15:02:14  POST  /v2/orders                    422  1 contract violation         2 ms
+          ✖ oas3.1/request-body-schema  /items/0/quantity must be ≥ 1 (got 0)
+            why: the contract says quantity is at least 1; a real server will reject this too
+15:02:20  GET   /v2/orders/ord_9  Prefer: code=404  404  example "notFound"     3 ms
+15:02:31  GET   /v1/orders/ord_123            200  + Deprecation, Sunset headers 3 ms
+```
+
+Response to the invalid request:
+
+```http
+HTTP/1.1 422 Unprocessable Content
+Content-Type: application/problem+json
+
+{
+  "type": "https://apiward.dev/problems/contract-violation",
+  "title": "Request does not match the orders-v2 contract",
+  "status": 422,
+  "issues": [{
+    "ruleId": "oas3.1/request-body-schema",
+    "pointer": "/items/0/quantity",
+    "message": "must be ≥ 1 (got 0)",
+    "location": "specs/orders/v2/schemas/order.yaml:41"
+  }]
+}
+```
+
+## `apiward mock orders-v2 --proxy https://staging.acme.example`
+
+```text
+$ apiward mock orders-v2 --proxy https://staging.acme.example
+apiward proxy · http://127.0.0.1:4010 → https://staging.acme.example · traffic is not modified
+
+15:10:02  GET   /orders/ord_123     200  ✔ matches contract
+15:10:05  GET   /orders?limit=50    200  ✖ response /items/3/status = "ON_HOLD" not in enum OrderStatus
+15:10:09  PATCH /orders/ord_123     422  ✖ response Content-Type application/json; contract requires application/problem+json
+
+^C
+Summary: 41 requests · 2 operations with contract drift · report written to apiward-proxy.json
+```

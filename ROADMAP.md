@@ -16,7 +16,7 @@ Requirement IDs and decisions (D1–D8) refer to [docs/requirements.md](docs/req
 Prove the architecture end to end on real data before building the remaining parsers:
 1. [ ] Repo tooling: workspace, `node:test`, zero-dependency CI check, format-neutral-core check, bench harness with the Stripe and GitHub specs, vendored suites
 2. [ ] JSON parser with positions (JSONTestSuite)
-3. [ ] Engine skeleton: shared Node tree, host interface, `FormatPack` interface, single-pass typed walker
+3. [ ] Engine skeleton: shared Node tree, host interface, `FormatPack` interface, single-pass typed walker; reserve the `generateExample` / `validateInstance` API shape (NFR-EXT-4)
 4. [ ] OpenAPI format pack with about 5 compliance rules (e.g. path params declared, unique `operationId`, unresolved `$ref`)
 5. [ ] `apiward check` with text and SARIF output and exit codes
 6. [ ] **Measure the GitHub spec against the budget (< 3 s, < 1 GB) in CI**
@@ -54,6 +54,12 @@ Prove the architecture end to end on real data before building the remaining par
 - [ ] GraphQL SDL pack, schema only (D6), subgraphs as separate APIs (D7)
 - [ ] Cross-format rules on shared concepts; mixed-format projects
 
+## Phase 7: v1.4, contract-aware mocking (ADR 0008)
+- [ ] `@apiward/mock`: `apiward mock` for OpenAPI, examples first then seeded generation (FR-MOCK-1–3)
+- [ ] Request and response validation, `422` problem+json, security schemes (FR-MOCK-4/5/7)
+- [ ] Multiple API versions, `Deprecation`/`Sunset` headers, reload on change (FR-MOCK-6/8)
+- [ ] Validation proxy mode with JSON/SARIF report (FR-MOCK-9)
+
 ## Later
 - [ ] Tier 2 inline expressions, designed from real rules (D3)
 - [ ] Remote rule packs from git refs (D5)
@@ -62,3 +68,4 @@ Prove the architecture end to end on real data before building the remaining par
 - [ ] Health score trends and compliance reports
 - [ ] Cross-format consistency rules (D8)
 - [ ] Arazzo pack; protobuf pack
+- [ ] Mocking extras: proxy findings in baselines, latency/failure injection, in-browser mocks, GraphQL/AsyncAPI mocks, stateful mocks (FR-MOCK-10–14)
