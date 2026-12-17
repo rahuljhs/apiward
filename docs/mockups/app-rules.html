@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Specward — Rules (mockup)</title>
+<link rel="stylesheet" href="mockups.css">
+</head>
+<body>
+<div class="app">
+  <div class="mock-note"><span>Design mockup — non-functional, sample data.</span><a href="index.html">All mockups</a></div>
+
+  <header class="topbar">
+    <div class="brand"><span class="logo">S</span>Specward</div>
+    <nav class="tabs">
+      <a href="app-validate.html">Validate</a>
+      <a href="app-review.html">Review</a>
+      <a class="active" href="app-rules.html">Rules</a>
+    </nav>
+    <div class="spacer"></div>
+    <span class="muted small">Effective rules for</span>
+    <select class="select"><option>orders-v2</option><option>orders-v1 [deprecated]</option></select>
+    <div class="seg"><button class="on">dev</button><button>ci</button></div>
+  </header>
+
+  <div class="main" style="grid-template-columns: 260px 1fr 420px">
+    <!-- Layers -->
+    <aside class="pane">
+      <div class="pane-h"><h2>Layers</h2></div>
+      <div class="pane-b">
+        <div class="layers">
+          <div class="layer">
+            <span>🔒</span>
+            <div><b>Spec compliance</b><div class="meta">built-in · OpenAPI 3.1.0 · 64 rules · locked</div></div>
+          </div>
+          <div class="layer-arrow">↓ adds / tightens</div>
+          <div class="layer sel">
+            <span>📦</span>
+            <div><b>acme/api-standards</b><div class="meta mono">github:acme/api-standards@v2 → 2.1.0</div><div class="meta">31 rules · pinned in .specward.lock</div></div>
+          </div>
+          <div class="layer-arrow">↓</div>
+          <div class="layer">
+            <span>📄</span>
+            <div><b>Project</b><div class="meta mono">.specward.yaml</div><div class="meta">4 rules · 6 overrides</div></div>
+          </div>
+          <div class="layer-arrow">↓</div>
+          <div class="layer">
+            <span>⏳</span>
+            <div><b>Waivers</b><div class="meta mono">.specward/waivers.yaml</div><div class="meta">2 active · 1 expiring soon</div></div>
+          </div>
+        </div>
+        <p class="small muted mt">Later layers can add rules and raise or lower severity, but can never remove a spec compliance rule — only waive a specific occurrence, with a reason and an expiry.</p>
+
+        <h3 class="mt" style="margin-bottom:6px">Filter</h3>
+        <div class="counts">
+          <span class="badge b-mute">compliance 64</span><span class="badge b-mute">security 9</span>
+          <span class="badge b-mute">design 14</span><span class="badge b-mute">naming 8</span>
+          <span class="badge b-mute">docs 11</span><span class="badge b-mute">governance 6</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Rules table -->
+    <section class="pane">
+      <div class="pane-h"><input class="select" style="flex:1" value="" placeholder="Filter rules…" aria-label="Filter rules"><span class="small muted">112 rules</span></div>
+      <table>
+        <thead><tr><th>Rule</th><th>Category</th><th>dev</th><th>ci</th><th>Source</th><th>Tier</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">oas3.1/path-params-declared</td><td>compliance</td><td><span class="badge b-err">error</span></td><td><span class="badge b-err">error</span></td><td class="small">🔒 spec §4.8.9</td><td class="small">built-in</td></tr>
+          <tr><td class="mono">oas3.1/unique-operation-id</td><td>compliance</td><td><span class="badge b-err">error</span></td><td><span class="badge b-err">error</span></td><td class="small">🔒 spec §4.8.10</td><td class="small">built-in</td></tr>
+          <tr><td class="mono">oas3.1/example-matches-schema</td><td>compliance</td><td><span class="badge b-err">error</span></td><td><span class="badge b-err">error</span></td><td class="small">🔒 spec §4.8.24</td><td class="small">built-in</td></tr>
+          <tr class="sel"><td class="mono">acme/error-format</td><td>design</td><td><span class="badge b-warn">warn</span></td><td><span class="badge b-err">error</span></td><td class="small">📦 acme@2.1.0</td><td class="small">YAML</td></tr>
+          <tr><td class="mono">acme/paginated-lists</td><td>design</td><td><span class="badge b-warn">warn</span></td><td><span class="badge b-err">error</span></td><td class="small">📦 acme@2.1.0</td><td class="small">expression</td></tr>
+          <tr><td class="mono">acme/operation-id-camel</td><td>naming</td><td><span class="badge b-warn">warn</span></td><td><span class="badge b-warn">warn</span></td><td class="small">📦 acme@2.1.0</td><td class="small">YAML</td></tr>
+          <tr><td class="mono">acme/id-readonly</td><td>design</td><td><span class="badge b-info">info</span></td><td><span class="badge b-warn">warn</span></td><td class="small">📦 acme@2.1.0</td><td class="small">TS</td></tr>
+          <tr><td class="mono">acme/sunset-for-deprecated</td><td>governance</td><td><span class="badge b-info">info</span></td><td><span class="badge b-err">error</span></td><td class="small">📦 acme@2.1.0</td><td class="small">expression</td></tr>
+          <tr><td class="mono">specward/no-apikey-in-query</td><td>security</td><td><span class="badge b-warn">warn</span></td><td><span class="badge b-warn">warn</span></td><td class="small">built-in recommended</td><td class="small">YAML</td></tr>
+          <tr><td class="mono">specward/operation-description</td><td>docs</td><td><span class="badge b-warn">warn</span></td><td><span class="badge b-info">info</span></td><td class="small">📄 project override</td><td class="small">YAML</td></tr>
+          <tr><td class="mono">checkout/money-shared-schema</td><td>governance</td><td><span class="badge b-err">error</span></td><td><span class="badge b-err">error</span></td><td class="small">📄 project</td><td class="small">TS · cross-API</td></tr>
+          <tr><td class="mono">diff/response-property-removed</td><td>compliance</td><td><span class="badge b-mute">—</span></td><td><span class="badge b-break">breaking</span></td><td class="small">built-in diff</td><td class="small">built-in</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Detail -->
+    <aside class="pane">
+      <div class="pane-h"><span class="mono"><b>acme/error-format</b></span><span class="spacer"></span><span class="badge b-ok">tests 4/4 pass</span></div>
+      <div class="pane-b">
+        <p style="margin-top:0">All 4xx and 5xx responses must offer <code>application/problem+json</code> using the shared <code>Problem</code> schema (RFC 9457).</p>
+        <p class="small muted">Source: <span class="mono">github:acme/api-standards@v2</span> → <span class="mono">rules/errors.yaml</span> · docs: <a href="#">wiki.acme.example/api/errors</a></p>
+
+        <h3 class="mt" style="margin-bottom:6px">Definition</h3>
+<pre class="block">acme/error-format:
+  category: design
+  description: 4xx/5xx responses must use RFC 9457 problem+json
+  severity: { dev: warn, ci: error }
+  given: $.paths[*][*].responses[?(@property >= '400')]
+  then:
+    field: content
+    function: hasKey
+    args: { key: application/problem+json }
+  fix: add-problem-json-response
+  docs: https://wiki.acme.example/api/errors</pre>
+
+        <h3 class="mt" style="margin-bottom:6px">Examples</h3>
+        <div class="flex" style="align-items:stretch">
+          <div style="flex:1">
+            <div class="small" style="color:var(--ok);font-weight:600">✓ Good</div>
+<pre class="block">'422':
+  content:
+    application/problem+json:
+      schema:
+        $ref: '#/Problem'</pre>
+          </div>
+          <div style="flex:1">
+            <div class="small" style="color:var(--err);font-weight:600">✗ Bad</div>
+<pre class="block">'422':
+  content:
+    application/json:
+      schema:
+        $ref: '#/Error'</pre>
+          </div>
+        </div>
+
+        <h3 class="mt" style="margin-bottom:6px">Tests</h3>
+        <table>
+          <tbody>
+            <tr><td><span class="badge b-ok">pass</span></td><td class="mono small">fixtures/error-ok.yaml</td><td class="small muted">expects 0</td></tr>
+            <tr><td><span class="badge b-ok">pass</span></td><td class="mono small">fixtures/error-missing.yaml</td><td class="small muted">expects 2</td></tr>
+            <tr><td><span class="badge b-ok">pass</span></td><td class="mono small">fixtures/error-5xx-only.yaml</td><td class="small muted">expects 1</td></tr>
+            <tr><td><span class="badge b-ok">pass</span></td><td class="mono small">fixtures/error-ref-response.yaml</td><td class="small muted">expects 0</td></tr>
+          </tbody>
+        </table>
+
+        <h3 class="mt" style="margin-bottom:6px">Effect on orders-v2</h3>
+        <p class="small">1 occurrence · 0 waived · <a href="app-validate.html">show in Validate</a></p>
+        <div class="flex mt"><button class="btn small">Override severity in .specward.yaml…</button><button class="btn small">Waive occurrence…</button></div>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <span>112 effective rules · 64 locked</span>
+    <span class="spacer"></span>
+    <span>.specward.lock up to date</span>
+  </footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Specward — design mockups</title>
+<link rel="stylesheet" href="mockups.css">
+</head>
+<body>
+<main class="doc">
+  <h1>Specward — design mockups</h1>
+  <p class="lead">
+    These are <strong>non-functional design mockups</strong>. They show the intended layout, information and
+    workflows of the Specward reviewer app, static playground, CLI and CI output. Every number, file and finding is
+    sample data about a fictional <code>orders</code> API. Nothing here runs the engine, and nothing is final:
+    the mockups exist to get feedback before anything is built. Open the files directly from disk; they need
+    no server, network access or build step, and follow your system's light or dark appearance.
+  </p>
+
+  <div class="grid">
+    <a class="tile" href="app-validate.html">
+      <h2>App · Validate</h2>
+      <p>Outline of an API's files, code viewer with inline issues, and the health / issues panel with quick fixes and baseline.</p>
+    </a>
+    <a class="tile" href="app-review.html">
+      <h2>App · Review</h2>
+      <p>Semantic diff of <code>orders-v2</code> on main vs a PR branch: breaking changes, new violations, changelog, waiver request.</p>
+    </a>
+    <a class="tile" href="app-rules.html">
+      <h2>App · Rules</h2>
+      <p>Layered ruleset browser: locked spec compliance → org pack → project config → waivers, with rule details and tests.</p>
+    </a>
+    <a class="tile" href="playground.html">
+      <h2>Static playground</h2>
+      <p>Drop a folder, validate entirely in the browser. Nothing is uploaded.</p>
+    </a>
+    <a class="tile" href="cli-and-ci.md">
+      <h2>CLI &amp; CI output</h2>
+      <p>Terminal output for <code>check</code>, <code>explain</code>, <code>rules test</code>, <code>init</code>, exit codes and the PR comment.</p>
+    </a>
+  </div>
+</main>
+</body>
+</html>

@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Specward — Validate (mockup)</title>
+<link rel="stylesheet" href="mockups.css">
+</head>
+<body>
+<div class="app">
+  <div class="mock-note"><span>Design mockup — non-functional, sample data.</span><a href="index.html">All mockups</a></div>
+
+  <header class="topbar">
+    <div class="brand"><span class="logo">S</span>Specward</div>
+    <nav class="tabs">
+      <a class="active" href="app-validate.html">Validate</a>
+      <a href="app-review.html">Review</a>
+      <a href="app-rules.html">Rules</a>
+    </nav>
+    <div class="spacer"></div>
+    <select class="select" aria-label="API">
+      <option>orders-v2 · specs/orders/v2/openapi.yaml</option>
+      <option>orders-v1 · specs/orders/v1/openapi.yaml  [deprecated]</option>
+      <option>payments-v1 · specs/payments/v1/openapi.yaml</option>
+    </select>
+    <div class="seg" role="group" aria-label="Context">
+      <button class="on">dev</button><button>ci</button>
+    </div>
+    <span class="watch">Watching · checked 0.42 s ago</span>
+  </header>
+
+  <div class="main cols-3">
+    <!-- Outline -->
+    <aside class="pane">
+      <div class="pane-h"><h2>Project</h2><span class="spacer"></span><span class="muted small">~/acme/orders-service</span></div>
+      <ul class="tree">
+        <li class="grp">APIs</li>
+        <li><span>▾</span><span class="name"><b>orders-v2</b></span><span class="badge b-err">3</span><span class="badge b-warn">6</span></li>
+        <li class="l1 sel"><span class="name mono">v2/openapi.yaml</span><span class="badge b-err">2</span><span class="badge b-warn">3</span></li>
+        <li class="l1"><span class="name mono">v2/paths/orders.yaml</span><span class="badge b-err">1</span><span class="badge b-warn">1</span></li>
+        <li class="l1"><span class="name mono">v2/schemas/order.yaml</span><span class="badge b-warn">2</span></li>
+        <li class="l1"><span class="name mono">common/money.yaml</span><span class="badge b-mute" title="Shared by 3 APIs">shared ×3</span></li>
+        <li class="l1"><span class="name mono">common/problem.yaml</span><span class="badge b-mute">shared ×3</span></li>
+        <li><span>▸</span><span class="name">orders-v1 <span class="badge b-mute">deprecated</span></span><span class="badge b-warn">41</span></li>
+        <li><span>▸</span><span class="name">payments-v1</span><span class="badge b-ok">✓</span></li>
+
+        <li class="grp">Outline · orders-v2</li>
+        <li><span>▸</span><span class="name">info</span></li>
+        <li><span>▸</span><span class="name">servers</span></li>
+        <li><span>▾</span><span class="name">paths</span></li>
+        <li class="l1"><span class="name mono">/orders</span><span class="dot warn"></span></li>
+        <li class="l1"><span class="name mono">/orders/{orderId}</span><span class="dot err"></span></li>
+        <li class="l1"><span class="name mono">/orders/{orderId}/items</span><span class="dot err"></span></li>
+        <li><span>▸</span><span class="name">components.schemas</span><span class="dot warn"></span></li>
+        <li><span>▸</span><span class="name">components.securitySchemes</span><span class="dot warn"></span></li>
+      </ul>
+    </aside>
+
+    <!-- Code viewer -->
+    <section class="pane">
+      <div class="pane-h">
+        <span class="mono">specs/orders/v2/openapi.yaml</span>
+        <span class="badge b-mute">OpenAPI 3.1.0</span>
+        <span class="spacer"></span>
+        <span class="muted small">read-only</span>
+        <button class="btn small">Open in editor</button>
+      </div>
+      <div class="code">
+        <div class="ln"><span class="g"></span><span class="n">1</span><span class="t"><span class="k">openapi</span>: <span class="s">3.1.0</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">2</span><span class="t"><span class="k">info</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">3</span><span class="t">  <span class="k">title</span>: <span class="s">Orders API</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">4</span><span class="t">  <span class="k">version</span>: <span class="s">2.3.0</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">5</span><span class="t">  <span class="k">x-owner</span>: <span class="s">team-checkout</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">6</span><span class="t"><span class="k">servers</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">7</span><span class="t">  - <span class="k">url</span>: <span class="s">https://api.acme.example/v2</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">8</span><span class="t"><span class="k">paths</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">9</span><span class="t">  <span class="k">/orders</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">10</span><span class="t">    <span class="k">$ref</span>: <span class="s">./paths/orders.yaml</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">11</span><span class="t">  <span class="k">/orders/{orderId}</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">12</span><span class="t">    <span class="k">parameters</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">13</span><span class="t">      - <span class="k">$ref</span>: <span class="s">'#/components/parameters/OrderId'</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">14</span><span class="t">    <span class="k">get</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">15</span><span class="t">      <span class="k">operationId</span>: <span class="s">getOrder</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">16</span><span class="t">      <span class="k">responses</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">17</span><span class="t">        <span class="k">'200'</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">18</span><span class="t">          <span class="k">$ref</span>: <span class="s">'#/components/responses/Order'</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">19</span><span class="t">        <span class="k">'404'</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">20</span><span class="t">          <span class="k">$ref</span>: <span class="s">'#/components/responses/NotFound'</span></span></div>
+        <div class="ln hl-warn"><span class="g"><span class="dot warn"></span></span><span class="n">21</span><span class="t">    <span class="k">patch</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">22</span><span class="t">      <span class="k">operationId</span>: <span class="s">updateOrder</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">23</span><span class="t">      <span class="k">requestBody</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">24</span><span class="t">        <span class="k">$ref</span>: <span class="s">'#/components/requestBodies/OrderPatch'</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">25</span><span class="t">      <span class="k">responses</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">26</span><span class="t">        <span class="k">'200'</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">27</span><span class="t">          <span class="k">$ref</span>: <span class="s">'#/components/responses/Order'</span></span></div>
+        <div class="ln hl-err"><span class="g"><span class="dot err"></span></span><span class="n">28</span><span class="t">        <span class="k">'422'</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">29</span><span class="t">          <span class="k">description</span>: <span class="s">Validation failed</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">30</span><span class="t">          <span class="k">content</span>:</span></div>
+        <div class="ln hl-err"><span class="g"></span><span class="n">31</span><span class="t">            <span class="sq-err"><span class="k">application/json</span></span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n"></span>
+          <div class="inline-msg"><b class="mono">acme/error-format</b> · error — 4xx/5xx responses must use
+            <code>application/problem+json</code> (RFC 9457). <a href="#">Quick fix</a> · <a href="#">Explain</a></div>
+        </div>
+        <div class="ln"><span class="g"></span><span class="n">32</span><span class="t">              <span class="k">schema</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">33</span><span class="t">                <span class="k">$ref</span>: <span class="s">'#/components/schemas/ValidationError'</span></span></div>
+        <div class="ln hl-err"><span class="g"><span class="dot err"></span></span><span class="n">34</span><span class="t">  <span class="sq-err"><span class="k">/orders/{orderId}/items</span></span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n"></span>
+          <div class="inline-msg"><b class="mono">oas3.1/path-params-declared</b> · error — path template variable
+            <code>orderId</code> has no matching <code>in: path</code> parameter on <code>post</code>.
+            <span class="muted">OpenAPI 3.1 §4.8.9</span> · <a href="#">Quick fix</a></div>
+        </div>
+        <div class="ln"><span class="g"></span><span class="n">35</span><span class="t">    <span class="k">post</span>:</span></div>
+        <div class="ln hl-warn"><span class="g"><span class="dot warn"></span></span><span class="n">36</span><span class="t">      <span class="k">operationId</span>: <span class="sq-warn"><span class="s">add_order_item</span></span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">37</span><span class="t">      <span class="k">parameters</span>: []</span></div>
+        <div class="ln"><span class="g"></span><span class="n">38</span><span class="t">      <span class="k">requestBody</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">39</span><span class="t">        <span class="k">required</span>: <span class="s">true</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">40</span><span class="t">        <span class="k">content</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">41</span><span class="t">          <span class="k">application/json</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">42</span><span class="t">            <span class="k">schema</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">43</span><span class="t">              <span class="k">$ref</span>: <span class="s">'./schemas/order.yaml#/OrderItem'</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">44</span><span class="t">      <span class="k">responses</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">45</span><span class="t">        <span class="k">'201'</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">46</span><span class="t">          <span class="k">$ref</span>: <span class="s">'#/components/responses/OrderItem'</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">47</span><span class="t"><span class="k">components</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">48</span><span class="t">  <span class="k">securitySchemes</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">49</span><span class="t">    <span class="k">partnerKey</span>:</span></div>
+        <div class="ln"><span class="g"></span><span class="n">50</span><span class="t">      <span class="k">type</span>: <span class="s">apiKey</span></span></div>
+        <div class="ln hl-warn"><span class="g"><span class="dot warn"></span></span><span class="n">51</span><span class="t">      <span class="k">in</span>: <span class="sq-warn"><span class="s">query</span></span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">52</span><span class="t">      <span class="k">name</span>: <span class="s">api_key</span></span></div>
+        <div class="ln"><span class="g"></span><span class="n">53</span><span class="t"><span class="c"># … 214 more lines</span></span></div>
+      </div>
+    </section>
+
+    <!-- Issues -->
+    <aside class="pane">
+      <div class="pane-h"><h2>Health · orders-v2</h2><span class="spacer"></span><button class="btn small">Export ▾</button></div>
+      <div class="pane-b">
+        <div class="score">
+          <div class="ring" style="--v:72"><span>72</span></div>
+          <div>
+            <div class="counts">
+              <span class="badge b-err">3 errors</span>
+              <span class="badge b-warn">6 warnings</span>
+              <span class="badge b-info">4 info</span>
+            </div>
+            <div class="small muted mt">Context <b>dev</b> · ruleset acme/api-standards@2.1.0 · 112 rules</div>
+          </div>
+        </div>
+        <div class="baseline">Baseline: <b>39 existing</b> (accepted), <b>2 new</b> since baseline. In <b>ci</b> context, only new issues fail the build.</div>
+
+        <div class="cat">
+          <h3><span>Compliance</span><span class="badge b-err">1</span></h3>
+          <div class="issue sel">
+            <div class="row"><span class="dot err"></span><span class="rid">oas3.1/path-params-declared</span><span class="loc">openapi.yaml:34</span></div>
+            <div class="row"><span class="cite">OpenAPI 3.1.0 §4.8.9 Path Templating — <a href="#">read spec</a></span><span class="new-tag">NEW</span></div>
+            <p><code>POST /orders/{orderId}/items</code>: template variable <code>orderId</code> is not declared as a path parameter.</p>
+            <p class="why">Why it matters: generated clients and servers can't bind <code>{orderId}</code>; most code generators will fail or produce an unusable method.</p>
+            <div class="acts"><button class="btn small primary">Quick fix: add $ref OrderId</button><button class="btn small">Explain</button><button class="btn small">Waive…</button></div>
+          </div>
+        </div>
+
+        <div class="cat">
+          <h3><span>Design</span><span class="badge b-err">2</span></h3>
+          <div class="issue">
+            <div class="row"><span class="dot err"></span><span class="rid">acme/error-format</span><span class="loc">openapi.yaml:31</span></div>
+            <div class="row"><span class="cite">org pack acme/api-standards@2.1.0</span><span class="new-tag">NEW</span></div>
+            <p><code>PATCH /orders/{orderId}</code> 422 does not offer <code>application/problem+json</code>.</p>
+            <p class="why">Why it matters: consumers rely on one error shape across all Acme APIs.</p>
+            <div class="acts"><button class="btn small primary">Quick fix</button><button class="btn small">Explain</button></div>
+          </div>
+          <div class="issue">
+            <div class="row"><span class="dot err"></span><span class="rid">acme/paginated-lists</span><span class="loc">paths/orders.yaml:6</span></div>
+            <p><code>GET /orders</code> returns an array but has no <code>cursor</code> parameter.</p>
+            <div class="acts"><button class="btn small">Explain</button><button class="btn small">Waive…</button></div>
+          </div>
+        </div>
+
+        <div class="cat">
+          <h3><span>Security</span><span class="badge b-warn">1</span></h3>
+          <div class="issue">
+            <div class="row"><span class="dot warn"></span><span class="rid">specward/no-apikey-in-query</span><span class="loc">openapi.yaml:51</span></div>
+            <p>Security scheme <code>partnerKey</code> sends the API key in the query string.</p>
+            <p class="why">Why it matters: query strings end up in proxy and server logs.</p>
+          </div>
+        </div>
+
+        <div class="cat">
+          <h3><span>Naming</span><span class="badge b-warn">1</span></h3>
+          <div class="issue">
+            <div class="row"><span class="dot warn"></span><span class="rid">acme/operation-id-camel</span><span class="loc">openapi.yaml:36</span></div>
+            <p><code>add_order_item</code> should be camelCase: <code>addOrderItem</code>.</p>
+            <div class="acts"><button class="btn small primary">Quick fix: rename</button></div>
+          </div>
+        </div>
+
+        <div class="cat">
+          <h3><span>Docs</span><span class="badge b-warn">3</span></h3>
+          <div class="issue">
+            <div class="row"><span class="dot warn"></span><span class="rid">specward/operation-description</span><span class="loc">openapi.yaml:21</span></div>
+            <p><code>PATCH /orders/{orderId}</code> has no <code>description</code>.</p>
+          </div>
+          <div class="small muted">+ 2 more in schemas/order.yaml</div>
+        </div>
+
+        <div class="cat">
+          <h3><span>Governance</span><span class="badge b-info">4</span></h3>
+          <div class="issue">
+            <div class="row"><span class="dot info"></span><span class="rid">acme/sunset-for-deprecated</span><span class="loc">v1/openapi.yaml:3</span></div>
+            <p><code>orders-v1</code> is deprecated but has no <code>x-sunset</code> date.</p>
+          </div>
+          <div class="small muted">+ 3 more</div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <span>orders-v2 · 6 files · 1,284 lines</span>
+    <span>Parsed 38 ms · rules 61 ms</span>
+    <span>Engine 0.1.0 · zero runtime dependencies</span>
+    <span class="spacer"></span>
+    <span>.specward.yaml</span>
+  </footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Specward Playground (mockup)</title>
+<link rel="stylesheet" href="mockups.css">
+</head>
+<body>
+<div class="app">
+  <div class="mock-note"><span>Design mockup — non-functional, sample data.</span><a href="index.html">All mockups</a></div>
+
+  <header class="topbar">
+    <div class="brand"><span class="logo">S</span>Specward <span class="muted" style="font-weight:400">Playground</span></div>
+    <span class="spacer"></span>
+    <span class="privacy">🔒 Runs entirely in your browser — nothing uploaded</span>
+    <select class="select"><option>Ruleset: specward:recommended</option><option>Ruleset: paste .specward.yaml…</option></select>
+    <button class="btn">Share link</button>
+  </header>
+
+  <div class="main" style="grid-template-columns: 280px 1fr">
+    <aside class="pane">
+      <div class="pane-b">
+        <div class="drop">
+          <strong>Drop a folder or spec here</strong>
+          YAML or JSON · multi-file specs with relative <code>$ref</code>s work<br>
+          <span class="small">or <a href="#">choose a folder</a> · <a href="#">open a URL</a> · <a href="#">try a sample</a></span>
+        </div>
+        <h3 class="mt" style="margin-bottom:4px">Loaded · 7 files</h3>
+      </div>
+      <ul class="tree">
+        <li><span>▾</span><span class="name mono">orders-service/</span></li>
+        <li class="l1"><span class="name mono">.specward.yaml</span><span class="badge b-mute">config</span></li>
+        <li class="l1"><span>▾</span><span class="name mono">specs/orders/v2/</span></li>
+        <li class="l2 sel"><span class="name mono">openapi.yaml</span><span class="badge b-err">2</span></li>
+        <li class="l2"><span class="name mono">paths/orders.yaml</span><span class="badge b-err">1</span></li>
+        <li class="l2"><span class="name mono">schemas/order.yaml</span><span class="badge b-warn">2</span></li>
+        <li class="l1"><span>▾</span><span class="name mono">specs/common/</span></li>
+        <li class="l2"><span class="name mono">money.yaml</span><span class="badge b-ok">✓</span></li>
+        <li class="l2"><span class="name mono">problem.yaml</span><span class="badge b-ok">✓</span></li>
+      </ul>
+      <div class="pane-b">
+        <div class="baseline">
+          <b>1 remote $ref skipped</b><br>
+          <span class="mono">https://schemas.acme.internal/address.json</span> blocked by CORS. Drop the file to include it.
+        </div>
+      </div>
+    </aside>
+
+    <section class="pane">
+      <div class="pane-h">
+        <h2>Results · orders-v2</h2>
+        <span class="badge b-err">3 errors</span><span class="badge b-warn">6 warnings</span><span class="badge b-info">4 info</span>
+        <span class="spacer"></span>
+        <span class="small muted">Engine in Web Worker · 0.31 s</span>
+        <button class="btn small">Download SARIF</button>
+        <button class="btn small">Download HTML report</button>
+      </div>
+      <div class="pane-b" style="max-width:860px">
+        <div class="issue">
+          <div class="row"><span class="dot err"></span><span class="rid">oas3.1/path-params-declared</span><span class="loc">specs/orders/v2/openapi.yaml:34</span></div>
+          <div class="row"><span class="cite">OpenAPI 3.1.0 §4.8.9</span></div>
+          <p><code>POST /orders/{orderId}/items</code>: <code>orderId</code> is not declared as a path parameter.</p>
+<pre class="block">33 │       $ref: '#/components/schemas/ValidationError'
+34 │   /orders/{orderId}/items:
+   │            ^^^^^^^ not declared on post
+35 │     post:</pre>
+        </div>
+        <div class="issue">
+          <div class="row"><span class="dot err"></span><span class="rid">specward/error-responses</span><span class="loc">specs/orders/v2/paths/orders.yaml:4</span></div>
+          <p><code>POST /orders</code> defines no 4xx response.</p>
+          <p class="why">Why it matters: consumers can't tell what a rejected order looks like.</p>
+        </div>
+        <div class="issue">
+          <div class="row"><span class="dot err"></span><span class="rid">oas3.1/example-matches-schema</span><span class="loc">specs/orders/v2/schemas/order.yaml:41</span></div>
+          <p>Example for <code>Order.createdAt</code> is <code>"yesterday"</code>, which does not match <code>format: date-time</code>.</p>
+        </div>
+        <div class="issue">
+          <div class="row"><span class="dot warn"></span><span class="rid">specward/no-apikey-in-query</span><span class="loc">specs/orders/v2/openapi.yaml:51</span></div>
+          <p>Security scheme <code>partnerKey</code> sends the API key in the query string.</p>
+        </div>
+        <p class="small muted">+ 9 more · <a href="#">show all</a></p>
+
+        <div class="card mt">
+          <div class="card-h"><h2>Try a rule</h2><span class="spacer"></span><span class="small muted">rules run in a sandboxed worker with no network access</span></div>
+          <div class="card-b">
+<pre class="block">rules:
+  my/tags-required:
+    given: $.paths[*][*]
+    then: { field: tags, function: truthy }</pre>
+            <div class="flex mt"><button class="btn small primary">Run</button><span class="small muted">→ 3 matches in orders-v2</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer class="statusbar">
+    <span>Static site · no server · works offline after first load</span>
+    <span class="spacer"></span>
+    <span>Engine 0.1.0</span>
+  </footer>
+</div>
+</body>
+</html>

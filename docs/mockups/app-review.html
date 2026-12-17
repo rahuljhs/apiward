@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Specward — Review (mockup)</title>
+<link rel="stylesheet" href="mockups.css">
+</head>
+<body>
+<div class="app">
+  <div class="mock-note"><span>Design mockup — non-functional, sample data.</span><a href="index.html">All mockups</a></div>
+
+  <header class="topbar">
+    <div class="brand"><span class="logo">S</span>Specward</div>
+    <nav class="tabs">
+      <a href="app-validate.html">Validate</a>
+      <a class="active" href="app-review.html">Review</a>
+      <a href="app-rules.html">Rules</a>
+    </nav>
+    <div class="spacer"></div>
+    <span class="muted small">API</span>
+    <select class="select"><option>orders-v2</option><option>orders-v1 [deprecated]</option></select>
+    <span class="muted small">base</span>
+    <select class="select"><option>main @ 4e1c9a2</option></select>
+    <span class="muted">→</span>
+    <span class="muted small">head</span>
+    <select class="select"><option>feat/order-items @ b77d013</option></select>
+    <div class="seg"><button>dev</button><button class="on">ci</button></div>
+  </header>
+
+  <div class="main cols-2">
+    <section class="pane">
+      <div class="pane-b">
+        <div class="flex" style="margin-bottom:14px">
+          <h2 style="font-size:15px">orders-v2: main → feat/order-items</h2>
+          <span class="badge b-break">1 breaking</span>
+          <span class="badge b-warn">2 risky</span>
+          <span class="badge b-ok">4 safe</span>
+          <span class="badge b-err">2 new violations</span>
+          <span class="spacer"></span>
+          <span class="small muted">Lineage: orders-v2 supersedes orders-v1 · breaking changes inside v2 are blocked</span>
+        </div>
+
+        <div class="card">
+          <div class="card-h"><h2>Breaking changes</h2><span class="spacer"></span><span class="small muted">blocks merge in ci</span></div>
+          <div class="card-b" style="padding:0">
+            <table>
+              <thead><tr><th>Class</th><th>Change</th><th>Where</th><th>Rule</th></tr></thead>
+              <tbody>
+                <tr><td><span class="badge b-break">breaking</span></td><td>Response field <code>total</code> removed from <code>Order</code></td><td class="mono">GET /orders/{orderId} 200</td><td class="mono">diff/response-property-removed</td></tr>
+                <tr><td><span class="badge b-warn">risky</span></td><td>Enum <code>OrderStatus</code> gained value <code>on_hold</code></td><td class="mono">schemas/order.yaml</td><td class="mono">diff/response-enum-added</td></tr>
+                <tr><td><span class="badge b-warn">risky</span></td><td><code>limit</code> maximum lowered 500 → 100</td><td class="mono">GET /orders</td><td class="mono">diff/param-range-narrowed</td></tr>
+                <tr><td><span class="badge b-ok">safe</span></td><td>Operation added</td><td class="mono">POST /orders/{orderId}/items</td><td class="mono">diff/operation-added</td></tr>
+                <tr><td><span class="badge b-ok">safe</span></td><td>Optional request field <code>giftMessage</code> added</td><td class="mono">PATCH /orders/{orderId}</td><td class="mono">diff/request-property-added</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-h"><h2>Semantic diff</h2><span class="spacer"></span><span class="small muted">by operation — not a text diff</span><button class="btn small">Show text diff</button></div>
+          <div class="card-b" style="padding:0">
+            <div class="diff-op">
+              <span class="method" style="color:var(--ok)">+ POST</span>
+              <div><span class="mono">/orders/{orderId}/items</span>
+                <ul class="chg"><li class="add">operation addOrderItem</li><li class="add">requestBody OrderItem (required)</li><li class="add">response 201 OrderItem</li></ul>
+              </div>
+              <span class="badge b-ok">safe</span>
+            </div>
+            <div class="diff-op">
+              <span class="method">GET</span>
+              <div><span class="mono">/orders/{orderId}</span>
+                <ul class="chg"><li class="del">200 → Order.total (Money)</li><li class="add">200 → Order.totals (OrderTotals)</li></ul>
+              </div>
+              <span class="badge b-break">breaking</span>
+            </div>
+            <div class="diff-op">
+              <span class="method">PATCH</span>
+              <div><span class="mono">/orders/{orderId}</span>
+                <ul class="chg"><li class="add">request OrderPatch.giftMessage (string, optional)</li><li class="mod">422 description "Invalid" → "Validation failed"</li></ul>
+              </div>
+              <span class="badge b-ok">safe</span>
+            </div>
+            <div class="diff-op">
+              <span class="method">GET</span>
+              <div><span class="mono">/orders</span>
+                <ul class="chg"><li class="mod">query limit: maximum 500 → 100</li></ul>
+              </div>
+              <span class="badge b-warn">risky</span>
+            </div>
+            <div class="diff-op">
+              <span class="method muted">schema</span>
+              <div><span class="mono">OrderStatus</span> <span class="small muted">(used by 4 operations)</span>
+                <ul class="chg"><li class="add">enum value on_hold</li></ul>
+              </div>
+              <span class="badge b-warn">risky</span>
+            </div>
+            <div class="diff-op">
+              <span class="method muted">shared</span>
+              <div><span class="mono">common/money.yaml</span> <span class="small muted">unchanged · also used by orders-v1, payments-v1</span></div>
+              <span class="badge b-mute">—</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-h"><h2>New violations</h2><span class="badge b-err">2</span><span class="spacer"></span><span class="small muted">baseline 41 → 39 existing (↓2)</span></div>
+          <div class="card-b">
+            <div class="issue">
+              <div class="row"><span class="dot err"></span><span class="rid">oas3.1/path-params-declared</span><span class="loc">openapi.yaml:34</span></div>
+              <p><code>POST /orders/{orderId}/items</code>: <code>orderId</code> not declared. <span class="cite">§4.8.9</span></p>
+            </div>
+            <div class="issue">
+              <div class="row"><span class="dot err"></span><span class="rid">acme/error-format</span><span class="loc">openapi.yaml:31</span></div>
+              <p><code>PATCH /orders/{orderId}</code> 422 missing <code>application/problem+json</code>.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-h"><h2>Changelog (generated)</h2><span class="spacer"></span><button class="btn small">Copy Markdown</button></div>
+          <div class="card-b">
+<pre class="block">## orders-v2 2.4.0
+
+### ⚠️ Breaking
+- `GET /orders/{orderId}`: `total` removed from the response; use `totals.grandTotal`.
+
+### Added
+- `POST /orders/{orderId}/items`: add an item to an existing order.
+- `PATCH /orders/{orderId}`: optional `giftMessage`.
+
+### Changed
+- `GET /orders`: `limit` maximum is now 100 (was 500).
+- `OrderStatus` may now be `on_hold`; clients should handle unknown values.</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="pane">
+      <div class="pane-h"><h2>Verdict</h2></div>
+      <div class="pane-b">
+        <div class="issue" style="border-color:var(--err)">
+          <div class="row"><b style="color:var(--err)">✖ Would fail CI</b><span class="loc">exit 2</span></div>
+          <p class="small">1 breaking change inside major version v2, and 2 new violations.</p>
+          <p class="small muted">Options: restore <code>total</code> (deprecate it first), move the change to v3, or request a waiver.</p>
+        </div>
+
+        <h3 class="mt" style="margin-bottom:8px">Waiver request</h3>
+        <div class="card">
+          <div class="card-h"><span class="badge b-break">breaking</span><span class="mono small">diff/response-property-removed</span><span class="spacer"></span><span class="badge b-warn">pending</span></div>
+          <div class="card-b">
+            <div class="field"><label>Target</label><div class="val mono small">orders-v2 · GET /orders/{orderId} 200 · Order.total</div></div>
+            <div class="field"><label>Reason</label><div class="val small"><code>total</code> was never populated in production (always null since 2.0); no known consumers read it. Confirmed via gateway logs (OPS-2291).</div></div>
+            <div class="flex">
+              <div class="field" style="flex:1"><label>Requested by</label><div class="val small">@priya (team-checkout)</div></div>
+              <div class="field" style="flex:1"><label>Expires</label><div class="val small">2027-03-31</div></div>
+            </div>
+            <div class="field"><label>Will be written to</label><div class="val mono small">.specward/waivers.yaml</div></div>
+            <div class="flex mt">
+              <button class="btn primary">Approve</button>
+              <button class="btn danger">Reject</button>
+              <span class="spacer"></span>
+              <button class="btn small">Comment</button>
+            </div>
+            <p class="small muted mt">Approval requires a member of <code>@acme/api-reviewers</code> (from CODEOWNERS for <code>.specward/</code>).</p>
+          </div>
+        </div>
+
+        <h3 class="mt" style="margin-bottom:8px">Active waivers · orders-v2</h3>
+        <table>
+          <tbody>
+            <tr><td class="mono small">acme/paginated-lists</td><td class="small">GET /orders/search</td><td class="small muted">exp. 2027-01-15</td></tr>
+            <tr><td class="mono small">specward/no-apikey-in-query</td><td class="small">partnerKey</td><td class="small" style="color:var(--warn)">exp. in 9 days</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <span>Compared 2 refs · 6 files each · 0.9 s</span>
+    <span class="spacer"></span>
+    <span>.specward.yaml · context ci</span>
+  </footer>
+</div>
+</body>
+</html>
