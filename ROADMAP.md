@@ -1,57 +1,64 @@
 # Roadmap
 
-Requirement IDs refer to [docs/requirements.md](docs/requirements.md).
+Requirement IDs and decisions (D1–D8) refer to [docs/requirements.md](docs/requirements.md).
 
-## Phase 0: Design (current)
+## Phase 0: Design ✅
 - [x] Requirements, architecture, ADRs, mockups
 - [x] Baseline benchmarks of existing tools
 - [x] Landscape review of existing tools ([docs/landscape.md](docs/landscape.md))
 - [x] Format-neutral core with format packs ([ADR 0007](docs/adr/0007-format-packs.md))
-- [ ] Name availability check (npm, GitHub org, domain)
-- [ ] Resolve open questions Q2–Q8
+- [x] Name: Apiward; npm and GitHub available (D1)
+- [x] Open questions resolved (D2–D8)
+- [ ] Domain check
+- [ ] Interview 3–5 teams that used Optic or Spectral + oasdiff (requirements §8)
 
-## Phase 1: Foundations (zero-dependency infrastructure)
-Built in this order so JSON specs work early:
-1. [ ] Repo tooling: workspace, `node:test`, zero-deps CI check, bench harness, vendored suites
+## Phase 1: End-to-end on JSON
+Prove the architecture end to end on real data before building the remaining parsers:
+1. [ ] Repo tooling: workspace, `node:test`, zero-dependency CI check, format-neutral-core check, bench harness with the Stripe and GitHub specs, vendored suites
 2. [ ] JSON parser with positions (JSONTestSuite)
-3. [ ] RFC 9535 JSONPath + selector compiler (JSONPath CTS)
-4. [ ] JSON Schema validator: 2020-12, OAS 3.0 dialect, draft-04 (JSON-Schema-Test-Suite)
-5. [ ] YAML 1.2 parser with positions (yaml-test-suite), alias-expansion limits
+3. [ ] Engine skeleton: shared Node tree, host interface, `FormatPack` interface, single-pass typed walker
+4. [ ] OpenAPI format pack with about 5 compliance rules (e.g. path params declared, unique `operationId`, unresolved `$ref`)
+5. [ ] `apiward check` with text and SARIF output and exit codes
+6. [ ] **Measure the GitHub spec against the budget (< 3 s, < 1 GB) in CI**
 
-## Phase 2: MVP, v1.0 (OpenAPI)
-- [ ] Format-neutral core + `FormatPack` interface; OpenAPI as the first pack (FR-FMT-1/2)
-- [ ] GraphQL spike (types + change catalog only) to validate the interface before freezing it (NFR-EXT-3)
+## Phase 2: Foundations
+7. [ ] RFC 9535 JSONPath + selector compiler (JSONPath CTS)
+8. [ ] JSON Schema validator: 2020-12, OAS 3.0 dialect, draft-04 (JSON-Schema-Test-Suite)
+9. [ ] YAML 1.2 parser with positions (yaml-test-suite), alias-expansion limits, ambiguous-scalar warnings (FR-CP-3)
+10. [ ] GraphQL spike (types + change catalog only) to validate the `FormatPack` interface (NFR-EXT-3)
+
+## Phase 3: v1.0, "the Optic replacement" (OpenAPI)
 - [ ] Project model: config, APIs, entry resolution, shared fragments, `init` (FR-IN)
-- [ ] Spec compliance 3.0 + 3.1 with citations, conformance corpus (FR-SC)
-- [ ] Single-pass rule engine; Tier 1 + Tier 3 rules; rule tests (FR-RU)
+- [ ] Full spec compliance for 3.0 + 3.1 with citations; conformance corpus (FR-SC)
+- [ ] Custom rules: Tier 1 YAML + Tier 3 TS, sandboxed; rule tests; packs from local paths and npm (FR-RU, D5)
 - [ ] `apiward:recommended` completeness rules (FR-CP-1)
 - [ ] Baselines (FR-BL)
-- [ ] Breaking-change diff with lineage (FR-BC-1–3)
-- [ ] CLI: `init`, `check`, `explain`, `baseline`, `rules test`, `diff`; text/JSON/SARIF; exit codes
-- [ ] Performance budgets met in CI (NFR-PERF-1/2)
+- [ ] Breaking-change diff with version lineage (FR-BC-1–3)
+- [ ] CLI: `init`, `check`, `explain`, `baseline`, `rules test`, `diff`; text/JSON/SARIF
+- [ ] Performance budgets met (NFR-PERF-1/2)
 
-## Phase 3: v1.1, developer loop and CI polish
+## Phase 4: v1.1, developer loop and CI polish
 - [ ] LSP server + VS Code extension
 - [ ] Watch mode, incremental checks
 - [ ] Markdown PR comment, JUnit, GitHub Action, GitLab template, Docker image
 - [ ] Spectral ruleset import
-- [ ] Tier 2 expressions
 
-## Phase 4: v1.2, reviewers and the web
+## Phase 5: v1.2, reviewers and the web
+- [ ] Static web playground, growing into the web reviewer app (D2)
 - [ ] Waivers with expiry and approval
-- [ ] Static web playground
 - [ ] OpenAPI 3.2 and Swagger 2.0
 - [ ] Cross-API and lifecycle rules
 
-## Phase 5: v1.3, more API formats
+## Phase 6: v1.3, more API formats
 - [ ] AsyncAPI 2.x/3.x pack (reuses JSON/YAML + JSON Schema)
-- [ ] GraphQL SDL pack: own parser, compliance, breaking/dangerous/safe catalog
+- [ ] GraphQL SDL pack, schema only (D6), subgraphs as separate APIs (D7)
 - [ ] Cross-format rules on shared concepts; mixed-format projects
 
 ## Later
-- [ ] Desktop reviewer app (SwiftUI or Tauri, see Q2)
+- [ ] Tier 2 inline expressions, designed from real rules (D3)
+- [ ] Remote rule packs from git refs (D5)
+- [ ] Native SwiftUI Mac app over JSON-RPC, if there is demand (D2)
 - [ ] Drift check for code-generated specs
 - [ ] Health score trends and compliance reports
-- [ ] Arazzo pack (workflows checked against OpenAPI APIs)
-- [ ] Protobuf pack
-- [ ] GraphQL operations and federation (Q6, Q7)
+- [ ] Cross-format consistency rules (D8)
+- [ ] Arazzo pack; protobuf pack
