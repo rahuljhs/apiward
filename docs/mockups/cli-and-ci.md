@@ -240,7 +240,7 @@ HTTP/1.1 422 Unprocessable Content
 Content-Type: application/problem+json
 
 {
-  "type": "https://apiward.dev/problems/contract-violation",
+  "type": "https://cdn.jsdelivr.net/npm/apiward@1/problems/contract-violation.md",
   "title": "Request does not match the orders-v2 contract",
   "status": 422,
   "issues": [{

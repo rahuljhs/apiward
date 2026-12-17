@@ -9,7 +9,8 @@ Requirement IDs and decisions (D1–D8) refer to [docs/requirements.md](docs/req
 - [x] Format-neutral core with format packs ([ADR 0007](docs/adr/0007-format-packs.md))
 - [x] Name: Apiward (D1); npm `apiward@0.0.1` placeholder published 2026-12-17; `@apiward` scope owned (npm account `apiward`)
 - [x] Open questions resolved (D2–D8)
-- [ ] Domain check
+- [x] No domain needed: permanent URLs via the npm package + jsDelivr, schema in SchemaStore (D9)
+- [ ] Appeal the GitHub org `apiward` suspension (optional; GitHub Pages can stay on the personal account)
 - [ ] Interview 3–5 teams that used Optic or Spectral + oasdiff (requirements §8)
 
 ## Phase 1: End-to-end on JSON
@@ -35,6 +36,7 @@ Prove the architecture end to end on real data before building the remaining par
 - [ ] Baselines (FR-BL)
 - [ ] Breaking-change diff with version lineage (FR-BC-1–3)
 - [ ] CLI: `init`, `check`, `explain`, `baseline`, `rules test`, `diff`; text/JSON/SARIF
+- [ ] Ship `schema/config-v1.json` and `problems/*.md` in the npm package; register the config schema in SchemaStore (D9)
 - [ ] Performance budgets met (NFR-PERF-1/2)
 
 ## Phase 4: v1.1, developer loop and CI polish

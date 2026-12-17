@@ -256,6 +256,7 @@ Resolved on 2026-12-17.
 | D6 | GraphQL client operations | **Schema only** in the first GraphQL pack | Different audience (client developers); graphql-eslint covers operations |
 | D7 | GraphQL federation | **Out of scope**; each subgraph is linted as its own API | Composition is the core business of Apollo and Hive |
 | D8 | Cross-format consistency rules | **Later; no decision needed now** | Adds a new config key when built; existing configs keep working |
+| D9 | Domain and permanent URLs | **No domain.** Permanent URLs (config JSON Schema, problem `type` URIs) are files in the `apiward` npm package, served by jsDelivr (`https://cdn.jsdelivr.net/npm/apiward@1/…`); the config schema is also registered in SchemaStore so editors match `.apiward.yaml` with no URL. Docs and the web app go on GitHub Pages | `apiward.dev`/`.com` are taken; the GitHub org `apiward` was auto-suspended on creation (appeal pending). The npm package is owned and works, and the major version in the URL keeps schemas stable across releases |
 
 ## 8. Validate demand before and during Phase 1
 
