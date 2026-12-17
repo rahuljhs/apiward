@@ -1,0 +1,177 @@
+# Specward rules
+
+Status: **Draft v0.1** · Requirements: FR-RU-1 … FR-RU-14
+
+---
+
+## 1. Layering
+
+Rules come from layers. Each layer can add rules or tighten severities. **Only waivers can relax spec-compliance rules**, and only one issue at a time.
+
+```
+1. Spec compliance        built-in, locked          oas3.1/*, oas3.0/*, swagger2/*
+2. Extended packs         extends: [...]            specward:recommended, github:acme/api-standards@v2
+3. Project rules          .specward.yaml rules:     acme/plural-collections
+4. Per-API overrides      apis.<id>.rules:          orders-v2 → acme/error-format: error
+5. Waivers                x-specward-waive / file   one issue, reason + owner + expiry
+```
+
+Later layers win, except that layers 2–4 can never set a compliance rule to `off`.
+
+## 2. Rule anatomy
+
+```yaml
+rules:
+  acme/error-format:                # stable ID: <namespace>/<name>
+    category: design                # compliance|security|design|naming|docs|governance|lifecycle
+    severity: { dev: warn, ci: error }   # or a single value: error|warn|info|hint|off
+    message: "{{method}} {{path}} {{code}} must use application/problem+json"
+    why: >
+      Consumers parse one error shape for all endpoints. RFC 9457 is the standard.
+    docs: https://wiki.acme.example/api/errors
+    given: $.paths[*][*].responses[?(@property >= '400')]
+    then:
+      field: content
+      function: hasKey
+      args: { key: application/problem+json }
+    fix: add-problem-json-response  # optional; a built-in or pack-provided fix
+    examples:
+      good: fixtures/error-ok.yaml
+      bad:  fixtures/error-missing.yaml
+    tests:
+      pass: [fixtures/error-ok.yaml]
+      fail:
+        - file: fixtures/error-missing.yaml
+          expect: [{ pointer: "/paths/~1orders/post/responses/422" }]
+```
+
+Required fields: `given`, one of `then` / `assert` / `function`, and `message`. Recommended: `why`, `docs`, `tests`. `specward rules lint` warns when they are missing.
+
+## 3. The three tiers
+
+### Tier 1: declarative (no code)
+
+`given` (an RFC 9535 JSONPath, or a semantic selector) plus `then` (built-in functions):
+
+| Function | Purpose |
+|---|---|
+| `truthy` / `falsy` / `defined` / `undefined` | Presence checks |
+| `pattern` | Regex `match` / `notMatch` |
+| `casing` | `camel`, `pascal`, `kebab`, `snake`, `macro`, `flat` |
+| `enumeration` | Value in a fixed list |
+| `length` | Min/max length of strings, arrays, objects |
+| `hasKey` / `keys` | Required or allowed keys |
+| `schema` | Validate the node against an inline JSON Schema |
+| `unique` | No duplicates across the selection (e.g. `operationId`) |
+| `xor` / `or` | Exactly one / at least one of several fields |
+| `refTarget` | `$ref` points into an allowed location |
+
+**Semantic selectors** are shortcuts that follow OpenAPI structure through `$ref`s and work across versions:
+
+```yaml
+given: { type: Operation }              # every operation, any version
+given: { type: Schema, where: request } # schemas used in request bodies
+given: { type: Parameter, in: query }
+```
+
+### Tier 2: expressions
+
+For small logic without writing a file. Expressions use a safe JS-like subset parsed by Specward (no `eval`, no I/O).
+
+```yaml
+acme/paginated-lists:
+  given: { type: Operation, method: get }
+  when:   "responses['200'].content['application/json'].schema.type == 'array'"
+  assert: "parameters.some(p => p.name == 'cursor')"
+  message: "List endpoint {{path}} must support cursor pagination"
+```
+
+### Tier 3: JavaScript / TypeScript
+
+For anything else. Runs sandboxed: no files, network or processes.
+
+```ts
+// rules/id-readonly.ts
+import { rule } from "@specward/rule-api";   // types only, erased at runtime
+
+export default rule({
+  id: "acme/id-readonly",
+  category: "design",
+  given: { type: "Schema" },
+  check(schema, ctx) {
+    const id = schema.properties?.id;
+    if (id && !id.readOnly) {
+      ctx.report({
+        message: "`id` must be readOnly",
+        at: ctx.pointer("properties", "id"),
+        fix: { set: { readOnly: true } },
+      });
+    }
+  },
+});
+```
+
+`ctx` API: `report`, `pointer`, `resolve(ref)`, `api` (ID, status, version lineage), `version` (`3.0` / `3.1` / …), `context` (`dev` / `ci`), `options` (from config).
+
+## 4. Cross-API and lifecycle rules (v1.x)
+
+Rules with `scope: project` receive every API in the project:
+
+```yaml
+acme/shared-money-identical:
+  scope: project
+  function: identicalSchemas
+  args: { pointer: "/components/schemas/Money" }
+
+specward/removed-must-be-deprecated:      # built-in lifecycle rule
+  scope: lineage                          # runs on each (predecessor, successor) pair
+```
+
+## 5. Quick fixes
+
+A fix is a structured edit that applies to the original file at the issue's location, which is why ranges are kept per file (FR-OUT-2):
+
+```ts
+type Fix =
+  | { set: Record<string, unknown> }                 // add/replace keys on the node
+  | { remove: string[] }
+  | { insert: { pointer: string; value: unknown } }
+  | { rename: { from: string; to: string } }
+  | { named: string; args?: unknown };                // e.g. add-problem-json-response
+```
+
+Fixes are applied by `specward check --fix` and offered as LSP code actions. When editing YAML, comments and formatting are preserved, because the parser keeps exact source ranges.
+
+## 6. Rule packs
+
+A pack is a folder or package with a `specward-pack.yaml`:
+
+```yaml
+name: "@acme/api-standards"
+version: 2.3.0
+specward: ">=1.0 <2"        # compatible engine range
+extends: [specward:recommended]
+rules: { ... }              # or rules/*.yaml + rules/*.ts
+fixes: fixes/*.ts
+docs: docs/
+```
+
+Referenced as `npm:@acme/api-standards@^2`, `github:acme/api-standards@v2.3.0`, or `./standards`. Resolved versions are pinned with content hashes in `specward.lock`.
+
+## 7. Testing rules
+
+```bash
+specward rules test               # runs tests: blocks of every project/local-pack rule
+specward rules test acme/error-format --watch
+specward rules lint               # missing why/docs/tests, slow selectors, ID collisions
+```
+
+## 8. Spectral compatibility (v1.x)
+
+`specward import spectral .spectral.yaml` converts `given`/`then`/core functions to Tier 1, maps `spectral:oas` rules to their Specward equivalents, and wraps JS custom functions as Tier 3 rules where they only use the document and options. Anything that can't be converted is listed with a reason.
+
+## 9. Naming conventions
+
+- `oas2/…`, `oas3.0/…`, `oas3.1/…`, `oas3.2/…`: built-in compliance rules (locked)
+- `specward/…`: built-in recommended rules
+- `<org>/…`: custom rules; the namespace should match the pack name
