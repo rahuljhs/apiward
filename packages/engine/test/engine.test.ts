@@ -102,9 +102,10 @@ describe("engine walk", () => {
     });
     assert.deepEqual(
       result.issues.map((i) => [i.ruleId, i.location.pointer]),
+      // Sorted by source position: /items/2 comes before /defs/a in the file.
       [
-        ["toy/item-name", "/defs/a"],
         ["toy/ref-resolves", "/items/2"],
+        ["toy/item-name", "/defs/a"],
       ],
     );
   });
