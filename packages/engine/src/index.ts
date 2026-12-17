@@ -6,3 +6,4 @@ export * from "./rules.ts";
 export * from "./engine.ts";
 export * from "./schema.ts";
 export { parseJson } from "./syntax/json.ts";
+export * from "./report/index.ts";

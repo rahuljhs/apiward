@@ -28,7 +28,7 @@ export interface ApiResult {
   readonly format?: string;
   readonly version?: string;
   readonly issues: readonly Issue[];
-  /** Problems with the tool's input itself (missing file, unknown format): exit code 3. */
+  /** Problems with the tool's input itself (missing file, unknown format): exit code 3. Messages don't repeat the API ID or path. */
   readonly toolErrors: readonly string[];
   readonly stats: { readonly documents: number; readonly nodesVisited: number };
 }
@@ -62,7 +62,7 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
     text = await options.host.readText(api.entry);
   } catch (err) {
     const reason = err instanceof HostError && err.code === "not-found" ? "file not found" : String(err);
-    return { api: api.id, issues: [], toolErrors: [`${api.entry}: ${reason}`], stats: empty };
+    return { api: api.id, issues: [], toolErrors: [reason], stats: empty };
   }
 
   const pack = pickPack(api, text, options.packs);
@@ -71,7 +71,7 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
     return {
       api: api.id,
       issues: [],
-      toolErrors: [`${api.entry}: not a recognized API description (supported formats: ${known})`],
+      toolErrors: [`not a recognized API description (supported formats: ${known})`],
       stats: empty,
     };
   }
