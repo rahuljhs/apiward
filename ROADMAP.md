@@ -13,14 +13,14 @@ Requirement IDs and decisions (D1–D8) refer to [docs/requirements.md](docs/req
 - [ ] GitHub name `apiward`: appeal filed to convert the suspended account into an organization (optional; GitHub Pages can stay on the personal account)
 - [ ] Interview 3–5 teams that used Optic or Spectral + oasdiff (requirements §8)
 
-## Phase 1: End-to-end on JSON
+## Phase 1: End-to-end on JSON ✅
 Prove the architecture end to end on real data before building the remaining parsers:
-1. [ ] Repo tooling: workspace, `node:test`, zero-dependency CI check, format-neutral-core check, bench harness with the Stripe and GitHub specs, vendored suites
-2. [ ] JSON parser with positions (JSONTestSuite)
-3. [ ] Engine skeleton: shared Node tree, host interface, `FormatPack` interface, single-pass typed walker; reserve the `generateExample` / `validateInstance` API shape (NFR-EXT-4)
-4. [ ] OpenAPI format pack with about 5 compliance rules (e.g. path params declared, unique `operationId`, unresolved `$ref`)
-5. [ ] `apiward check` with text and SARIF output and exit codes
-6. [ ] **Measure the GitHub spec against the budget (< 3 s, < 1 GB) in CI**
+1. [x] Repo tooling: workspace, `node:test`, zero-dependency CI check, format-neutral-core check, bench harness with the Stripe and GitHub specs, vendored suites
+2. [x] JSON parser with positions (JSONTestSuite: 100% of y_/n_; 1.8–2× JSON.parse)
+3. [x] Engine skeleton: shared Node tree, host interface, `FormatPack` interface, single-pass typed walker; reserve the `generateExample` / `validateInstance` API shape (NFR-EXT-4)
+4. [x] OpenAPI format pack with 6 compliance rules (e.g. path params declared, unique `operationId`, unresolved `$ref`)
+5. [x] `apiward check` and `explain`, with text, JSON and SARIF output and exit codes
+6. [x] **GitHub spec against the budget (< 3 s, < 1 GB): 159 ms, 268 MB** (bench job in CI)
 
 ## Phase 2: Foundations
 7. [ ] RFC 9535 JSONPath + selector compiler (JSONPath CTS)
