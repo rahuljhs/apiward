@@ -6,3 +6,6 @@ coverage/
 .DS_Store
 bench/specs/*.json
 bench/specs/*.yaml
+
+# Personal test specs and scratch files (never committed)
+local/
