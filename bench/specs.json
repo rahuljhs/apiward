@@ -1,0 +1,17 @@
+{
+  "//": "Large public specs used for performance budgets (NFR-PERF-1/2). Pinned by commit and sha256.",
+  "specs": [
+    {
+      "name": "stripe",
+      "url": "https://raw.githubusercontent.com/stripe/openapi/5c8a12aa590678845b5c19de47378aa099ff78bf/openapi/spec3.json",
+      "sha256": "7cff4cc46d0654101a36a3302f7544640f5f73e4f3cad6f264f0e23c19fa1776",
+      "budget": { "ms": 3000, "mb": 1024 }
+    },
+    {
+      "name": "github",
+      "url": "https://raw.githubusercontent.com/github/rest-api-description/38eaa94c7f7a337dc780266c49e85ab360bc52d2/descriptions/api.github.com/api.github.com.json",
+      "sha256": "8895ab12ed54e05952c7af35b66572cf05c3ac7b810f7dd38fd0d6a64eba31db",
+      "budget": { "ms": 3000, "mb": 1024 }
+    }
+  ]
+}

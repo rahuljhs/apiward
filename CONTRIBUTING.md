@@ -10,6 +10,27 @@ Apiward is in the **design phase**. The most useful contributions right now are 
 - **Performance is a feature.** Changes must keep the `bench/` budgets.
 - **Every rule explains itself.** New rules need `why`, `docs` and `tests`.
 
+## Development
+
+Requirements: Node 24 or later. Node runs the TypeScript sources directly, so there is no build step.
+
+```bash
+npm install                 # installs the only dev dependencies: typescript, @types/node
+npm test                    # node:test across all packages
+npm run typecheck           # tsc for everything, plus tsconfig.core.json (engine and format packs, no Node/DOM types)
+npm run check:deps          # zero-dependency and format-neutral-engine rules
+npm run ci                  # all of the above, as CI runs it
+
+npm run apiward -- check path/to/openapi.json          # run the CLI from source
+npm run apiward -- check spec.json --format sarif      # text | json | sarif
+npm run apiward -- explain oas3.1/path-params-declared
+
+npm run bench:fetch         # download the pinned Stripe and GitHub specs (once)
+npm run bench               # check them against the performance budgets
+```
+
+Code style: erasable TypeScript only (no enums, namespaces or constructor parameter properties), because Node strips types rather than compiling them.
+
 ## Decisions
 
 Significant design changes need an ADR in `docs/adr/` (use the template).
