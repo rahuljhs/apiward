@@ -6,6 +6,7 @@ import {
   HostError,
   renderChangelog,
   type ApiGraph,
+  type ChangeWaiver,
   type DiffResult,
   type FormatPack,
   type Host,
@@ -99,6 +100,7 @@ export async function diffProject(
   base: GitRevisionHost,
   only: readonly string[],
   today: string,
+  acknowledgements: readonly ChangeWaiver[] = [],
 ): Promise<ApiDiff[]> {
   const out: ApiDiff[] = [];
   for (const api of config.apis.filter((a) => only.length === 0 || only.includes(a.id))) {
@@ -129,7 +131,8 @@ export async function diffProject(
 
     const before = await load(pack, base, source.entry, baseFiles);
     const after = await load(pack, head, api.entry, headFiles);
-    const result = diffApis(before, after, pack, { lineage, today, root: config.root });
+    const acks = acknowledgements.filter((a) => a.api === undefined || a.api === api.id);
+    const result = diffApis(before, after, pack, { lineage, today, root: config.root, acknowledgements: acks });
     out.push({ api: api.id, ...(source !== api ? { against: source.id } : {}), result });
   }
   return out;
@@ -191,6 +194,11 @@ export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: b
       const tag = c.acknowledged ? ` (acknowledged: ${c.acknowledged.reason})` : c.class === "breaking" && !c.fails ? " (allowed)" : "";
       const times = count > 1 ? ` (×${count} media types)` : "";
       lines.push(`  ${MARK[c.class]} ${c.class.padEnd(8)} ${c.message}${times}${tag}  ${c.kind}${where}`);
+      if (c.fails) {
+        // What to add to the waivers file if the break is intentional (FR-BC-4).
+        const subject = count > 1 ? `${c.subject.split(" ").slice(0, 2).join(" ")} *` : c.subject;
+        lines.push(`      to accept: - { change: ${c.kind}, api: ${d.api}, subject: ${JSON.stringify(subject)}, reason: "…" }`);
+      }
     }
     const s = r.summary;
     lines.push(`  ${s.breaking} breaking, ${s.risky} risky, ${s.safe} safe${options.showSafe || s.safe === 0 ? "" : " (--show-safe to list)"}`, "");

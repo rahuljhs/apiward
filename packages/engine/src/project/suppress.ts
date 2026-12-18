@@ -89,13 +89,60 @@ export interface WaiverProblem {
 }
 
 /** Parse a waivers file (configuration.md: a list of {rule, api, pointer, reason, owner, expires}). */
-export function parseWaivers(text: string, uri: string): { waivers: Waiver[]; problems: WaiverProblem[] } {
+/** An acknowledged breaking change (FR-BC-4): a waivers-file entry with `change` instead of `rule`. */
+export interface ChangeWaiver {
+  /** Change kind (e.g. "operation-removed"), or "*". */
+  readonly kind: string;
+  /** Exact change subject, or a prefix ending in "*". */
+  readonly subject: string;
+  readonly api?: string;
+  readonly reason: string;
+  readonly owner?: string;
+  readonly expires?: string;
+  readonly source: string;
+}
+
+export function parseWaivers(text: string, uri: string): { waivers: Waiver[]; changes: ChangeWaiver[]; problems: WaiverProblem[] } {
   const parsed = /\.json$/i.test(uri) ? parseJson(text, uri) : parseYaml(text, uri);
   if (parsed.doc === undefined || parsed.diagnostics.length > 0) {
-    return { waivers: [], problems: [{ source: uri, message: parsed.diagnostics[0]?.message ?? "could not be read" }] };
+    return { waivers: [], changes: [], problems: [{ source: uri, message: parsed.diagnostics[0]?.message ?? "could not be read" }] };
   }
-  if (!isArray(parsed.doc.root)) return { waivers: [], problems: [{ source: uri, message: "the waivers file must be a list" }] };
-  return waiversFrom(parsed.doc.root, uri, undefined, undefined);
+  const root = parsed.doc.root;
+  if (!isArray(root)) return { waivers: [], changes: [], problems: [{ source: uri, message: "the waivers file must be a list" }] };
+
+  // Entries with `change:` acknowledge breaking changes; the rest waive rule issues.
+  const changes: ChangeWaiver[] = [];
+  const problems: WaiverProblem[] = [];
+  const ruleItems: Node[] = [];
+  const indexOf = new Map<Node, number>();
+  root.items.forEach((item, i) => {
+    const w = toValue(item);
+    if (typeof w !== "object" || w === null || !("change" in w)) {
+      ruleItems.push(item);
+      indexOf.set(item, i);
+      return;
+    }
+    const e = w as Record<string, unknown>;
+    const where = `${uri} [${i}]`;
+    if (typeof e["change"] !== "string") return void problems.push({ source: where, message: "change must be a change kind, e.g. operation-removed" });
+    if (typeof e["subject"] !== "string") return void problems.push({ source: where, message: "an acknowledged change needs the subject printed by apiward diff" });
+    if (typeof e["reason"] !== "string" || e["reason"].trim() === "") return void problems.push({ source: where, message: "an acknowledged change needs a reason" });
+    const expires = e["expires"];
+    if (expires !== undefined && !(typeof expires === "string" && /^\d{4}-\d{2}-\d{2}$/.test(expires))) {
+      return void problems.push({ source: where, message: "expires must be a date like 2027-03-31" });
+    }
+    changes.push({
+      kind: e["change"],
+      subject: e["subject"],
+      reason: e["reason"],
+      source: where,
+      ...(typeof e["api"] === "string" ? { api: e["api"] } : {}),
+      ...(typeof e["owner"] === "string" ? { owner: e["owner"] } : {}),
+      ...(typeof expires === "string" ? { expires } : {}),
+    });
+  });
+  const rules = waiversFrom({ ...root, items: ruleItems }, uri, undefined, undefined, (i) => indexOf.get(ruleItems[i] as Node) ?? i);
+  return { waivers: rules.waivers, changes, problems: [...problems, ...rules.problems] };
 }
 
 /** Inline `x-apiward-waive` entries anywhere in an API's documents (pointer = the node they sit on). */
@@ -134,13 +181,13 @@ export function inlineWaivers(docs: Iterable<Document>, api: string): { waivers:
   return { waivers, problems };
 }
 
-function waiversFrom(list: Node, source: string, pointer: string | undefined, api: string | undefined) {
+function waiversFrom(list: Node, source: string, pointer: string | undefined, api: string | undefined, index: (i: number) => number = (i) => i) {
   const waivers: Waiver[] = [];
   const problems: WaiverProblem[] = [];
   const items = isArray(list) ? list.items : [];
   items.forEach((item, i) => {
     const w = toValue(item) as Record<string, unknown>;
-    const where = `${source} [${i}]`;
+    const where = `${source} [${index(i)}]`;
     const p = pointer ?? w["pointer"];
     if (typeof w !== "object" || w === null || typeof w["rule"] !== "string") return problems.push({ source: where, message: "a waiver needs a rule" });
     if (typeof p !== "string") return problems.push({ source: where, message: "a waiver needs a pointer" });

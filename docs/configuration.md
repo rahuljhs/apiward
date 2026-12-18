@@ -120,6 +120,17 @@ mock:                            # (after v1.2) apiward mock, ADR 0008
   expires: 2027-03-31
 ```
 
+Acknowledging an intentional breaking change (FR-BC-4): `apiward diff` prints the entry to add.
+
+```yaml
+- change: operation-removed          # change kind
+  api: orders-v1
+  subject: "GET /orders/{}/legacy"   # exact subject, or a prefix ending in *
+  reason: Announced in the 2026-10 changelog; clients migrated
+  owner: "@payments-team"
+  expires: 2027-03-31
+```
+
 Inline form, on any node:
 
 ```yaml

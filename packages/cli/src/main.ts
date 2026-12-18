@@ -11,6 +11,7 @@ import {
   check,
   createBaseline,
   diffExitCode,
+  parseWaivers,
   runRuleTests,
   satisfies,
   tier3Rules,
@@ -20,6 +21,7 @@ import {
   formatText,
   type ApiSpec,
   type CheckOptions,
+  type ChangeWaiver,
   type CheckResult,
   type FormatPack,
   type ProjectConfig,
@@ -310,7 +312,15 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
     } catch (err) {
       throw new UsageError((err as Error).message);
     }
-    diffs = await diffProject(config, packs, host, base, opts.api ?? [], today());
+    let acknowledgements: ChangeWaiver[] = [];
+    try {
+      const parsed = parseWaivers(await host.readText(config.waivers), config.waivers);
+      acknowledgements = parsed.changes;
+      for (const p of parsed.problems) process.stderr.write(`apiward: ignored waiver: ${p.message} (${displayPath(p.source.replace(/ \[\d+\]$/, ""), cwd)})\n`);
+    } catch {
+      // no waivers file
+    }
+    diffs = await diffProject(config, packs, host, base, opts.api ?? [], today(), acknowledgements);
   }
 
   const out =

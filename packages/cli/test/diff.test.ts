@@ -68,6 +68,28 @@ describe("apiward diff", () => {
     assert.match(r.stdout, /GET \/orders was removed \(allowed\)/);
   });
 
+  it("intentional breaks can be acknowledged in the waivers file, until they expire (FR-BC-4)", () => {
+    writeFileSync(join(dir, ".apiward.yaml"), "apis:\n  v1: { entry: specs/v1.json }\n");
+    writeFileSync(join(dir, "specs/v1.json"), spec({ withList: false, requiredParam: false }));
+    const before = run("diff", "--base", "HEAD");
+    assert.equal(before.status, 2);
+    assert.match(before.stdout, /to accept: - \{ change: operation-removed, api: v1, subject: "GET \/orders", reason: "…" \}/);
+
+    mkdirSync(join(dir, ".apiward"), { recursive: true });
+    const ack = (expires: string) =>
+      writeFileSync(
+        join(dir, ".apiward/waivers.yaml"),
+        `- { change: operation-removed, api: v1, subject: "GET /orders", reason: "Moved to /v2/orders", owner: "@team", expires: ${expires} }\n`,
+      );
+    ack("2999-01-01");
+    const accepted = run("diff", "--base", "HEAD");
+    assert.equal(accepted.status, 0, accepted.stdout);
+    assert.match(accepted.stdout, /GET \/orders was removed \(acknowledged: Moved to \/v2\/orders\)/);
+    ack("2000-01-01");
+    assert.equal(run("diff", "--base", "HEAD").status, 2, "expired acknowledgements no longer apply");
+    rmSync(join(dir, ".apiward"), { recursive: true, force: true });
+  });
+
   it("two files; markdown changelog; bad revision is exit 3", () => {
     writeFileSync(join(dir, "old.json"), spec({ withList: true, requiredParam: false }));
     writeFileSync(join(dir, "new.json"), spec({ withList: false, requiredParam: false }));
