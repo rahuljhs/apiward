@@ -1,0 +1,6 @@
+{
+  "//": "Web playground (packages/web): browser globals, no Node types.",
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "lib": ["es2024", "dom", "dom.iterable"], "types": [] },
+  "include": ["packages/web/src"]
+}

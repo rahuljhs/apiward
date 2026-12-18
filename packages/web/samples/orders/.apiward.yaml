@@ -1,0 +1,11 @@
+# Sample project: one API split across files, with a team rule.
+extends: [apiward:recommended]
+apis:
+  orders-v2:
+    entry: specs/orders/v2/openapi.yaml
+rules:
+  acme/operation-tags:
+    severity: warn
+    message: "Every operation needs at least one tag (used to group the docs)"
+    given: "$.paths[*]['get','put','post','delete','patch']"
+    then: { field: tags, function: truthy }

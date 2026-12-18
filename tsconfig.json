@@ -1,5 +1,20 @@
 {
   "extends": "./tsconfig.base.json",
-  "compilerOptions": { "lib": ["es2024"], "types": ["node"] },
-  "include": ["packages/*/src", "packages/*/test", "scripts", "bench"]
+  "compilerOptions": {
+    "lib": [
+      "es2024"
+    ],
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "packages/*/src",
+    "packages/*/test",
+    "scripts",
+    "bench"
+  ],
+  "exclude": [
+    "packages/web/src"
+  ]
 }

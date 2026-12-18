@@ -1,0 +1,220 @@
+#!/usr/bin/env node
+/**
+ * Browser smoke test for the playground: serves build/site, opens it in
+ * headless Chrome over the DevTools protocol (Node's built-in WebSocket, no
+ * dependencies), and checks that every sample is checked in the worker and
+ * the expected findings appear on the page.
+ *
+ *   node scripts/build-web.ts && node scripts/web-smoke.ts [--chrome <path>] [--screenshot <dir>]
+ */
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SITE = fileURLToPath(new URL("../build/site/", import.meta.url));
+const arg = (name: string) => {
+  const i = process.argv.indexOf(name);
+  return i === -1 ? undefined : process.argv[i + 1];
+};
+const CHROME =
+  arg("--chrome") ??
+  process.env["CHROME_PATH"] ??
+  ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"].find((p) => existsSync(p));
+const SHOTS = arg("--screenshot");
+if (!existsSync(join(SITE, "index.html"))) throw new Error("build/site is missing: run node scripts/build-web.ts");
+if (CHROME === undefined) throw new Error("no Chrome found: pass --chrome <path> or set CHROME_PATH");
+
+// ---- static server ----
+const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".yaml": "text/yaml", ".graphql": "text/plain" };
+const server = createServer((req, res) => {
+  const path = normalize(decodeURIComponent((req.url ?? "/").split(/[?#]/)[0] ?? "/")).replace(/^(\.\.[/\\])+/, "");
+  let file = join(SITE, path);
+  if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
+  if (!file.startsWith(SITE) || !existsSync(file)) {
+    res.writeHead(404).end();
+    return;
+  }
+  res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" }).end(readFileSync(file));
+});
+await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+const port = (server.address() as { port: number }).port;
+const origin = `http://127.0.0.1:${port}`;
+
+// ---- Chrome over CDP ----
+const profile = mkdtempSync(join(tmpdir(), "apiward-chrome-"));
+const chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--window-size=1440,900", "about:blank"], {
+  stdio: ["ignore", "ignore", "pipe"],
+});
+const wsUrl = await new Promise<string>((resolve, reject) => {
+  let buf = "";
+  chrome.stderr.on("data", (d: Buffer) => {
+    buf += d.toString();
+    const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf);
+    if (m?.[1]) resolve(m[1]);
+  });
+  chrome.on("exit", (code) => reject(new Error(`Chrome exited (${code}): ${buf.slice(-500)}`)));
+  setTimeout(() => reject(new Error("Chrome didn't start")), 20_000);
+});
+
+const ws = new WebSocket(wsUrl);
+await new Promise((r) => ws.addEventListener("open", r, { once: true }));
+let seq = 0;
+const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+const errors: string[] = [];
+ws.addEventListener("message", (e) => {
+  const msg = JSON.parse(String(e.data)) as { id?: number; result?: unknown; error?: { message: string }; method?: string; params?: Record<string, unknown> };
+  if (msg.id !== undefined) {
+    const w = waiting.get(msg.id);
+    waiting.delete(msg.id);
+    if (msg.error) w?.reject(new Error(msg.error.message));
+    else w?.resolve(msg.result);
+  } else if (msg.method === "Runtime.exceptionThrown") {
+    const d = msg.params?.["exceptionDetails"] as { exception?: { description?: string }; text?: string };
+    errors.push(d.exception?.description ?? d.text ?? "exception");
+  } else if (msg.method === "Runtime.consoleAPICalled" && msg.params?.["type"] === "error") {
+    errors.push(JSON.stringify((msg.params["args"] as { value?: unknown; description?: string }[]).map((a) => a.value ?? a.description)));
+  } else if (msg.method === "Log.entryAdded") {
+    const entry = msg.params?.["entry"] as { level: string; text: string; url?: string };
+    if (entry.level === "error") errors.push(`${entry.text} ${entry.url ?? ""}`);
+  }
+});
+const send = <T = Record<string, unknown>>(method: string, params: Record<string, unknown> = {}, sessionId?: string) =>
+  new Promise<T>((resolve, reject) => {
+    const id = ++seq;
+    waiting.set(id, { resolve: resolve as (v: unknown) => void, reject });
+    ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+  });
+
+const { targetId } = await send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
+const { sessionId } = await send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
+const s = <T = Record<string, unknown>>(method: string, params: Record<string, unknown> = {}) => send<T>(method, params, sessionId);
+await s("Runtime.enable");
+await s("Log.enable");
+await s("Page.enable");
+
+const evaluate = async <T>(expression: string): Promise<T> => {
+  const r = await s<{ result: { value: T }; exceptionDetails?: { text: string } }>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`${expression}: ${r.exceptionDetails.text}`);
+  return r.result.value;
+};
+const waitFor = async (expression: string, what: string, ms = 20_000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    if (await evaluate<boolean>(`(() => { try { return Boolean(${expression}); } catch { return false; } })()`)) return;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}; status: ${await evaluate<string>("document.getElementById('status')?.textContent ?? ''")}; errors: ${errors.join(" | ")}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+};
+const page = () =>
+  evaluate<{ status: string; title: string; issues: string[]; problems: string; notes: string; files: string[] }>(`({
+    status: document.getElementById('status').textContent,
+    title: document.getElementById('results-title').textContent,
+    issues: [...document.querySelectorAll('.issue')].map(e => e.querySelector('.rid').textContent + ' ' + e.querySelector('.msg').textContent),
+    problems: document.getElementById('problems').textContent,
+    notes: document.getElementById('notes').textContent,
+    files: [...document.querySelectorAll('#tree li')].map(e => e.title),
+  })`);
+const shot = async (name: string) => {
+  if (!SHOTS) return;
+  const { data } = await s<{ data: string }>("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(data, "base64"));
+};
+const checked = "document.getElementById('status').textContent.startsWith('Checked')";
+
+let failures = 0;
+const expect = (ok: boolean, label: string, detail = "") => {
+  process.stdout.write(`${ok ? "✔" : "✖"} ${label}${ok ? "" : `\n    ${detail}`}\n`);
+  if (!ok) failures++;
+};
+
+try {
+  // 1. Start page: the pet store sample, checked in the worker.
+  await s("Page.navigate", { url: `${origin}/` });
+  await waitFor(checked, "the first check");
+  let p = await page();
+  expect(p.files.join() === "petstore-3.0.yaml", "loads the pet store sample", p.files.join());
+  expect(p.issues.some((i) => i.startsWith("oas3.0/operation-id-unique")), "reports a duplicate operationId", p.issues.join("\n    "));
+  expect(p.issues.some((i) => i.startsWith("oas3.0/path-params-declared")), "reports an undeclared path parameter");
+  expect(p.issues.some((i) => i.startsWith("apiward/")), "runs apiward:recommended");
+  await shot("1-petstore");
+
+  // 2. Spec compliance only.
+  await evaluate("(() => { const s = document.getElementById('ruleset'); s.value = 'compliance'; s.dispatchEvent(new Event('change')); })()");
+  await waitFor(`![...document.querySelectorAll('.rid')].some(e => e.textContent.startsWith('apiward/'))`, "recommended rules to go away");
+  p = await page();
+  expect(p.issues.length >= 3 && p.issues.every((i) => i.startsWith("oas3.0/")), "compliance-only shows only spec rules", p.issues.join("\n    "));
+  await evaluate("(() => { const s = document.getElementById('ruleset'); s.value = 'recommended'; s.dispatchEvent(new Event('change')); })()");
+
+  // 3. Editing re-checks: fix the duplicate operationId.
+  await evaluate(`(() => { const t = document.getElementById('text'); t.value = t.value.replace('operationId: listPets\\n      responses', 'operationId: getPet\\n      responses'); t.dispatchEvent(new Event('input')); })()`);
+  await waitFor(`![...document.querySelectorAll('.rid')].some(e => e.textContent === 'oas3.0/operation-id-unique')`, "the edit to clear the duplicate operationId");
+  expect(true, "editing the spec re-checks it");
+
+  // 4. Multi-file sample with a config and a custom rule.
+  await evaluate("document.querySelector('[data-sample=orders]').click()");
+  await waitFor(`document.getElementById('status').textContent.includes('.apiward.yaml')`, "the orders sample");
+  p = await page();
+  expect(p.files.length === 5, "loads 5 files of the orders sample", p.files.join());
+  expect(p.title === "Results · orders-v2", "takes the API from .apiward.yaml", p.title);
+  expect(p.issues.some((i) => i.startsWith("acme/operation-tags")), "runs the config's custom rule", p.issues.join("\n    "));
+  expect(p.issues.some((i) => i.startsWith("oas3.1/path-params-declared")), "follows $refs across files");
+  await evaluate("document.querySelector('.issue').click()");
+  expect((await evaluate<string>("document.getElementById('editor-title').textContent")) !== "", "clicking an issue opens its file");
+  await shot("2-orders");
+
+  // 5. GraphQL.
+  await evaluate("document.querySelector('[data-sample=graphql]').click()");
+  await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent.startsWith('graphql/'))`, "the GraphQL sample");
+  p = await page();
+  expect(p.issues.some((i) => i.startsWith("graphql/known-types")), "checks a GraphQL schema", p.issues.join("\n    "));
+
+  // 6. The rules box.
+  await evaluate("document.querySelector('[data-sample=petstore]').click()");
+  await waitFor(`document.getElementById('editor-title').textContent === 'petstore-3.0.yaml' && ${checked}`, "the pet store sample again");
+  await evaluate("(() => { const d = document.getElementById('try'); d.open = true; d.dispatchEvent(new Event('toggle')); })()");
+  await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent === 'my/operation-description') || document.getElementById('rule-errors').textContent !== ''`, "the example rule");
+  p = await page();
+  const ruleErrors = await evaluate<string>("document.getElementById('rule-errors').textContent");
+  expect(ruleErrors === "", "the example rule compiles", ruleErrors);
+  await evaluate(`(() => { const r = document.getElementById('rules'); r.value = 'rules:\\n  my/x:\\n    given: $.paths[\\n    then: { function: truthy }\\n'; r.dispatchEvent(new Event('input')); })()`);
+  await waitFor("document.getElementById('rule-errors').textContent !== ''", "a rule error");
+  expect(/JSONPath/.test(await evaluate<string>("document.getElementById('rule-errors').textContent")), "a broken rule shows a plain-language error");
+  await shot("3-rules");
+
+  // 7. Share link round trip.
+  const link = await evaluate<string>(`(async () => {
+    const files = { "api.yaml": "openapi: 3.1.0\\ninfo: { title: shared, version: '1' }\\npaths: {}\\n" };
+    const bytes = new TextEncoder().encode(JSON.stringify({ v: 1, files, rules: "", ruleset: "compliance", selected: "api.yaml" }));
+    const packed = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+    let bin = ''; for (const b of packed) bin += String.fromCharCode(b);
+    return location.origin + '/#s=' + btoa(bin).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+  })()`);
+  await s("Page.navigate", { url: link });
+  await waitFor(`document.getElementById('editor-title').textContent === 'api.yaml' && ${checked}`, "the shared link");
+  p = await page();
+  expect(p.files.join() === "api.yaml" && (await evaluate<string>("document.getElementById('ruleset').value")) === "compliance", "share links restore files and settings", p.files.join());
+
+  // 8. Optional: a real spec by URL (needs the network, so not in CI).
+  if (process.argv.includes("--online")) {
+    const url = "https://raw.githubusercontent.com/OAI/learn.openapis.org/main/examples/v3.0/petstore-expanded.yaml";
+    await s("Page.navigate", { url: `${origin}/?url=${encodeURIComponent(url)}` });
+    await waitFor(checked, "the URL spec", 30_000);
+    p = await page();
+    expect(p.files.includes(url) && p.title === "Results · petstore-expanded" && p.issues.length > 0, "opens a real spec by URL (OAI petstore-expanded)", `${p.title} ${p.files.join()} ${p.issues.length}`);
+    await shot("4-url");
+  }
+
+  expect(errors.length === 0, "no errors in the browser console", errors.join("\n    "));
+} catch (err) {
+  expect(false, "smoke test ran to the end", String(err));
+} finally {
+  ws.close();
+  chrome.kill();
+  server.close();
+  await new Promise((r) => setTimeout(r, 300));
+  rmSync(profile, { recursive: true, force: true });
+}
+process.exit(failures > 0 ? 1 : 0);

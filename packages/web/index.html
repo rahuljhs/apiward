@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="Check OpenAPI and GraphQL contracts in your browser: spec compliance, recommended rules and your own rules. Nothing is uploaded.">
+<meta name="apiward-version" content="dev">
+<title>Apiward Playground</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232f5fd0'/%3E%3Ctext x='8' y='12' font-family='sans-serif' font-size='11' font-weight='700' text-anchor='middle' fill='white'%3EA%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="js/web/src/app.js"></script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand"><span class="logo">A</span>Apiward <span class="muted light">Playground</span></div>
+    <span class="spacer"></span>
+    <span class="privacy" title="The engine runs in a Web Worker on this page. Files you load are never sent anywhere.">🔒 Runs in your browser — nothing is uploaded</span>
+    <label class="sr" for="ruleset">Rules</label>
+    <select id="ruleset" class="select">
+      <option value="recommended">Compliance + apiward:recommended</option>
+      <option value="compliance">Spec compliance only</option>
+    </select>
+    <button id="share" class="btn" type="button" title="Copy a link that contains the loaded files">Share link</button>
+    <a class="btn ghost" href="https://github.com/rahuljhs/apiward" target="_blank" rel="noopener">GitHub</a>
+  </header>
+
+  <main class="main">
+    <aside class="pane files">
+      <div class="pane-b">
+        <div id="drop" class="drop" tabindex="0">
+          <strong>Drop a folder or spec files</strong>
+          <span>YAML, JSON or GraphQL · multi-file specs with relative <code>$ref</code>s work · a dropped <code>.apiward.yaml</code> is used</span>
+          <span class="actions">
+            <button type="button" class="link" id="pick-folder">Choose folder</button> ·
+            <button type="button" class="link" id="pick-files">Files</button> ·
+            <button type="button" class="link" id="open-url">Open URL</button> ·
+            <button type="button" class="link" id="new-file">Paste</button>
+          </span>
+          <input id="folder-input" type="file" webkitdirectory multiple hidden>
+          <input id="file-input" type="file" multiple accept=".yaml,.yml,.json,.graphql,.graphqls,.gql" hidden>
+        </div>
+        <div class="samples">
+          <h3>Samples</h3>
+          <button type="button" class="chip" data-sample="petstore">Pet store (3.0, one file)</button>
+          <button type="button" class="chip" data-sample="orders">Orders (3.1, multi-file + config)</button>
+          <button type="button" class="chip" data-sample="graphql">GraphQL schema</button>
+        </div>
+        <h3 class="mt" id="files-title">Files</h3>
+      </div>
+      <ul id="tree" class="tree" aria-label="Loaded files"></ul>
+      <div id="notes" class="pane-b notes"></div>
+    </aside>
+
+    <section class="pane editor-pane">
+      <div class="pane-h">
+        <h2 id="editor-title" class="mono">—</h2>
+        <span class="spacer"></span>
+        <span class="small muted" id="cursor"></span>
+      </div>
+      <div class="editor" id="editor">
+        <div class="gutter" id="gutter" aria-hidden="true"><div id="gutter-lines"></div></div>
+        <div class="code">
+          <div class="hl" id="hl" hidden></div>
+          <textarea id="text" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="File contents"></textarea>
+        </div>
+      </div>
+    </section>
+
+    <section class="pane results">
+      <div class="pane-h">
+        <h2 id="results-title">Results</h2>
+        <span id="counts" class="counts"></span>
+        <span class="spacer"></span>
+        <button id="dl-sarif" class="btn small" type="button" title="SARIF 2.1.0, for GitHub code scanning and other tools">SARIF</button>
+      </div>
+      <div class="filters pane-b">
+        <label><input type="checkbox" data-sev="error" checked> errors</label>
+        <label><input type="checkbox" data-sev="warn" checked> warnings</label>
+        <label><input type="checkbox" data-sev="info" checked> info</label>
+        <input id="search" class="search" type="search" placeholder="Filter by rule or text">
+      </div>
+      <div id="problems" class="pane-b problems-top"></div>
+      <div id="issues" class="issues"></div>
+      <details class="card try" id="try">
+        <summary><h2>Try a rule</h2><span class="small muted">Tier 1 YAML, same syntax as <code>.apiward.yaml</code></span></summary>
+        <div class="card-b">
+          <textarea id="rules" class="rules" spellcheck="false" wrap="off" aria-label="Custom rules (YAML)"></textarea>
+          <div id="rule-errors" class="rule-errors"></div>
+          <p class="small muted">Functions: <span id="fn-list">…</span>. <a href="https://github.com/rahuljhs/apiward/blob/main/docs/rules.md" target="_blank" rel="noopener">Rule reference</a></p>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <footer class="statusbar">
+    <span id="status">Loading engine…</span>
+    <span class="spacer"></span>
+    <span>Static site · no server · <a href="https://www.npmjs.com/package/apiward" target="_blank" rel="noopener">CLI: npx apiward check</a></span>
+    <span id="version"></span>
+  </footer>
+</div>
+
+<dialog id="url-dialog">
+  <form method="dialog">
+    <h2>Open a spec by URL</h2>
+    <p class="small muted">The page fetches it (and its relative <code>$ref</code>s) directly from your browser. The server must allow cross-origin requests; GitHub raw URLs work.</p>
+    <input id="url-input" type="url" required placeholder="https://raw.githubusercontent.com/…/openapi.yaml">
+    <div class="flex mt"><span class="spacer"></span><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="ok">Open</button></div>
+  </form>
+</dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

@@ -1,0 +1,26 @@
+"The root query"
+type Query {
+  order(id: ID!): Order
+  orders(first: Int = 10): [Order!]!
+}
+
+type Mutation {
+  createOrder(input: CreateOrderInput!): Order
+}
+
+type Order {
+  id: ID!
+  total_cents: Int!
+  status: OrderStatus
+  customer: Customer
+  status: String
+}
+
+enum OrderStatus {
+  OPEN
+  SHIPPED
+}
+
+input CreateOrderInput {
+  items: [LineItemInput!]!
+}

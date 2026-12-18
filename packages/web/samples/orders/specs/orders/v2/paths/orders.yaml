@@ -1,0 +1,35 @@
+get:
+  operationId: listOrders
+  summary: List orders
+  tags: [orders]
+  parameters:
+    - name: status
+      in: query
+      schema:
+        type: string
+        enum: [open, shipped, delivered]
+  responses:
+    "200":
+      description: A page of orders
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: ../schemas/order.yaml
+post:
+  operationId: createOrder
+  summary: Create an order
+  tags: [orders]
+  requestBody:
+    content:
+      application/json:
+        schema:
+          $ref: ../schemas/order.yaml
+  responses:
+    "201":
+      description: Created
+      content:
+        application/json:
+          schema:
+            $ref: ../schemas/order.yaml

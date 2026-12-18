@@ -1,0 +1,6 @@
+type: object
+description: An amount of money in a currency's minor units.
+required: [amount, currency]
+properties:
+  amount: { type: integer, description: Minor units, e.g. cents }
+  currency: { type: string, pattern: "^[A-Z]{3}$", description: ISO 4217 code }
