@@ -208,6 +208,18 @@ try {
     await shot("4-url");
   }
 
+  // 9. Optional: time a large spec by URL (e.g. GitHub's REST API description).
+  const big = arg("--big");
+  if (big !== undefined) {
+    const t0 = Date.now();
+    await s("Page.navigate", { url: `${origin}/?url=${encodeURIComponent(big)}` });
+    await waitFor(checked, "the large spec", 120_000);
+    const status = await evaluate<string>("document.getElementById('status').textContent");
+    const counts = await evaluate<string>("document.getElementById('counts').textContent");
+    expect(true, `large spec: ${status} (${counts}); ${((Date.now() - t0) / 1000).toFixed(1)} s including download`);
+    await shot("5-big");
+  }
+
   expect(errors.length === 0, "no errors in the browser console", errors.join("\n    "));
 } catch (err) {
   expect(false, "smoke test ran to the end", String(err));
