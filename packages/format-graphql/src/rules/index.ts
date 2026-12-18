@@ -2,6 +2,7 @@ import type { Rule } from "@apiward/engine";
 import { isNonNull, KIND_WORD, namedType, schemaModel as schemaModelOf, type DirectiveUse, type InputValue, type Loc, type SchemaModel, type TypeDef, type TypeKind } from "../model.ts";
 import { isSubtype, parseTypeRef } from "../typeref.ts";
 import { meta, schemaRule, type Report } from "./meta.ts";
+import { defaultValueCycle, valueProblems } from "./values.ts";
 
 const OUTPUT_KINDS = new Set<TypeKind>(["SCALAR", "OBJECT", "INTERFACE", "UNION", "ENUM"]);
 const INPUT_KINDS = new Set<TypeKind>(["SCALAR", "ENUM", "INPUT_OBJECT"]);
@@ -250,7 +251,14 @@ const directivesValid = schemaRule(
         report(use.loc, `@${use.name} can't be used on ${use.location} (allowed: ${[...def.locations].join(", ")})`);
       }
       for (const [name, arg] of use.args) {
-        if (!def.args.has(name)) report(arg.loc, `@${use.name} has no argument "${name}"`);
+        const argDef = def.args.get(name);
+        if (argDef === undefined) {
+          report(arg.loc, `@${use.name} has no argument "${name}"`);
+          continue;
+        }
+        for (const p of valueProblems(m, argDef.type, arg.node, arg.loc.doc)) {
+          report({ doc: arg.loc.doc, pointer: [...arg.loc.pointer, ...p.path], node: p.node }, `@${use.name}(${name}:) ${p.message}`);
+        }
       }
       for (const a of def.args.values()) {
         if (isRequired(a) && !use.args.has(a.name)) report(use.loc, `@${use.name} needs argument "${a.name}: ${a.type}"`);
@@ -276,6 +284,22 @@ const directivesValid = schemaRule(
   },
 );
 
+const defaultValuesValid = schemaRule(
+  meta(
+    "default-values-valid",
+    "sec-Objects.Type-Validation",
+    "A default value must be valid for its type (the spec's input coercion rules); otherwise every request that relies on the default fails, or servers disagree on what it means.",
+  ),
+  (m, report) => {
+    for (const { value, label, kind } of allInputValues(m)) {
+      if (value.default === undefined) continue;
+      for (const p of valueProblems(m, value.type, value.default, value.loc.doc)) {
+        report({ doc: value.loc.doc, pointer: [...value.loc.pointer, "default", ...p.path], node: p.node }, `Default value of ${kind} ${label}: ${p.message}`);
+      }
+    }
+  },
+);
+
 const deprecatedRequired = schemaRule(
   meta("deprecated-required", "sec--deprecated", "A required argument or input field can't be deprecated: clients have no way to stop sending it."),
   (m, report) => {
@@ -291,7 +315,7 @@ const inputObjects = schemaRule(
   meta(
     "input-objects-valid",
     "sec-Input-Objects.Type-Validation",
-    "Input objects can't require themselves through a chain of non-null fields (no finite value could exist), and @oneOf inputs need nullable fields without defaults.",
+    "Input objects can't require themselves through a chain of non-null fields or of default values (no finite value could exist), and @oneOf inputs need nullable fields without defaults.",
   ),
   (m, report) => {
     const reported = new Set<string>();
@@ -324,6 +348,14 @@ const inputObjects = schemaRule(
           report(t.loc as Loc, `input ${t.name} requires itself through non-null fields (${cycle.join(" → ")}); make one of them nullable or a list`);
         }
       }
+      const defaults = defaultValueCycle(m, t);
+      if (defaults !== undefined) {
+        const key = `defaults:${[...new Set(defaults)].sort().join(",")}`;
+        if (!reported.has(key)) {
+          reported.add(key);
+          report(t.loc as Loc, `input ${t.name}: default values never stop expanding (${defaults.join(" → ")}); remove one of these defaults`);
+        }
+      }
       if (t.directives.some((d) => d.name === "oneOf")) {
         for (const f of t.inputFields.values()) {
           if (isNonNull(f.type)) report(f.typeLoc, `@oneOf input ${t.name}: field "${f.name}" must be nullable`);
@@ -346,6 +378,7 @@ export const complianceRules: readonly Rule[] = [
   unionMembers,
   interfaceImplementation,
   directivesValid,
+  defaultValuesValid,
   deprecatedRequired,
   inputObjects,
 ];

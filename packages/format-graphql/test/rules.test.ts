@@ -160,6 +160,84 @@ describe("graphql pack: compliance rules", () => {
     assert.deepEqual(found.map((f) => f[0]), ["/types/Query/fields/a/args/x/directives/0", "/types/I/inputFields/r/directives/0"]);
   });
 
+  it("default-values-valid: defaults must coerce to their type (spec input coercion)", async () => {
+    const found = await issuesOf("default-values-valid", {
+      "a.graphql": `
+        type Query {
+          orders(first: Int = "ten", after: Int = 1.5, big: Int = 3000000000, ok: Int = -5): Int
+          prices(min: Float = 1, max: Float = 2.5, bad: Float = "x"): Int
+          names(a: String = "x", b: String = ADMIN, c: [String] = "one", d: [String!] = ["a", null]): Int
+          ids(a: ID = "x", b: ID = 7, c: ID = 1.5, d: ID! = null): Int
+          flags(a: Boolean = false, b: Boolean = "true"): Int
+          roles(a: Role = ADMIN, b: Role = "ADMIN", c: Role = OWNER, d: [Role] = [USER, NOBODY]): Int
+          when(at: DateTime = "2026-01-01", any: DateTime = 42): Int
+          create(input: NewOrder = { sku: "a", qty: 1 }, partial: NewOrder = { qty: 1 }, extra: NewOrder = { sku: "a", colour: "red" }, wrong: NewOrder = 5): Int
+          pick(a: Pick = { id: 1 }, b: Pick = { id: 1, name: "x" }, c: Pick = { id: null }): Int
+        }
+        enum Role { ADMIN USER }
+        scalar DateTime
+        input NewOrder { sku: String!, qty: Int = 1, gift: Boolean, size: Int = 1.5 }
+        input Pick @oneOf { id: ID, name: String }
+        directive @limit(max: Int = "lots") on FIELD_DEFINITION
+      `,
+    });
+    assert.deepEqual(
+      found.map(([, m]) => m).sort(),
+      [
+        'Default value of argument Query.orders(first): "ten" isn\'t an Int: expected a whole number',
+        "Default value of argument Query.orders(after): 1.5 isn't an Int: expected a whole number (Int doesn't accept decimals)",
+        "Default value of argument Query.orders(big): 3000000000 is outside Int's 32-bit range (-2147483648 to 2147483647)",
+        'Default value of argument Query.prices(bad): "x" isn\'t a Float: expected a number',
+        'Default value of argument Query.names(b): ADMIN isn\'t a String: put it in quotes ("ADMIN")',
+        "Default value of argument Query.names(d): null isn't allowed for String!",
+        "Default value of argument Query.ids(c): 1.5 isn't an ID: expected a string or a whole number",
+        "Default value of argument Query.ids(d): null isn't allowed for ID!",
+        'Default value of argument Query.flags(b): "true" isn\'t a Boolean: expected true or false',
+        'Default value of argument Query.roles(b): "ADMIN" is a string; enum Role needs the bare value ADMIN (no quotes)',
+        "Default value of argument Query.roles(c): OWNER isn't a value of enum Role (values: ADMIN, USER)",
+        "Default value of argument Query.roles(d): NOBODY isn't a value of enum Role (values: ADMIN, USER)",
+        'Default value of argument Query.create(partial): missing required field "sku: String!" of input NewOrder',
+        'Default value of argument Query.create(extra): input NewOrder has no field "colour" (fields: sku, qty, gift, size)',
+        "Default value of argument Query.create(wrong): 5 isn't an input object: expected { … } with fields of NewOrder",
+        "Default value of argument Query.pick(b): @oneOf input Pick needs exactly one non-null field",
+        "Default value of argument Query.pick(c): @oneOf input Pick needs exactly one non-null field",
+        "Default value of input field NewOrder.size: 1.5 isn't an Int: expected a whole number (Int doesn't accept decimals)",
+        'Default value of argument @limit(max): "lots" isn\'t an Int: expected a whole number',
+      ].sort(),
+    );
+    // Reported on the offending value, including inside lists.
+    const { result } = await run({ "a.graphql": "type Query { a(r: [Role] = [A, B, Z]): Int }\nenum Role { A B }" });
+    const issue = result.issues.find((i) => i.ruleId === "graphql/default-values-valid");
+    assert.equal(issue?.location.range.start.column, 35); // the Z
+  });
+
+  it("directives-valid: argument values of applied directives are type-checked", async () => {
+    const found = await issuesOf("directives-valid", {
+      "a.graphql": `
+        type Query { a: Int @deprecated(reason: 5), b: Int @deprecated(reason: "ok"), c: Int @tag(names: ["x", 1]) }
+        directive @tag(names: [String!]!) on FIELD_DEFINITION
+      `,
+    });
+    assert.deepEqual(found.map(([, m]) => m).sort(), [
+      "@deprecated(reason:) 5 isn't a String: expected a quoted string",
+      "@tag(names:) 1 isn't a String: expected a quoted string",
+    ]);
+  });
+
+  it("input-objects-valid: default values that never stop expanding", async () => {
+    const found = await issuesOf("input-objects-valid", {
+      "a.graphql": `
+        type Query { a(x: A): Int }
+        input A { b: B = {} }
+        input B { a: A = {} }
+        input Fine { b: B2 = {} }
+        input B2 { fine: Fine }
+        input Self { next: Self = { next: null } }
+      `,
+    });
+    assert.deepEqual(found.map(([, m]) => m), ["input A: default values never stop expanding (A.b → B.a → A.b); remove one of these defaults"]);
+  });
+
   it("input-objects-valid: non-null cycles and @oneOf", async () => {
     const found = await issuesOf("input-objects-valid", {
       "a.graphql": `${QUERY}
@@ -178,7 +256,7 @@ describe("graphql pack: compliance rules", () => {
 
 describe("graphql pack: rule metadata and interface", () => {
   it("rules are locked, cited and prefixed", () => {
-    assert.equal(complianceRules.length, 12);
+    assert.equal(complianceRules.length, 13);
     for (const r of complianceRules) {
       assert.ok(r.meta.id.startsWith("graphql/"));
       assert.equal(r.meta.locked, true);

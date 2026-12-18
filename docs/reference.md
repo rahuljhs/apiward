@@ -93,14 +93,15 @@ Locked rules check the specification itself: they can be waived one issue at a t
 | [`apiward/tags-defined`](https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardtags-defined) | warn | docs | The top-level tags list gives each group its description and order in the docs; a tag missing from it is usually a typo or a forgotten entry. |
 | [`apiward/unused-components`](https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardunused-components) | warn | design | Components that no operation uses still appear in docs and generated SDKs, and they drift out of date because nobody notices them. |
 
-## GraphQL compliance (12 rules)
+## GraphQL compliance (13 rules)
 
 | Rule | Severity | Category | Why it matters |
 |---|---|---|---|
+| [`graphql/default-values-valid`](https://spec.graphql.org/September2025/#sec-Objects.Type-Validation) | error (locked) | compliance | A default value must be valid for its type (the spec's input coercion rules); otherwise every request that relies on the default fails, or servers disagree on what it means. |
 | [`graphql/deprecated-required`](https://spec.graphql.org/September2025/#sec--deprecated) | error (locked) | compliance | A required argument or input field can't be deprecated: clients have no way to stop sending it. |
 | [`graphql/directives-valid`](https://spec.graphql.org/September2025/#sec-Type-System.Directives) | error (locked) | compliance | Directives must be defined, used only where their definition allows, at most once unless repeatable, and with their required arguments. |
 | [`graphql/extension-targets`](https://spec.graphql.org/September2025/#sec-Type-Extensions) | error (locked) | compliance | An `extend` must add to an existing definition of the same kind; otherwise the additions are lost. |
-| [`graphql/input-objects-valid`](https://spec.graphql.org/September2025/#sec-Input-Objects.Type-Validation) | error (locked) | compliance | Input objects can't require themselves through a chain of non-null fields (no finite value could exist), and @oneOf inputs need nullable fields without defaults. |
+| [`graphql/input-objects-valid`](https://spec.graphql.org/September2025/#sec-Input-Objects.Type-Validation) | error (locked) | compliance | Input objects can't require themselves through a chain of non-null fields or of default values (no finite value could exist), and @oneOf inputs need nullable fields without defaults. |
 | [`graphql/interface-implementation`](https://spec.graphql.org/September2025/#sec-Interfaces.Type-Validation) | error (locked) | compliance | A type that implements an interface must provide every interface field with a compatible type and the same arguments; otherwise queries written against the interface fail. |
 | [`graphql/known-types`](https://spec.graphql.org/September2025/#sec-Schema) | error (locked) | compliance | A type that is referenced but never defined makes the schema impossible to build. |
 | [`graphql/reserved-names`](https://spec.graphql.org/September2025/#sec-Names.Reserved-Names) | error (locked) | compliance | Names starting with "__" are reserved for GraphQL introspection. |
