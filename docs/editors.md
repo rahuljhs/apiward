@@ -4,13 +4,13 @@ See the same results as in CI while you type, including edits you haven't saved.
 
 ## VS Code
 
-The extension isn't in the Marketplace yet. From version 0.5.0 on, each [release](https://github.com/rahuljhs/apiward/releases) has an `apiward-vscode.vsix` to download: in VS Code, run **Extensions: Install from VSIX…** and choose it. To build and install it from a checkout:
+Install [Apiward from the Marketplace](https://marketplace.visualstudio.com/items?itemName=apiward.apiward-vscode), or search for "Apiward" in the Extensions view, or run:
 
 ```sh
-npm ci
-npm run build:vscode
-code --install-extension build/apiward-vscode.vsix
+code --install-extension apiward.apiward-vscode
 ```
+
+Each [release](https://github.com/rahuljhs/apiward/releases) also has the same extension as `apiward-vscode.vsix`, for computers without access to the Marketplace.
 
 It needs nothing else: Apiward is inside it and runs on VS Code's own Node.js.
 
