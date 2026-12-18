@@ -1097,10 +1097,15 @@ function reportBest(st: State, inst: Node, subs: readonly Validator[], loc: stri
   const branches = subs.map((v) => {
     const errs: SchemaError[] = [];
     v(inst, { errs, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth }, null);
-    const shallowType = errs.length > 0 && errs.every((e) => e.instancePointer.length === depth && (e.keyword === "type" || e.keyword === "false"));
+    const shallow = errs.length > 0 && errs.every((e) => e.instancePointer.length === depth);
+    const shallowType = shallow && errs.every((e) => e.keyword === "type" || e.keyword === "false");
+    // A Reference-object branch ({ required: ["$ref"] }) is irrelevant for an instance without $ref.
+    const refOnly = shallow && errs.every((e) => e.keyword === "required" && e.message === 'missing required property "$ref"');
+    const valuesOnly = shallow && errs.every((e) => e.keyword === "enum" || e.keyword === "const");
     const maxDepth = errs.reduce((m, e) => Math.max(m, e.instancePointer.length), 0);
-    return { errs, shallowType, maxDepth };
+    return { errs, shallowType, irrelevant: shallowType || refOnly, valuesOnly, maxDepth };
   });
+  const generic = `must match ${keyword === "oneOf" ? "exactly one" : "at least one"} of the allowed schemas`;
   if (branches.every((b) => b.shallowType)) {
     const expected = new Set<string>();
     for (const b of branches) {
@@ -1109,19 +1114,31 @@ function reportBest(st: State, inst: Node, subs: readonly Validator[], loc: stri
         if (m?.[1]) for (const t of m[1].split(" or ")) expected.add(t);
       }
     }
-    const msg = expected.size > 0 ? `must be ${[...expected].join(" or ")} (got ${typeName(inst)})` : `must match ${keyword === "oneOf" ? "exactly one" : "at least one"} of the allowed schemas`;
+    const msg = expected.size > 0 ? `must be ${[...expected].join(" or ")} (got ${typeName(inst)})` : generic;
     return fail(st, inst, loc, keyword, msg);
   }
-  let best = branches[0];
+  // Every branch is an enum/const (e.g. oneOf: [{ enum: [A] }, { enum: [B] }]): list all allowed values.
+  const relevant = branches.filter((b) => !b.irrelevant);
+  if (relevant.length > 1 && relevant.every((b) => b.valuesOnly)) {
+    const values: string[] = [];
+    for (const b of relevant) {
+      for (const e of b.errs) {
+        const m = e.keyword === "enum" ? /^must be one of: (.+)$/.exec(e.message) : /^must be (.+)$/.exec(e.message);
+        if (m?.[1]) for (const v of m[1].split(", ")) if (!values.includes(v)) values.push(v);
+      }
+    }
+    if (values.length > 0) return fail(st, inst, loc, keyword, `must be one of: ${values.join(", ")}`);
+  }
+  let best: (typeof branches)[number] | undefined;
   for (const b of branches) {
     if (best === undefined) best = b;
-    else if (b.shallowType !== best.shallowType) {
-      if (!b.shallowType) best = b;
+    else if (b.irrelevant !== best.irrelevant) {
+      if (!b.irrelevant) best = b;
     } else if (b.maxDepth !== best.maxDepth) {
       if (b.maxDepth > best.maxDepth) best = b;
     } else if (b.errs.length < best.errs.length) best = b;
   }
-  if (best === undefined || best.errs.length === 0) return fail(st, inst, loc, keyword, `must match ${keyword === "oneOf" ? "exactly one" : "at least one"} of the allowed schemas`);
+  if (best === undefined || best.errs.length === 0) return fail(st, inst, loc, keyword, generic);
   st.errs.push(...best.errs);
   return false;
 }
