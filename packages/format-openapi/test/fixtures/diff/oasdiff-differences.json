@@ -126,11 +126,6 @@
       "apiward": "breaking",
       "reason": "Apiward compares `not` as a whole (changing it is breaking); oasdiff traverses into it"
     },
-    "level-adjustment/negated-raises-level": {
-      "oasdiff": "breaking",
-      "apiward": "not breaking",
-      "reason": "Apiward compares this keyword as a whole (adding restricts, removing relaxes, changing is breaking); oasdiff traverses into it"
-    },
     "media-type/change-media-type-parameters": {
       "oasdiff": "not breaking",
       "apiward": "breaking",

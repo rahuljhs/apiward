@@ -15,6 +15,10 @@ _None._
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.2.2 | `oneOf`/`anyOf` variants sharing a title were matched wrongly, so an unchanged spec could report breaking changes (OpenAI's did on every revision); inserting an inline variant reported type changes in the others | Replaying real API histories |
+| 0.2.2 | Changes were missed behind a `$ref` inside `prefixItems`, `patternProperties`, `contains`, `propertyNames`, `unevaluated*`, `not`, `if`/`then`/`else` and `dependentSchemas`, and in a property's second definition when two `allOf` members define it | Checking oasdiff's findings on Plaid's history |
+| 0.2.2 | Media types differing only in parameters (`application/json;stream=watch`) were treated as one, hiding changes in the second | Replaying Kubernetes's history |
+| 0.2.2 | Reordering a discriminator mapping, or editing a description inside `prefixItems`, `not` and similar keywords, counted as a change | Replaying real API histories |
 | 0.2.1 | `apiward diff` missed an API removed from the config (exit 0), and treated a spec that moved to another path as a new API, so breaking changes made in the same PR passed. A deleted spec that was still configured got a misleading message | Building the GitHub Action |
 | 2026-12-18 | GraphQL default values weren't type-checked (`first: Int = "ten"`), nor were argument values of applied directives (`@deprecated(reason: 5)`) or default values that expand forever (spec `InputObjectDefaultValueHasCycle`) | Writing the playground's GraphQL sample |
 | 2026-12-18 | GitHub Pages doesn't serve dotfiles, so the playground's sample `.apiward.yaml` was a 404 and the 404 page was loaded as the config | `web-smoke.ts --url` against the live site |

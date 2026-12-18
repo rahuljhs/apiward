@@ -70,3 +70,36 @@ describe("oasdiff case registry (breaking or not)", () => {
     assert.ok(agree / compared >= 0.85, `${agree}/${compared}`);
   });
 });
+
+describe("properties of the diff, on every vendored spec", () => {
+  /** The same value with every object's keys in the opposite order. */
+  const reversed = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(reversed)
+      : typeof v === "object" && v !== null
+        ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, reversed(x)]))
+        : v;
+
+  it("a spec has no changes compared with itself, or with its keys reordered", async () => {
+    let checked = 0;
+    const failures: string[] = [];
+    for (const id of cases()) {
+      for (const name of ["base.yaml", "revision.yaml"]) {
+        const url = new URL(`${id}/${name}`, CASES);
+        if (!existsSync(url)) continue;
+        const doc = parseYaml(readFileSync(url, "utf8"), url.href).doc;
+        if (doc === undefined) continue;
+        const reordered = JSON.stringify(reversed(toValue(doc.root)));
+        const other: Host = { readText: async (uri) => (uri === url.href ? reordered : host.readText(uri)) };
+        const spec = await pack.assemble(url.href, host);
+        for (const [what, again] of [["itself", await pack.assemble(url.href, host)], ["reordered", await pack.assemble(url.href, other)]] as const) {
+          const { changes } = diffApis(spec, again, pack);
+          if (changes.length > 0) failures.push(`${id}/${name} vs ${what}: ${changes[0]?.message}`);
+        }
+        checked++;
+      }
+    }
+    assert.ok(checked >= 1000, `checked ${checked} specs`);
+    assert.deepEqual(failures, []);
+  });
+});
