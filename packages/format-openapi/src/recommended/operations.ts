@@ -1,13 +1,13 @@
-import { get, getEntry, isArray, isObject, isString, type Node, type Rule, type RuleContext, type Visit } from "@apiward/engine";
+import { closest, get, getEntry, isArray, isObject, isString, type Fix, type Node, type Rule, type RuleContext, type Visit } from "@apiward/engine";
 import { hasText, operationInfo, recommendedMeta } from "./meta.ts";
 
 /** Report on the method key (`get:`) rather than the whole operation body. */
-function reportOperation(ctx: RuleContext, visit: Visit, message: string): void {
+function reportOperation(ctx: RuleContext, visit: Visit, message: string, fixes?: () => readonly Fix[]): void {
   const parent = visit.ancestors[visit.ancestors.length - 1];
   if (parent !== undefined && typeof parent.key === "string") {
-    ctx.reportAt(visit.doc, visit.pointer.slice(0, -1), parent.node, message, parent.key);
+    ctx.reportAt(visit.doc, visit.pointer.slice(0, -1), parent.node, message, parent.key, fixes);
   } else {
-    ctx.report(visit, { message });
+    ctx.report(visit, { message, ...(fixes && { fixes }) });
   }
 }
 
@@ -40,16 +40,34 @@ export const operationId: Rule = {
     "warn",
     "SDK generators, mocks and docs use operationId to name methods and links; without one they invent unstable names from the path.",
   ),
-  create: (ctx) => ({
-    visit: {
-      Operation: (op, visit) => {
-        const info = operationInfo(visit);
-        if (info.container === "Callback" || hasText(get(op, "operationId"))) return;
-        reportOperation(ctx, visit, `${info.label} has no operationId`);
+  create: (ctx) => {
+    const used = new Set<string>();
+    return {
+      visit: {
+        Operation: (op, visit) => {
+          const info = operationInfo(visit);
+          const id = get(op, "operationId");
+          if (isString(id)) used.add(id.value);
+          if (info.container === "Callback" || hasText(id)) return;
+          reportOperation(ctx, visit, `${info.label} has no operationId`, () => {
+            if (id !== undefined) return [];
+            const name = suggestOperationId(info.method, info.path, used);
+            return [{ title: `Add operationId "${name}"`, doc: visit.doc, change: { add: "operationId", value: name, at: visit.pointer, after: ["tags", "summary"] } }];
+          });
+        },
       },
-    },
-  }),
+    };
+  },
 };
+
+/** GET /pets/{petId}/toys → getPetsByPetIdToys, with a number if that is taken. */
+function suggestOperationId(method: string, path: string, used: ReadonlySet<string>): string {
+  const words = path.split("/").flatMap((s) => s.split(/(?=\{)|(?<=\})/)).flatMap((s) => (/^\{.*\}$/.test(s) ? ["by", ...s.split(/[^A-Za-z0-9]+/)] : s.split(/[^A-Za-z0-9]+/))).filter((w) => w !== "");
+  const base = method.toLowerCase().replace(/[^a-z0-9]/g, "") + words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join("");
+  let id = base;
+  for (let n = 2; used.has(id); n++) id = `${base}${n}`;
+  return id;
+}
 
 const ERROR_4XX = /^4(?:\d\d|XX)$/i;
 const SUCCESS = /^(?:[23](?:\d\d|XX)|101)$/i;
@@ -137,6 +155,13 @@ export const tagsDefined: Rule = {
     const declared = new Set<string>();
     if (isArray(declaredNode)) for (const t of declaredNode.items) { const n = get(t, "name"); if (isString(n)) declared.add(n.value); }
     const undeclared = new Set<string>();
+    const tagFixes = (tag: string, at: Visit["pointer"], visit: Visit): Fix[] => {
+      const entry = ctx.graph.entry;
+      return [
+        ...closest(tag, declared).map((k): Fix => ({ title: `Change to "${k}"`, doc: visit.doc, change: { set: k, at } })),
+        ...(entry !== undefined ? [{ title: `Declare the tag "${tag}"`, doc: entry, change: { append: { name: tag }, at: ["tags"] } }] : []),
+      ];
+    };
     return {
       visit: {
         Operation: (op, visit) => {
@@ -148,7 +173,7 @@ export const tagsDefined: Rule = {
               undeclared.add(t.value);
               return;
             }
-            ctx.report(visit, { message: `Tag "${t.value}" is not declared in the top-level tags list`, node: t, path: ["tags", i] });
+            ctx.report(visit, { message: `Tag "${t.value}" is not declared in the top-level tags list`, node: t, path: ["tags", i], fixes: () => tagFixes(t.value, [...visit.pointer, "tags", i], visit) });
           });
         },
       },
@@ -235,7 +260,9 @@ export const securityDefined: Rule = {
           return;
         }
         for (const u of unsecured) {
-          reportOperation(ctx, u.visit, `${u.label} has no security requirement (add one, or \`security: []\` if it is meant to be public)`);
+          reportOperation(ctx, u.visit, `${u.label} has no security requirement (add one, or \`security: []\` if it is meant to be public)`, () => [
+            { title: "Mark as public (security: [])", doc: u.visit.doc, change: { add: "security", value: [], at: u.visit.pointer, after: ["parameters", "description", "summary", "operationId"] } },
+          ]);
         }
       },
     };

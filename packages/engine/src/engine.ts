@@ -1,5 +1,6 @@
 import { CONCEPTS, conceptKey, type ApiGraph, type Concept, type Diagnostic, type FormatPack, type Target } from "./format.ts";
 import { HostError, type Host } from "./host.ts";
+import { setFixes, type Fix } from "./fix.ts";
 import { compareIssues, fingerprint, type Category, type Issue, type Severity } from "./issue.ts";
 import { encodePointer, getEntry, positionAt, type Document, type Node, type PointerSegment } from "./model.ts";
 import { applyBaseline, applyWaivers, inlineWaivers, type Baseline, type BaselineEntry, type Waiver, type WaiverProblem } from "./project/suppress.ts";
@@ -234,9 +235,9 @@ function walk(
       report: (visit, r) => {
         const node = r.node ?? visit.node;
         const pointer = r.path ? [...visit.pointer, ...r.path] : visit.pointer;
-        reporter.rule(rule, severity, visit.doc, pointer, node, r.message, r.onKey);
+        reporter.rule(rule, severity, visit.doc, pointer, node, r.message, r.onKey, r.fixes);
       },
-      reportAt: (doc, pointer, node, message, keyOf) => reporter.rule(rule, severity, doc, pointer, node, message, keyOf),
+      reportAt: (doc, pointer, node, message, keyOf, fixes) => reporter.rule(rule, severity, doc, pointer, node, message, keyOf, fixes),
       resolve: (doc, node) => {
         const ref = pack.refOf(node);
         return ref === undefined ? undefined : graph.resolve(doc, ref);
@@ -468,6 +469,7 @@ class Reporter {
     node: Node,
     message: string,
     keyOf?: string,
+    fixes?: () => readonly Fix[],
   ): void {
     const range = keyOf !== undefined ? (getEntry(node, keyOf)?.keyRange ?? node.range) : node.range;
     this.add({
@@ -481,6 +483,7 @@ class Reporter {
       pointer: encodePointer(keyOf !== undefined ? [...pointer, keyOf] : pointer),
       start: range.start,
       end: range.end,
+      ...(fixes && { fixes }),
     });
   }
 
@@ -530,11 +533,12 @@ class Reporter {
     pointer: string;
     start: number;
     end: number;
+    fixes?: () => readonly Fix[];
   }): void {
     const relative = this.root !== undefined && f.doc.uri.startsWith(this.root) ? f.doc.uri.slice(this.root.length) : f.doc.uri;
     const fp = fingerprint([f.ruleId, this.api, relative, f.pointer, f.message]);
     if (this.byFingerprint.has(fp)) return;
-    this.byFingerprint.set(fp, {
+    const issue: Issue = {
       ruleId: f.ruleId,
       severity: f.severity,
       category: f.category,
@@ -549,7 +553,9 @@ class Reporter {
         range: { start: positionAt(f.doc, f.start), end: positionAt(f.doc, f.end) },
       },
       fingerprint: fp,
-    });
+    };
+    if (f.fixes !== undefined) setFixes(issue.location, f.fixes);
+    this.byFingerprint.set(fp, issue);
   }
 }
 

@@ -57,7 +57,9 @@ export function pathParamsDeclared(family: Family): Rule {
         const required = get(p.node, "required");
         if ((required?.kind === "scalar" && required.value === true) || reported.has(p.node)) return;
         reported.add(p.node);
-        ctx.reportAt(p.doc, p.pointer, p.node, `Path parameter "${p.name}" must be marked "required: true"`);
+        ctx.reportAt(p.doc, p.pointer, p.node, `Path parameter "${p.name}" must be marked "required: true"`, undefined, () => [
+          { title: "Mark it as required", doc: p.doc, change: required === undefined ? { add: "required", value: true, at: p.pointer, after: ["in", "name"] } : { set: true, at: [...p.pointer, "required"] } },
+        ]);
       };
       return {
       visit: {
@@ -108,6 +110,16 @@ export function pathParamsDeclared(family: Family): Rule {
                   op.path.length > 1 ? (get(item.node, "additionalOperations") as Node) : item.node,
                   `${op.method} ${template} uses {${name}} but declares no "in: path" parameter named "${name}"`,
                   op.path[op.path.length - 1] as string,
+                  () => {
+                    const parameter = { name, in: "path", required: true, schema: { type: "string" } };
+                    const at = [...item.pointer, ...op.path];
+                    const title = `Declare the path parameter "${name}"`;
+                    return [
+                      get(op.node, "parameters") === undefined
+                        ? { title, doc: item.doc, change: { add: "parameters", value: [parameter], at, after: ["description", "summary", "operationId", "tags"] } }
+                        : { title, doc: item.doc, change: { append: parameter, at: [...at, "parameters"] } },
+                    ];
+                  },
                 );
               }
             }

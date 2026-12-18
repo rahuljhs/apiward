@@ -1,3 +1,4 @@
+import type { Fix } from "./fix.ts";
 import type { ApiGraph, Concept, Target } from "./format.ts";
 import type { Category, Severity } from "./issue.ts";
 import type { Document, Node, PointerSegment } from "./model.ts";
@@ -42,6 +43,8 @@ export interface Report {
   readonly path?: readonly PointerSegment[];
   /** Report on the key of this object entry rather than its value. */
   readonly onKey?: string;
+  /** Ways to fix it, best first. Only called when someone asks (an editor's quick fixes). */
+  readonly fixes?: () => readonly Fix[];
 }
 
 export interface RuleContext {
@@ -52,7 +55,7 @@ export interface RuleContext {
   /** Report an issue at the current visit (or at a node under it). */
   report(visit: Visit, report: Report): void;
   /** Report an issue at a specific document location. */
-  reportAt(doc: Document, pointer: readonly PointerSegment[], node: Node, message: string, keyOf?: string): void;
+  reportAt(doc: Document, pointer: readonly PointerSegment[], node: Node, message: string, keyOf?: string, fixes?: () => readonly Fix[]): void;
   /** Resolve a reference node (e.g. `{ $ref }`) to its target, if possible. */
   resolve(doc: Document, node: Node): Target | undefined;
   /** Resolve a named definition (GraphQL type name, OpenAPI component name); undefined if the format has none. */

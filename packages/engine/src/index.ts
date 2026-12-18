@@ -3,6 +3,7 @@ export * from "./issue.ts";
 export * from "./host.ts";
 export * from "./format.ts";
 export * from "./rules.ts";
+export { closest, editFor, fixesFor, type Change, type Fix, type TextEdit } from "./fix.ts";
 export * from "./engine.ts";
 export * from "./schema.ts";
 export { parseJson } from "./syntax/json.ts";
