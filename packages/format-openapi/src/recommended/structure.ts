@@ -333,7 +333,7 @@ export const pathDuplicate: Rule = {
     "path-duplicate",
     "design",
     "warn",
-    "Paths that differ only in parameter names or a trailing slash match the same requests, so servers and clients can't tell which one applies.",
+    "Paths that differ only in a trailing slash (or also in parameter names) match the same requests, so servers and clients can't tell which one applies. Paths that differ only in parameter names are reported by the compliance rule path-templates-unique.",
   ),
   create: (ctx) => ({
     visit: {
@@ -345,6 +345,8 @@ export const pathDuplicate: Rule = {
           const norm = normalizePath(key);
           const first = seen.get(norm);
           if (first === undefined) seen.set(norm, key);
+          // Differing only in parameter names is a spec violation (oas*/path-templates-unique); don't report it twice.
+          else if (key.replace(/\{[^}]*\}/g, "{}") === first.replace(/\{[^}]*\}/g, "{}")) continue;
           else ctx.report(visit, { message: `Path "${key}" matches the same requests as "${first}"`, onKey: key });
         }
       },

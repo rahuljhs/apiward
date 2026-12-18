@@ -80,8 +80,10 @@ components:
     Order:
       type: object
       example: { id: "o1", kind: card }
+      required: [kind]
       properties:
         id: { type: string, description: Order ID }
+        kind: { type: string, description: Payment kind }
         payment: { $ref: "#/components/schemas/Payment" }
       discriminator:
         propertyName: kind

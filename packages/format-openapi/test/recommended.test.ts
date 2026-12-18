@@ -45,7 +45,8 @@ describe("apiward:recommended (OpenAPI)", () => {
   it("reports each missing piece in an incomplete spec at a precise location", async () => {
     const { pairs, result } = await run("bad.yaml");
     const compliance = result.issues.filter((i) => !i.ruleId.startsWith("apiward/"));
-    assert.deepEqual(compliance.map((i) => i.ruleId), [], "fixture is spec-compliant");
+    // /pets/{id} vs /pets/{petId} is a spec violation, reported by compliance, not by apiward/path-duplicate
+    assert.deepEqual(compliance.map((i) => i.ruleId), ["oas3.0/path-templates-unique"]);
     assert.deepEqual(pairs, [
       ["apiward/deprecated-operation-explained", "/paths/~1pets~1{petId}/delete"],
       ["apiward/error-responses", "/paths/~1pets~1/get"],
@@ -60,7 +61,6 @@ describe("apiward:recommended (OpenAPI)", () => {
       ["apiward/operation-tags", "/paths/~1pets~1{id}~1photo/post"],
       ["apiward/operation-tags", "/paths/~1pets~1{petId}/delete"],
       ["apiward/parameter-description", "/paths/~1pets~1/get/parameters/0/name"],
-      ["apiward/path-duplicate", "/paths/~1pets~1{petId}"],
       ["apiward/path-trailing-slash", "/paths/~1pets~1"],
       ["apiward/property-description", "/components/schemas/Pet/properties/name"],
       ["apiward/request-body-content", "/paths/~1pets~1{id}~1photo/post/requestBody/content"],
@@ -85,7 +85,6 @@ describe("apiward:recommended (OpenAPI)", () => {
     for (const expected of [
       "GET /pets/{id} documents no 4xx (client error) responses, only \"default\"",
       "GET /pets/ documents no error responses (4xx)",
-      'Path "/pets/{petId}" matches the same requests as "/pets/{id}"',
       'Tag "ghost" is not declared in the top-level tags list',
       "components.schemas.Orphan is not used by any operation",
       'Server URL "http://api.acme.io" uses http instead of https',
@@ -107,9 +106,12 @@ describe("apiward:recommended (OpenAPI)", () => {
   });
 
   it("warnings and infos don't fail the run", async () => {
-    const { result } = await run("bad.yaml");
-    assert.ok(result.issues.every((i) => i.severity === "warn" || i.severity === "info"));
-    assert.equal(exitCode(result), 0);
+    const { result, rec } = await run("bad.yaml");
+    assert.ok(rec.every((i) => i.severity === "warn" || i.severity === "info"));
+    // the only error is the compliance finding (path-templates-unique); without it the run passes
+    const errors = result.issues.filter((i) => i.severity === "error");
+    assert.deepEqual(errors.map((i) => i.ruleId), ["oas3.0/path-templates-unique"]);
+    assert.equal(exitCode({ ...result, issues: result.issues.filter((i) => i.severity !== "error") }), 0);
   });
 
   it("rule metadata: apiward/ namespace, not locked, why and docs anchor", () => {
