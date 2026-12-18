@@ -12,11 +12,18 @@ const MAX_RESTARTS = 4;
 
 interface LspRange { readonly start: { readonly line: number; readonly character: number }; readonly end: { readonly line: number; readonly character: number } }
 
+interface LspEdit { readonly range: LspRange; readonly newText: string }
+
 interface LspAction {
   readonly title: string;
   readonly isPreferred?: boolean;
   readonly diagnostics: readonly { readonly message: string; readonly range: LspRange }[];
-  readonly edit: { readonly changes: Readonly<Record<string, readonly { readonly range: LspRange; readonly newText: string }[]>> };
+  readonly edit: {
+    readonly changes?: Readonly<Record<string, readonly LspEdit[]>>;
+    readonly documentChanges?: readonly ({ readonly kind: "create"; readonly uri: string } | { readonly kind?: undefined; readonly textDocument: { readonly uri: string }; readonly edits: readonly LspEdit[] })[];
+  };
+  /** Where to go on typing after the edit. */
+  readonly data?: { readonly fillIn: { readonly uri: string; readonly position: LspRange["start"] } };
 }
 
 class Client {
@@ -50,7 +57,7 @@ class Client {
     proc.on("exit", (code, signal) => this.exited(proc, `exit code ${code ?? signal}`));
     readMessages(proc.stdout, (m) => this.receive(m), (err) => this.log.error(err.message));
     try {
-      const init = await this.request("initialize", { processId: process.pid, rootUri: null, capabilities: {}, initializationOptions: { trusted: vscode.workspace.isTrusted, compareWith: vscode.workspace.getConfiguration("apiward").get("compareWith", "") } });
+      const init = await this.request("initialize", { processId: process.pid, rootUri: null, capabilities: { workspace: { workspaceEdit: { documentChanges: true, resourceOperations: ["create"] } } }, initializationOptions: { trusted: vscode.workspace.isTrusted, compareWith: vscode.workspace.getConfiguration("apiward").get("compareWith", "") } });
       if (this.proc !== proc) return;
       this.log.info(`Apiward ${init.serverInfo.version} started${nodePath ? ` with ${nodePath}` : ""}`);
       this.ready = true;
@@ -170,7 +177,13 @@ class Client {
     return found.map((a) => {
       const action = new vscode.CodeAction(a.title, vscode.CodeActionKind.QuickFix);
       action.edit = new vscode.WorkspaceEdit();
-      for (const [uri, edits] of Object.entries(a.edit.changes)) for (const e of edits) action.edit.replace(vscode.Uri.parse(uri), toRange(e.range), e.newText);
+      const replace = (uri: string, edits: readonly LspEdit[]) => edits.forEach((e) => action.edit?.replace(vscode.Uri.parse(uri), toRange(e.range), e.newText));
+      for (const [uri, edits] of Object.entries(a.edit.changes ?? {})) replace(uri, edits);
+      for (const c of a.edit.documentChanges ?? []) {
+        if (c.kind === "create") action.edit.createFile(vscode.Uri.parse(c.uri), { ignoreIfExists: true });
+        else replace(c.textDocument.uri, c.edits);
+      }
+      if (a.data !== undefined) action.command = { title: a.title, command: "apiward.fillIn", arguments: [a.data.fillIn.uri, a.data.fillIn.position] };
       // The same diagnostic objects VS Code has, so it can link the fix to the problem
       action.diagnostics = context.diagnostics.filter((d) => a.diagnostics.some((x) => x.message === d.message && x.range.start.line === d.range.start.line));
       if (a.isPreferred) action.isPreferred = true;
@@ -218,6 +231,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.languages.registerCodeActionsProvider(SPECS, { provideCodeActions: (doc, range, ctx) => c.quickFixes(doc, range, ctx) }, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
     vscode.languages.registerDefinitionProvider(SPECS, { provideDefinition: (doc, position) => c.definition(doc, position) }),
     vscode.commands.registerCommand("apiward.restart", () => c.restart()),
+    // Not in the command palette: runs after a quick fix that leaves something to write
+    vscode.commands.registerCommand("apiward.fillIn", async (uri: string, at: LspRange["start"]) => {
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.parse(uri));
+      await vscode.window.showTextDocument(doc, { selection: new vscode.Range(at.line, at.character, at.line, at.character) });
+    }),
     vscode.commands.registerCommand("apiward.showOutput", () => log.show()),
   );
   await c.start();
