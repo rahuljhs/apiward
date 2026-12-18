@@ -31,6 +31,23 @@ npm run bench               # check them against the performance budgets
 
 Code style: erasable TypeScript only (no enums, namespaces or constructor parameter properties), because Node strips types rather than compiling them.
 
+## Releasing (maintainers)
+
+From an up-to-date `main`:
+
+```bash
+npm run release patch               # or minor, major, or a version such as 1.0.0-rc.1
+npm run release patch -- --dry-run  # only show what would change
+```
+
+This sets the version everywhere, runs the checks, commits and pushes. [`release.yml`](.github/workflows/release.yml) then tests and builds again, publishes to npm, creates the GitHub release and its tag, and moves the `v0.2`-style tag that GitHub Action users follow. Versions with a suffix (`-rc.1`) go to npm's `next` tag and don't move it.
+
+npm trusts that workflow file by name ([trusted publishing](https://docs.npmjs.com/trusted-publishers)), so there is no token to store. If a step fails, use "Re-run failed jobs". Renaming the file, the repository or the `npm` environment means setting up the trust again:
+
+```bash
+npm trust github apiward --file release.yml --repo rahuljhs/apiward --env npm --allow-publish
+```
+
 ## Decisions
 
 Significant design changes need an ADR in `docs/adr/` (use the template).

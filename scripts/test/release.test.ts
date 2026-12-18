@@ -1,0 +1,24 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { nextVersion, setVersion } from "../release.ts";
+
+describe("release script", () => {
+  it("steps versions and accepts only higher explicit ones", () => {
+    assert.equal(nextVersion("0.2.9", "patch"), "0.2.10");
+    assert.equal(nextVersion("0.2.9", "minor"), "0.3.0");
+    assert.equal(nextVersion("0.2.9", "major"), "1.0.0");
+    assert.equal(nextVersion("1.0.0-rc.1", "patch"), "1.0.0");
+    assert.equal(nextVersion("0.2.9", "1.0.0-rc.1"), "1.0.0-rc.1");
+    assert.equal(nextVersion("1.0.0-rc.1", "1.0.0"), "1.0.0");
+    for (const bad of ["0.2.9", "0.2.8", "0.2.9-rc.1", "v1", "latest"]) assert.throws(() => nextVersion("0.2.9", bad), bad);
+  });
+
+  it("updates manifests always, and the release line in documents only when it changes", () => {
+    const manifest = '{ "version": "0.2.2", "dependencies": { "@apiward/engine": "0.2.2" } }';
+    assert.equal(setVersion("packages/cli/package.json", manifest, "0.2.2", "0.2.3"), manifest.replaceAll("0.2.2", "0.2.3"));
+    assert.throws(() => setVersion("packages/cli/package.json", "{}", "0.2.2", "0.2.3"), /found no 0\.2\.2/);
+    const readme = "**Status: 0.2.** uses: rahuljhs/apiward/action@v0.2";
+    assert.equal(setVersion("README.md", readme, "0.2.2", "0.2.3"), readme);
+    assert.equal(setVersion("README.md", readme, "0.2.2", "0.3.0"), "**Status: 0.3.** uses: rahuljhs/apiward/action@v0.3");
+  });
+});
