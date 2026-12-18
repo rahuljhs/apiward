@@ -2,6 +2,8 @@ import type { CheckResult } from "../engine.ts";
 import type { Issue, Severity } from "../issue.ts";
 
 export interface TextOptions {
+  /** Also list baselined and waived issues (normally only counted). */
+  readonly showSuppressed?: boolean;
   /** Emit ANSI colors. */
   readonly color?: boolean;
   /** Turn an issue URI into a display path (e.g. relative to the working directory). */
@@ -34,7 +36,8 @@ export function formatText(result: CheckResult, options: TextOptions = {}): stri
   if (lines.length > 0) lines.push("");
 
   const byFile = new Map<string, Issue[]>();
-  for (const issue of result.issues) {
+  const shown = options.showSuppressed ? result.issues : result.issues.filter((i) => i.suppressed === undefined);
+  for (const issue of shown) {
     const list = byFile.get(issue.location.uri);
     if (list === undefined) byFile.set(issue.location.uri, [issue]);
     else list.push(issue);
@@ -46,18 +49,40 @@ export function formatText(result: CheckResult, options: TextOptions = {}): stri
     for (const i of issues) {
       const pos = `${path}:${i.location.range.start.line}:${i.location.range.start.column}`;
       const sev = i.severity.padEnd(5);
-      lines.push(`  ${s("gray", pos)}  ${s(severityStyle[i.severity], sev)}  ${i.message}  ${s("gray", i.ruleId)}`);
+      const tag = i.suppressed ? s("gray", ` (${i.suppressed.kind === "baseline" ? "baselined" : "waived"})`) : "";
+      lines.push(`  ${s("gray", pos)}  ${s(severityStyle[i.severity], sev)}  ${i.message}${tag}  ${s("gray", i.ruleId)}`);
       if (i.why) lines.push(`    ${s("dim", i.why)}`);
     }
     lines.push("");
   }
 
+  const relSource = (src: string) => src.replace(/^[^\s#]+/, (uri) => rel(uri));
+  const notes: string[] = [];
+  for (const a of result.apis) {
+    for (const w of a.expiredWaivers ?? []) {
+      notes.push(`${s("yellow", "⚠")} ${a.api}: waiver for ${w.rule} at ${w.pointer || "/"} expired on ${w.expires} (${relSource(w.source)})`);
+    }
+    for (const p of a.waiverProblems ?? []) notes.push(`${s("yellow", "⚠")} ${a.api}: ignored waiver: ${p.message} (${relSource(p.source)})`);
+    if (a.fixed !== undefined && a.fixed.length > 0) {
+      notes.push(`${s("green", "✔")} ${a.api}: ${plural(a.fixed.length, "baselined issue")} fixed; run "apiward baseline" to prune`);
+    }
+  }
+  if (notes.length > 0) lines.push(...notes, "");
+
   const counts: Record<Severity, number> = { error: 0, warn: 0, info: 0, hint: 0 };
-  for (const i of result.issues) counts[i.severity]++;
+  let baselined = 0;
+  let waived = 0;
+  for (const i of result.issues) {
+    if (i.suppressed?.kind === "baseline") baselined++;
+    else if (i.suppressed?.kind === "waiver") waived++;
+    else counts[i.severity]++;
+  }
+  const accepted = [baselined && `${baselined} baselined`, waived && `${waived} waived`].filter(Boolean).join(", ");
+  const acceptedNote = accepted ? s("gray", ` (${accepted})`) : "";
   const apis = plural(result.apis.length, "API");
   const toolErrors = result.apis.reduce((n, a) => n + a.toolErrors.length, 0);
-  if (result.issues.length === 0 && toolErrors === 0) {
-    lines.push(`${s("green", "✔")} No problems in ${apis}`);
+  if (shownCount(counts) === 0 && toolErrors === 0) {
+    lines.push(`${s("green", "✔")} No problems in ${apis}${acceptedNote}`);
   } else {
     const parts: string[] = [];
     if (counts.error) parts.push(plural(counts.error, "error"));
@@ -66,7 +91,11 @@ export function formatText(result: CheckResult, options: TextOptions = {}): stri
     if (counts.hint) parts.push(plural(counts.hint, "hint"));
     if (toolErrors) parts.push(plural(toolErrors, "input error"));
     const mark = counts.error || toolErrors ? s("red", "✖") : s("yellow", "⚠");
-    lines.push(`${mark} ${parts.join(", ")} in ${apis}`);
+    lines.push(`${mark} ${parts.join(", ")} in ${apis}${acceptedNote}`);
   }
   return lines.join("\n") + "\n";
+}
+
+function shownCount(c: Record<Severity, number>): number {
+  return c.error + c.warn + c.info + c.hint;
 }

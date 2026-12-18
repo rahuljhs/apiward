@@ -9,6 +9,8 @@ export function formatJson(result: CheckResult): string {
       format: a.format ?? null,
       version: a.version ?? null,
       toolErrors: a.toolErrors,
+      ...(a.fixed !== undefined && { fixedBaselineEntries: a.fixed }),
+      ...(a.expiredWaivers !== undefined && { expiredWaivers: a.expiredWaivers }),
     })),
     issues: result.issues,
   };

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cdn.jsdelivr.net/npm/apiward@1/schema/config-v1.json",
+  "title": "Apiward project configuration (.apiward.yaml)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "apiward": { "type": "string", "description": "Engine version range, e.g. ^1.0" },
+    "extends": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "context": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "apis": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
+      "additionalProperties": { "$ref": "#/$defs/api" }
+    },
+    "formats": { "type": "array", "items": { "type": "string" } },
+    "shared": { "type": "array", "items": { "type": "string" } },
+    "rules": { "type": "object" },
+    "waivers": { "type": "string" },
+    "remote": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow": { "type": "boolean" },
+        "hosts": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": { "type": "array", "items": { "type": "string", "pattern": "^(text|json|sarif|markdown|junit)(:.+)?$" } }
+    },
+    "mock": { "type": "object" }
+  },
+  "$defs": {
+    "severity": { "enum": ["error", "warn", "info", "hint", "off"] },
+    "api": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "format": { "type": "string" },
+        "entry": { "type": "string", "minLength": 1 },
+        "files": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "status": { "enum": ["active", "deprecated", "retired"] },
+        "sunset": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "supersedes": { "type": "string" },
+        "baseline": { "type": "string" },
+        "rules": { "type": "object" },
+        "generated": { "type": "boolean" }
+      },
+      "oneOf": [
+        { "required": ["entry"], "not": { "required": ["files"] } },
+        { "required": ["files"], "not": { "required": ["entry"] } }
+      ]
+    }
+  }
+}

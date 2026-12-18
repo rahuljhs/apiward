@@ -1,0 +1,204 @@
+import type { Issue, Suppression } from "../issue.ts";
+import { encodePointer, isArray, isObject, toValue, type Document, type Node, type PointerSegment } from "../model.ts";
+import { parseJson } from "../syntax/json.ts";
+import { parseYaml } from "../syntax/yaml/index.ts";
+
+// ---------------------------------------------------------------------------
+// Baselines (FR-BL-1..3)
+
+export interface BaselineEntry {
+  readonly rule: string;
+  readonly pointer: string;
+  readonly fingerprint: string;
+  /** For humans reading the diff of the baseline file; not used for matching. */
+  readonly message: string;
+}
+
+export interface Baseline {
+  readonly api: string;
+  readonly entries: readonly BaselineEntry[];
+}
+
+/** Baseline file text: stable order and formatting so diffs stay small. */
+export function createBaseline(api: string, issues: readonly Issue[]): string {
+  const entries = issues
+    .filter((i) => i.api === api && i.suppressed?.kind !== "waiver")
+    .map((i) => ({ rule: i.ruleId, pointer: i.location.pointer, fingerprint: i.fingerprint, message: i.message }))
+    .sort((a, b) => cmp(a.rule, b.rule) || cmp(a.pointer, b.pointer) || cmp(a.fingerprint, b.fingerprint));
+  const body = entries.map((e) => `    ${JSON.stringify(e)}`).join(",\n");
+  return `{\n  "apiward": "baseline/v1",\n  "api": ${JSON.stringify(api)},\n  "issues": [\n${body}${body ? "\n" : ""}  ]\n}\n`;
+}
+
+export function parseBaseline(text: string, uri: string): { baseline?: Baseline; error?: string } {
+  const { doc, diagnostics } = parseJson(text, uri);
+  if (doc === undefined || diagnostics.length > 0) return { error: diagnostics[0]?.message ?? "not valid JSON" };
+  const raw = toValue(doc.root) as { apiward?: unknown; api?: unknown; issues?: unknown };
+  if (raw.apiward !== "baseline/v1" || typeof raw.api !== "string" || !Array.isArray(raw.issues)) {
+    return { error: 'not an Apiward baseline (expected "apiward": "baseline/v1", "api" and "issues")' };
+  }
+  const entries: BaselineEntry[] = [];
+  for (const e of raw.issues as Record<string, unknown>[]) {
+    if (typeof e?.["rule"] !== "string" || typeof e["fingerprint"] !== "string") return { error: "every baseline entry needs rule and fingerprint" };
+    entries.push({ rule: e["rule"], pointer: String(e["pointer"] ?? ""), fingerprint: e["fingerprint"], message: String(e["message"] ?? "") });
+  }
+  return { baseline: { api: raw.api, entries } };
+}
+
+/**
+ * Mark issues present in the baseline (matched by fingerprint, as a multiset);
+ * entries no longer found are "fixed" (FR-BL-2).
+ */
+export function applyBaseline(issues: readonly Issue[], baseline: Baseline): { issues: Issue[]; fixed: BaselineEntry[] } {
+  const remaining = new Map<string, BaselineEntry[]>();
+  for (const e of baseline.entries) {
+    const list = remaining.get(e.fingerprint);
+    if (list === undefined) remaining.set(e.fingerprint, [e]);
+    else list.push(e);
+  }
+  const out = issues.map((i) => {
+    if (i.api !== baseline.api) return i;
+    const list = remaining.get(i.fingerprint);
+    if (list === undefined || list.length === 0) return i;
+    list.pop();
+    // A waived issue still accounts for its baseline entry (it isn't fixed); the waiver wins for display.
+    return i.suppressed !== undefined ? i : { ...i, suppressed: { kind: "baseline" } satisfies Suppression };
+  });
+  return { issues: out, fixed: [...remaining.values()].flat() };
+}
+
+// ---------------------------------------------------------------------------
+// Waivers (FR-WV-1..3)
+
+export interface Waiver {
+  readonly rule: string;
+  /** API the waiver applies to; all APIs when omitted. */
+  readonly api?: string;
+  /** JSON pointer; issues at this node or below are waived. */
+  readonly pointer: string;
+  readonly reason: string;
+  readonly owner?: string;
+  /** YYYY-MM-DD; the waiver stops applying after this day. */
+  readonly expires?: string;
+  /** Where the waiver is declared, for reports. */
+  readonly source: string;
+}
+
+export interface WaiverProblem {
+  readonly source: string;
+  readonly message: string;
+}
+
+/** Parse a waivers file (configuration.md: a list of {rule, api, pointer, reason, owner, expires}). */
+export function parseWaivers(text: string, uri: string): { waivers: Waiver[]; problems: WaiverProblem[] } {
+  const parsed = /\.json$/i.test(uri) ? parseJson(text, uri) : parseYaml(text, uri);
+  if (parsed.doc === undefined || parsed.diagnostics.length > 0) {
+    return { waivers: [], problems: [{ source: uri, message: parsed.diagnostics[0]?.message ?? "could not be read" }] };
+  }
+  if (!isArray(parsed.doc.root)) return { waivers: [], problems: [{ source: uri, message: "the waivers file must be a list" }] };
+  return waiversFrom(parsed.doc.root, uri, undefined, undefined);
+}
+
+/** Inline `x-apiward-waive` entries anywhere in an API's documents (pointer = the node they sit on). */
+export function inlineWaivers(docs: Iterable<Document>, api: string): { waivers: Waiver[]; problems: WaiverProblem[] } {
+  const waivers: Waiver[] = [];
+  const problems: WaiverProblem[] = [];
+  for (const doc of docs) {
+    if (!doc.text.includes("x-apiward-waive")) continue;
+    const path: PointerSegment[] = [];
+    const scan = (node: Node): void => {
+      if (isObject(node)) {
+        for (const e of node.entries) {
+          if (e.key === "x-apiward-waive") {
+            const pointer = encodePointer(path);
+            const r = isArray(e.value)
+              ? waiversFrom(e.value, `${doc.uri}#${pointer}/x-apiward-waive`, pointer, api)
+              : { waivers: [], problems: [{ source: `${doc.uri}#${pointer}`, message: "x-apiward-waive must be a list" }] };
+            waivers.push(...r.waivers);
+            problems.push(...r.problems);
+            continue;
+          }
+          path.push(e.key);
+          scan(e.value);
+          path.pop();
+        }
+      } else if (isArray(node)) {
+        node.items.forEach((item, i) => {
+          path.push(i);
+          scan(item);
+          path.pop();
+        });
+      }
+    };
+    scan(doc.root);
+  }
+  return { waivers, problems };
+}
+
+function waiversFrom(list: Node, source: string, pointer: string | undefined, api: string | undefined) {
+  const waivers: Waiver[] = [];
+  const problems: WaiverProblem[] = [];
+  const items = isArray(list) ? list.items : [];
+  items.forEach((item, i) => {
+    const w = toValue(item) as Record<string, unknown>;
+    const where = `${source} [${i}]`;
+    const p = pointer ?? w["pointer"];
+    if (typeof w !== "object" || w === null || typeof w["rule"] !== "string") return problems.push({ source: where, message: "a waiver needs a rule" });
+    if (typeof p !== "string") return problems.push({ source: where, message: "a waiver needs a pointer" });
+    if (typeof w["reason"] !== "string" || w["reason"].trim() === "") return problems.push({ source: where, message: "a waiver needs a reason" });
+    const expires = w["expires"];
+    if (expires !== undefined && !(typeof expires === "string" && /^\d{4}-\d{2}-\d{2}$/.test(expires))) {
+      return problems.push({ source: where, message: "expires must be a date like 2027-03-31" });
+    }
+    waivers.push({
+      rule: w["rule"],
+      ...((api ?? w["api"]) !== undefined ? { api: String(api ?? w["api"]) } : {}),
+      pointer: p,
+      reason: w["reason"],
+      ...(typeof w["owner"] === "string" ? { owner: w["owner"] } : {}),
+      ...(typeof expires === "string" ? { expires } : {}),
+      source: where,
+    });
+    return undefined;
+  });
+  return { waivers, problems };
+}
+
+/**
+ * Suppress waived issues. Expired waivers no longer apply; they're returned so
+ * reports can say so (FR-WV-2). `today` is YYYY-MM-DD from the host clock.
+ */
+export function applyWaivers(
+  issues: readonly Issue[],
+  waivers: readonly Waiver[],
+  today: string,
+): { issues: Issue[]; expired: Waiver[]; unused: Waiver[] } {
+  const used = new Set<Waiver>();
+  const expired = new Set<Waiver>();
+  const out = issues.map((i) => {
+    if (i.suppressed !== undefined) return i;
+    for (const w of waivers) {
+      if (w.rule !== i.ruleId || (w.api !== undefined && w.api !== i.api)) continue;
+      const p = i.location.pointer;
+      if (!(p === w.pointer || p.startsWith(w.pointer === "" ? "/" : `${w.pointer}/`))) continue;
+      if (w.expires !== undefined && w.expires < today) {
+        expired.add(w);
+        continue;
+      }
+      used.add(w);
+      const s: Suppression = {
+        kind: "waiver",
+        reason: w.reason,
+        source: w.source,
+        ...(w.owner !== undefined ? { owner: w.owner } : {}),
+        ...(w.expires !== undefined ? { expires: w.expires } : {}),
+      };
+      return { ...i, suppressed: s };
+    }
+    return i;
+  });
+  return { issues: out, expired: [...expired], unused: waivers.filter((w) => !used.has(w) && !expired.has(w)) };
+}
+
+function cmp(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}

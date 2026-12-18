@@ -2,7 +2,8 @@ import type { ApiGraph, Diagnostic, FormatPack, Target } from "./format.ts";
 import { HostError, type Host } from "./host.ts";
 import { compareIssues, fingerprint, type Category, type Issue, type Severity } from "./issue.ts";
 import { encodePointer, getEntry, positionAt, type Document, type Node, type PointerSegment } from "./model.ts";
-import { severityFor, type Rule, type RuleContext, type RuleVisitors, type Visit } from "./rules.ts";
+import { applyBaseline, applyWaivers, inlineWaivers, type Baseline, type BaselineEntry, type Waiver, type WaiverProblem } from "./project/suppress.ts";
+import { severityFor, type SeveritySetting, type Rule, type RuleContext, type RuleVisitors, type Visit } from "./rules.ts";
 
 export interface ApiSpec {
   readonly id: string;
@@ -12,6 +13,12 @@ export interface ApiSpec {
   readonly files?: readonly string[];
   /** Format pack ID; auto-detected when omitted. */
   readonly format?: string;
+  /** Per-API severity overrides (FR-RU-4), on top of CheckOptions.overrides. */
+  readonly overrides?: ReadonlyMap<string, SeveritySetting>;
+  /** Per-API extra rules, on top of CheckOptions.rules. */
+  readonly rules?: readonly Rule[];
+  /** Known violations that don't fail the run (FR-BL-2). */
+  readonly baseline?: Baseline;
 }
 
 export interface CheckOptions {
@@ -25,6 +32,12 @@ export interface CheckOptions {
   readonly recommended?: boolean;
   /** Project root URI; fingerprints use paths relative to it so they are portable. */
   readonly root?: string;
+  /** Severity overrides by rule ID; locked rules can't be turned off (FR-SC-5). */
+  readonly overrides?: ReadonlyMap<string, SeveritySetting>;
+  /** Waivers from the waivers file; inline `x-apiward-waive` entries are always read. */
+  readonly waivers?: readonly Waiver[];
+  /** Today's date as YYYY-MM-DD (from the host clock), for waiver expiry. */
+  readonly today?: string;
 }
 
 export interface ApiResult {
@@ -35,6 +48,12 @@ export interface ApiResult {
   /** Problems with the tool's input itself (missing file, unknown format): exit code 3. Messages don't repeat the API ID or path. */
   readonly toolErrors: readonly string[];
   readonly stats: { readonly documents: number; readonly nodesVisited: number };
+  /** Baseline entries that no longer occur: progress, prunable (FR-BL-2). */
+  readonly fixed?: readonly BaselineEntry[];
+  /** Waivers past their expiry date that matched an issue (FR-WV-2). */
+  readonly expiredWaivers?: readonly Waiver[];
+  /** Malformed inline waivers. */
+  readonly waiverProblems?: readonly WaiverProblem[];
 }
 
 export interface CheckResult {
@@ -45,7 +64,7 @@ export interface CheckResult {
 /** Exit codes (FR-OUT-5): 0 ok, 1 rule violations, 3 tool or config error. (2 = breaking changes, later.) */
 export function exitCode(result: CheckResult): 0 | 1 | 3 {
   if (result.apis.some((a) => a.toolErrors.length > 0)) return 3;
-  if (result.issues.some((i) => i.severity === "error")) return 1;
+  if (result.issues.some((i) => i.severity === "error" && i.suppressed === undefined)) return 1;
   return 0;
 }
 
@@ -122,11 +141,45 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
   }
 
   const recommended = options.recommended === true ? (pack.recommended?.(version) ?? []) : [];
-  const rules = [...pack.compliance(version), ...recommended, ...(options.rules ?? [])].filter(
+  const rules = [...pack.compliance(version), ...recommended, ...(options.rules ?? []), ...(api.rules ?? [])].filter(
     (r) => r.meta.formats === undefined || r.meta.formats.includes(pack.id),
   );
-  const nodesVisited = walk(graph, entry, pack, version, rules, context, reporter, { id: api.id, format: pack.id, version });
-  return { ...base, version, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited } };
+  const overrides = mergeOverrides(options.overrides, api.overrides);
+  const nodesVisited = walk(graph, entry, pack, version, rules, context, reporter, { id: api.id, format: pack.id, version }, overrides);
+
+  // Waivers first (explicit decisions), then the baseline (FR-WV-1, FR-BL-2).
+  const inline = inlineWaivers(graph.documents.values(), api.id);
+  const waivers = [...inline.waivers, ...(options.waivers ?? [])];
+  let issues = reporter.issues();
+  let expiredWaivers: Waiver[] = [];
+  if (waivers.length > 0) {
+    const w = applyWaivers(issues, waivers, options.today ?? "0000-00-00");
+    issues = w.issues;
+    expiredWaivers = w.expired;
+  }
+  let fixed: BaselineEntry[] | undefined;
+  if (api.baseline !== undefined) {
+    const b = applyBaseline(issues, api.baseline);
+    issues = b.issues;
+    fixed = b.fixed;
+  }
+  return {
+    ...base,
+    version,
+    issues,
+    stats: { documents: graph.documents.size, nodesVisited },
+    ...(fixed !== undefined ? { fixed } : {}),
+    ...(expiredWaivers.length > 0 ? { expiredWaivers } : {}),
+    ...(inline.problems.length > 0 ? { waiverProblems: inline.problems } : {}),
+  };
+}
+
+function mergeOverrides(
+  a: ReadonlyMap<string, SeveritySetting> | undefined,
+  b: ReadonlyMap<string, SeveritySetting> | undefined,
+): ReadonlyMap<string, SeveritySetting> | undefined {
+  if (a === undefined || b === undefined) return a ?? b;
+  return new Map([...a, ...b]);
 }
 
 function pickPack(api: ApiSpec, uri: string, text: string, packs: readonly FormatPack[]): FormatPack | undefined {
@@ -161,11 +214,12 @@ function walk(
   context: string,
   reporter: Reporter,
   api: RuleContext["api"],
+  overrides: ReadonlyMap<string, SeveritySetting> | undefined,
 ): number {
   const tree = pack.types(version);
   const active: ActiveRule[] = [];
   for (const rule of rules) {
-    let severity = severityFor(rule.meta.severity, context);
+    let severity = severityFor(overrides?.get(rule.meta.id) ?? rule.meta.severity, context);
     if (severity === "off") {
       if (!rule.meta.locked) continue;
       severity = "error"; // locked rules can't be turned off (FR-SC-5)

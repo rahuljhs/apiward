@@ -67,6 +67,21 @@ export function formatSarif(result: CheckResult, options: SarifOptions): string 
             },
           ],
           partialFingerprints: { "apiward/v1": i.fingerprint },
+          // SARIF §3.35: accepted issues stay in the log but code scanning hides them.
+          ...(i.suppressed && {
+            suppressions: [
+              {
+                kind: "external",
+                status: "accepted",
+                justification:
+                  i.suppressed.kind === "baseline"
+                    ? "In the Apiward baseline (existing issue)"
+                    : [i.suppressed.reason, i.suppressed.owner && `owner ${i.suppressed.owner}`, i.suppressed.expires && `until ${i.suppressed.expires}`]
+                        .filter(Boolean)
+                        .join("; "),
+              },
+            ],
+          }),
         })),
       },
     ],

@@ -33,6 +33,18 @@ export interface Issue {
   readonly format: string;
   readonly location: Location;
   readonly fingerprint: string;
+  /** Set when a baseline or waiver accepts this issue: reported, but never fails the run. */
+  readonly suppressed?: Suppression;
+}
+
+/** Why an issue doesn't count (FR-BL-2, FR-WV-1). */
+export interface Suppression {
+  readonly kind: "baseline" | "waiver";
+  readonly reason?: string;
+  readonly owner?: string;
+  readonly expires?: string;
+  /** Where the waiver is declared. */
+  readonly source?: string;
 }
 
 export const SEVERITY_ORDER: Record<Severity, number> = { error: 0, warn: 1, info: 2, hint: 3 };

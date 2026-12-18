@@ -1,0 +1,212 @@
+import { resolveUri } from "../host.ts";
+import { at, positionAt, toValue, type Document, type Node, type Position, type PointerSegment } from "../model.ts";
+import type { SeveritySetting } from "../rules.ts";
+import { compileSchema, type CompiledSchema } from "../schema/index.ts";
+import { parseJson } from "../syntax/json.ts";
+import { parseYaml } from "../syntax/yaml/index.ts";
+import configSchema from "./config-v1.json" with { type: "json" };
+
+/** File names searched for, in order, in the working directory and its parents. */
+export const CONFIG_FILES = [".apiward.yaml", ".apiward.yml", ".apiward.json"] as const;
+
+export type ApiStatus = "active" | "deprecated" | "retired";
+
+export interface ApiConfig {
+  readonly id: string;
+  readonly format?: string;
+  /** Absolute URI of the entry file (entry-plus-references formats). */
+  readonly entry?: string;
+  /** Globs, relative to the config file, for file-set formats (GraphQL). */
+  readonly files?: readonly string[];
+  readonly status: ApiStatus;
+  readonly sunset?: string;
+  readonly supersedes?: string;
+  /** Absolute URI of the baseline file. */
+  readonly baseline: string;
+  /** Raw per-API rule map (overrides or new rules). */
+  readonly rules?: Readonly<Record<string, unknown>>;
+  readonly generated: boolean;
+}
+
+export interface ProjectConfig {
+  /** URI of the config file. */
+  readonly uri: string;
+  /** Directory URI that relative paths resolve against (ends with "/"). */
+  readonly root: string;
+  readonly engine?: string;
+  readonly extends: readonly string[];
+  readonly context: string;
+  readonly apis: readonly ApiConfig[];
+  readonly shared: readonly string[];
+  /** Raw `rules:` map, compiled by the custom-rules compiler. */
+  readonly rules: Readonly<Record<string, unknown>>;
+  /** Absolute URI of the waivers file. */
+  readonly waivers: string;
+  readonly remote: { readonly allow: boolean; readonly hosts: readonly string[] };
+  readonly output: Readonly<Record<string, readonly string[]>>;
+  /** Parsed config document, so later stages can point errors at config positions. */
+  readonly doc: Document;
+}
+
+/** A problem in the config file itself (exit code 3). */
+export interface ConfigError {
+  readonly uri: string;
+  readonly pointer: string;
+  readonly message: string;
+  readonly start?: Position;
+}
+
+let validator: CompiledSchema | undefined;
+
+/** Parse and validate `.apiward.yaml` / `.apiward.json` text (FR-IN-7, configuration.md). */
+export function loadConfig(text: string, uri: string): { config?: ProjectConfig; errors: ConfigError[] } {
+  const parsed = /\.json$/i.test(uri) ? parseJson(text, uri) : parseYaml(text, uri);
+  const doc = parsed.doc;
+  const errors: ConfigError[] = parsed.diagnostics.map((d) => ({
+    uri,
+    pointer: "",
+    message: d.message,
+    ...(d.start !== undefined && doc ? { start: positionAt(doc, d.start) } : {}),
+  }));
+  if (doc === undefined || errors.length > 0) return { errors };
+
+  if (doc.root.kind !== "object") {
+    return { errors: [{ uri, pointer: "", message: "the config must be a mapping (key: value pairs)", start: positionAt(doc, doc.root.range.start) }] };
+  }
+
+  validator ??= compileSchema(configSchema, { dialect: "2020-12", baseUri: configSchema.$id });
+  for (const err of validator.validate(doc.root)) {
+    errors.push({
+      uri,
+      pointer: pointerOf(err.instancePointer),
+      // `property "x" is not allowed` is reported on x itself; name the parent instead.
+      message: `${readable(err.instancePointer.slice(0, err.message.startsWith(`property ${JSON.stringify(String(err.instancePointer.at(-1)))}`) ? -1 : undefined))}${err.message}`,
+      start: positionAt(doc, err.instance.range.start),
+    });
+  }
+  if (errors.length > 0) return { errors: dedupe(errors) };
+
+  const raw = toValue(doc.root) as RawConfig;
+  const root = uri.replace(/[^/]*$/, "");
+  const apis: ApiConfig[] = [];
+  const ids = new Set(Object.keys(raw.apis ?? {}));
+  for (const [id, a] of Object.entries(raw.apis ?? {})) {
+    if (a.supersedes !== undefined && !ids.has(a.supersedes)) {
+      errors.push(errorAt(doc, ["apis", id, "supersedes"], `apis.${id}.supersedes: unknown API "${a.supersedes}"`));
+    }
+    if (a.supersedes === id) errors.push(errorAt(doc, ["apis", id, "supersedes"], `apis.${id}: an API can't supersede itself`));
+    apis.push({
+      id,
+      ...(a.format !== undefined ? { format: a.format } : {}),
+      ...(a.entry !== undefined ? { entry: resolveUri(root, a.entry) } : {}),
+      ...(a.files !== undefined ? { files: a.files } : {}),
+      status: a.status ?? "active",
+      ...(a.sunset !== undefined ? { sunset: a.sunset } : {}),
+      ...(a.supersedes !== undefined ? { supersedes: a.supersedes } : {}),
+      baseline: resolveUri(root, a.baseline ?? `.apiward/baselines/${id}.json`),
+      ...(a.rules !== undefined ? { rules: a.rules } : {}),
+      generated: a.generated ?? false,
+    });
+  }
+  const cycle = lineageCycle(apis);
+  if (cycle !== undefined) errors.push(errorAt(doc, ["apis", cycle[0] as string, "supersedes"], `supersedes forms a cycle: ${cycle.join(" → ")}`));
+  if (errors.length > 0) return { errors };
+
+  return {
+    errors: [],
+    config: {
+      uri,
+      root,
+      ...(raw.apiward !== undefined ? { engine: raw.apiward } : {}),
+      extends: raw.extends ?? ["apiward:recommended"],
+      context: raw.context ?? "dev",
+      apis,
+      shared: raw.shared ?? [],
+      rules: raw.rules ?? {},
+      waivers: resolveUri(root, raw.waivers ?? ".apiward/waivers.yaml"),
+      remote: { allow: raw.remote?.allow ?? false, hosts: raw.remote?.hosts ?? [] },
+      output: raw.output ?? {},
+      doc,
+    },
+  };
+}
+
+/** Severity overrides in a rules map: `id: warn` or `id: { severity: … }` with no rule body. */
+export function severityOverrides(rules: Readonly<Record<string, unknown>>): Map<string, SeveritySetting> {
+  const out = new Map<string, SeveritySetting>();
+  for (const [id, value] of Object.entries(rules)) {
+    if (typeof value === "string") out.set(id, value as SeveritySetting);
+    else if (isRecord(value) && Object.keys(value).every((k) => k === "severity") && value["severity"] !== undefined) {
+      out.set(id, value["severity"] as SeveritySetting);
+    }
+  }
+  return out;
+}
+
+interface RawApi {
+  format?: string;
+  entry?: string;
+  files?: string[];
+  status?: ApiStatus;
+  sunset?: string;
+  supersedes?: string;
+  baseline?: string;
+  rules?: Record<string, unknown>;
+  generated?: boolean;
+}
+
+interface RawConfig {
+  apiward?: string;
+  extends?: string[];
+  context?: string;
+  apis?: Record<string, RawApi>;
+  shared?: string[];
+  rules?: Record<string, unknown>;
+  waivers?: string;
+  remote?: { allow?: boolean; hosts?: string[] };
+  output?: Record<string, string[]>;
+}
+
+function lineageCycle(apis: readonly ApiConfig[]): string[] | undefined {
+  const next = new Map(apis.map((a) => [a.id, a.supersedes]));
+  for (const start of next.keys()) {
+    const path = [start];
+    let cur = next.get(start);
+    while (cur !== undefined) {
+      if (cur === start) return [...path, cur];
+      if (path.includes(cur)) break;
+      path.push(cur);
+      cur = next.get(cur);
+    }
+  }
+  return undefined;
+}
+
+function errorAt(doc: Document, path: readonly PointerSegment[], message: string): ConfigError {
+  const node: Node | undefined = at(doc.root, path);
+  return { uri: doc.uri, pointer: pointerOf(path), message, ...(node ? { start: positionAt(doc, node.range.start) } : {}) };
+}
+
+function pointerOf(path: readonly PointerSegment[]): string {
+  return path.map((s) => `/${String(s).replaceAll("~", "~0").replaceAll("/", "~1")}`).join("");
+}
+
+function readable(path: readonly PointerSegment[]): string {
+  if (path.length === 0) return "";
+  return `${path.map((s) => (typeof s === "number" ? `[${s}]` : s)).join(".").replaceAll(".[", "[")}: `;
+}
+
+/** `oneOf` failures repeat each branch's errors; keep the first per location and message. */
+function dedupe(errors: ConfigError[]): ConfigError[] {
+  const seen = new Set<string>();
+  return errors.filter((e) => {
+    const k = `${e.pointer}\u0000${e.message}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}

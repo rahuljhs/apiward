@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  applyBaseline,
+  applyWaivers,
+  createBaseline,
+  inlineWaivers,
+  loadConfig,
+  parseBaseline,
+  parseJson,
+  parseWaivers,
+  severityOverrides,
+  type Issue,
+} from "../src/index.ts";
+
+const CFG = "file:///repo/.apiward.yaml";
+
+describe("project config", () => {
+  it("loads the documented example shape with defaults", () => {
+    const { config, errors } = loadConfig(
+      `apiward: "^1.0"
+context: ci
+apis:
+  orders-v1:
+    entry: specs/orders/v1/openapi.yaml
+    status: deprecated
+    sunset: 2027-06-30
+  orders-v2:
+    entry: specs/orders/v2/openapi.yaml
+    supersedes: orders-v1
+    rules:
+      acme/error-format: error
+  graph:
+    format: graphql
+    files: [schema/**/*.graphql]
+shared: [specs/common/**]
+rules:
+  apiward/tags-defined: off
+`,
+      CFG,
+    );
+    assert.deepEqual(errors, []);
+    assert.ok(config);
+    assert.equal(config.context, "ci");
+    assert.deepEqual(config.extends, ["apiward:recommended"]);
+    const [v1, v2, graph] = config.apis;
+    assert.equal(v1?.entry, "file:///repo/specs/orders/v1/openapi.yaml");
+    assert.equal(v1?.status, "deprecated");
+    assert.equal(v1?.baseline, "file:///repo/.apiward/baselines/orders-v1.json");
+    assert.equal(v2?.supersedes, "orders-v1");
+    assert.equal(v2?.status, "active");
+    assert.deepEqual(graph?.files, ["schema/**/*.graphql"]);
+    assert.equal(config.waivers, "file:///repo/.apiward/waivers.yaml");
+    assert.deepEqual([...severityOverrides(config.rules)], [["apiward/tags-defined", "off"]]);
+  });
+
+  it("reports schema errors at config positions, in plain language", () => {
+    const { config, errors } = loadConfig(
+      `apis:
+  orders:
+    entri: specs/orders.yaml
+  other:
+    entry: a.yaml
+    status: retird
+`,
+      CFG,
+    );
+    assert.equal(config, undefined);
+    const msgs = errors.map((e) => `${e.start?.line}: ${e.message}`);
+    assert.ok(msgs.some((m) => m.startsWith("3: apis.orders: property \"entri\" is not allowed")), msgs.join("\n"));
+    assert.ok(msgs.some((m) => m.startsWith("6: apis.other.status: must be one of")), msgs.join("\n"));
+  });
+
+  it("rejects unknown and cyclic supersedes", () => {
+    const unknown = loadConfig("apis:\n  b: { entry: b.yaml, supersedes: a }\n", CFG);
+    assert.match(unknown.errors[0]?.message ?? "", /unknown API "a"/);
+    const cyclic = loadConfig("apis:\n  a: { entry: a.yaml, supersedes: b }\n  b: { entry: b.yaml, supersedes: a }\n", CFG);
+    assert.match(cyclic.errors[0]?.message ?? "", /cycle: a → b → a/);
+  });
+
+  it("reports YAML syntax errors", () => {
+    const { errors } = loadConfig("apis: [\n", CFG);
+    assert.equal(errors.length, 1);
+  });
+});
+
+function issue(ruleId: string, pointer: string, fingerprint: string, api = "orders"): Issue {
+  const pos = { line: 1, column: 1, offset: 0 };
+  return {
+    ruleId,
+    severity: "error",
+    category: "compliance",
+    message: `${ruleId} at ${pointer}`,
+    why: "",
+    docs: "",
+    api,
+    format: "openapi",
+    location: { uri: "file:///repo/a.yaml", pointer, range: { start: pos, end: pos } },
+    fingerprint,
+  };
+}
+
+describe("baselines", () => {
+  it("round-trips, suppresses known issues by fingerprint and lists fixed ones", () => {
+    const old = [issue("r/a", "/paths", "f1"), issue("r/b", "/info", "f2"), issue("r/a", "/x", "f1")];
+    const text = createBaseline("orders", old);
+    assert.equal(text, createBaseline("orders", [...old].reverse()), "stable output");
+    const { baseline, error } = parseBaseline(text, "file:///b.json");
+    assert.equal(error, undefined);
+    assert.ok(baseline);
+
+    // f1 occurs once now (one fixed), f2 is gone, f3 is new
+    const now = [issue("r/a", "/paths", "f1"), issue("r/c", "/new", "f3")];
+    const { issues, fixed } = applyBaseline(now, baseline);
+    assert.deepEqual(issues.map((i) => i.suppressed?.kind ?? "new"), ["baseline", "new"]);
+    assert.deepEqual(fixed.map((f) => f.fingerprint).sort(), ["f1", "f2"]);
+  });
+
+  it("doesn't count waived issues as fixed baseline entries", () => {
+    const { baseline } = parseBaseline(createBaseline("orders", [issue("r/a", "/x", "f1")]), "file:///b.json");
+    assert.ok(baseline);
+    const waived = { ...issue("r/a", "/x", "f1"), suppressed: { kind: "waiver" as const, reason: "ok" } };
+    const { issues, fixed } = applyBaseline([waived], baseline);
+    assert.deepEqual(fixed, []);
+    assert.equal(issues[0]?.suppressed?.kind, "waiver");
+  });
+
+  it("rejects files that aren't baselines", () => {
+    assert.match(parseBaseline('{"issues": []}', "file:///b.json").error ?? "", /not an Apiward baseline/);
+  });
+});
+
+describe("waivers", () => {
+  it("waives by rule + pointer prefix, honours api and expiry", () => {
+    const { waivers, problems } = parseWaivers(
+      `- rule: r/a
+  api: orders
+  pointer: /paths/~1orders
+  reason: Legacy clients
+  owner: "@payments"
+  expires: 2027-03-31
+- rule: r/b
+  pointer: /info
+  reason: Old
+  expires: 2020-01-01
+- rule: r/c
+  pointer: /x
+`,
+      "file:///repo/.apiward/waivers.yaml",
+    );
+    assert.deepEqual(problems.map((p) => p.message), ["a waiver needs a reason"]);
+    const issues = [
+      issue("r/a", "/paths/~1orders/get", "1"),
+      issue("r/a", "/paths/~1ordersX", "2"),
+      issue("r/a", "/paths/~1orders", "3", "billing"),
+      issue("r/b", "/info", "4"),
+    ];
+    const r = applyWaivers(issues, waivers, "2026-12-17");
+    assert.deepEqual(r.issues.map((i) => i.suppressed?.kind ?? "-"), ["waiver", "-", "-", "-"]);
+    assert.equal(r.issues[0]?.suppressed?.owner, "@payments");
+    assert.deepEqual(r.expired.map((w) => w.rule), ["r/b"]);
+  });
+
+  it("reads inline x-apiward-waive with the node's pointer", () => {
+    const { doc } = parseJson(
+      JSON.stringify({ paths: { "/a": { get: { "x-apiward-waive": [{ rule: "r/a", reason: "because" }] } } } }),
+      "file:///a.json",
+    );
+    assert.ok(doc);
+    const { waivers } = inlineWaivers([doc], "orders");
+    assert.deepEqual(
+      waivers.map((w) => [w.rule, w.api, w.pointer]),
+      [["r/a", "orders", "/paths/~1a/get"]],
+    );
+  });
+});
