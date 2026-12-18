@@ -1,0 +1,111 @@
+openapi: 3.2.0
+$self: https://api.cinema.example/openapi
+info:
+  title: Cinema
+  version: 1.0.0
+tags:
+  # New in 3.2: tags can be nested
+  - name: films
+    summary: Films
+    kind: nav
+  - name: seats
+    summary: Seats
+    parent: film
+    kind: nav
+paths:
+  /films:
+    # New in 3.2: QUERY is a safe request with a body, for searches too long for a URL
+    query:
+      summary: Search films
+      operationId: searchFilms
+      tags: [films]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                actors: { type: array, items: { type: string } }
+      responses:
+        "200":
+          summary: Matching films
+          content:
+            application/json:
+              $ref: "#/components/mediaTypes/Films"
+    get:
+      summary: List films
+      operationId: listFilms
+      tags: [films]
+      parameters:
+        # New in 3.2: one parameter for the whole query string
+        - name: filter
+          in: querystring
+          content:
+            application/x-www-form-urlencoded:
+              schema: { type: object, properties: { genre: { type: string } } }
+        - name: limit
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          summary: All films
+          content:
+            application/json:
+              $ref: "#/components/mediaTypes/Films"
+  /screenings/{screeningId}/seats:
+    get:
+      summary: Follow seats as they are booked
+      operationId: followSeats
+      tags: [seats]
+      parameters:
+        - { name: screeningId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          summary: One message for every seat that changes
+          content:
+            text/event-stream:
+              # New in 3.2: describe each message of a stream
+              itemSchema:
+                type: object
+                required: [event, data]
+                properties:
+                  event: { const: seat }
+                  data: { type: string }
+              examples:
+                twoSeats:
+                  dataValue:
+                    - { event: seat, data: "A1 booked" }
+                    - { event: seat }
+    # New in 3.2: any other HTTP method
+    additionalOperations:
+      LOCK:
+        summary: Hold seats while paying
+        operationId: lockSeats
+        tags: [seats]
+        responses:
+          "204": { summary: Held for ten minutes }
+components:
+  mediaTypes:
+    # New in 3.2: shared media types
+    Films:
+      schema:
+        type: array
+        items: { $ref: "#/components/schemas/Film" }
+  schemas:
+    Film:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        format: { type: string, enum: [2d, 3d] }
+      discriminator:
+        propertyName: format
+        mapping: { 3d: Film3d }
+    Film3d:
+      allOf:
+        - $ref: "#/components/schemas/Film"
+        - type: object
+          properties:
+            glassesIncluded: { type: boolean }

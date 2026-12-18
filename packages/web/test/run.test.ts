@@ -27,6 +27,24 @@ const rules = (out: Awaited<ReturnType<typeof run>>) => out.issues.map((i) => i.
 
 const pets = readFileSync(join(SAMPLES, "petstore-3.0.yaml"), "utf8");
 
+describe("playground samples", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const build = readFileSync(new URL("../../../scripts/build-web.ts", import.meta.url), "utf8");
+  const sets = new Map([.../sampleSets[^{]*\{([^}]*)\}/.exec(build)![1]!.matchAll(/(\w+): "([^"]+)"/g)].map((m) => [m[1] as string, m[2] as string]));
+  const files = (source: string) => (source.endsWith(".yaml") ? { [source]: readFileSync(join(SAMPLES, source), "utf8") } : folder(join(SAMPLES, source)));
+
+  it("every button has a sample, and every sample a button", () => {
+    assert.deepEqual([...html.matchAll(/data-sample="(\w+)"/g)].map((m) => m[1]).sort(), [...sets.keys()].sort());
+  });
+
+  it("there is one for every supported format and version, and each shows something", async () => {
+    const shown = new Set<string>();
+    for (const source of sets.values()) for (const r of rules(await check(files(source)))) shown.add(r.split("/")[0] as string);
+    const versions = Array.from({ length: 10 }, (_, i) => `3.${i}`).filter((v) => openapiPack.supports(`${v}.0`));
+    for (const prefix of [...versions.map((v) => `oas${v}`), "graphql"]) assert.ok(shown.has(prefix), `no playground sample shows ${prefix}`);
+  });
+});
+
 describe("playground check (packages/web/src/run.ts)", () => {
   it("checks a single pasted spec with and without apiward:recommended", async () => {
     const all = await check({ "openapi.yaml": pets });
