@@ -10,7 +10,7 @@
 npx apiward check openapi.yaml    # or: npm i -D apiward
 ```
 
-> **Status: 0.2.** OpenAPI 3.0/3.1 compliance, `apiward:recommended`, custom rules, rule packs, baselines, waivers and breaking-change detection work today, for OpenAPI and GraphQL SDL. Node 24 or later; TypeScript custom rules need Node 26. See [ROADMAP.md](ROADMAP.md).
+> **Status: 0.3.** OpenAPI 3.0/3.1 compliance, `apiward:recommended`, custom rules, rule packs, baselines, waivers and breaking-change detection work today, for OpenAPI and GraphQL SDL. Node 24 or later; TypeScript custom rules need Node 26. See [ROADMAP.md](ROADMAP.md).
 
 ## Why another validator?
 
