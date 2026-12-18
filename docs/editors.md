@@ -30,6 +30,7 @@ Quick fixes are offered for:
 - a missing `operationId`, or a tag that isn't in the top-level list
 - an operation without a security requirement that is meant to be public
 - a server that uses `http`, and YAML values that need quotes
+- a breaking change that is intended, in a project
 
 A fix changes only what it says: your comments and formatting stay.
 
@@ -40,7 +41,7 @@ Rules written in TypeScript or JavaScript run in a sandbox that needs Node 26 or
 In a git repository, an edit that can break clients is underlined as you make it: breaking changes as warnings, risky ones as information. Something you removed is marked at the closest thing around it that is still there.
 
 - The comparison is with the commit where your branch left the main branch, so what others merged since doesn't count as yours. To compare with another branch, tag or commit, set `apiward.compareWith`, for example to `origin/develop`. Set it to `off` to turn this off.
-- Changes accepted in [`.apiward/waivers.yaml`](breaking-changes.md#accepting-an-intended-change) aren't shown. The problem's text has the line to add.
+- If a breaking change is intended, choose **Accept this breaking change** on the light bulb. It adds an entry to [`.apiward/waivers.yaml`](breaking-changes.md#accepting-an-intended-change). Write the reason and save: the problem stays until there is one.
 - It needs `git`, and doesn't run in a folder you haven't trusted.
 
 ## Other editors

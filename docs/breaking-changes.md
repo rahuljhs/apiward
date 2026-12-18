@@ -35,7 +35,7 @@ The [reference](reference.md#openapi-breaking-change-kinds-73) lists every kind 
 
 ## Accepting an intended change
 
-Each breaking change comes with a `to accept` line. Add it to `.apiward/waivers.yaml` with a reason, in the same pull request:
+Each breaking change comes with a `to accept` line, and in VS Code with a [quick fix](editors.md#breaking-changes) that does this for you. Add it to `.apiward/waivers.yaml` with a reason, in the same pull request:
 
 ```yaml
 - change: operation-removed
