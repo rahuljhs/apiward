@@ -1,6 +1,8 @@
 # `.apiward.yaml` reference
 
-Status: **Draft v0.1**. Field names may change before v1.0.
+Status: **Draft v0.2**. Field names may change before v1.0.
+
+**Implemented** (validated by [`config-v1.json`](../packages/engine/src/project/config-v1.json)): `apis` (`entry`, `files`, `format`, `status`, `sunset`, `supersedes`, `baseline`, `rules` severity overrides, `generated`), `extends: [apiward:recommended]`, `context`, top-level `rules` severity overrides, `waivers`, inline `x-apiward-waive`. **Not yet:** custom rule definitions in `rules`, npm rule packs in `extends`, `formats`, `remote`, `output`, `mock`, the `apiward` version pin. Unknown top-level fields are rejected so typos are caught.
 
 Apiward looks for `.apiward.yaml` (or `.apiward.json`) in the current directory and its parents. `apiward init` writes a starter file.
 
@@ -127,6 +129,22 @@ x-apiward-waive:
     owner: "@payments-team"
     expires: 2027-03-31
 ```
+
+## Baseline file
+
+`apiward baseline` writes one file per API (default `.apiward/baselines/<id>.json`). Commit it. Entries match on the issue fingerprint (rule, API, JSON pointer, message), never on line numbers, so unrelated edits don't invalidate it. Running `apiward baseline` again prunes entries that were fixed.
+
+```json
+{
+  "apiward": "baseline/v1",
+  "api": "orders-v1",
+  "issues": [
+    {"rule":"apiward/operation-description","pointer":"/paths/~1orders/get","fingerprint":"3f0c…","message":"…"}
+  ]
+}
+```
+
+Baselined and waived issues are still in JSON and SARIF output (SARIF marks them as accepted `suppressions`, so code scanning hides them) but never fail a run. `apiward check --show-suppressed` lists them in text output.
 
 ## Generated files
 
