@@ -18,7 +18,19 @@ It needs nothing else: Apiward is inside it and runs on VS Code's own Node.js.
 |---|---|
 | Folder with `.apiward.yaml` | The project's rules, baselines and waivers, on every file its APIs use. Mistakes in the configuration are shown in it |
 | Any other OpenAPI file | The specification's rules and `apiward:recommended` |
-| `$ref` | Go to Definition, also into other files |
+| `$ref` | Go to Definition, also into other files. Hover to see the definition |
+| Quick fixes | For the problems below, on the light bulb (<kbd>⌘.</kbd> or <kbd>Ctrl+.</kbd>) |
+| Rule names in `.apiward.yaml` | Hover to see what a rule checks and why |
+
+Quick fixes are offered for:
+
+- a misspelled field, value or `$ref`
+- a path parameter that isn't declared or isn't marked `required`
+- a missing `operationId`, or a tag that isn't in the top-level list
+- an operation without a security requirement that is meant to be public
+- a server that uses `http`, and YAML values that need quotes
+
+A fix changes only what it says: your comments and formatting stay.
 
 Rules written in TypeScript or JavaScript run in a sandbox that needs Node 26 or later. Until VS Code includes it, set `apiward.nodePath` to a Node 26 to see them; otherwise they are skipped in the editor and still run in CI. They never run in a folder you haven't trusted.
 
