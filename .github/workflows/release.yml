@@ -2,7 +2,8 @@ name: Release
 
 # Publishes to npm and tags when main gets a version that isn't on npm yet
 # (npm run release patch). npm trusts this workflow file by name (trusted
-# publishing), so there is no npm token. If a step fails, use "Re-run failed jobs".
+# publishing), so there is no npm token. The VS Code Marketplace does the same
+# for the extension. If a step fails, use "Re-run failed jobs".
 on:
   push:
     branches: [main]
@@ -121,6 +122,26 @@ jobs:
           done
           echo "::error::npm accepted apiward@$VERSION but doesn't serve it after 10 minutes. If it was staged, approve it on npmjs.com. Then tag the commit by hand."
           exit 1
+
+  marketplace:
+    name: Publish the VS Code extension
+    needs: [build, extension, publish]
+    # The Marketplace doesn't take versions like 1.0.0-rc.1
+    if: ${{ !contains(needs.build.outputs.version, '-') }}
+    runs-on: ubuntu-latest
+    # Not "npm": npm trusts only that environment, so vsce can't publish the npm package.
+    environment: marketplace
+    permissions:
+      id-token: write # proves to the Marketplace that this is the trusted workflow
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: vscode-extension
+      - run: npx --yes @vscode/vsce@4.1.1 publish --oidc --skip-duplicate --packagePath apiward-vscode.vsix
 
   tag:
     name: Tag and create the GitHub release
