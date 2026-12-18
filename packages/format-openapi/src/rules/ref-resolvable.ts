@@ -1,3 +1,4 @@
+import { HOW_TO_FIX } from "./advice.ts";
 import { at, closest, encodePointer, decodePointer, get, isObject, type Document, type Fix, type PointerSegment, type Rule } from "@apiward/engine";
 import { isOpenApiGraph, isUnchecked, refDocumentUri, splitRef } from "../assemble.ts";
 import type { Family } from "../types.ts";
@@ -47,7 +48,7 @@ function similarTargets(target: Document | undefined, ref: string, doc: Document
   const prefix = path;
   return closest(name, siblings.entries.map((e) => e.key)).map((k, _, all) => {
     const fixed = `${uriPart}#${encodePointer([...prefix, k]).split("/").map(encodeURIComponent).join("/")}`;
-    return { title: `Change to "${fixed}"`, doc, change: { set: fixed, at: at$ }, safe: all.length === 1 && k.toLowerCase() === name.toLowerCase() };
+    return { title: `Change to "${fixed}"`, doc, change: { set: fixed, at: at$ }, safe: all.length === 1 && k.toLowerCase() === name.toLowerCase(), decision: k.replace(/\D/g, "") !== name.replace(/\D/g, "") }; // UserV1 and UserV2 are two things
   });
 }
 
@@ -59,6 +60,7 @@ export const remoteRefUnchecked: Rule = {
     severity: "info",
     formats: ["openapi"],
     why: "Remote references are off by default, so the referenced part of the contract was not checked. Enable remote references to check it.",
+    howToFix: HOW_TO_FIX["remote-ref-unchecked"] as string,
     docs: "https://github.com/rahuljhs/apiward/blob/main/docs/configuration.md",
   },
   create: (ctx) => ({

@@ -272,6 +272,15 @@ try {
   expect(true, "a Fix button fixes the problem");
   await evaluate("document.execCommand('undo')");
   expect((await evaluate<string>("document.getElementById('text').value")) === original, "undo takes the fix back");
+  await waitFor(`${checked} && ${fixes} === ${count}`, "the problems to come back");
+  expect(await evaluate<boolean>("[...document.querySelectorAll('.issue:not(.suppressed)')].every(e => e.querySelector('.fixes button') || /How to fix:/.test(e.textContent))"), "every problem has a Fix button or says how to fix it");
+  await new Promise((r) => setTimeout(r, 400));
+  await evaluate("document.getElementById('fix-all').click()");
+  await waitFor(`/Fixed [0-9]+ problems/.test(document.getElementById('fixed').textContent) && ${checked} && document.getElementById('fix-all').hidden`, "Fix all");
+  await shot("8-fixed-all");
+  await evaluate("document.querySelector('#fixed button').click()");
+  await waitFor(`document.getElementById('text').value === ${JSON.stringify(original)} && document.getElementById('fixed').hidden`, "undo");
+  expect(true, "Fix all fixes them, and can be undone");
 
   // 8. Optional: a real spec by URL (needs the network, so not in CI).
   if (process.argv.includes("--online")) {

@@ -43,6 +43,7 @@ export function formatText(result: CheckResult, options: TextOptions = {}): stri
     else list.push(issue);
   }
 
+  const explained = new Set<string>(); // once per rule: a hundred of the same would drown the rest
   for (const [uri, issues] of byFile) {
     const path = rel(uri);
     lines.push(s("underline", path));
@@ -52,6 +53,8 @@ export function formatText(result: CheckResult, options: TextOptions = {}): stri
       const tag = i.suppressed ? s("gray", ` (${i.suppressed.kind === "baseline" ? "baselined" : "waived"})`) : "";
       lines.push(`  ${s("gray", pos)}  ${s(severityStyle[i.severity], sev)}  ${i.message}${tag}  ${s("gray", i.ruleId)}`);
       if (i.why) lines.push(`    ${s("dim", i.why)}`);
+      if (i.howToFix !== undefined && !explained.has(i.ruleId)) lines.push(`    ${s("dim", `How to fix: ${i.howToFix}`)}`);
+      explained.add(i.ruleId);
     }
     lines.push("");
   }

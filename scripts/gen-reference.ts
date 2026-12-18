@@ -19,9 +19,9 @@ const sev = (m: RuleMeta) => (typeof m.severity === "string" ? m.severity : Obje
 function rulesTable(rules: readonly Rule[]): string[] {
   const rows = [...new Map(rules.map((r) => [r.meta.id, r.meta])).values()].sort((a, b) => (a.id < b.id ? -1 : 1));
   return [
-    "| Rule | Severity | Category | Why it matters |",
-    "|---|---|---|---|",
-    ...rows.map((m) => `| [\`${m.id}\`](${m.docs}) | ${sev(m)}${m.locked ? " (locked)" : ""} | ${m.category} | ${cell(m.why)} |`),
+    "| Rule | Severity | Category | Why it matters | How to fix |",
+    "|---|---|---|---|---|",
+    ...rows.map((m) => `| [\`${m.id}\`](${m.docs}) | ${sev(m)}${m.locked ? " (locked)" : ""} | ${m.category} | ${cell(m.why)} | ${cell(m.howToFix ?? "")} |`),
   ];
 }
 
@@ -32,9 +32,9 @@ function classOf(k: ChangeKind): string {
 
 function kindsTable(kinds: readonly ChangeKind[]): string[] {
   return [
-    "| Change | Classification | Description | Why |",
-    "|---|---|---|---|",
-    ...[...kinds].sort((a, b) => (a.id < b.id ? -1 : 1)).map((k) => `| \`${k.id}\` | ${classOf(k)} | ${cell(k.description)} | ${cell(k.why)} |`),
+    "| Change | Classification | Description | Why | What to do instead |",
+    "|---|---|---|---|---|",
+    ...[...kinds].sort((a, b) => (a.id < b.id ? -1 : 1)).map((k) => `| \`${k.id}\` | ${classOf(k)} | ${cell(k.description)} | ${cell(k.why)} | ${cell(k.instead ?? "")} |`),
   ];
 }
 

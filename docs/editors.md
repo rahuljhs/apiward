@@ -21,18 +21,18 @@ It needs nothing else: Apiward is inside it and runs on VS Code's own Node.js.
 | Breaking changes | Compared with the main branch, where you make them |
 | `$ref` | Go to Definition, also into other files. Hover to see the definition |
 | Quick fixes | For the problems below, on the light bulb (<kbd>⌘.</kbd> or <kbd>Ctrl+.</kbd>) |
-| Rule names in `.apiward.yaml` | Hover to see what a rule checks and why |
+| Rule names in `.apiward.yaml` | Hover to see what a rule checks, why, and how to fix it |
 
 Quick fixes are offered for:
 
 - a misspelled field, value or `$ref`
 - a path parameter that isn't declared or isn't marked `required`
-- a missing `operationId`, or a tag that isn't in the top-level list
+- a missing or duplicate `operationId`, a misspelled security scheme, or a tag that isn't in the top-level list
 - an operation without a security requirement that is meant to be public
 - a server that uses `http`, and YAML values that need quotes
 - a breaking change that is intended, in a project
 
-A fix changes only what it says: your comments and formatting stay.
+A fix changes only what it says: your comments and formatting stay. Every other problem says how to fix it.
 
 Rules written in TypeScript or JavaScript run in a sandbox that needs Node 26 or later. Until VS Code includes it, set `apiward.nodePath` to a Node 26 to see them; otherwise they are skipped in the editor and still run in CI. They never run in a folder you haven't trusted.
 

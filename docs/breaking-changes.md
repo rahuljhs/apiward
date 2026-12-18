@@ -33,6 +33,10 @@ Direction matters. **Requests** may accept more than before, and **responses** m
 
 The [reference](reference.md#openapi-breaking-change-kinds-73) lists every kind of change, for OpenAPI and GraphQL.
 
+## Avoiding the break
+
+Each breaking change comes with an `instead` line: how to get what you want without breaking clients. For example, when a property changes its type, keep it as it is, add a new one with the new type, and mark the old one `deprecated: true`. The pull request comment, VS Code and the playground show the same advice.
+
 ## Accepting an intended change
 
 Each breaking change comes with a `to accept` line, and in VS Code with a [quick fix](editors.md#breaking-changes) that does this for you. Add it to `.apiward/waivers.yaml` with a reason, in the same pull request:

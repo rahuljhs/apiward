@@ -120,8 +120,10 @@
         <label><input type="checkbox" data-sev="error" checked> errors</label>
         <label><input type="checkbox" data-sev="warn" checked> warnings</label>
         <label><input type="checkbox" data-sev="info" checked> info</label>
+        <button id="fix-all" class="btn small" type="button" title="Makes the fixes that are most likely right. Choices such as whether an operation is public stay with you." hidden>Fix all</button>
         <input id="search" class="search" type="search" placeholder="Filter by rule or text">
       </div>
+      <div id="fixed" class="pane-b fixed" role="status" hidden></div>
       <div id="problems" class="pane-b problems-top"></div>
       <div id="issues" class="issues"></div>
       <details class="card try" id="try">

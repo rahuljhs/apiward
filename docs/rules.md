@@ -23,7 +23,7 @@ rules:
 - **The name** is `<your prefix>/<rule>`. Prefixes of built-in rules, such as `apiward/`, are reserved.
 - **`given`** selects what to look at.
 - **`then`** says what must be true of it.
-- **`message`** is what people see. **`why`** is printed below it.
+- **`message`** is what people see. **`why`** is printed below it, and **`howToFix`** says what to do about it.
 
 You can try rules live in the [playground](https://rahuljhs.github.io/apiward/).
 
@@ -96,7 +96,7 @@ Most functions ignore a missing value. To require it, add a `truthy` or `defined
 |---|---|
 | `given`, `then`, `message` | Required |
 | `severity` | `error`, `warn` (default), `info`, `hint` or `off`, or one per context: `{ dev: info, ci: error }` |
-| `why`, `docs` | Why it matters, and a link to your style guide |
+| `why`, `howToFix`, `docs` | Why it matters, what to do about it, and a link to your style guide |
 | `category` | `compliance`, `security`, `design` (default), `naming`, `docs`, `governance` or `lifecycle` |
 | `formats` | `[openapi]` or `[graphql]`, if the rule is for one only |
 | `resolved` | `false` to ignore what `$ref` points to |

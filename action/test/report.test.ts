@@ -62,6 +62,11 @@ describe("action report", () => {
     assert.match(md, /1 issue in a baseline or waived/);
   });
 
+  it("says what to do instead, once per kind", () => {
+    const md = renderReport(input([change({ instead: "Keep it." }), change({ subject: "GET /b", message: "GET /b was removed", instead: "Keep it." })], []));
+    assert.equal(md.split("**Instead:** Keep it.").length - 1, 1);
+  });
+
   it("says where an edited shared schema is used", () => {
     const md = renderReport(input([change({ usedBy: ["GET /a", "GET /b", "GET /c", "GET /d", "GET /e", "GET /f"] })], []));
     assert.match(md, /\(used by GET \/a, GET \/b, GET \/c, GET \/d, GET \/e and 1 more\)/);

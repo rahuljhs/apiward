@@ -41,6 +41,12 @@ describe("custom rules: Tier 1", () => {
     assert.deepEqual(issues, [["acme/kebab-paths", "/paths/~1Order_Items~1{itemId}", '/Order_Items/{itemId}: "/Order_Items/{itemId}" must be kebab case']]);
   });
 
+  it("can say how to fix what it finds", async () => {
+    const rules = compile({ "acme/op-summary": { given: "$.paths[*][*]", then: { field: "summary", function: "truthy" }, message: "No summary", howToFix: "Add one." } });
+    const { issues } = await check([{ id: "shop", entry: `${DIR}api.yaml` }], { host: fileHost, packs: [openapiPack], rules });
+    assert.equal(issues.find((i) => i.ruleId === "acme/op-summary")?.howToFix, "Add one.");
+  });
+
   it("applies field, follows $refs from the match, and reports missing fields at the parent", async () => {
     const issues = await run({
       "acme/op-summary": { given: "$.paths[*]['get','post']", then: { field: "summary", function: "truthy" }, message: "{{path}} needs a summary" },

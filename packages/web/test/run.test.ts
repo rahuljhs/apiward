@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
-import { fixEdit, globRegex, idFor, prepareOld, run, type OldVersion, type RunInput } from "../src/run.ts";
+import { fixEdit, fixEverything, globRegex, idFor, prepareOld, run, type OldVersion, type RunInput } from "../src/run.ts";
 
 const SAMPLES = fileURLToPath(new URL("../samples/", import.meta.url));
 const packs = [openapiPack, graphqlPack];
@@ -217,5 +217,36 @@ describe("playground: fixes", () => {
   it("offers none for files from a URL, which can't be edited", async () => {
     const out = await check({}, { url: "https://example.com/a.yaml", fetch: async () => ({ ok: true, status: 200, text: async () => pets }) });
     assert.ok(out.issues.length > 0 && out.issues.every((i) => i.fixes === undefined));
+  });
+});
+
+describe("playground: fix all", () => {
+  it("fixes what is most likely right in every file, leaves decisions, and makes nothing worse", async () => {
+    for (const files of [{ "petstore-3.0.yaml": pets }, folder(join(SAMPLES, "orders")), { "c.yaml": readFileSync(join(SAMPLES, "cinema-3.2.yaml"), "utf8") }]) {
+      const before = await check(files);
+      const { files: changed, fixed } = await fixEverything({ files, recommended: true, useConfig: true, today: "2026-12-18" }, packs);
+      const after = await check({ ...files, ...changed });
+      assert.ok(fixed.length >= before.fixable && before.fixable > 0);
+      assert.equal(after.fixable, 0);
+      const key = (i: { ruleId: string; message: string }) => `${i.ruleId} ${i.message}`;
+      const known = new Set(before.issues.map(key));
+      assert.deepEqual(after.issues.filter((i) => i.severity === "error" && !known.has(key(i))), []);
+      // Not fewer in all: a parameter that is now declared can lack a description
+      const errors = (o: typeof before) => o.issues.filter((i) => i.severity === "error").length;
+      assert.ok(errors(after) < errors(before));
+    }
+  });
+
+  it("never answers a question for someone", async () => {
+    const text = `openapi: 3.0.3
+info: { title: T, version: 1.10 }
+servers: [{ url: http://api.acme.io }]
+paths:
+  /a:
+    get: { operationId: a, responses: { "200": { description: OK, content: { a/b: { schema: { $ref: "#/components/schemas/UserV2" } } } } } }
+components: { schemas: { UserV1: { type: string } } }
+`;
+    const { fixed } = await fixEverything({ files: { "a.yaml": text }, recommended: true, useConfig: true, today: "2026-12-18" }, packs);
+    assert.deepEqual(fixed, []);
   });
 });

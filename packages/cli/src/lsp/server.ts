@@ -595,6 +595,7 @@ function describeRule(rule: RuleMeta): string {
   return [
     `**${rule.id}** · ${rule.category} · ${severity} by default${rule.locked ? ", can be waived but not turned off" : ""}`,
     escapeMarkdown(rule.why),
+    ...(rule.howToFix !== undefined ? [`**How to fix:** ${rule.howToFix}`] : []),
     ...(/^https?:/.test(rule.docs) ? [`[Documentation](${rule.docs})`] : []),
   ].join("\n\n");
 }
@@ -658,7 +659,7 @@ function diagnosticOf(issue: Issue): Diagnostic {
     source: "apiward",
     code: issue.ruleId,
     ...(/^https?:/.test(issue.docs ?? "") ? { codeDescription: { href: issue.docs } } : {}),
-    message: issue.why ? `${issue.message}\n${issue.why}` : issue.message,
+    message: [issue.message, issue.why, issue.howToFix && `How to fix: ${issue.howToFix}`].filter(Boolean).join("\n"),
   };
 }
 
@@ -669,7 +670,7 @@ function changeDiagnostic(changes: readonly Change[], range: LspRange, base: str
   const first = changes[0] as Change;
   const lines = changes.slice(0, MAX_LISTED).map((c) => c.message);
   if (changes.length > MAX_LISTED) lines.push(`and ${changes.length - MAX_LISTED} more`);
-  lines.push(first.why, `Compared with ${base}.`);
+  lines.push(first.why, ...(first.instead !== undefined ? [`Instead: ${first.instead}`] : []), `Compared with ${base}.`);
   if (first.fails && api !== undefined && changes.length === 1) lines.push(`If it is intended, add to .apiward/waivers.yaml:\n- { change: ${first.kind}, api: ${api}, subject: ${JSON.stringify(first.subject)}, reason: "…" }`);
   return { range, severity: first.fails ? SEVERITY.warn : SEVERITY.info, source: "apiward", code: first.kind, codeDescription: { href: "https://github.com/rahuljhs/apiward/blob/main/docs/breaking-changes.md" }, message: lines.join("\n") };
 }

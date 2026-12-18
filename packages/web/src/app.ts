@@ -32,9 +32,13 @@ interface State {
   oldError?: string;
   mode: "check" | "compare";
   tab: "problems" | "changes";
+  /** What "Fix all" did, until the files change again. */
+  fixed?: { before: Record<string, string>; list: FixedAll["fixed"] };
   /** The files differ from the ones that `output` is about. */
   edited: boolean;
 }
+
+interface FixedAll { files: Record<string, string>; fixed: { path: string; line: number; title: string }[] }
 
 /** A place in a file. */
 type Spot = Pick<PlainIssue, "path" | "line" | "column" | "endLine">;
@@ -88,6 +92,8 @@ const el = {
   tabProblems: $("tab-problems"),
   changeFilters: $("change-filters"),
   issueFilters: $("issue-filters"),
+  fixAll: $("fix-all"),
+  fixed: $("fixed"),
 };
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, string> = {}, ...children: (Node | string | undefined | false)[]) {
@@ -113,7 +119,7 @@ let nextId = 1;
 let latest = 0;
 let ready = false;
 let sentOld = 0;
-interface Reply { ok: boolean; output?: RunOutput; oldError?: string; error?: string; edit?: FixEdit }
+interface Reply { ok: boolean; output?: RunOutput; oldError?: string; error?: string; edit?: FixEdit; all?: FixedAll }
 const pending = new Map<number, (r: Reply) => void>();
 worker.onmessage = (e: MessageEvent<Partial<Reply> & { ready?: boolean; functions?: string[]; id?: number }>) => {
   if (e.data.ready) {
@@ -138,18 +144,20 @@ function schedule(delay = 250) {
   timer = window.setTimeout(runCheck, delay);
 }
 
+const currentInput = (): RunInput => ({
+  files: state.url ? {} : state.files,
+  ...(state.url ? { url: state.url } : {}),
+  recommended: state.ruleset === "recommended",
+  useConfig: true,
+  rules: state.rules,
+  today: new Date().toISOString().slice(0, 10),
+});
+
 async function runCheck() {
   if (!ready) return;
   const id = nextId++;
   latest = id;
-  const input: RunInput = {
-    files: state.url ? {} : state.files,
-    ...(state.url ? { url: state.url } : {}),
-    recommended: state.ruleset === "recommended",
-    useConfig: true,
-    rules: state.rules,
-    today: new Date().toISOString().slice(0, 10),
-  };
+  const input = currentInput();
   el.status.textContent = "Checking…";
   const old = comparing();
   const result = await new Promise<Reply>((resolve) => {
@@ -183,6 +191,7 @@ async function runCheck() {
 // ---------- loading ----------
 function load(files: Record<string, string>, options: { url?: string; select?: string } = {}) {
   state.edited = true;
+  delete state.fixed;
   state.files = stripCommonFolder(files);
   if (options.url !== undefined) state.url = options.url;
   else delete state.url;
@@ -561,6 +570,9 @@ function renderIssueList() {
   el.tabProblems.setAttribute("aria-selected", String(!onChanges));
   el.changeFilters.hidden = !onChanges;
   el.issueFilters.hidden = onChanges;
+  el.fixAll.hidden = (state.output?.fixable ?? 0) < 2;
+  el.fixAll.textContent = `Fix all (${state.output?.fixable ?? 0})`;
+  renderFixed();
   if (onChanges) return renderChangeList();
   const shown = visibleIssues(true);
   if (state.output && shown.length === 0) {
@@ -582,10 +594,11 @@ function renderIssueList() {
       "div",
       { class: `issue${i.suppressed ? " suppressed" : ""}`, "data-key": keyOf(i), tabindex: "0" },
       h("div", { class: "row" }, h("span", { class: `dot ${i.severity === "error" ? "err" : i.severity === "warn" ? "warn" : "info"}`, title: i.severity }), docs, h("span", { class: "spacer" }), loc),
-      h("p", { class: "msg" }, i.message),
-      i.why ? h("p", { class: "why" }, i.why) : undefined,
+      h("p", { class: "msg" }, ...inlineCode(i.message)),
+      i.why ? h("p", { class: "why" }, ...inlineCode(i.why)) : undefined,
       i.suppressed ? h("p", { class: "small muted" }, `Accepted (${i.suppressed.kind})${i.suppressed.reason ? `: ${i.suppressed.reason}` : ""}`) : undefined,
     );
+    if (i.fixes === undefined && i.howToFix && !i.suppressed) card.append(h("p", { class: "how" }, h("strong", {}, "How to fix: "), ...inlineCode(i.howToFix)));
     if (i.fixes !== undefined) {
       const index = state.output?.issues.indexOf(i) ?? -1;
       card.append(
@@ -630,8 +643,9 @@ function renderChangeList() {
       "div",
       { class: `issue${c.accepted !== undefined ? " suppressed" : ""}`, "data-key": `change-${i}`, tabindex: "0" },
       h("div", { class: "row" }, h("span", { class: `dot ${c.class === "breaking" ? "brk" : c.class === "risky" ? "warn" : "ok"}`, title: c.class }), h("span", { class: "rid" }, c.kind), h("span", { class: "spacer" }), loc),
-      h("p", { class: "msg" }, c.message),
-      c.class === "safe" ? undefined : h("p", { class: "why" }, c.why),
+      h("p", { class: "msg" }, ...inlineCode(c.message)),
+      c.class === "safe" ? undefined : h("p", { class: "why" }, ...inlineCode(c.why)),
+      c.instead && c.accepted === undefined ? h("p", { class: "how" }, h("strong", {}, "Instead: "), ...inlineCode(c.instead)) : undefined,
       c.usedBy ? h("p", { class: "small muted" }, `Used by: ${c.usedBy.replace(/^used by /, "")}`) : undefined,
       c.old ? h("p", { class: "small muted" }, `It was in ${display(c.old.path)}, line ${c.old.line}`) : undefined,
       c.accepted !== undefined ? h("p", { class: "small muted" }, `Accepted: ${c.accepted}`) : undefined,
@@ -648,6 +662,54 @@ function renderChangeList() {
     frag.append(h("div", { class: "empty" }, all.length === 0 ? "✔ Nothing changed for clients. Edit the files to see what would break them." : all.length === safe ? `✔ No breaking changes (${plural(safe, "safe change")}).` : "Nothing matches the filters."));
   }
   el.issues.replaceChildren(frag);
+}
+
+/** Text with `code` in it. */
+function inlineCode(text: string): (Node | string)[] {
+  return text.split(/`([^`]*)`/).map((part, i) => (i % 2 === 1 ? h("code", {}, part) : part));
+}
+
+async function applyAll() {
+  if (state.edited) return; // newer text is being checked now
+  const before = { ...state.files };
+  el.status.textContent = "Fixing…";
+  const id = nextId++;
+  const reply = await new Promise<Reply>((resolve) => {
+    pending.set(id, resolve);
+    worker.postMessage({ id, fixAll: currentInput() });
+  });
+  if (state.edited) return; // typed in meanwhile: that counts
+  if (reply.all === undefined || reply.all.fixed.length === 0) return toast("None of these can be fixed without a decision from you");
+  replaceFiles({ ...before, ...reply.all.files });
+  state.fixed = { before, list: reply.all.fixed };
+  renderFixed();
+}
+
+function replaceFiles(files: Record<string, string>) {
+  state.files = files;
+  state.edited = true;
+  state.focus = undefined;
+  delete state.fixed;
+  const top = el.text.scrollTop;
+  renderEditor();
+  el.text.scrollTop = top;
+  schedule(0);
+}
+
+function renderFixed() {
+  const { fixed } = state;
+  el.fixed.hidden = fixed === undefined || state.tab === "changes";
+  if (fixed === undefined) return;
+  const undo = h("button", { class: "btn small", type: "button" }, "Undo");
+  undo.addEventListener("click", () => {
+    replaceFiles(fixed.before);
+    renderFixed();
+  });
+  el.fixed.replaceChildren(
+    h("strong", {}, `✔ Fixed ${plural(fixed.list.length, "problem")}`),
+    undo,
+    h("details", {}, h("summary", {}, "What changed"), h("ul", {}, ...fixed.list.map((f) => h("li", {}, `${display(f.path)}, line ${f.line}: ${f.title}`)))),
+  );
 }
 
 async function applyFix(issue: number, fix: number) {
@@ -744,6 +806,8 @@ el.text.addEventListener("input", () => {
   }
   state.files[path] = el.text.value;
   state.edited = true;
+  delete state.fixed;
+  renderFixed();
   state.focus = undefined;
   renderGutter();
   schedule();
@@ -783,6 +847,7 @@ el.ruleset.addEventListener("change", () => {
   state.ruleset = el.ruleset.value === "compliance" ? "compliance" : "recommended";
   schedule(0);
 });
+el.fixAll.addEventListener("click", () => void applyAll());
 el.search.addEventListener("input", () => renderIssueList());
 for (const box of document.querySelectorAll<HTMLInputElement>(".filters input[data-sev]")) box.addEventListener("change", () => renderIssueList());
 

@@ -53,7 +53,7 @@ openapi.yaml
 ✖ 1 error, 1 warning in 1 API
 ```
 
-Each problem has its place, what is wrong, the rule's name, and why it matters. For more about a rule, run `npx apiward explain oas3.1/path-params-declared`.
+Each problem has its place, what is wrong, the rule's name, why it matters and how to fix it (once for each rule). For more about a rule, run `npx apiward explain oas3.1/path-params-declared`.
 
 There are two kinds of rules:
 
@@ -95,7 +95,7 @@ npx apiward check --fix             # change the files
 - path parameters that aren't marked `required: true`
 - quotes around YAML text that some tools read as something else, such as `NO` or `16:9`
 
-It keeps your comments and formatting, changes only files in the project, and skips waived and baselined problems. Everything else needs a decision from you; the [VS Code extension](editors.md) offers quick fixes for some of it.
+It keeps your comments and formatting, changes only files in the project, and skips waived and baselined problems. Everything else needs a decision from you; the [VS Code extension](editors.md) and the [playground](https://rahuljhs.github.io/apiward/) offer fixes for some of it. The playground's **Fix all** makes the ones that are most likely right, and can be undone.
 
 ## 3. Already have a long list of problems?
 

@@ -1,8 +1,9 @@
-/** Runs the engine off the main thread. Messages: { id, input, old? } → { id, ok, output | oldError | error }, and { id, fix } → { id, ok, edit? }. A fix is one of the latest output. */
+/** Runs the engine off the main thread. Messages: { id, input, old? } → { id, ok, output | oldError | error }, and { id, fix } → { id, ok, edit? }. A fix is one of the latest output.
+ * { id, fixAll: input } → { id, ok, all | error }. */
 import { RULE_FUNCTIONS } from "@apiward/engine";
 import { graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
-import { fixEdit, prepareOld, run, type OldVersion, type PreparedOld, type RunInput, type RunOutput } from "./run.ts";
+import { fixEdit, fixEverything, prepareOld, run, type OldVersion, type PreparedOld, type RunInput, type RunOutput } from "./run.ts";
 
 interface Request {
   readonly id: number;
@@ -20,7 +21,7 @@ interface FixRequest {
 
 const scope = self as unknown as {
   postMessage(message: unknown): void;
-  onmessage: ((event: MessageEvent<Request | FixRequest>) => void) | null;
+  onmessage: ((event: MessageEvent<Request | FixRequest | { readonly id: number; readonly fixAll: RunInput }>) => void) | null;
 };
 
 const packs = [openapiPack, graphqlPack];
@@ -33,6 +34,14 @@ scope.onmessage = async (event) => {
     const { id, fix } = event.data;
     const edit = latest && fixEdit(latest, fix.issue, fix.fix);
     return scope.postMessage({ id, ok: true, edit });
+  }
+  if ("fixAll" in event.data) {
+    const { id, fixAll } = event.data;
+    try {
+      return scope.postMessage({ id, ok: true, all: await fixEverything(fixAll, packs) });
+    } catch (err) {
+      return scope.postMessage({ id, ok: false, error: String(err) });
+    }
   }
   const { id, input, version, oldId, old } = event.data;
   if (oldId !== undefined && old !== undefined) kept = { id: oldId, old: prepareOld(old, packs) };

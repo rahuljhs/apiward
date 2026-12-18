@@ -10,7 +10,9 @@ import {
   describeUses,
   diffApis,
   editFor,
+  fixAll,
   fixesFor,
+  likelyFix,
   formatSarif,
   HostError,
   decodePointer,
@@ -70,6 +72,7 @@ export interface PlainChange {
   readonly class: Change["class"];
   readonly message: string;
   readonly why: string;
+  readonly instead?: string;
   readonly api: string;
   readonly usedBy?: string;
   /** The reason in the waivers file. */
@@ -108,6 +111,7 @@ export interface PlainIssue {
   readonly suppressed?: { readonly kind: string; readonly reason?: string };
   /** Titles of the fixes it has; `fixEdit` gives the edit. */
   readonly fixes?: readonly string[];
+  readonly howToFix?: string;
 }
 
 export interface ApiSummary {
@@ -136,6 +140,8 @@ export interface RunOutput {
   readonly configUsed: boolean;
   readonly ms: number;
   readonly sarif: string;
+  /** How many problems `fixEverything` can start with. */
+  readonly fixable: number;
 }
 
 export const pathOf = (uri: string): string => (uri.startsWith(ROOT) ? decodeURIComponent(uri.slice(ROOT.length)) : uri);
@@ -233,6 +239,7 @@ async function compare(old: PreparedOld, apis: readonly ApiSpec[], graphs: Graph
         class: c.class,
         message: c.message,
         why: c.why,
+        ...(c.instead !== undefined ? { instead: c.instead } : {}),
         api: api.id,
         ...(c.usedBy ? { usedBy: describeUses(c.usedBy) } : {}),
         ...(c.acknowledged ? { accepted: c.acknowledged.reason } : {}),
@@ -252,7 +259,7 @@ async function compare(old: PreparedOld, apis: readonly ApiSpec[], graphs: Graph
   if (!configUsed) {
     for (const o of old.apis.filter((x) => !used.has(x))) {
       const uri = o.entry ?? o.graph.roots?.[0]?.uri ?? "";
-      for (const c of removedApi(o.id, pathOf(uri), false).changes) changes.push({ kind: c.kind, class: c.class, message: c.message.replace("project", "files"), why: c.why, api: o.id, path: "", line: 1, column: 1, endLine: 1, old: { path: pathOf(uri), line: 1 } });
+      for (const c of removedApi(o.id, pathOf(uri), false).changes) changes.push({ kind: c.kind, class: c.class, message: c.message.replace("project", "files"), why: c.why, ...(c.instead !== undefined ? { instead: c.instead } : {}), api: o.id, path: "", line: 1, column: 1, endLine: 1, old: { path: pathOf(uri), line: 1 } });
     }
   }
   const rank = { breaking: 0, risky: 1, safe: 2 };
@@ -379,6 +386,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
     category: i.category,
     message: i.message,
     why: i.why,
+    ...(i.howToFix !== undefined ? { howToFix: i.howToFix } : {}),
     docs: i.docs,
     api: i.api,
     path: pathOf(i.location.uri),
@@ -414,9 +422,24 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
     configUsed,
     ms: Math.round(performance.now() - started),
     sarif: formatSarif(result, { toolVersion, root: ROOT }),
+    fixable: result.issues.filter((i) => likelyFix(fixesOf(i)) !== undefined).length,
   };
   checked.set(output, result.issues);
   return output;
+}
+
+/** Make every fix that is most likely right, also those for problems that come to light on the way. */
+export async function fixEverything(input: RunInput, packs: readonly FormatPack[]): Promise<{ files: Record<string, string>; fixed: { path: string; line: number; title: string }[] }> {
+  const { files, fixed } = await fixAll(
+    hostFor(input).host,
+    async (host) => {
+      const now = Object.fromEntries(await Promise.all(Object.keys(input.files).map(async (p) => [p, await host.readText(uriOf(p))] as const)));
+      return { apis: [], issues: checked.get(await run({ ...input, files: now }, packs, "")) ?? [] };
+    },
+    (uri) => uri.startsWith(ROOT),
+    likelyFix,
+  );
+  return { files: Object.fromEntries(files.map((f) => [pathOf(f.uri), f.after])), fixed: fixed.map((f) => ({ path: pathOf(f.uri), line: f.line, title: f.title })) };
 }
 
 const checked = new WeakMap<RunOutput, readonly Issue[]>();

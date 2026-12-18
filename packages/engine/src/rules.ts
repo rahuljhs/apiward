@@ -13,6 +13,8 @@ export interface RuleMeta {
   readonly severity: SeveritySetting;
   /** Why the rule exists, in plain language (shown with every issue). */
   readonly why: string;
+  /** What to do about it, in a sentence or two. */
+  readonly howToFix?: string;
   /** Spec section or rule documentation URL. */
   readonly docs: string;
   /** Formats the rule applies to; omit for all (ADR 0007). */

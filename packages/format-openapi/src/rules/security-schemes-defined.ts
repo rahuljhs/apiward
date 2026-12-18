@@ -1,4 +1,4 @@
-import { get, getEntry, isObject, type Rule } from "@apiward/engine";
+import { closest, get, getEntry, isObject, type Rule } from "@apiward/engine";
 import { isUnchecked, splitRef } from "../assemble.ts";
 import type { Family } from "../types.ts";
 import { complianceMeta } from "./meta.ts";
@@ -26,7 +26,10 @@ export function securitySchemesDefined(family: Family): Rule {
                 ctx.report(visit, { message: `Security scheme "${key}" is not defined in components.securitySchemes, and can't be resolved as a URI`, onKey: key });
                 continue;
               }
-              ctx.report(visit, { message: `Security scheme "${key}" is not defined in components.securitySchemes`, onKey: key });
+              ctx.report(visit, { message: `Security scheme "${key}" is not defined in components.securitySchemes`, onKey: key, fixes: () => {
+                const names = isObject(schemes) ? schemes.entries.map((e) => e.key).filter((k) => getEntry(req, k) === undefined) : [];
+                return closest(key, names).map((k) => ({ title: `Rename to "${k}"`, doc: visit.doc, change: { rename: k, at: [...visit.pointer, key] } }));
+              } });
             }
           },
         },

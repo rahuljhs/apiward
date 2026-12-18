@@ -1,5 +1,7 @@
 import { encodePointer, get, isString, type Document, type Node, type PointerSegment, type Rule, type Visit } from "@apiward/engine";
 import type { Family } from "../types.ts";
+import { operationInfo, type OperationInfo } from "../recommended/meta.ts";
+import { suggestOperationId } from "../recommended/operations.ts";
 import { complianceMeta } from "./meta.ts";
 
 interface Use {
@@ -7,6 +9,7 @@ interface Use {
   readonly node: Node;
   readonly pointer: readonly PointerSegment[];
   readonly label: string;
+  readonly info: OperationInfo;
 }
 
 /** "GET /pets" when the operation sits under a path; otherwise file#pointer. */
@@ -40,15 +43,20 @@ export function operationIdUnique(family: Family): Rule {
             if (!isString(id)) return;
             let list = uses.get(id.value);
             if (list === undefined) uses.set(id.value, (list = []));
-            list.push({ doc: visit.doc, node: id, pointer: [...visit.pointer, "operationId"], label: label(visit) });
+            list.push({ doc: visit.doc, node: id, pointer: [...visit.pointer, "operationId"], label: label(visit), info: operationInfo(visit) });
           },
         },
         end: () => {
           for (const [id, list] of uses) {
             if (list.length < 2) continue;
-            for (const use of list) {
+            for (const [i, use] of list.entries()) {
               const others = list.filter((o) => o !== use).map((o) => o.label);
-              ctx.reportAt(use.doc, use.pointer, use.node, `operationId "${id}" is also used by ${others.join(", ")}`);
+              ctx.reportAt(use.doc, use.pointer, use.node, `operationId "${id}" is also used by ${others.join(", ")}`, undefined, () => {
+                // The first keeps its name: clients generated from this already have one of them
+                if (i === 0 || use.info.container === "Callback") return [];
+                const name = suggestOperationId(use.info.method, use.info.path, new Set(uses.keys()));
+                return [{ title: `Rename to "${name}"`, doc: use.doc, change: { set: name, at: use.pointer } }];
+              });
             }
           }
         },

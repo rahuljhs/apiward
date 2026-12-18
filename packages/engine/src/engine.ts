@@ -478,6 +478,7 @@ class Reporter {
       category: rule.meta.category,
       message,
       why: rule.meta.why,
+      ...(rule.meta.howToFix !== undefined && { howToFix: rule.meta.howToFix }),
       docs: rule.meta.docs,
       doc,
       pointer: encodePointer(keyOf !== undefined ? [...pointer, keyOf] : pointer),
@@ -494,6 +495,7 @@ class Reporter {
       category: d.ruleId.endsWith("/syntax") ? "syntax" : "compliance",
       message: d.message,
       why: d.why ?? "Tools can't read the contract reliably until this is fixed.",
+      ...(HOW_TO_READ[d.ruleId] !== undefined && { howToFix: HOW_TO_READ[d.ruleId] as string }),
       docs: d.docs ?? "",
       doc: doc ?? { uri: d.uri, text: "", root: { kind: "scalar", value: null, range: { file: d.uri, start: 0, end: 0 } } },
       pointer: "",
@@ -528,6 +530,7 @@ class Reporter {
     category: Category;
     message: string;
     why: string;
+    howToFix?: string;
     docs: string;
     doc: Document;
     pointer: string;
@@ -544,6 +547,7 @@ class Reporter {
       category: f.category,
       message: f.message,
       why: f.why,
+      ...(f.howToFix !== undefined && { howToFix: f.howToFix }),
       docs: f.docs,
       api: this.api,
       format: this.format,
@@ -558,6 +562,23 @@ class Reporter {
     this.byFingerprint.set(fp, issue);
   }
 }
+
+const SYNTAX = "Correct the text here. The cause is often just before this place: the indentation, or a missing quote, comma or bracket.";
+
+/** How to fix problems that are found while files are read, before any rule runs. */
+const HOW_TO_READ: Readonly<Record<string, string>> = {
+  "yaml/syntax": SYNTAX,
+  "json/syntax": SYNTAX,
+  "graphql/syntax": SYNTAX,
+  "yaml/duplicate-key": "Remove one of the two, or merge what is in them. Most tools use only the last one.",
+  "json/duplicate-key": "Remove one of the two, or merge what is in them. Most tools use only the last one.",
+  "openapi/file-unreadable": "Correct the path in the reference, or add the file.",
+  "graphql/file-unreadable": "Correct the path in the configuration, or add the file.",
+  "yaml/alias-limit": "Use fewer aliases inside each other, or write the repeated parts as components with `$ref`.",
+  "apiward/version-missing": "Add the version at the top, such as `openapi: 3.1.0`.",
+  "apiward/unsupported-version": "Change it to a version that Apiward can check, such as 3.1.0. Convert a Swagger 2.0 file to OpenAPI 3 first.",
+  "graphql/executable-definition": "Move queries, mutations and fragments to another file. A schema has only type definitions.",
+};
 
 /** Avoid re-reading the same file when detection and assembly both need it. */
 function cachingHost(host: Host): Host {

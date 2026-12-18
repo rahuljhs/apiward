@@ -5,12 +5,13 @@
  *   output: object/interface fields, union members, enums returned by fields
  *   input:  arguments, input fields, enums accepted as input, executable directives
  */
+import { INSTEAD } from "./advice.ts";
 import type { ChangeCatalog, ChangeDirection, ChangeKind, ChangeSide, DiffInput, RawChange } from "@apiward/engine";
 import { deprecation, schemaModel, type DirectiveDef, type DirectiveUse, type InputValue, type Loc, type SchemaModel, type TypeDef } from "../model.ts";
 import { namedSubtype } from "../rules/index.ts";
 import { isSubtype, parseTypeRef } from "../typeref.ts";
 
-const k = (id: string, classify: ChangeKind["classify"], description: string, why: string): ChangeKind => ({ id, classify, description, why });
+const k = (id: string, classify: ChangeKind["classify"], description: string, why: string): ChangeKind => ({ id, classify, description, why, ...(INSTEAD[id] !== undefined ? { instead: INSTEAD[id] } : {}) });
 
 export const GRAPHQL_CHANGE_KINDS: readonly ChangeKind[] = [
   k("type-removed", "breaking", "A named type was removed.", "Queries and fragments that mention the type stop validating."),
