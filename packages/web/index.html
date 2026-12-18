@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https:; object-src 'none'; base-uri 'none'; form-action 'none'">
-<meta name="description" content="Check OpenAPI and GraphQL contracts in your browser: spec compliance, recommended rules and your own rules. Nothing is uploaded.">
+<meta name="description" content="Check OpenAPI and GraphQL contracts in your browser: spec compliance, breaking changes, recommended rules and your own rules. Nothing is uploaded.">
 <meta name="apiward-version" content="dev">
 <title>Apiward Playground</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232f5fd0'/%3E%3Ctext x='8' y='12' font-family='sans-serif' font-size='11' font-weight='700' text-anchor='middle' fill='white'%3EA%3C/text%3E%3C/svg%3E">
@@ -48,6 +48,17 @@
           <button type="button" class="chip" data-sample="orders">Orders (3.1, multi-file + config)</button>
           <button type="button" class="chip" data-sample="cinema">Cinema (3.2, new features)</button>
           <button type="button" class="chip" data-sample="graphql">GraphQL schema</button>
+          <button type="button" class="chip" data-sample="changes">Breaking changes (old and new)</button>
+        </div>
+        <div class="old">
+          <h3>Breaking changes</h3>
+          <div id="old-set" hidden><span class="small">Compared with <strong id="old-name"></strong></span> <button type="button" class="link small" id="old-clear">Stop</button></div>
+          <div id="old-unset" class="small muted">
+            <button type="button" class="link" id="old-keep">Keep these files as the old version</button>, then edit or load the new one. Or load the old version:
+            <button type="button" class="link" id="old-files">files</button> · <button type="button" class="link" id="old-folder">folder</button> · <button type="button" class="link" id="old-url">URL</button>
+          </div>
+          <input id="old-folder-input" type="file" webkitdirectory multiple hidden>
+          <input id="old-file-input" type="file" multiple accept=".yaml,.yml,.json,.graphql,.graphqls,.gql" hidden>
         </div>
         <h3 class="mt" id="files-title">Files</h3>
       </div>
@@ -77,7 +88,16 @@
         <span class="spacer"></span>
         <button id="dl-sarif" class="btn small" type="button" title="SARIF 2.1.0, for GitHub code scanning and other tools">SARIF</button>
       </div>
-      <div class="filters pane-b">
+      <div class="tabs" id="tabs" role="tablist" hidden>
+        <button type="button" role="tab" id="tab-changes" aria-controls="issues">Breaking changes</button>
+        <button type="button" role="tab" id="tab-problems" aria-controls="issues">Problems</button>
+      </div>
+      <div class="filters pane-b" id="change-filters" hidden>
+        <label><input type="checkbox" data-cls="breaking" checked> breaking</label>
+        <label><input type="checkbox" data-cls="risky" checked> risky</label>
+        <label><input type="checkbox" data-cls="safe"> safe</label>
+      </div>
+      <div class="filters pane-b" id="issue-filters">
         <label><input type="checkbox" data-sev="error" checked> errors</label>
         <label><input type="checkbox" data-sev="warn" checked> warnings</label>
         <label><input type="checkbox" data-sev="info" checked> info</label>
@@ -106,7 +126,7 @@
 
 <dialog id="url-dialog">
   <form method="dialog">
-    <h2>Open a spec by URL</h2>
+    <h2 id="url-title">Open a spec by URL</h2>
     <p class="small muted">The page fetches it (and its relative <code>$ref</code>s) directly from your browser. The server must allow cross-origin requests; GitHub raw URLs work.</p>
     <input id="url-input" type="url" required placeholder="https://raw.githubusercontent.com/…/openapi.yaml">
     <div class="flex mt"><span class="spacer"></span><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="ok">Open</button></div>

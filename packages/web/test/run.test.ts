@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
-import { globRegex, idFor, run, type RunInput } from "../src/run.ts";
+import { fixEdit, globRegex, idFor, prepareOld, run, type OldVersion, type RunInput } from "../src/run.ts";
 
 const SAMPLES = fileURLToPath(new URL("../samples/", import.meta.url));
 const packs = [openapiPack, graphqlPack];
@@ -149,5 +149,73 @@ describe("playground check (packages/web/src/run.ts)", () => {
     assert.ok(globRegex("schema/**/*.graphql").test("schema/a/b.graphql"));
     assert.ok(globRegex("schema/**/*.graphql").test("schema/b.graphql"));
     assert.ok(!globRegex("schema/*.graphql").test("schema/a/b.graphql"));
+  });
+});
+
+describe("playground: breaking changes", () => {
+  const compare = async (old: OldVersion, files: Record<string, string>, extra: Partial<RunInput> = {}) =>
+    run({ files, recommended: false, useConfig: true, today: "2026-12-18", ...extra }, packs, "test", await prepareOld(old, packs));
+  const sample = folder(join(SAMPLES, "changes"));
+  const [before, after] = [sample["old/openapi.yaml"] as string, sample["new/openapi.yaml"] as string];
+  const shown = (out: Awaited<ReturnType<typeof run>>) => out.changes?.map((c) => `${c.class} ${c.kind} ${c.path}:${c.line}`);
+
+  it("the sample has every class of change, at its place in the new file, and no other errors", async () => {
+    const out = await compare({ files: { "openapi.yaml": before } }, { "openapi.yaml": after });
+    const line = (text: string, from = after) => from.slice(0, from.indexOf(text)).split("\n").length;
+    assert.deepEqual(out.changes?.map((c) => [c.class, c.kind]), [["breaking", "constraint-tightened"], ["breaking", "operation-removed"], ["breaking", "property-became-required"], ["breaking", "type-changed"], ["risky", "enum-value-added"], ["safe", "optional-property-added"]]);
+    const removed = out.changes?.find((c) => c.kind === "operation-removed");
+    assert.equal(removed?.line, line("paths:"));
+    assert.deepEqual(removed?.old, { path: "openapi.yaml", line: line("get:\n      operationId: listReviews", before) });
+    assert.equal(out.changes?.find((c) => c.kind === "type-changed")?.line, line("price: { type: string }"));
+    assert.ok(out.issues.every((i) => i.severity === "info"));
+  });
+
+  it("compares files with other names, GraphQL, and an old version by URL", async () => {
+    const renamed = await compare({ files: { "bookshop-v1.yaml": before } }, { "bookshop-v2.yaml": after });
+    assert.ok(shown(renamed)?.some((c) => c.startsWith("breaking type-changed bookshop-v2.yaml:")));
+    assert.ok(renamed.changes?.every((c) => c.path === "bookshop-v2.yaml"));
+    const sdl = await compare({ files: { "old.graphql": "type Query { a: Int b: Int }" } }, { "a.graphql": "type Query { a: Int }" });
+    assert.deepEqual(shown(sdl)?.map((c) => c.split(" ")[0]), ["breaking"]);
+    const url = await compare({ files: {}, url: "https://example.com/old.yaml", fetch: async () => ({ ok: true, status: 200, text: async () => before }) }, { "openapi.yaml": after });
+    assert.equal(url.changes?.length, 6);
+    await assert.rejects(prepareOld({ files: {}, url: "https://example.com/old.yaml", fetch: async () => ({ ok: false, status: 404, text: async () => "" }) }, packs), /HTTP 404/);
+  });
+
+  it("several APIs: each with its own old self; new ones and removed ones are named", async () => {
+    const other = before.replace("title: Bookshop", "title: Other");
+    const out = await compare({ files: { "a.yaml": before, "gone.yaml": other } }, { "a.yaml": after, "new.yaml": other, });
+    assert.ok(out.changes?.some((c) => c.kind === "api-removed" && c.api === "gone"));
+    assert.match(out.changeNotes.join(), /new is not in the old version/);
+    assert.ok(out.changes?.filter((c) => c.kind !== "api-removed").every((c) => c.api === "a"));
+  });
+
+  it("accepts changes from a loaded waivers file, and waits while the text is broken", async () => {
+    const config = { ".apiward.yaml": "apis:\n  shop: { entry: openapi.yaml }\n", ".apiward/waivers.yaml": '- { change: operation-removed, subject: "GET /books/{}/reviews", reason: Unused }\n' };
+    const out = await compare({ files: { "openapi.yaml": before } }, { ...config, "openapi.yaml": after });
+    assert.deepEqual(out.changes?.filter((c) => c.accepted !== undefined).map((c) => c.accepted), ["Unused"]);
+    const broken = await compare({ files: { "openapi.yaml": before } }, { "openapi.yaml": after.replace("paths:", "paths: [") });
+    assert.deepEqual(broken.changes, []);
+    assert.match(broken.changeNotes.join(), /compared again once/);
+    assert.equal((await check({ "openapi.yaml": after })).changes, undefined, "nothing without an old version");
+    assert.match((await compare({ files: { "a.txt": "x" } }, { "openapi.yaml": after })).changeNotes.join(), /No OpenAPI document/);
+  });
+});
+
+describe("playground: fixes", () => {
+  it("gives the edit of a fix for the text that was checked", async () => {
+    const text = 'openapi: 3.1.0\ninfo: { title: T, version: "1" }\npaths:\n  /a:\n    get: { responses: { "200": { descripton: OK } } } # kept\n';
+    const out = await check({ "specs/a b.yaml": text }, { recommended: false });
+    const i = out.issues.findIndex((x) => x.fixes?.includes('Rename to "description"'));
+    const edit = fixEdit(out, i, 0);
+    assert.ok(edit);
+    assert.equal(edit.path, "specs/a b.yaml");
+    assert.equal(text.slice(0, edit.start) + edit.text + text.slice(edit.end), text.replace("descripton", "description"));
+    assert.equal(fixEdit(out, 99, 0), undefined);
+    assert.deepEqual(JSON.parse(JSON.stringify(out.issues[i]?.fixes)), ['Rename to "description"']);
+  });
+
+  it("offers none for files from a URL, which can't be edited", async () => {
+    const out = await check({}, { url: "https://example.com/a.yaml", fetch: async () => ({ ok: true, status: 200, text: async () => pets }) });
+    assert.ok(out.issues.length > 0 && out.issues.every((i) => i.fixes === undefined));
   });
 });

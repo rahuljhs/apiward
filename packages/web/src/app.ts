@@ -2,7 +2,7 @@
  * Playground UI. Everything that touches the page lives here; checks run in
  * worker.ts. User content is only ever put on the page with textContent.
  */
-import type { PlainIssue, RunInput, RunOutput } from "./run.ts";
+import type { FixEdit, OldVersion, PlainChange, PlainIssue, RunInput, RunOutput } from "./run.ts";
 
 const VERSION = document.querySelector<HTMLMetaElement>('meta[name="apiward-version"]')?.content ?? "dev";
 const LINE = 20; // px, must match --line in app.css
@@ -26,9 +26,18 @@ interface State {
   rules: string;
   ruleset: "recommended" | "compliance";
   output?: RunOutput;
-  focus?: PlainIssue;
+  focus?: Spot;
+  /** The version to compare with. A new `id` for every other one. */
+  old?: { id: number; name: string; version: OldVersion };
+  oldError?: string;
+  tab: "problems" | "changes";
+  /** The files differ from the ones that `output` is about. */
+  edited: boolean;
 }
-const state: State = { files: {}, rules: "", ruleset: "recommended" };
+
+/** A place in a file. */
+type Spot = Pick<PlainIssue, "path" | "line" | "column" | "endLine">;
+const state: State = { files: {}, rules: "", ruleset: "recommended", tab: "problems", edited: true };
 
 // ---------- elements ----------
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -59,6 +68,18 @@ const el = {
   folderInput: $<HTMLInputElement>("folder-input"),
   fileInput: $<HTMLInputElement>("file-input"),
   fnList: $("fn-list"),
+  oldSet: $("old-set"),
+  oldUnset: $("old-unset"),
+  oldName: $("old-name"),
+  oldKeep: $("old-keep"),
+  oldFolderInput: $<HTMLInputElement>("old-folder-input"),
+  oldFileInput: $<HTMLInputElement>("old-file-input"),
+  urlTitle: $("url-title"),
+  tabs: $("tabs"),
+  tabChanges: $("tab-changes"),
+  tabProblems: $("tab-problems"),
+  changeFilters: $("change-filters"),
+  issueFilters: $("issue-filters"),
 };
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, string> = {}, ...children: (Node | string | undefined | false)[]) {
@@ -83,8 +104,10 @@ const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "modu
 let nextId = 1;
 let latest = 0;
 let ready = false;
-const pending = new Map<number, (r: { ok: boolean; output?: RunOutput; error?: string }) => void>();
-worker.onmessage = (e: MessageEvent<{ ready?: boolean; functions?: string[]; id?: number; ok?: boolean; output?: RunOutput; error?: string }>) => {
+let sentOld = 0;
+interface Reply { ok: boolean; output?: RunOutput; oldError?: string; error?: string; edit?: FixEdit }
+const pending = new Map<number, (r: Reply) => void>();
+worker.onmessage = (e: MessageEvent<Partial<Reply> & { ready?: boolean; functions?: string[]; id?: number }>) => {
   if (e.data.ready) {
     ready = true;
     el.fnList.textContent = (e.data.functions ?? []).join(", ");
@@ -94,7 +117,7 @@ worker.onmessage = (e: MessageEvent<{ ready?: boolean; functions?: string[]; id?
   const done = e.data.id === undefined ? undefined : pending.get(e.data.id);
   if (done && e.data.id !== undefined) {
     pending.delete(e.data.id);
-    done(e.data as { ok: boolean });
+    done(e.data as Reply);
   }
 };
 worker.onerror = (e) => {
@@ -120,9 +143,12 @@ async function runCheck() {
     today: new Date().toISOString().slice(0, 10),
   };
   el.status.textContent = "Checking…";
-  const result = await new Promise<{ ok: boolean; output?: RunOutput; error?: string }>((resolve) => {
+  const { old } = state;
+  const result = await new Promise<Reply>((resolve) => {
     pending.set(id, resolve);
-    worker.postMessage({ id, input, version: VERSION });
+    // The old version is sent once: it stays the same while the new one is edited
+    worker.postMessage({ id, input, version: VERSION, ...(old ? { oldId: old.id, ...(sentOld !== old.id ? { old: old.version } : {}) } : {}) });
+    if (old) sentOld = old.id;
   });
   if (id !== latest) return; // a newer check is on its way
   if (!result.ok || result.output === undefined) {
@@ -131,6 +157,8 @@ async function runCheck() {
     return;
   }
   state.output = result.output;
+  state.edited = false;
+  state.oldError = result.oldError;
   if (state.url) {
     for (const [uri, text] of Object.entries(result.output.fetched)) if (state.files[uri] === undefined) state.files[uri] = text;
     state.selected ??= state.url;
@@ -146,6 +174,7 @@ async function runCheck() {
 
 // ---------- loading ----------
 function load(files: Record<string, string>, options: { url?: string; select?: string } = {}) {
+  state.edited = true;
   state.files = stripCommonFolder(files);
   if (options.url !== undefined) state.url = options.url;
   else delete state.url;
@@ -226,8 +255,40 @@ async function entriesFromDrop(items: DataTransferItemList): Promise<Record<stri
 async function loadSample(name: string) {
   const res = await fetch(`samples/${name}.json`);
   if (!res.ok) return toast(`Couldn't load the ${name} sample (HTTP ${res.status})`);
-  load((await res.json()) as Record<string, string>);
+  const files = (await res.json()) as Record<string, string>;
+  // A sample with an old/ and a new/ folder is a comparison
+  const part = (dir: string) => Object.fromEntries(Object.entries(files).flatMap(([p, t]) => (p.startsWith(dir) ? [[p.slice(dir.length), t]] : [])));
+  const old = part("old/");
+  if (Object.keys(old).length > 0) {
+    setOld({ files: old }, "version 1.4.0 of the sample");
+    load(part("new/"));
+  } else {
+    setOld(undefined);
+    load(files);
+  }
 }
+
+// ---------- the old version ----------
+let oldIds = 0;
+function setOld(version: OldVersion | undefined, name = "") {
+  if (version === undefined) delete state.old;
+  else state.old = { id: ++oldIds, name, version };
+  state.tab = version === undefined ? "problems" : "changes";
+  state.focus = undefined;
+  el.oldSet.hidden = version === undefined;
+  el.oldUnset.hidden = version !== undefined;
+  el.oldName.textContent = name;
+  el.tabs.hidden = version === undefined;
+  schedule(0);
+}
+
+function oldFrom(files: Record<string, string>) {
+  const own = stripCommonFolder(files);
+  const paths = Object.keys(own);
+  if (paths.length > 0) setOld({ files: own }, paths.length === 1 ? (paths[0] as string) : plural(paths.length, "file"));
+}
+
+const changes = (): readonly PlainChange[] => (state.old ? (state.output?.changes ?? []) : []);
 
 async function loadUrl(url: string) {
   try {
@@ -322,6 +383,9 @@ function paintGutter() {
   const first = Math.max(0, Math.floor(top / LINE) - 5);
   const last = Math.min(lines, Math.ceil((top + el.text.clientHeight) / LINE) + 5);
   const marks = new Map<number, string>();
+  if (state.tab === "changes") {
+    for (const c of changes()) if (c.path === state.selected && c.class !== "safe" && c.accepted === undefined && marks.get(c.line) !== "brk") marks.set(c.line, c.class === "breaking" ? "brk" : "warn");
+  } else
   for (const i of visibleIssues(false)) {
     if (i.path !== state.selected) continue;
     const prev = marks.get(i.line);
@@ -371,16 +435,22 @@ function jumpTo(line: number, column = 1) {
 }
 
 function focusFirstIssueAt(line: number) {
-  const issue = visibleIssues(true).find((i) => i.path === state.selected && i.line === line);
-  if (issue) focusIssue(issue, true);
+  const at = (x: Spot) => x.path === state.selected && x.line === line;
+  if (state.tab === "changes") {
+    const i = changes().findIndex(at);
+    if (i !== -1) focusSpot(changes()[i] as PlainChange, `change-${i}`, true);
+    return;
+  }
+  const issue = visibleIssues(true).find(at);
+  if (issue) focusSpot(issue, keyOf(issue), true);
 }
 
-function focusIssue(issue: PlainIssue, scrollList = false) {
+function focusSpot(issue: Spot, key: string, scrollList = false) {
   state.focus = issue;
   if (state.selected !== issue.path) select(issue.path, issue.line);
   else jumpTo(issue.line, issue.column);
   for (const card of el.issues.querySelectorAll(".issue.focus")) card.classList.remove("focus");
-  const card = el.issues.querySelector(`[data-key="${CSS.escape(keyOf(issue))}"]`);
+  const card = el.issues.querySelector(`[data-key="${CSS.escape(key)}"]`);
   card?.classList.add("focus");
   if (scrollList) card?.scrollIntoView({ block: "nearest" });
 }
@@ -412,8 +482,12 @@ function renderResults() {
   const active = out.issues.filter((i) => i.suppressed === undefined);
   const n = (s: string) => active.filter((i) => i.severity === s || (s === "info" && i.severity === "hint")).length;
   const suppressed = out.issues.length - active.length;
+  const broken = changes().filter((c) => c.class === "breaking" && c.accepted === undefined).length;
+  el.tabChanges.textContent = `Breaking changes (${broken})`;
+  el.tabProblems.textContent = `Problems (${active.length})`;
   el.resultsTitle.textContent = out.apis.length === 1 ? `Results · ${out.apis[0]?.id}` : out.apis.length > 1 ? `Results · ${plural(out.apis.length, "API")}` : "Results";
   el.counts.replaceChildren(
+    ...(state.old ? [h("span", { class: `badge ${broken > 0 ? "b-break" : "b-mute"}` }, `${broken} breaking`)] : []),
     h("span", { class: `badge ${n("error") > 0 ? "b-err" : "b-mute"}` }, plural(n("error"), "error")),
     h("span", { class: `badge ${n("warn") > 0 ? "b-warn" : "b-mute"}` }, plural(n("warn"), "warning")),
     h("span", { class: `badge ${n("info") > 0 ? "b-info" : "b-mute"}` }, `${n("info")} info`),
@@ -444,6 +518,12 @@ function renderResults() {
 }
 
 function renderIssueList() {
+  const comparing = state.tab === "changes";
+  el.tabChanges.setAttribute("aria-selected", String(comparing));
+  el.tabProblems.setAttribute("aria-selected", String(!comparing));
+  el.changeFilters.hidden = !comparing;
+  el.issueFilters.hidden = comparing;
+  if (comparing) return renderChangeList();
   const shown = visibleIssues(true);
   if (state.output && shown.length === 0) {
     const empty = Object.keys(state.files).length === 0 && !state.url;
@@ -468,15 +548,94 @@ function renderIssueList() {
       i.why ? h("p", { class: "why" }, i.why) : undefined,
       i.suppressed ? h("p", { class: "small muted" }, `Accepted (${i.suppressed.kind})${i.suppressed.reason ? `: ${i.suppressed.reason}` : ""}`) : undefined,
     );
+    if (i.fixes !== undefined) {
+      const index = state.output?.issues.indexOf(i) ?? -1;
+      card.append(
+        h(
+          "div",
+          { class: "fixes" },
+          ...i.fixes.map((title, n) => {
+            const b = h("button", { class: "btn small", type: "button", title: "Change it in the editor. Undo works." }, `Fix: ${title}`);
+            b.addEventListener("click", () => void applyFix(index, n));
+            return b;
+          }),
+        ),
+      );
+    }
     card.addEventListener("click", (e) => {
-      if ((e.target as HTMLElement).closest("a")) return;
-      focusIssue(i);
+      if ((e.target as HTMLElement).closest("a, .fixes")) return;
+      focusSpot(i, keyOf(i));
     });
-    card.addEventListener("keydown", (e) => e.key === "Enter" && focusIssue(i));
+    card.addEventListener("keydown", (e) => e.key === "Enter" && e.target === card && focusSpot(i, keyOf(i)));
     frag.append(card);
   }
   if (shown.length > MAX) frag.append(h("div", { class: "empty" }, `Showing the first ${MAX} of ${shown.length}. Download SARIF for all, or use the CLI.`));
   el.issues.replaceChildren(frag);
+}
+
+function renderChangeList() {
+  const on = new Set([...el.changeFilters.querySelectorAll<HTMLInputElement>("input")].filter((b) => b.checked).map((b) => b.dataset["cls"]));
+  const all = changes();
+  const frag = document.createDocumentFragment();
+  if (state.oldError) frag.append(h("div", { class: "pane-b" }, h("div", { class: "problem err" }, h("strong", {}, "The old version can't be read: "), state.oldError)));
+  for (const n of state.output?.changeNotes ?? []) frag.append(h("div", { class: "pane-b small muted" }, n));
+  let shown = 0;
+  const MAX = 1000;
+  all.forEach((c, i) => {
+    if (!on.has(c.class) || ++shown > MAX) return;
+    const loc = c.path === "" ? undefined : h("button", { class: "loc link mono", type: "button", title: c.path }, `${c.path.split("/").at(-1)}:${c.line}`);
+    const card = h(
+      "div",
+      { class: `issue${c.accepted !== undefined ? " suppressed" : ""}`, "data-key": `change-${i}`, tabindex: "0" },
+      h("div", { class: "row" }, h("span", { class: `dot ${c.class === "breaking" ? "brk" : c.class === "risky" ? "warn" : "ok"}`, title: c.class }), h("span", { class: "rid" }, c.kind), h("span", { class: "spacer" }), loc),
+      h("p", { class: "msg" }, c.message),
+      c.class === "safe" ? undefined : h("p", { class: "why" }, c.why),
+      c.usedBy ? h("p", { class: "small muted" }, `Used by: ${c.usedBy.replace(/^used by /, "")}`) : undefined,
+      c.old ? h("p", { class: "small muted" }, `It was in ${display(c.old.path)}, line ${c.old.line}`) : undefined,
+      c.accepted !== undefined ? h("p", { class: "small muted" }, `Accepted: ${c.accepted}`) : undefined,
+    );
+    if (c.path !== "") {
+      card.addEventListener("click", () => focusSpot(c, `change-${i}`));
+      card.addEventListener("keydown", (e) => e.key === "Enter" && e.target === card && focusSpot(c, `change-${i}`));
+    }
+    frag.append(card);
+  });
+  if (shown > MAX) frag.append(h("div", { class: "empty" }, `Showing the first ${MAX} of ${shown}. Use apiward diff for all.`));
+  if (shown === 0 && !state.oldError && state.output?.changes !== undefined && state.output.changeNotes.length === 0) {
+    const safe = all.filter((c) => c.class === "safe").length;
+    frag.append(h("div", { class: "empty" }, all.length === 0 ? "✔ Nothing changed for clients. Edit the files to see what would break them." : all.length === safe ? `✔ No breaking changes (${plural(safe, "safe change")}).` : "Nothing matches the filters."));
+  }
+  el.issues.replaceChildren(frag);
+}
+
+async function applyFix(issue: number, fix: number) {
+  // The edit is for the text that was checked; newer text is being checked now
+  if (state.edited) return;
+  const id = nextId++;
+  const reply = await new Promise<Reply>((resolve) => {
+    pending.set(id, resolve);
+    worker.postMessage({ id, fix: { issue, fix } });
+  });
+  if (state.edited) return;
+  const { edit } = reply;
+  const text = edit && state.files[edit.path];
+  if (edit === undefined || text === undefined) return toast("This fix can't be made here without changing something else");
+  const line = lineCount(text.slice(0, edit.start));
+  if (state.selected !== edit.path) select(edit.path, line);
+  el.text.focus({ preventScroll: true });
+  let done = false;
+  if (el.text.value === text) {
+    el.text.setSelectionRange(edit.start, edit.end);
+    // Deprecated, but the only way to change a text box that its undo knows about
+    done = edit.text === "" ? document.execCommand("delete") : document.execCommand("insertText", false, edit.text);
+  }
+  if (!done || el.text.value !== text.slice(0, edit.start) + edit.text + text.slice(edit.end)) {
+    // Windows line endings: the text box has others
+    state.files[edit.path] = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
+    state.edited = true;
+    renderEditor(line);
+    schedule(0);
+  } else jumpTo(line);
 }
 
 // ---------- share links ----------
@@ -498,10 +657,10 @@ async function decodeShare(text: string): Promise<unknown> {
 
 async function share() {
   let link: string;
-  if (state.url) {
-    link = `${location.origin}${location.pathname}?url=${encodeURIComponent(state.url)}`;
+  if (state.url && (state.old === undefined || state.old.version.url !== undefined)) {
+    link = `${location.origin}${location.pathname}?url=${encodeURIComponent(state.url)}${state.old?.version.url ? `&old=${encodeURIComponent(state.old.version.url)}` : ""}`;
   } else {
-    const code = await encodeShare({ v: 1, files: state.files, rules: state.rules, ruleset: state.ruleset, selected: state.selected });
+    const code = await encodeShare({ v: 1, files: state.files, rules: state.rules, ruleset: state.ruleset, selected: state.selected, ...(state.old ? { old: { name: state.old.name, ...state.old.version } } : {}) });
     link = `${location.origin}${location.pathname}#s=${code}`;
     if (link.length > SHARE_WARN) toast(`Link copied, but it's ${Math.round(link.length / 1000)} kB: some chat tools cut long links`);
   }
@@ -541,6 +700,7 @@ el.text.addEventListener("input", () => {
     renderTree();
   }
   state.files[path] = el.text.value;
+  state.edited = true;
   state.focus = undefined;
   renderGutter();
   schedule();
@@ -593,12 +753,47 @@ $("new-file").addEventListener("click", () => {
   load({ "openapi.yaml": "" });
   el.text.focus();
 });
-$("open-url").addEventListener("click", () => {
-  el.urlInput.value = state.url ?? "";
+let urlFor: "new" | "old" = "new";
+const askUrl = (what: typeof urlFor, title: string, value: string) => {
+  urlFor = what;
+  el.urlTitle.textContent = title;
+  el.urlInput.value = value;
+  el.urlDialog.returnValue = "";
   el.urlDialog.showModal();
+};
+$("open-url").addEventListener("click", () => askUrl("new", "Open a spec by URL", state.url ?? ""));
+$("old-url").addEventListener("click", () => askUrl("old", "Open the old version by URL", state.url ?? ""));
+$("old-files").addEventListener("click", () => el.oldFileInput.click());
+$("old-folder").addEventListener("click", () => el.oldFolderInput.click());
+$("old-clear").addEventListener("click", () => setOld(undefined));
+el.oldKeep.addEventListener("click", () => {
+  if (Object.keys(state.files).length === 0) return toast("Load some files first");
+  if (state.url) setOld({ files: {}, url: state.url }, display(state.url));
+  else setOld({ files: { ...state.files } }, "the files as they were");
 });
+el.oldFolderInput.addEventListener("change", async () => {
+  if (el.oldFolderInput.files) oldFrom(await readFiles(el.oldFolderInput.files, (f) => f.webkitRelativePath || f.name));
+  el.oldFolderInput.value = "";
+});
+el.oldFileInput.addEventListener("change", async () => {
+  if (el.oldFileInput.files) oldFrom(await readFiles(el.oldFileInput.files, (f) => f.name));
+  el.oldFileInput.value = "";
+});
+const showTab = (tab: State["tab"]) => {
+  state.tab = tab;
+  state.focus = undefined;
+  renderIssueList();
+  renderGutter();
+};
+el.tabChanges.addEventListener("click", () => showTab("changes"));
+el.tabProblems.addEventListener("click", () => showTab("problems"));
+for (const box of el.changeFilters.querySelectorAll("input")) box.addEventListener("change", () => renderIssueList());
 el.urlDialog.addEventListener("close", () => {
-  if (el.urlDialog.returnValue === "ok" && el.urlInput.value) void loadUrl(el.urlInput.value.trim());
+  if (el.urlDialog.returnValue === "ok" && el.urlInput.value) {
+    const url = el.urlInput.value.trim();
+    if (urlFor === "new") void loadUrl(url);
+    else if (URL.canParse(url)) setOld({ files: {}, url }, display(url));
+  }
 });
 el.folderInput.addEventListener("change", async () => {
   if (el.folderInput.files) load(await readFiles(el.folderInput.files, (f) => f.webkitRelativePath || f.name));
@@ -646,7 +841,7 @@ el.version.textContent = `Engine ${VERSION}`;
   const url = params.get("url");
   if (location.hash.startsWith("#s=")) {
     try {
-      const data = (await decodeShare(location.hash.slice(3))) as { files?: Record<string, string>; rules?: string; ruleset?: string; selected?: string };
+      const data = (await decodeShare(location.hash.slice(3))) as { files?: Record<string, string>; rules?: string; ruleset?: string; selected?: string; old?: OldVersion & { name?: string } };
       if (data.rules) {
         state.rules = el.rules.value = data.rules;
         ($("try") as HTMLDetailsElement).open = true;
@@ -655,6 +850,7 @@ el.version.textContent = `Engine ${VERSION}`;
         state.ruleset = "compliance";
         el.ruleset.value = "compliance";
       }
+      if (data.old) setOld({ files: data.old.files ?? {}, ...(data.old.url ? { url: data.old.url } : {}) }, data.old.name ?? "the old version");
       load(data.files ?? {}, data.selected ? { select: data.selected } : {});
       history.replaceState(null, "", location.pathname + location.hash);
       return;
@@ -662,6 +858,8 @@ el.version.textContent = `Engine ${VERSION}`;
       toast("That share link is damaged; loaded a sample instead");
     }
   }
+  const old = params.get("old");
+  if (url && old && URL.canParse(old)) setOld({ files: {}, url: old }, display(old));
   if (url) return void loadUrl(url);
   await loadSample("petstore");
 })();
