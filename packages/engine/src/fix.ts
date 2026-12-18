@@ -4,8 +4,18 @@ import { get, getEntry, toValue, type ArrayNode, type Document, type Node, type 
 import { parseJson } from "./syntax/json.ts";
 import { parseYaml } from "./syntax/yaml/index.ts";
 
+/** A change to a document's text, for formats other than YAML and JSON. */
+export interface TextChange {
+  readonly edit: TextEdit;
+  /** What it is about. One change is made for each place at a time. */
+  readonly at: readonly PointerSegment[];
+  /** Whether the format can read the changed text. */
+  readonly parses: (text: string) => boolean;
+}
+
 /** One change to a document's values. Comments and formatting around it stay as they are. */
 export type FixChange =
+  | TextChange
   /** Replace a string, number or boolean. */
   | { readonly set: unknown; readonly at: readonly PointerSegment[] }
   | { readonly rename: string; readonly at: readonly PointerSegment[] }
@@ -13,6 +23,8 @@ export type FixChange =
   | { readonly add: string; readonly value: unknown; readonly at: readonly PointerSegment[]; readonly after?: readonly string[] }
   /** Add an item to the end of an array. */
   | { readonly append: unknown; readonly at: readonly PointerSegment[] };
+
+type ValueChange = Exclude<FixChange, TextChange>;
 
 export interface Fix {
   /** What it does, as an instruction: `Rename to "description"`. */
@@ -54,6 +66,7 @@ export function fixesFor(issue: Issue): readonly Fix[] {
  * text is parsed again, and has to differ in exactly the way that was asked for.
  */
 export function editFor(doc: Document, change: FixChange): TextEdit | undefined {
+  if ("edit" in change) return change.parses(splice(doc.text, change.edit)) ? change.edit : undefined;
   const isYaml = isYamlUri(doc.uri);
   const wanted = JSON.stringify(applied(toValue(doc.root), change));
   if (wanted === undefined) return undefined;
@@ -71,10 +84,12 @@ export function editFor(doc: Document, change: FixChange): TextEdit | undefined 
  * `made` has the others.
  */
 export function applyChanges(doc: Document, changes: readonly FixChange[]): { text: string; made: readonly FixChange[] } {
+  const texts = changes.filter((c) => "edit" in c);
+  if (texts.length > 0) return applyTexts(doc, texts);
   const isYaml = isYamlUri(doc.uri);
   const parse = isYaml ? parseYaml : parseJson;
   // Renames last and innermost first, so that every path still holds when its turn comes
-  const ordered = [...changes].sort((a, b) => Number("rename" in a) - Number("rename" in b) || ("rename" in a ? b.at.length - a.at.length : 0));
+  const ordered = changes.filter((c): c is ValueChange => !("edit" in c)).sort((a, b) => Number("rename" in a) - Number("rename" in b) || ("rename" in a ? b.at.length - a.at.length : 0));
 
   // All at once, checked once: large files take a while to parse
   const edits = ordered.map((c) => candidates(doc, c, isYaml).next().value as TextEdit | undefined);
@@ -105,6 +120,24 @@ export function applyChanges(doc: Document, changes: readonly FixChange[]): { te
   return { text: current.text, made };
 }
 
+const splice = (text: string, e: TextEdit) => text.slice(0, e.start) + e.text + text.slice(e.end);
+
+/** From the end to the start, so that every position still holds when its turn comes. */
+function applyTexts(doc: Document, changes: readonly TextChange[]): { text: string; made: readonly FixChange[] } {
+  const ordered = [...changes].sort((a, b) => b.edit.start - a.edit.start || b.edit.end - a.edit.end);
+  const apart = ordered.filter((c, i) => i === 0 || c.edit.end <= (ordered[i - 1] as TextChange).edit.start);
+  const all = apart.reduce((text, c) => splice(text, c.edit), doc.text);
+  if (apart[0]?.parses(all)) return { text: all, made: apart };
+  let { text } = doc;
+  const made = apart.filter((c) => {
+    const next = splice(text, c.edit);
+    if (!c.parses(next)) return false;
+    text = next;
+    return true;
+  });
+  return { text, made };
+}
+
 function isYamlUri(uri: string): boolean {
   return /\.ya?ml$/i.test(uri.replace(/[?#].*$/, ""));
 }
@@ -114,7 +147,7 @@ function isSound(result: ParseResult): result is ParseResult & { readonly doc: D
 }
 
 /** The change made to plain values; undefined if it doesn't fit them. */
-function applied(root: unknown, change: FixChange): unknown {
+function applied(root: unknown, change: ValueChange): unknown {
   const copy = JSON.parse(JSON.stringify(root)) as unknown;
   const path = [...change.at];
   const last = "set" in change || "rename" in change ? path.pop() : undefined;
@@ -150,7 +183,7 @@ function sameValue(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
-function* candidates(doc: Document, change: FixChange, isYaml: boolean): Generator<TextEdit> {
+function* candidates(doc: Document, change: ValueChange, isYaml: boolean): Generator<TextEdit> {
   const parent = nodeAt(doc.root, "set" in change || "rename" in change ? change.at.slice(0, -1) : change.at);
   if (parent === undefined) return;
   const scalar = (v: unknown) => (isYaml ? yamlScalar(v) : JSON.stringify(v));

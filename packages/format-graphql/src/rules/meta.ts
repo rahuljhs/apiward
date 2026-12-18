@@ -1,4 +1,4 @@
-import type { Rule, RuleContext, RuleMeta } from "@apiward/engine";
+import type { Fix, Rule, RuleContext, RuleMeta } from "@apiward/engine";
 import { HOW_TO_FIX } from "./advice.ts";
 import { schemaModel, type Loc, type SchemaModel } from "../model.ts";
 
@@ -18,7 +18,7 @@ export function meta(name: string, anchor: string, why: string): RuleMeta {
   };
 }
 
-export type Report = (loc: Loc, message: string) => void;
+export type Report = (loc: Loc, message: string, fixes?: () => readonly Fix[]) => void;
 
 /**
  * GraphQL validation is schema-wide (names resolve across files), so these
@@ -30,10 +30,10 @@ export function schemaRule(m: RuleMeta, check: (model: SchemaModel, report: Repo
     create: (ctx: RuleContext) => ({
       visit: {},
       end: () => {
-        const report: Report = (loc, message) =>
+        const report: Report = (loc, message, fixes) =>
           loc.key !== undefined && loc.parent !== undefined
-            ? ctx.reportAt(loc.doc, loc.pointer.slice(0, -1), loc.parent, message, loc.key)
-            : ctx.reportAt(loc.doc, loc.pointer, loc.node, message);
+            ? ctx.reportAt(loc.doc, loc.pointer.slice(0, -1), loc.parent, message, loc.key, fixes)
+            : ctx.reportAt(loc.doc, loc.pointer, loc.node, message, undefined, fixes);
         check(schemaModel(ctx.graph), report);
       },
     }),

@@ -1,11 +1,37 @@
-import type { Rule } from "@apiward/engine";
-import { isNonNull, KIND_WORD, namedType, schemaModel as schemaModelOf, type DirectiveUse, type InputValue, type Loc, type SchemaModel, type TypeDef, type TypeKind } from "../model.ts";
+import { closest, get, getEntry, type Fix, type Node, type Rule } from "@apiward/engine";
+import { isNonNull, KIND_WORD, namedType, schemaModel as schemaModelOf, type DirectiveUse, type Field, type InputValue, type Loc, type SchemaModel, type TypeDef, type TypeKind } from "../model.ts";
 import { isSubtype, parseTypeRef } from "../typeref.ts";
+import { addArgument, addField, makeOptional, renames, replace } from "./fixes.ts";
 import { meta, schemaRule, type Report } from "./meta.ts";
-import { defaultValueCycle, valueProblems } from "./values.ts";
+import { defaultValueCycle, valueProblems, type ValueProblem } from "./values.ts";
 
 const OUTPUT_KINDS = new Set<TypeKind>(["SCALAR", "OBJECT", "INTERFACE", "UNION", "ENUM"]);
 const INPUT_KINDS = new Set<TypeKind>(["SCALAR", "ENUM", "INPUT_OBJECT"]);
+
+const named = (m: SchemaModel, kinds: Iterable<TypeKind>): string[] => {
+  const wanted = new Set(kinds);
+  return [...m.types.values()].filter((t) => wanted.has(t.kind)).map((t) => t.name);
+};
+
+/** A field that is there under a name like the one an interface asks for. */
+function misspelled(t: TypeDef, iface: TypeDef, want: Field): Fix[] {
+  const [name, ...more] = closest(want.name, [...t.fields.keys()].filter((k) => !iface.fields.has(k)));
+  const have = name === undefined || more.length > 0 ? undefined : t.fields.get(name);
+  const key = have?.loc.parent?.kind === "object" ? getEntry(have.loc.parent, have.name)?.keyRange : undefined;
+  return have && key ? [replace(`Rename "${have.name}" to "${want.name}"`, have.loc, key.start, key.end, want.name)] : [];
+}
+
+/** `value` is the whole value that the problem is in. */
+function valueFixes(p: ValueProblem, loc: Loc, value: Node): Fix[] {
+  const { start, end } = p.node.range;
+  if (p.instead !== undefined) return [replace(`Change to ${p.instead}`, loc, start, end, p.instead, { safe: true })];
+  if (p.known === undefined) return [];
+  // An unknown field of an input object: the problem is on its value, the name before it
+  const parent = p.path.slice(0, -1).reduce<Node | undefined>((n, seg) => (n?.kind === "array" ? n.items[seg as number] : n && get(n, String(seg))), value);
+  const isField = parent?.kind === "object" && p.path.at(-1) === p.known.name && getEntry(parent, p.known.name)?.value === p.node;
+  const names = isField ? [...p.known.names].filter((k) => getEntry(parent, k) === undefined) : p.known.names;
+  return renames(p.known.name, names, isField ? { ...loc, key: p.known.name, parent } : loc);
+}
 
 const isRequired = (v: InputValue) => isNonNull(v.type) && v.default === undefined;
 const userTypes = (m: SchemaModel) => [...m.types.values()].filter((t) => !t.builtin && t.loc !== undefined);
@@ -50,7 +76,7 @@ const uniqueNames = schemaRule(
 const extensionTargets = schemaRule(
   meta("extension-targets", "sec-Type-Extensions", "An `extend` must add to an existing definition of the same kind; otherwise the additions are lost."),
   (m, report) => {
-    for (const p of m.problems) if (p.rule === "extension-targets") report(p.loc, p.message);
+    for (const p of m.problems) if (p.rule === "extension-targets") report(p.loc, p.message, () => (p.unknown ? renames(p.unknown.name, named(m, [p.unknown.kind]), p.loc) : []));
   },
 );
 
@@ -82,14 +108,17 @@ const knownTypes = schemaRule(
     const unknown = (name: string) => !m.types.has(name);
     for (const r of m.typeRefs) {
       const name = namedType(r.type);
-      if (unknown(name)) report(r.loc, `Unknown type "${name}" (used by ${r.owner})`);
+      if (unknown(name)) report(r.loc, `Unknown type "${name}" (used by ${r.owner})`, () => renames(name, named(m, r.position === "input" ? INPUT_KINDS : OUTPUT_KINDS), r.loc));
     }
     for (const t of userTypes(m)) {
-      for (const i of t.interfaces) if (unknown(i.name)) report(i.loc, `${t.name} implements unknown interface "${i.name}"`);
-      for (const u of t.members) if (unknown(u.name)) report(u.loc, `Union ${t.name} includes unknown type "${u.name}"`);
+      for (const i of t.interfaces) if (unknown(i.name)) report(i.loc, `${t.name} implements unknown interface "${i.name}"`, () => renames(i.name, named(m, ["INTERFACE"]), i.loc));
+      for (const u of t.members) if (unknown(u.name)) report(u.loc, `Union ${t.name} includes unknown type "${u.name}"`, () => renames(u.name, named(m, ["OBJECT"]), u.loc));
     }
     for (const [op, ref] of m.operations) {
-      if (ref.loc !== undefined && unknown(ref.name)) report(ref.loc, `The ${op} root type "${ref.name}" is not defined`);
+      if (ref.loc !== undefined && unknown(ref.name)) {
+        const { loc } = ref;
+        report(loc, `The ${op} root type "${ref.name}" is not defined`, () => renames(ref.name, named(m, ["OBJECT"]), loc));
+      }
     }
   },
 );
@@ -205,7 +234,7 @@ const interfaceImplementation = schemaRule(
         }
         for (const transitive of iface.interfaces) {
           if (!declared.has(transitive.name) && transitive.name !== t.name) {
-            report(ref.loc, `${t.name} implements ${iface.name}, so it must also list "${transitive.name}" (which ${iface.name} implements)`);
+            report(ref.loc, `${t.name} implements ${iface.name}, so it must also list "${transitive.name}" (which ${iface.name} implements)`, () => [replace(`Add "${transitive.name}"`, ref.loc, ref.loc.node.range.end, ref.loc.node.range.end, ` & ${transitive.name}`)]);
           }
         }
         checkFields(t, iface, subtype, report);
@@ -219,7 +248,7 @@ function checkFields(t: TypeDef, iface: TypeDef, subtype: (a: string, b: string)
   for (const want of iface.fields.values()) {
     const have = t.fields.get(want.name);
     if (have === undefined) {
-      report(where, `${t.name} implements ${iface.name} but has no field "${want.name}: ${want.type}"`);
+      report(where, `${t.name} implements ${iface.name} but has no field "${want.name}: ${want.type}"`, () => [...misspelled(t, iface, want), ...addField(t, want)]);
       continue;
     }
     if (!isSubtype(parseTypeRef(have.type), parseTypeRef(want.type), subtype)) {
@@ -227,7 +256,7 @@ function checkFields(t: TypeDef, iface: TypeDef, subtype: (a: string, b: string)
     }
     for (const arg of want.args.values()) {
       const a = have.args.get(arg.name);
-      if (a === undefined) report(have.loc, `${t.name}.${have.name} must accept argument "${arg.name}: ${arg.type}" from ${iface.name}.${want.name}`);
+      if (a === undefined) report(have.loc, `${t.name}.${have.name} must accept argument "${arg.name}: ${arg.type}" from ${iface.name}.${want.name}`, () => addArgument(have, arg));
       else if (a.type !== arg.type) report(a.typeLoc, `${t.name}.${have.name}(${a.name}) has type ${a.type}, but ${iface.name}.${want.name}(${arg.name}) has ${arg.type}; argument types must match exactly`);
     }
     for (const a of have.args.values()) {
@@ -244,7 +273,7 @@ const directivesValid = schemaRule(
     for (const use of allDirectiveUses(m)) {
       const def = m.directives.get(use.name);
       if (def === undefined) {
-        report(use.loc, `Unknown directive "@${use.name}"`);
+        report(use.loc, `Unknown directive "@${use.name}"`, () => renames(use.name, [...m.directives.values()].filter((d) => d.locations.has(use.location)).map((d) => d.name), use.loc, "@"));
         continue;
       }
       if (!def.locations.has(use.location)) {
@@ -253,11 +282,12 @@ const directivesValid = schemaRule(
       for (const [name, arg] of use.args) {
         const argDef = def.args.get(name);
         if (argDef === undefined) {
-          report(arg.loc, `@${use.name} has no argument "${name}"`);
+          report(arg.loc, `@${use.name} has no argument "${name}"`, () => renames(name, [...def.args.keys()].filter((k) => !use.args.has(k)), arg.loc));
           continue;
         }
         for (const p of valueProblems(m, argDef.type, arg.node, arg.loc.doc)) {
-          report({ doc: arg.loc.doc, pointer: [...arg.loc.pointer, ...p.path], node: p.node }, `@${use.name}(${name}:) ${p.message}`);
+          const loc: Loc = { doc: arg.loc.doc, pointer: [...arg.loc.pointer, ...p.path], node: p.node };
+          report(loc, `@${use.name}(${name}:) ${p.message}`, () => valueFixes(p, loc, arg.node));
         }
       }
       for (const a of def.args.values()) {
@@ -294,7 +324,8 @@ const defaultValuesValid = schemaRule(
     for (const { value, label, kind } of allInputValues(m)) {
       if (value.default === undefined) continue;
       for (const p of valueProblems(m, value.type, value.default, value.loc.doc)) {
-        report({ doc: value.loc.doc, pointer: [...value.loc.pointer, "default", ...p.path], node: p.node }, `Default value of ${kind} ${label}: ${p.message}`);
+        const loc: Loc = { doc: value.loc.doc, pointer: [...value.loc.pointer, "default", ...p.path], node: p.node };
+        report(loc, `Default value of ${kind} ${label}: ${p.message}`, () => valueFixes(p, loc, value.default as Node));
       }
     }
   },
@@ -306,7 +337,7 @@ const deprecatedRequired = schemaRule(
     for (const { value, label, kind } of allInputValues(m)) {
       if (!isRequired(value)) continue;
       const d = value.directives.find((x) => x.name === "deprecated");
-      if (d !== undefined) report(d.loc, `Required ${kind} ${label} can't be deprecated; make it optional or give it a default first`);
+      if (d !== undefined) report(d.loc, `Required ${kind} ${label} can't be deprecated; make it optional or give it a default first`, () => makeOptional(value, { decision: true }));
     }
   },
 );
@@ -358,7 +389,7 @@ const inputObjects = schemaRule(
       }
       if (t.directives.some((d) => d.name === "oneOf")) {
         for (const f of t.inputFields.values()) {
-          if (isNonNull(f.type)) report(f.typeLoc, `@oneOf input ${t.name}: field "${f.name}" must be nullable`);
+          if (isNonNull(f.type)) report(f.typeLoc, `@oneOf input ${t.name}: field "${f.name}" must be nullable`, () => makeOptional(f));
           if (f.default !== undefined) report(f.loc, `@oneOf input ${t.name}: field "${f.name}" can't have a default value`);
         }
       }

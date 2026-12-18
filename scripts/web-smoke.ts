@@ -189,6 +189,9 @@ try {
   p = await page();
   expect(p.issues.some((i) => i.startsWith("graphql/known-types")), "checks a GraphQL schema", p.issues.join("\n    "));
   expect(p.issues.some((i) => i.startsWith("graphql/default-values-valid")), "type-checks GraphQL default values", p.issues.join("\n    "));
+  await evaluate("[...document.querySelectorAll('.fixes button')].find(b => b.textContent.includes('String')).click()");
+  await waitFor(`${checked} && document.getElementById('text').value.includes('note: String') && !document.getElementById('problems').textContent.includes('Strng')`, "the GraphQL fix");
+  expect(true, "a Fix button fixes a GraphQL schema");
 
   // 6. The rules box.
   await evaluate("document.querySelector('[data-sample=petstore]').click()");

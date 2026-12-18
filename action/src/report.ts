@@ -203,7 +203,7 @@ function headline(input: ReportInput, t: Totals): string {
 
 function changeLine(f: Found, input: ReportInput, why: boolean, explained = new Set<string>()): string {
   const c = f.change;
-  const instead = why && c.instead !== undefined && !explained.has(c.kind) ? ` **Instead:** ${escapeMarkdown(c.instead)}` : "";
+  const instead = why && c.instead !== undefined && !explained.has(c.kind) ? ` **Instead:** ${advice(c.instead)}` : "";
   explained.add(c.kind);
   const uses = c.usedBy ?? [];
   const used = uses.length > 0 ? ` (used by ${uses.slice(0, 5).map(escapeMarkdown).join(", ")}${uses.length > 5 ? ` and ${uses.length - 5} more` : ""})` : "";
@@ -274,6 +274,11 @@ export function escapeMarkdown(text: string): string {
     .replace(/>/g, "&gt;")
     .replace(/@(?=\w)/g, "@\u200b")
     .replace(/#(?=\d)/g, "#\u200b");
+}
+
+/** Apiward's own words, where `this` is code. */
+function advice(text: string): string {
+  return text.split(/`([^`]*)`/).map((part, i) => (i % 2 === 1 ? code(part) : escapeMarkdown(part))).join("");
 }
 
 function code(text: string): string {

@@ -94,6 +94,7 @@ npx apiward check --fix             # change the files
 - a `$ref` that differs from a definition only in capital letters
 - path parameters that aren't marked `required: true`
 - quotes around YAML text that some tools read as something else, such as `NO` or `16:9`
+- in GraphQL, type names that differ only in capital letters, and default values with missing or extra quotes
 
 It keeps your comments and formatting, changes only files in the project, and skips waived and baselined problems. Everything else needs a decision from you; the [VS Code extension](editors.md) and the [playground](https://rahuljhs.github.io/apiward/) offer fixes for some of it. The playground's **Fix all** makes the ones that are most likely right, and can be undone.
 
