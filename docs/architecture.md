@@ -284,7 +284,7 @@ interface Host {
 |---|---|---|---|
 | `NodeHost` (CLI, CI, LSP) | `node:fs` | Worker thread started with `--permission`, no fs/net/child access (verified on Node 26) | npm, single binary (Bun/Deno compile or Node SEA), Docker |
 | `DenoHost` (optional) | `Deno.readFile` | Deno permissions | JSR |
-| `BrowserHost` (playground) | Dropped folder (`webkitdirectory`) or File System Access API, kept in memory | Dedicated Web Worker, no network (CSP) | Static site, GitHub Pages |
+| `BrowserHost` (playground) | Dropped folder (`webkitdirectory`) or files, kept in memory; or a spec opened by URL, whose same-origin `$ref`s are fetched (other hosts stay remote, FR-IN-9) | Dedicated Web Worker; the CSP allows only same-origin scripts, plus https fetches for URL mode | Static site on GitHub Pages: `packages/web`, built by `scripts/build-web.ts` (tsc, no bundler), browser-tested by `scripts/web-smoke.ts` |
 | Desktop app | Via the LSP/JSON-RPC protocol to a bundled CLI binary | Same as NodeHost | Signed app bundle |
 
 ---
