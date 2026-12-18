@@ -108,7 +108,13 @@ button.link:hover { text-decoration: underline; }
 .b-ok { background: var(--ok-soft); color: var(--ok); }
 .b-break { background: var(--break-soft); color: var(--break); }
 .b-mute { background: var(--panel-2); color: var(--muted); }
-.old { margin-top: 12px; }
+.modes { display: flex; margin-bottom: 12px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.modes button { flex: auto; white-space: nowrap; font: inherit; font-size: 12px; padding: 5px 6px; border: 0; background: none; color: var(--muted); cursor: pointer; }
+.modes button[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.version { border: 1.5px dashed var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
+.version.over { border-color: var(--accent); background: var(--accent-soft); }
+.version p { margin: 4px 0 0; }
+.version strong { overflow-wrap: anywhere; }
 .tabs { display: flex; gap: 4px; padding: 6px 12px 0; border-bottom: 1px solid var(--border); }
 .tabs button { font: inherit; font-size: 12px; background: none; border: 0; border-bottom: 2px solid transparent; padding: 4px 8px; color: var(--muted); cursor: pointer; }
 .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }

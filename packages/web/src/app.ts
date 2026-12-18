@@ -30,6 +30,7 @@ interface State {
   /** The version to compare with. A new `id` for every other one. */
   old?: { id: number; name: string; version: OldVersion };
   oldError?: string;
+  mode: "check" | "compare";
   tab: "problems" | "changes";
   /** The files differ from the ones that `output` is about. */
   edited: boolean;
@@ -37,7 +38,7 @@ interface State {
 
 /** A place in a file. */
 type Spot = Pick<PlainIssue, "path" | "line" | "column" | "endLine">;
-const state: State = { files: {}, rules: "", ruleset: "recommended", tab: "problems", edited: true };
+const state: State = { files: {}, rules: "", ruleset: "recommended", mode: "check", tab: "problems", edited: true };
 
 // ---------- elements ----------
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -71,7 +72,14 @@ const el = {
   oldSet: $("old-set"),
   oldUnset: $("old-unset"),
   oldName: $("old-name"),
-  oldKeep: $("old-keep"),
+  oldKeep: $<HTMLButtonElement>("old-keep"),
+  oldBox: $("old-box"),
+  newBox: $("new-box"),
+  newName: $("new-name"),
+  modeCheck: $("mode-check"),
+  modeCompare: $("mode-compare"),
+  checkPanel: $("check-panel"),
+  comparePanel: $("compare-panel"),
   oldFolderInput: $<HTMLInputElement>("old-folder-input"),
   oldFileInput: $<HTMLInputElement>("old-file-input"),
   urlTitle: $("url-title"),
@@ -143,7 +151,7 @@ async function runCheck() {
     today: new Date().toISOString().slice(0, 10),
   };
   el.status.textContent = "Checking…";
-  const { old } = state;
+  const old = comparing();
   const result = await new Promise<Reply>((resolve) => {
     pending.set(id, resolve);
     // The old version is sent once: it stays the same while the new one is edited
@@ -260,10 +268,10 @@ async function loadSample(name: string) {
   const part = (dir: string) => Object.fromEntries(Object.entries(files).flatMap(([p, t]) => (p.startsWith(dir) ? [[p.slice(dir.length), t]] : [])));
   const old = part("old/");
   if (Object.keys(old).length > 0) {
-    setOld({ files: old }, "version 1.4.0 of the sample");
+    oldFrom(old);
     load(part("new/"));
   } else {
-    setOld(undefined);
+    setMode("check");
     load(files);
   }
 }
@@ -273,22 +281,51 @@ let oldIds = 0;
 function setOld(version: OldVersion | undefined, name = "") {
   if (version === undefined) delete state.old;
   else state.old = { id: ++oldIds, name, version };
-  state.tab = version === undefined ? "problems" : "changes";
+  setMode("compare");
+}
+
+/** The old version is kept while checking, for when one comes back to comparing. */
+function comparing() {
+  return state.mode === "compare" ? state.old : undefined;
+}
+
+function setMode(mode: State["mode"]) {
+  state.mode = mode;
+  state.tab = mode === "compare" ? "changes" : "problems";
   state.focus = undefined;
-  el.oldSet.hidden = version === undefined;
-  el.oldUnset.hidden = version !== undefined;
-  el.oldName.textContent = name;
-  el.tabs.hidden = version === undefined;
+  renderMode();
+  renderIssueList();
+  renderGutter();
   schedule(0);
+}
+
+function renderMode() {
+  const compare = state.mode === "compare";
+  el.modeCheck.setAttribute("aria-pressed", String(!compare));
+  el.modeCompare.setAttribute("aria-pressed", String(compare));
+  el.checkPanel.hidden = compare;
+  el.comparePanel.hidden = !compare;
+  el.tabs.hidden = !compare;
+  el.oldSet.hidden = state.old === undefined;
+  el.oldUnset.hidden = state.old !== undefined;
+  el.oldName.textContent = state.old?.name ?? "";
+  const name = nameOf(Object.keys(state.files));
+  el.newName.textContent = name || "Nothing loaded";
+  el.oldKeep.textContent = `Use ${name || "the loaded files"} as it is now`;
+  el.oldKeep.disabled = name === "";
+}
+
+function nameOf(paths: readonly string[]): string {
+  return paths.length === 0 ? "" : paths.length === 1 ? display(paths[0] as string) : plural(paths.length, "file");
 }
 
 function oldFrom(files: Record<string, string>) {
   const own = stripCommonFolder(files);
   const paths = Object.keys(own);
-  if (paths.length > 0) setOld({ files: own }, paths.length === 1 ? (paths[0] as string) : plural(paths.length, "file"));
+  if (paths.length > 0) setOld({ files: own }, nameOf(paths));
 }
 
-const changes = (): readonly PlainChange[] => (state.old ? (state.output?.changes ?? []) : []);
+const changes = (): readonly PlainChange[] => (comparing() ? (state.output?.changes ?? []) : []);
 
 async function loadUrl(url: string) {
   try {
@@ -337,6 +374,7 @@ function renderTree() {
     }),
   );
   renderNotes();
+  renderMode();
 }
 
 function renderNotes() {
@@ -483,11 +521,11 @@ function renderResults() {
   const n = (s: string) => active.filter((i) => i.severity === s || (s === "info" && i.severity === "hint")).length;
   const suppressed = out.issues.length - active.length;
   const broken = changes().filter((c) => c.class === "breaking" && c.accepted === undefined).length;
-  el.tabChanges.textContent = `Breaking changes (${broken})`;
+  el.tabChanges.textContent = comparing() ? `Breaking changes (${broken})` : "Breaking changes";
   el.tabProblems.textContent = `Problems (${active.length})`;
   el.resultsTitle.textContent = out.apis.length === 1 ? `Results · ${out.apis[0]?.id}` : out.apis.length > 1 ? `Results · ${plural(out.apis.length, "API")}` : "Results";
   el.counts.replaceChildren(
-    ...(state.old ? [h("span", { class: `badge ${broken > 0 ? "b-break" : "b-mute"}` }, `${broken} breaking`)] : []),
+    ...(comparing() ? [h("span", { class: `badge ${broken > 0 ? "b-break" : "b-mute"}` }, `${broken} breaking`)] : []),
     h("span", { class: `badge ${n("error") > 0 ? "b-err" : "b-mute"}` }, plural(n("error"), "error")),
     h("span", { class: `badge ${n("warn") > 0 ? "b-warn" : "b-mute"}` }, plural(n("warn"), "warning")),
     h("span", { class: `badge ${n("info") > 0 ? "b-info" : "b-mute"}` }, `${n("info")} info`),
@@ -518,12 +556,12 @@ function renderResults() {
 }
 
 function renderIssueList() {
-  const comparing = state.tab === "changes";
-  el.tabChanges.setAttribute("aria-selected", String(comparing));
-  el.tabProblems.setAttribute("aria-selected", String(!comparing));
-  el.changeFilters.hidden = !comparing;
-  el.issueFilters.hidden = comparing;
-  if (comparing) return renderChangeList();
+  const onChanges = state.tab === "changes";
+  el.tabChanges.setAttribute("aria-selected", String(onChanges));
+  el.tabProblems.setAttribute("aria-selected", String(!onChanges));
+  el.changeFilters.hidden = !onChanges;
+  el.issueFilters.hidden = onChanges;
+  if (onChanges) return renderChangeList();
   const shown = visibleIssues(true);
   if (state.output && shown.length === 0) {
     const empty = Object.keys(state.files).length === 0 && !state.url;
@@ -574,6 +612,10 @@ function renderIssueList() {
 }
 
 function renderChangeList() {
+  if (comparing() === undefined) {
+    el.issues.replaceChildren(h("div", { class: "empty" }, "Choose the old version on the left to see what would break its clients."));
+    return;
+  }
   const on = new Set([...el.changeFilters.querySelectorAll<HTMLInputElement>("input")].filter((b) => b.checked).map((b) => b.dataset["cls"]));
   const all = changes();
   const frag = document.createDocumentFragment();
@@ -657,10 +699,11 @@ async function decodeShare(text: string): Promise<unknown> {
 
 async function share() {
   let link: string;
-  if (state.url && (state.old === undefined || state.old.version.url !== undefined)) {
-    link = `${location.origin}${location.pathname}?url=${encodeURIComponent(state.url)}${state.old?.version.url ? `&old=${encodeURIComponent(state.old.version.url)}` : ""}`;
+  const old = comparing();
+  if (state.url && (old === undefined || old.version.url !== undefined)) {
+    link = `${location.origin}${location.pathname}?url=${encodeURIComponent(state.url)}${old?.version.url ? `&old=${encodeURIComponent(old.version.url)}` : ""}`;
   } else {
-    const code = await encodeShare({ v: 1, files: state.files, rules: state.rules, ruleset: state.ruleset, selected: state.selected, ...(state.old ? { old: { name: state.old.name, ...state.old.version } } : {}) });
+    const code = await encodeShare({ v: 1, files: state.files, rules: state.rules, ruleset: state.ruleset, selected: state.selected, ...(old ? { old: { name: old.name, ...old.version } } : {}) });
     link = `${location.origin}${location.pathname}#s=${code}`;
     if (link.length > SHARE_WARN) toast(`Link copied, but it's ${Math.round(link.length / 1000)} kB: some chat tools cut long links`);
   }
@@ -765,11 +808,14 @@ $("open-url").addEventListener("click", () => askUrl("new", "Open a spec by URL"
 $("old-url").addEventListener("click", () => askUrl("old", "Open the old version by URL", state.url ?? ""));
 $("old-files").addEventListener("click", () => el.oldFileInput.click());
 $("old-folder").addEventListener("click", () => el.oldFolderInput.click());
-$("old-clear").addEventListener("click", () => setOld(undefined));
+$("old-change").addEventListener("click", () => setOld(undefined));
+el.modeCheck.addEventListener("click", () => setMode("check"));
+el.modeCompare.addEventListener("click", () => setMode("compare"));
+for (const b of document.querySelectorAll<HTMLButtonElement>("[data-as]")) b.addEventListener("click", () => $(b.dataset["as"] ?? "").click());
 el.oldKeep.addEventListener("click", () => {
   if (Object.keys(state.files).length === 0) return toast("Load some files first");
   if (state.url) setOld({ files: {}, url: state.url }, display(state.url));
-  else setOld({ files: { ...state.files } }, "the files as they were");
+  else setOld({ files: { ...state.files } }, `${nameOf(Object.keys(state.files))}, before your edits`);
 });
 el.oldFolderInput.addEventListener("change", async () => {
   if (el.oldFolderInput.files) oldFrom(await readFiles(el.oldFolderInput.files, (f) => f.webkitRelativePath || f.name));
@@ -807,26 +853,33 @@ for (const b of document.querySelectorAll<HTMLButtonElement>("[data-sample]")) {
   b.addEventListener("click", () => void loadSample(b.dataset["sample"] ?? ""));
 }
 
-// Drag and drop anywhere on the page.
+// Drag and drop anywhere on the page. Only the box of the old version takes an old version.
+const overOld = (e: DragEvent) => state.mode === "compare" && e.target instanceof Element && e.target.closest("#old-box") !== null;
+const notOver = () => [el.drop, el.oldBox, el.newBox].forEach((x) => x.classList.remove("over"));
 document.addEventListener("dragover", (e) => {
   e.preventDefault();
+  const old = overOld(e);
   el.drop.classList.add("over");
+  el.oldBox.classList.toggle("over", old);
+  el.newBox.classList.toggle("over", !old);
 });
 document.addEventListener("dragleave", (e) => {
-  if (e.relatedTarget === null) el.drop.classList.remove("over");
+  if (e.relatedTarget === null) notOver();
 });
 document.addEventListener("drop", async (e) => {
   e.preventDefault();
-  el.drop.classList.remove("over");
+  const old = overOld(e);
+  notOver();
   if (!e.dataTransfer) return;
   const files = await entriesFromDrop(e.dataTransfer.items);
   if (Object.keys(files).length === 0) {
     const text = e.dataTransfer.getData("text/plain");
-    if (/^https?:\/\//.test(text.trim())) return void loadUrl(text.trim());
-    if (text) return load({ "openapi.yaml": text });
+    if (/^https?:\/\//.test(text.trim())) return old && URL.canParse(text.trim()) ? setOld({ files: {}, url: text.trim() }, display(text.trim())) : void loadUrl(text.trim());
+    if (text) return old ? oldFrom({ "openapi.yaml": text }) : load({ "openapi.yaml": text });
     return toast("No YAML, JSON or GraphQL files in what you dropped");
   }
-  load(files);
+  if (old) oldFrom(files);
+  else load(files);
 });
 
 // A share link pasted into a tab that already has the playground open only changes the hash.
@@ -861,5 +914,7 @@ el.version.textContent = `Engine ${VERSION}`;
   const old = params.get("old");
   if (url && old && URL.canParse(old)) setOld({ files: {}, url: old }, display(old));
   if (url) return void loadUrl(url);
-  await loadSample("petstore");
+  // ?sample=changes, for links from elsewhere
+  const sample = params.get("sample");
+  await loadSample([...document.querySelectorAll<HTMLElement>("[data-sample]")].some((b) => b.dataset["sample"] === sample) ? (sample as string) : "petstore");
 })();

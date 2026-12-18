@@ -156,7 +156,7 @@ describe("playground: breaking changes", () => {
   const compare = async (old: OldVersion, files: Record<string, string>, extra: Partial<RunInput> = {}) =>
     run({ files, recommended: false, useConfig: true, today: "2026-12-18", ...extra }, packs, "test", await prepareOld(old, packs));
   const sample = folder(join(SAMPLES, "changes"));
-  const [before, after] = [sample["old/openapi.yaml"] as string, sample["new/openapi.yaml"] as string];
+  const [before, after] = [sample["old/bookshop-1.4.yaml"] as string, sample["new/bookshop-1.5.yaml"] as string];
   const shown = (out: Awaited<ReturnType<typeof run>>) => out.changes?.map((c) => `${c.class} ${c.kind} ${c.path}:${c.line}`);
 
   it("the sample has every class of change, at its place in the new file, and no other errors", async () => {

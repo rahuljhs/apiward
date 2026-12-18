@@ -217,6 +217,9 @@ try {
   const tab = "document.getElementById('tab-changes').textContent";
   await s("Page.navigate", { url: `${origin}/?b` });
   await waitFor(checked, "the start page");
+  await evaluate("document.getElementById('mode-compare').click()");
+  expect(await evaluate<boolean>("document.getElementById('check-panel').hidden && document.getElementById('old-keep').textContent.includes('petstore-3.0.yaml') && /Choose the old version/.test(document.getElementById('issues').textContent)"), "comparing starts by asking for the old version");
+  await shot("6-compare");
   await evaluate("document.querySelector('[data-sample=changes]').click()");
   await waitFor(`${tab} === 'Breaking changes (4)' && ${cards}.length === 5`, "the breaking changes sample");
   expect((await evaluate<string[]>(cards)).includes("operation-removed"), "shows the breaking changes of the sample");
@@ -227,6 +230,9 @@ try {
   await evaluate("[...document.querySelectorAll('.issue')].find(e => e.textContent.includes('type-changed')).click()");
   expect((await evaluate<string>("(() => { const t = document.getElementById('text'); return t.value.slice(t.selectionStart).split('\\n')[0]; })()")).startsWith("price:"), "clicking one goes to it");
   await shot("6-changes");
+  await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+  await shot("6-changes-dark");
+  await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
   await evaluate("(() => { const b = document.querySelector('[data-cls=safe]'); b.click(); })()");
   expect((await evaluate<string[]>(cards)).length === 6, "safe changes can be shown");
   await evaluate("(() => { navigator.clipboard.writeText = async (t) => { window.copied = t; }; document.getElementById('share').click(); })()");
@@ -234,8 +240,13 @@ try {
   const shared = await evaluate<string>("window.copied");
   await evaluate("document.getElementById('tab-problems').click()");
   expect((await evaluate<string[]>(cards)).every((c) => c.includes("/")), "the other tab has the problems");
-  await evaluate("document.getElementById('old-clear').click()");
-  expect(await evaluate<boolean>("document.getElementById('tabs').hidden"), "comparing can be stopped");
+  await evaluate("document.getElementById('mode-check').click()");
+  expect(await evaluate<boolean>("document.getElementById('tabs').hidden"), "checking hides the comparison");
+  await evaluate("document.getElementById('mode-compare').click()");
+  await waitFor(`${tab} === 'Breaking changes (4)'`, "the comparison to come back");
+  await s("Page.navigate", { url: `${origin}/?sample=changes` });
+  await waitFor(`${tab} === 'Breaking changes (4)'`, "a link to the example");
+  expect(true, "a link can open the example");
   await s("Page.navigate", { url: "about:blank" });
   await s("Page.navigate", { url: shared });
   await waitFor(`${tab} === 'Breaking changes (4)'`, "the shared comparison");
@@ -244,13 +255,13 @@ try {
   // Keep the loaded files, then edit them. Fix buttons, and undo.
   await evaluate("document.querySelector('[data-sample=petstore]').click()");
   await waitFor(`document.getElementById('tabs').hidden && ${checked} && document.querySelector('.fixes button')`, "a Fix button");
-  await evaluate("document.getElementById('old-keep').click()");
+  await evaluate("document.getElementById('mode-compare').click(); document.getElementById('old-change').click(); document.getElementById('old-keep').click()");
   await waitFor(`document.getElementById('issues').textContent.includes('Nothing changed')`, "no changes yet");
   const original = await evaluate<string>("document.getElementById('text').value");
   await evaluate("(() => { const t = document.getElementById('text'); t.value = t.value.replace(/operationId: listPets/, 'deprecated: true\\n      operationId: listPets').replace(\"'200'\", \"'203'\").replace('\"200\"', '\"203\"'); t.dispatchEvent(new Event('input')); })()");
   await waitFor(`/\\([1-9]/.test(${tab})`, "an edit that breaks clients");
   expect(true, "an edit to the kept files shows what it breaks");
-  await evaluate(`(() => { const t = document.getElementById('text'); t.value = ${JSON.stringify(original)}; t.dispatchEvent(new Event('input')); document.getElementById('old-clear').click(); })()`);
+  await evaluate(`(() => { const t = document.getElementById('text'); t.value = ${JSON.stringify(original)}; t.dispatchEvent(new Event('input')); document.getElementById('mode-check').click(); })()`);
   const fixes = "document.querySelectorAll('.fixes button').length";
   await waitFor(`${checked} && ${fixes} > 0 && document.getElementById('tabs').hidden`, "the Fix buttons again");
   await new Promise((r) => setTimeout(r, 600));
