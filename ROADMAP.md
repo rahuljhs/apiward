@@ -36,7 +36,7 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] Baselines (FR-BL) and waivers (FR-WV)
 - [x] Breaking-change diff with version lineage (FR-BC-1–3, 5); checked against oasdiff's 648 cases · acknowledgements (FR-BC-4) ✔
 - [x] CLI: `init`, `check`, `explain`, `baseline`, `rules test`, `diff`; text/JSON/SARIF/Markdown
-- [ ] npm package build (compiled JS, one package, CI install test) and `schema/config-v1.json` ✔ · generated rule reference ✔ · published to npm as apiward@0.1.0 (2026-12-18) ✔ · SchemaStore registration still to do (D9)
+- [ ] npm package build (compiled JS, one package, CI install test) and `schema/config-v1.json` ✔ · generated rule reference ✔ · published to npm as apiward@0.1.0 (2026-12-18) ✔ · SchemaStore registration: PR open, SchemaStore/schemastore#6925 (D9)
 - [x] Performance budgets met (NFR-PERF-1/2): GitHub 14.7 MB in 0.38 s / 353 MB; 154-spec corpus in 3.7 s
 
 ## Phase 4: v1.1, developer loop and CI polish
