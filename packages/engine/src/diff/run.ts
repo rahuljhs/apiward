@@ -1,0 +1,188 @@
+import type { ApiGraph, FormatPack } from "../format.ts";
+import { encodePointer, positionAt, type Position } from "../model.ts";
+import { classify, type ChangeClass, type ChangeDirection, type ChangeKind, type ChangeSide, type RawChange } from "./types.ts";
+
+/**
+ * How the two revisions relate (FR-BC-3):
+ * - `same-version`: the same API version changed (e.g. a PR against main);
+ *   breaking changes fail.
+ * - `successor`: the new revision is the API's successor (`supersedes`);
+ *   breaking changes are reported but allowed.
+ */
+export type Lineage = "same-version" | "successor";
+
+/** An intentional break, acknowledged with a reason (FR-BC-4). */
+export interface Acknowledgement {
+  readonly kind: string;
+  /** Exact subject of the change, or a prefix ending in "*" (e.g. "GET /orders/{} *"). */
+  readonly subject: string;
+  readonly reason: string;
+  /** ISO date (YYYY-MM-DD); the acknowledgement stops applying after this day. */
+  readonly expires?: string;
+  readonly owner?: string;
+}
+
+export interface DiffOptions {
+  readonly lineage?: Lineage;
+  readonly acknowledgements?: readonly Acknowledgement[];
+  /** Today as an ISO date, supplied by the host (the engine never reads the clock). */
+  readonly today?: string;
+  /** Project root URI: locations are reported relative to it. */
+  readonly root?: string;
+}
+
+export interface ChangeLocation {
+  /** URI, relative to `root` when it is inside it. */
+  readonly uri: string;
+  readonly pointer: string;
+  readonly start: Position;
+}
+
+export interface Change {
+  readonly kind: string;
+  readonly class: ChangeClass;
+  readonly direction: ChangeDirection;
+  readonly message: string;
+  readonly subject: string;
+  readonly group?: string;
+  readonly why: string;
+  readonly before?: ChangeLocation;
+  readonly after?: ChangeLocation;
+  readonly acknowledged?: { readonly reason: string; readonly owner?: string; readonly expires?: string };
+  /** True when this change fails the run: breaking, same-version lineage, not acknowledged. */
+  readonly fails: boolean;
+}
+
+export interface DiffSummary {
+  readonly breaking: number;
+  readonly risky: number;
+  readonly safe: number;
+  readonly acknowledged: number;
+  readonly failing: number;
+}
+
+export interface DiffResult {
+  readonly format?: string;
+  readonly beforeVersion?: string;
+  readonly afterVersion?: string;
+  readonly lineage: Lineage;
+  readonly changes: readonly Change[];
+  readonly summary: DiffSummary;
+  /** Input problems (missing pack support, unreadable revision): exit code 3. */
+  readonly toolErrors: readonly string[];
+}
+
+const CLASS_ORDER: Record<ChangeClass, number> = { breaking: 0, risky: 1, safe: 2 };
+
+const UNKNOWN_KIND: ChangeKind = {
+  id: "unknown",
+  description: "A change the format pack's catalog doesn't describe",
+  classify: "breaking",
+  why: "Unknown change kinds are treated as breaking until the catalog describes them.",
+};
+
+/** Compare two assembled revisions of one API (FR-BC-1/2/3/4). */
+export function diffApis(before: ApiGraph, after: ApiGraph, pack: FormatPack, options: DiffOptions = {}): DiffResult {
+  const lineage = options.lineage ?? "same-version";
+  const empty: DiffSummary = { breaking: 0, risky: 0, safe: 0, acknowledged: 0, failing: 0 };
+  const base = { format: pack.id, lineage };
+  if (pack.diff === undefined) {
+    return { ...base, changes: [], summary: empty, toolErrors: [`${pack.id} does not support breaking-change detection yet`] };
+  }
+  const toolErrors: string[] = [];
+  if (before.entry === undefined && before.roots === undefined) toolErrors.push("the base revision could not be read");
+  if (after.entry === undefined && after.roots === undefined) toolErrors.push("the new revision could not be read");
+  const beforeVersion = pack.version(before);
+  const afterVersion = pack.version(after);
+  if (toolErrors.length === 0 && (beforeVersion === undefined || afterVersion === undefined)) {
+    toolErrors.push(`could not determine the ${pack.id} version of ${beforeVersion === undefined ? "the base" : "the new"} revision`);
+  }
+  if (toolErrors.length > 0 || beforeVersion === undefined || afterVersion === undefined) {
+    return { ...base, beforeVersion, afterVersion, changes: [], summary: empty, toolErrors };
+  }
+
+  const kinds = new Map(pack.diff.kinds.map((k) => [k.id, k]));
+  const raw = pack.diff.diff({ before, after, beforeVersion, afterVersion });
+  const changes = raw.map((r) => toChange(r, kinds.get(r.kind) ?? UNKNOWN_KIND, lineage, options));
+  changes.sort(compareChanges);
+  return { ...base, beforeVersion, afterVersion, changes, summary: summarize(changes), toolErrors: [] };
+}
+
+/** Exit codes (FR-OUT-5): 2 when a change fails, 3 on tool errors, else 0. */
+export function diffExitCode(result: DiffResult): 0 | 2 | 3 {
+  if (result.toolErrors.length > 0) return 3;
+  return result.summary.failing > 0 ? 2 : 0;
+}
+
+function toChange(r: RawChange, kind: ChangeKind, lineage: Lineage, options: DiffOptions): Change {
+  const cls = classify(kind, r.direction);
+  const ack = cls === "safe" ? undefined : findAck(r, options);
+  const change: Change = {
+    kind: r.kind,
+    class: cls,
+    direction: r.direction,
+    message: r.message,
+    subject: r.subject,
+    ...(r.group !== undefined ? { group: r.group } : {}),
+    why: kind.why,
+    ...(r.before ? { before: locate(r.before, options.root) } : {}),
+    ...(r.after ? { after: locate(r.after, options.root) } : {}),
+    ...(ack
+      ? {
+          acknowledged: {
+            reason: ack.reason,
+            ...(ack.owner !== undefined ? { owner: ack.owner } : {}),
+            ...(ack.expires !== undefined ? { expires: ack.expires } : {}),
+          },
+        }
+      : {}),
+    fails: cls === "breaking" && lineage === "same-version" && ack === undefined,
+  };
+  return change;
+}
+
+function findAck(r: RawChange, options: DiffOptions): Acknowledgement | undefined {
+  for (const a of options.acknowledgements ?? []) {
+    if (a.kind !== r.kind && a.kind !== "*") continue;
+    const matches = a.subject.endsWith("*") ? r.subject.startsWith(a.subject.slice(0, -1)) : a.subject === r.subject;
+    if (!matches) continue;
+    if (a.expires !== undefined && options.today !== undefined && options.today > a.expires) continue;
+    return a;
+  }
+  return undefined;
+}
+
+function locate(side: ChangeSide, root: string | undefined): ChangeLocation {
+  const uri = root !== undefined && side.doc.uri.startsWith(root) ? side.doc.uri.slice(root.length) : side.doc.uri;
+  return { uri, pointer: encodePointer(side.pointer), start: positionAt(side.doc, side.node.range.start) };
+}
+
+function compareChanges(a: Change, b: Change): number {
+  return (
+    CLASS_ORDER[a.class] - CLASS_ORDER[b.class] ||
+    cmp(a.group ?? "", b.group ?? "") ||
+    cmp(a.subject, b.subject) ||
+    cmp(a.kind, b.kind) ||
+    cmp(a.message, b.message)
+  );
+}
+
+function cmp(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function summarize(changes: readonly Change[]): DiffSummary {
+  let breaking = 0;
+  let risky = 0;
+  let safe = 0;
+  let acknowledged = 0;
+  let failing = 0;
+  for (const c of changes) {
+    if (c.class === "breaking") breaking++;
+    else if (c.class === "risky") risky++;
+    else safe++;
+    if (c.acknowledged) acknowledged++;
+    if (c.fails) failing++;
+  }
+  return { breaking, risky, safe, acknowledged, failing };
+}

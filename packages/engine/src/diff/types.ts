@@ -53,6 +53,11 @@ export interface RawChange {
    * acknowledgements (FR-BC-4) and changelogs (FR-BC-5).
    */
   readonly subject: string;
+  /**
+   * What the change belongs to, for grouping in changelogs, e.g. "GET /orders/{id}"
+   * or "type Query". Omit for API-wide changes.
+   */
+  readonly group?: string;
 }
 
 export interface DiffInput {

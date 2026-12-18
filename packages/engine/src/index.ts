@@ -10,6 +10,6 @@ export { parseYaml } from "./syntax/yaml/index.ts";
 export * from "./report/index.ts";
 export * from "./jsonpath/index.ts";
 export * from "./schema/index.ts";
-export * from "./diff/types.ts";
+export * from "./diff/index.ts";
 export * from "./project/index.ts";
 export * from "./custom/index.ts";
