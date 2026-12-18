@@ -474,3 +474,64 @@ describe("OpenAPI diff: cases from real API histories", () => {
     assert.deepEqual(await kinds({ "application/json": json }, { "application/json; charset=utf-8": json }), ["media-type-parameters-changed"]);
   });
 });
+
+describe("OpenAPI diff: edits to a shared schema", () => {
+  const op = (schema: unknown) => ({ get: { responses: { "200": { description: "ok", content: { "application/json": { schema } } } } } });
+  const item = { $ref: "#/components/schemas/Item" };
+  const api = (total: object, other: object = {}) =>
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "T", version: "1" },
+      paths: { "/a": op(item), "/b": op(item), "/list": op({ type: "array", items: item }), "/other": op({ type: "object", properties: { total: { type: "number" }, ...other } }) },
+      components: { schemas: { Item: { type: "object", properties: { total } } } },
+    });
+  const before = api({ type: "number" });
+  const after = api({ type: "string" });
+  const ack = (subject: string) => ({ kind: "type-changed", subject, reason: "planned" });
+
+  it("is reported once, with the places that use the schema", async () => {
+    const { result } = await diff(before, after);
+    assert.equal(result.changes.length, 1);
+    const [c] = result.changes;
+    assert.equal(c?.message, 'Response property "total" of schema "Item" changed type from number to string');
+    assert.equal(c?.subject, "response schema Item total");
+    assert.deepEqual(c?.usedBy, ["GET /a", "GET /b", "other schemas"]);
+    assert.equal(result.summary.failing, 1);
+    assert.match(renderChangelog(result), /\(used by GET \/a, GET \/b, other schemas\)/);
+  });
+
+  it("acknowledging the schema covers every place", async () => {
+    const { result } = await diff(before, after, { acknowledgements: [ack("response schema Item total")] });
+    assert.equal(result.changes.length, 1);
+    assert.equal(result.summary.failing, 0);
+  });
+
+  it("acknowledging one operation doesn't cover the others", async () => {
+    for (const subject of ["GET /a response 200 application/json total", "GET /a *"]) {
+      const { result } = await diff(before, after, { acknowledgements: [ack(subject)] });
+      assert.equal(result.summary.failing, 1, subject);
+      assert.equal(result.summary.acknowledged, 1, subject);
+      assert.deepEqual(result.changes.find((c) => c.fails)?.usedBy, ["GET /b", "other schemas"], subject);
+    }
+  });
+
+  it("a schema used in one place keeps the operation's name, and either subject acknowledges it", async () => {
+    const one = (total: object) => JSON.stringify({ openapi: "3.1.0", info: { title: "T", version: "1" }, paths: { "/a": op(item) }, components: { schemas: { Item: { type: "object", properties: { total } } } } });
+    const run = async (subject?: string) => (await diff(one({ type: "number" }), one({ type: "string" }), subject === undefined ? {} : { acknowledgements: [ack(subject)] })).result;
+    assert.equal((await run()).changes[0]?.subject, "GET /a response 200 application/json total");
+    assert.equal((await run("GET /a response 200 application/json total")).summary.failing, 0);
+    assert.equal((await run("response schema Item total")).summary.failing, 0);
+  });
+
+  it("switching one operation to another schema is that operation's change", async () => {
+    const two = (ref: string) =>
+      JSON.stringify({
+        openapi: "3.1.0",
+        info: { title: "T", version: "1" },
+        paths: { "/a": op({ $ref: `#/components/schemas/${ref}` }), "/b": op({ $ref: `#/components/schemas/${ref}` }) },
+        components: { schemas: { X: { type: "object", properties: { total: { type: "number" } } }, Y: { type: "object", properties: { total: { type: "string" } } } } },
+      });
+    const { result } = await diff(two("X"), two("Y"));
+    assert.deepEqual(result.changes.map((c) => c.group).sort(), ["GET /a", "GET /b"]);
+  });
+});

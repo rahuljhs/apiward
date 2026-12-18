@@ -44,6 +44,7 @@ export function setVersion(path: string, text: string, from: string, to: string)
 function main(args: readonly string[]): void {
   const dryRun = args.includes("--dry-run");
   const [step] = args.filter((a) => !a.startsWith("--"));
+  const trailer = args.find((a) => a.startsWith("--trailer=")); // added to the commit message, e.g. a co-author
   if (step === undefined) throw new Error("say what to release: npm run release patch (or minor, major, or a version)");
 
   const git = (...a: string[]) => execFileSync("git", a, { cwd: ROOT, encoding: "utf8" }).trim();
@@ -72,7 +73,7 @@ function main(args: readonly string[]): void {
     git("restore", ".");
     throw new Error("the checks failed, so nothing was released and the version is unchanged");
   }
-  git("commit", "--quiet", "--all", "-m", `Release ${version}`);
+  git("commit", "--quiet", "--all", "-m", `Release ${version}`, ...(trailer !== undefined ? [trailer] : []));
   git("push", "--quiet", "origin", "main");
   console.log(`\n✔ Pushed the release commit for ${version}. GitHub now publishes and tags it:\n  https://github.com/rahuljhs/apiward/actions/workflows/release.yml`);
 }

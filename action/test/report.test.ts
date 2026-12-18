@@ -62,6 +62,11 @@ describe("action report", () => {
     assert.match(md, /1 issue in a baseline or waived/);
   });
 
+  it("says where an edited shared schema is used", () => {
+    const md = renderReport(input([change({ usedBy: ["GET /a", "GET /b", "GET /c", "GET /d", "GET /e", "GET /f"] })], []));
+    assert.match(md, /\(used by GET \/a, GET \/b, GET \/c, GET \/d, GET \/e and 1 more\)/);
+  });
+
   it("lists acknowledged and new-version breaks as allowed", () => {
     const md = renderReport(input([change({ fails: false, acknowledged: { reason: "planned" } })], []));
     assert.match(md, /^### ✅/);

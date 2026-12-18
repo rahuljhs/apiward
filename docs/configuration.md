@@ -131,6 +131,8 @@ Acknowledging an intentional breaking change (FR-BC-4): `apiward diff` prints th
   expires: 2027-03-31
 ```
 
+An edit to a shared schema is reported once, with the places that use it. Its subject names the schema (`response schema Order total`), and acknowledging that covers every place. Acknowledging a single operation's subject covers only that operation.
+
 Removing a whole API from the config is a breaking change too (`api-removed`, with the API's ID as the subject). It is allowed when the base revision already had the API as `status: retired`.
 
 Inline form, on any node:
