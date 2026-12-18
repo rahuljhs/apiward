@@ -141,6 +141,12 @@ try {
   expect(p.issues.some((i) => i.startsWith("oas3.0/path-params-declared")), "reports an undeclared path parameter");
   expect(p.issues.some((i) => i.startsWith("apiward/")), "runs apiward:recommended");
   await shot("1-petstore");
+  for (const value of ["dark", "light"]) {
+    await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+    const look = await evaluate<{ background: string; columns: number; editor: number }>("({ background: getComputedStyle(document.body).backgroundColor, columns: getComputedStyle(document.querySelector('.main')).gridTemplateColumns.split(' ').length, editor: document.getElementById('text').clientHeight })");
+    expect(look.columns === 3 && look.editor > 300 && look.background === (value === "dark" ? "rgb(20, 21, 24)" : "rgb(247, 247, 248)"), `looks right in ${value} mode`, JSON.stringify(look));
+    await shot(`1-${value}`);
+  }
 
   // 2. Spec compliance only.
   await evaluate("(() => { const s = document.getElementById('ruleset'); s.value = 'compliance'; s.dispatchEvent(new Event('change')); })()");
@@ -214,7 +220,10 @@ try {
   await evaluate("document.querySelector('[data-sample=changes]').click()");
   await waitFor(`${tab} === 'Breaking changes (4)' && ${cards}.length === 5`, "the breaking changes sample");
   expect((await evaluate<string[]>(cards)).includes("operation-removed"), "shows the breaking changes of the sample");
-  expect((await evaluate<number>("document.querySelectorAll('.ln.brk').length")) > 0, "marks them in the editor");
+  expect((await evaluate<number>("document.querySelectorAll('.ln.brk').length")) > 0, "marks them in the editor", await evaluate<string>(`(() => {
+    const t = document.getElementById('text');
+    return JSON.stringify({ chrome: navigator.userAgent, window: [innerWidth, innerHeight], text: [t.clientHeight, t.scrollTop, t.value.length], boxes: [...document.querySelectorAll(".app, .topbar, .main, .pane, .editor, .code, .statusbar")].map(e => e.className + " " + [e.getBoundingClientRect().top, e.getBoundingClientRect().height].map(Math.round)), lines: [...document.querySelectorAll('.ln')].map(e => e.textContent + e.className.slice(2)).join(), selected: document.querySelector('#tree .sel')?.title, editor: document.getElementById('editor-title').textContent, at: [...document.querySelectorAll('.issue .loc')].map(e => e.title + e.textContent) });
+  })()`));
   await evaluate("[...document.querySelectorAll('.issue')].find(e => e.textContent.includes('type-changed')).click()");
   expect((await evaluate<string>("(() => { const t = document.getElementById('text'); return t.value.slice(t.selectionStart).split('\\n')[0]; })()")).startsWith("price:"), "clicking one goes to it");
   await shot("6-changes");

@@ -15,6 +15,7 @@ _None._
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| Playground, until 2026-12-18 | The page had no styling in light mode | The first Linux run of a check that needs the layout; now both modes are tested, on pull requests too |
 | 0.4.1 | OpenAPI 3.1 and 3.2: mistakes inside a schema in another file (`type: strin`) weren't reported | Writing a test for `$self` |
 | 0.4.1 | OpenAPI 3.2: a file that was only referred to by its published address (`$self`) wasn't loaded | Writing the `$self` support |
 | 0.4.1 | OpenAPI 3.2: replacing `query` parameters with an equivalent `querystring` form was reported as breaking | Adding `querystring` |

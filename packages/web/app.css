@@ -48,6 +48,7 @@
     --code-bg: #17191c;
     --line-no: #5c626b;
   }
+}
 
 /* ---------- Playground ---------- */
 :root { --line: 20px; }
