@@ -4,6 +4,7 @@ Checks OpenAPI 3.0, 3.1 and 3.2 and GraphQL contracts as you type, with the same
 
 - **In a project** (a folder with `.apiward.yaml`), you see exactly what CI reports, across every file of the API, including unsaved edits.
 - **Without one**, an OpenAPI file is checked against the specification and the recommended rules. Other YAML and JSON files are left alone.
+- **Breaking changes** underlined as you make them, compared with your main branch.
 - **Quick fixes** for misspelled fields and references, undeclared path parameters, missing `operationId`s and more. Your comments and formatting stay as they are.
 - **`$ref`**: Go to Definition and a preview on hover, in the same file and across files.
 

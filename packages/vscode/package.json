@@ -30,6 +30,7 @@
       "title": "Apiward",
       "properties": {
         "apiward.enable": { "type": "boolean", "default": true, "scope": "resource", "description": "Check OpenAPI and GraphQL files in this folder." },
+        "apiward.compareWith": { "type": "string", "default": "", "scope": "window", "markdownDescription": "Show breaking changes compared with this branch, tag or commit, for example `origin/develop`. Empty uses the main branch; `off` turns it off." },
         "apiward.nodePath": { "type": "string", "default": "", "scope": "machine-overridable", "markdownDescription": "Node.js to run Apiward with, for example `/usr/local/bin/node`. Empty uses the one in VS Code. Rules written in TypeScript or JavaScript need Node 26 or later." }
       }
     },

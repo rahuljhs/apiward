@@ -50,7 +50,7 @@ class Client {
     proc.on("exit", (code, signal) => this.exited(proc, `exit code ${code ?? signal}`));
     readMessages(proc.stdout, (m) => this.receive(m), (err) => this.log.error(err.message));
     try {
-      const init = await this.request("initialize", { processId: process.pid, rootUri: null, capabilities: {}, initializationOptions: { trusted: vscode.workspace.isTrusted } });
+      const init = await this.request("initialize", { processId: process.pid, rootUri: null, capabilities: {}, initializationOptions: { trusted: vscode.workspace.isTrusted, compareWith: vscode.workspace.getConfiguration("apiward").get("compareWith", "") } });
       if (this.proc !== proc) return;
       this.log.info(`Apiward ${init.serverInfo.version} started${nodePath ? ` with ${nodePath}` : ""}`);
       this.ready = true;
