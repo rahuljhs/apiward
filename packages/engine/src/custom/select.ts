@@ -1,5 +1,5 @@
 import { CONCEPTS, conceptKey, type Concept } from "../format.ts";
-import { parseJsonPath, queryJsonPath, type JsonPathQuery } from "../jsonpath/index.ts";
+import { evaluateAcross, parseJsonPath, queryJsonPath, type JsonPathQuery } from "../jsonpath/index.ts";
 import { at, getEntry, type Document, type Node, type PointerSegment } from "../model.ts";
 import type { RuleContext, Visit } from "../rules.ts";
 import type { Located } from "./types.ts";
@@ -15,9 +15,9 @@ import type { Located } from "./types.ts";
  * their values (`$.paths[*]~` → each path string), as in Spectral. It is only
  * allowed at the very end of the query.
  *
- * JSONPath runs on each document as written (it does not cross `$ref`s); the
- * matched value and each `field` step are resolved through `$ref`s unless the
- * rule sets `resolved: false`. Semantic selectors follow `$ref`s everywhere,
+ * JSONPath, the matched value and each `field` step see through `$ref`s, also
+ * into other files, unless the rule sets `resolved: false`; then JSONPath runs on
+ * the entry document as written. Semantic selectors always follow `$ref`s,
  * because they ride on the engine's typed walk.
  */
 export type Given =
@@ -44,7 +44,7 @@ export function parseGiven(raw: unknown): Given | string {
       if (text.includes("~")) return `"${source}": "~" is only allowed at the end of the query (it selects keys)`;
       const plus = JSONPATH_PLUS.exec(text);
       if (plus) {
-        return `"${source}": ${plus[0]} is a JSONPath-Plus extension, not RFC 9535 JSONPath; select the parent and use \`field\`, a trailing "~" for keys, or a semantic selector ({ type: … })`;
+        return `"${source}": ${plus[0]} is a JSONPath-Plus extension, not RFC 9535 JSONPath; use key(@) or type(@) in a filter, select the parent and use \`field\`, a trailing "~" for keys, or a semantic selector ({ type: … })`;
       }
       const parsed = parseJsonPath(text);
       if ("error" in parsed) return `"${source}" is not valid JSONPath (RFC 9535): ${parsed.error.message} at character ${parsed.error.offset + 1}`;
@@ -153,21 +153,76 @@ export function resolveLocated(ctx: RuleContext, loc: Located): Located {
   return cur;
 }
 
-/** Matches of a JSONPath `given` in one document. */
-export function selectPath(doc: Document, q: { ast: JsonPathQuery; keys: boolean }): Located[] {
+/**
+ * Matches of a JSONPath `given`. With `follow` (rules that don't set
+ * `resolved: false`), the query sees through `$ref`s into shared components and
+ * other files, and each place is returned once however many references lead to it.
+ */
+export function selectPath(ctx: RuleContext, doc: Document, q: { ast: JsonPathQuery; keys: boolean }, follow: boolean): Located[] {
+  const matches = follow ? evaluateAcross(q.ast, doc, (d, n) => ctx.resolve(d, n)) : queryJsonPath(q.ast, doc.root).map((m) => ({ ...m, doc }));
   const out: Located[] = [];
-  for (const m of queryJsonPath(q.ast, doc.root)) {
+  const seen = new Map<Node, Set<PointerSegment | undefined>>();
+  for (const m of matches) {
+    let loc: Located;
     if (q.keys) {
       const key = m.path.at(-1);
       if (key === undefined) continue; // `$~`: the root has no key
       const parentPointer = m.path.slice(0, -1);
-      const parent = at(doc.root, parentPointer) ?? doc.root;
-      out.push({ doc, pointer: m.path, node: m.node, key, anchor: { pointer: parentPointer, node: parent } });
+      const parent = at(m.doc.root, parentPointer) ?? m.doc.root;
+      loc = { doc: m.doc, pointer: m.path, node: m.node, key, anchor: { pointer: parentPointer, node: parent } };
     } else {
-      out.push({ doc, pointer: m.path, node: m.node, anchor: { pointer: m.path, node: m.node } });
+      loc = { doc: m.doc, pointer: m.path, node: m.node, anchor: { pointer: m.path, node: m.node } };
+      if (follow) loc = resolveLocated(ctx, loc);
     }
+    if (follow) {
+      const id = loc.key === undefined ? (loc.node as Node) : loc.anchor.node;
+      let keys = seen.get(id);
+      if (keys === undefined) seen.set(id, (keys = new Set()));
+      if (keys.has(loc.key)) continue;
+      keys.add(loc.key);
+    }
+    out.push(loc);
   }
   return out;
+}
+
+const MAX_EXPANSIONS = 5000;
+
+/**
+ * A value with its nested `$ref`s followed, for functions that look deeper than
+ * one level. Built on demand; a reference back to something that contains it
+ * stays a reference, so recursive schemas end.
+ */
+export function followedView(ctx: RuleContext, doc: Document, node: Node): Node {
+  let budget = MAX_EXPANSIONS;
+  const view = (d: Document, n: Node, inside: readonly Node[]): Node => {
+    let cur = { doc: d, node: n };
+    let chain = inside;
+    for (let hop = 0; hop < MAX_REF_HOPS && budget > 0; hop++) {
+      const t = cur.node.kind === "object" ? ctx.resolve(cur.doc, cur.node) : undefined;
+      if (t === undefined) break;
+      if (chain.includes(t.node)) return n;
+      budget--;
+      chain = [...chain, t.node];
+      cur = t;
+    }
+    const { doc: at, node: v } = cur;
+    const once = (value: Node): (() => Node) => {
+      let made: Node | undefined;
+      return () => (made ??= view(at, value, chain));
+    };
+    if (v.kind === "object") {
+      const entries = v.entries.map((e) => {
+        if (e.value.kind === "scalar") return e;
+        const get = once(e.value);
+        return { key: e.key, keyRange: e.keyRange, get value() { return get(); } };
+      });
+      return { kind: "object", range: v.range, entries };
+    }
+    if (v.kind === "array" && v.items.some((i) => i.kind !== "scalar")) return { kind: "array", range: v.range, items: v.items.map((i) => view(at, i, chain)) };
+    return v;
+  };
+  return view(doc, node, [node]);
 }
 
 export type Field =
@@ -195,7 +250,8 @@ export function applyField(ctx: RuleContext, loc: Located, field: Field, resolve
     const parent = at(loc.doc.root, parentPointer) ?? loc.doc.root;
     return [{ doc: loc.doc, pointer: loc.pointer, node: loc.node, key, anchor: { pointer: parentPointer, node: parent } }];
   }
-  if (loc.node === undefined) return [];
+  // Wildcards also match plain values (a path's `summary` in $.paths[*][*]): they have no fields to check
+  if (loc.node === undefined || loc.node.kind === "scalar") return [];
   if (field.kind === "path") {
     return queryJsonPath(field.ast, loc.node).map((m) => {
       const pointer = [...loc.pointer, ...m.path];

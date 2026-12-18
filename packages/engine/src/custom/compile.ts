@@ -1,8 +1,8 @@
 import type { Category } from "../issue.ts";
-import { at, toValue, type Node, type PointerSegment } from "../model.ts";
+import { at, toValue, type Document, type Node, type PointerSegment } from "../model.ts";
 import type { RuleContext, RuleMeta, RuleVisitors, SeveritySetting } from "../rules.ts";
 import { RULE_FUNCTIONS, type Aggregate, type RuleFunction } from "./functions.ts";
-import { applyField, parseField, parseGiven, passesFilters, resolveLocated, rootsOf, selectPath, type Field, type Given } from "./select.ts";
+import { applyField, followedView, parseField, parseGiven, passesFilters, resolveLocated, rootsOf, selectPath, type Field, type Given } from "./select.ts";
 import type { RuleCompileOptions, RuleCompileResult, RuleDefinitionError, CustomRule, FunctionResult, Located, RuleTests } from "./types.ts";
 
 const CATEGORIES: readonly Category[] = ["compliance", "security", "design", "naming", "docs", "governance", "lifecycle"];
@@ -277,7 +277,8 @@ function buildVisitors(ctx: RuleContext, given: Given, thens: readonly Then[], t
     thens.forEach((then, i) => {
       const targets = then.field ? applyField(ctx, loc, then.field, resolved) : [loc];
       for (const t of targets) {
-        const results = then.fn.run(t.key !== undefined ? { node: t.node, key: t.key } : { node: t.node }, then.state, aggregates[i]!);
+        const node = resolved && then.fn.deep === true && t.node !== undefined ? followedView(ctx, t.doc, t.node) : t.node;
+        const results = then.fn.run(t.key !== undefined ? { node, key: t.key } : { node }, then.state, aggregates[i]!);
         for (const r of results) report(t, r);
       }
     });
@@ -295,16 +296,19 @@ function buildVisitors(ctx: RuleContext, given: Given, thens: readonly Then[], t
       ctx.reportAt(t.doc, t.anchor.pointer, t.anchor.node, message);
       return;
     }
-    let pointer: PointerSegment[] = [...t.pointer];
-    let node = t.node;
-    if (r.path && r.path.length > 0) {
-      const sub = at(t.node, r.path);
-      if (sub !== undefined) {
-        pointer = [...pointer, ...r.path];
-        node = sub;
-      }
+    // The problem may be inside something the target refers to: report it where it is written
+    let place: { doc: Document; pointer: readonly PointerSegment[]; node: Node } = { doc: t.doc, pointer: t.pointer, node: t.node };
+    for (const seg of r.path ?? []) {
+      const from = resolved && at(place.node, [seg]) === undefined ? resolveLocated(ctx, { ...place, anchor: place }) : place;
+      const sub = at(from.node, [seg]);
+      if (sub === undefined) break;
+      place = { doc: from.doc, pointer: [...from.pointer, seg], node: sub };
     }
-    ctx.reportAt(t.doc, pointer, node, message);
+    if (resolved && r.path !== undefined && r.path.length > 0) {
+      const end = resolveLocated(ctx, { ...place, anchor: place });
+      if (end.node !== undefined) place = { doc: end.doc, pointer: end.pointer, node: end.node };
+    }
+    ctx.reportAt(place.doc, place.pointer, place.node, message);
   };
 
   if (given.kind === "type") {
@@ -320,7 +324,7 @@ function buildVisitors(ctx: RuleContext, given: Given, thens: readonly Then[], t
   return {
     visit: {},
     end: () => {
-      for (const doc of rootsOf(ctx)) for (const q of given.queries) for (const loc of selectPath(doc, q)) evaluate(loc);
+      for (const doc of rootsOf(ctx)) for (const q of given.queries) for (const loc of selectPath(ctx, doc, q, resolved)) evaluate(loc);
     },
   };
 }

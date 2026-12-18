@@ -14,6 +14,8 @@ export interface RuleFunction {
   run(target: FunctionTarget, state: unknown, agg: Aggregate): readonly FunctionResult[];
   /** Functions that compare across all selected values (`unique`) report at the end. */
   readonly aggregate?: boolean;
+  /** Functions that look more than one level into the value get it with nested `$ref`s followed. */
+  readonly deep?: boolean;
 }
 
 /** Per-rule-run storage for aggregating functions. */
@@ -243,6 +245,7 @@ const keys: RuleFunction = {
 const DIALECTS: readonly Dialect[] = ["draft-04", "2020-12", "oas3.0"];
 
 const schema: RuleFunction = {
+  deep: true,
   prepare: (o, baseUri) => {
     const bad = noOptions(["schema", "dialect", "allErrors"])(o);
     if ("error" in bad) return bad;
