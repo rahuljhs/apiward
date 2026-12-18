@@ -2,23 +2,28 @@
 // NOTE: Node runs this TypeScript file directly (type stripping). Node refuses to
 // strip types for files under node_modules, so publishing the CLI to npm needs a
 // build step (bundle to JS or a single binary) — planned before the first release.
-import { readFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
-import { relative, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import {
   check,
+  createBaseline,
   exitCode,
   formatJson,
   formatSarif,
   formatText,
   type ApiSpec,
+  type CheckOptions,
+  type CheckResult,
   type FormatPack,
+  type ProjectConfig,
   type RuleMeta,
 } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
+import { ConfigProblem, discover, displayPath, findConfig, prepareProject, readConfig, starterConfig } from "./project.ts";
 
 const packs: readonly FormatPack[] = [openapiPack];
 
@@ -27,17 +32,23 @@ const VERSION = (JSON.parse(readFileSync(new URL("../package.json", import.meta.
 const HELP = `apiward ${VERSION}: API contract validator
 
 Usage:
-  apiward check <files...> [options]   Validate API description files
+  apiward init                         Find API descriptions and write .apiward.yaml
+  apiward check [files...] [options]   Validate the project's APIs (or the given files)
+  apiward baseline [--api <id>]        Accept current issues; later runs fail only on new ones
   apiward explain <rule-id>            Show what a rule checks and why
   apiward --version | --help
 
 Options for check:
+  --api <id>                   Only this API from .apiward.yaml (repeatable)
   --format <text|json|sarif>   Output format (default: text)
   --output <file>              Write the report to a file instead of stdout
-  --context <name>             Severity context, e.g. dev or ci (default: dev)
+  --context <name>             Severity context, e.g. dev or ci (default: from config, else dev)
+  --config <file>              Use this config instead of searching for .apiward.yaml
+  --recommended                Also run apiward:recommended rules when checking files directly
+  --show-suppressed            Also list baselined and waived issues
   --no-color                   Disable colors (also: NO_COLOR environment variable)
 
-Exit codes: 0 no errors · 1 rule violations · 3 tool or input error
+Exit codes: 0 no errors · 1 rule violations · 3 tool, input or config error
 `;
 
 class UsageError extends Error {}
@@ -51,7 +62,12 @@ async function main(argv: string[]): Promise<number> {
       options: {
         format: { type: "string", default: "text" },
         output: { type: "string" },
-        context: { type: "string", default: "dev" },
+        context: { type: "string" },
+        api: { type: "string", multiple: true },
+        config: { type: "string" },
+        recommended: { type: "boolean" },
+        "show-suppressed": { type: "boolean" },
+        force: { type: "boolean" },
         color: { type: "boolean" },
         "no-color": { type: "boolean" },
         help: { type: "boolean", short: "h" },
@@ -76,6 +92,10 @@ async function main(argv: string[]): Promise<number> {
   switch (command) {
     case "check":
       return runCheck(rest, values);
+    case "baseline":
+      return runBaseline(values);
+    case "init":
+      return runInit(values);
     case "explain":
       return runExplain(rest);
     default:
@@ -83,22 +103,75 @@ async function main(argv: string[]): Promise<number> {
   }
 }
 
-async function runCheck(
-  files: string[],
-  opts: { format?: string; output?: string; context?: string; "no-color"?: boolean },
-): Promise<number> {
-  if (files.length === 0) throw new UsageError("check needs at least one file");
+interface CheckFlags {
+  format?: string;
+  output?: string;
+  context?: string;
+  api?: string[];
+  config?: string;
+  recommended?: boolean;
+  "show-suppressed"?: boolean;
+  "no-color"?: boolean;
+  force?: boolean;
+}
+
+const host = new NodeHost();
+
+/** Today as YYYY-MM-DD in UTC (waiver expiry); APIWARD_TODAY pins it for tests. */
+function today(): string {
+  return process.env["APIWARD_TODAY"] ?? new Date().toISOString().slice(0, 10);
+}
+
+async function loadProject(opts: CheckFlags): Promise<ProjectConfig | undefined> {
+  const path = opts.config !== undefined ? resolve(opts.config) : findConfig(process.cwd());
+  if (path === undefined) return undefined;
+  if (!existsSync(path)) throw new UsageError(`config file not found: ${opts.config}`);
+  return readConfig(path);
+}
+
+/** Run the project's APIs (from config) or ad-hoc files. */
+async function runProject(files: string[], opts: CheckFlags): Promise<{ result: CheckResult; root: string; notes: string[] }> {
+  const cwd = process.cwd();
+  if (files.length > 0) {
+    if (opts.api !== undefined) throw new UsageError("--api selects APIs from .apiward.yaml; don't combine it with file arguments");
+    const root = pathToFileURL(cwd).href.replace(/\/?$/, "/");
+    const apis: ApiSpec[] = files.map((f) => {
+      const abs = resolve(cwd, f);
+      return { id: relative(cwd, abs) || f, entry: pathToFileURL(abs).href };
+    });
+    const options: CheckOptions = {
+      host,
+      packs,
+      context: opts.context ?? "dev",
+      root,
+      today: today(),
+      recommended: opts.recommended === true,
+    };
+    return { result: await check(apis, options), root, notes: [] };
+  }
+
+  const config = await loadProject(opts);
+  if (config === undefined) {
+    throw new UsageError('no .apiward.yaml found here or in a parent folder; pass files to check, or run "apiward init"');
+  }
+  const run = await prepareProject(config, host, opts.api ?? []);
+  const result = await check(run.apis, {
+    host,
+    packs,
+    context: opts.context ?? config.context,
+    root: config.root,
+    waivers: run.waivers,
+    today: today(),
+    recommended: run.recommended || opts.recommended === true,
+  });
+  return { result, root: config.root, notes: run.notes };
+}
+
+async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   const format = opts.format ?? "text";
   if (!["text", "json", "sarif"].includes(format)) throw new UsageError(`unknown format: ${format}`);
-
   const cwd = process.cwd();
-  const root = pathToFileURL(cwd).href.replace(/\/?$/, "/");
-  const apis: ApiSpec[] = files.map((f) => {
-    const abs = resolve(cwd, f);
-    return { id: relative(cwd, abs) || f, entry: pathToFileURL(abs).href };
-  });
-
-  const result = await check(apis, { host: new NodeHost(), packs, context: opts.context ?? "dev", root });
+  const { result, root, notes } = await runProject(files, opts);
 
   const toFile = opts.output !== undefined;
   const color = !toFile && !opts["no-color"] && process.env["NO_COLOR"] === undefined && process.stdout.isTTY === true;
@@ -109,12 +182,68 @@ async function runCheck(
         ? formatSarif(result, { toolVersion: VERSION, root })
         : formatText(result, {
             color,
-            relativize: (uri) => (uri.startsWith("file:") ? relative(cwd, fileURLToPath(uri)) : uri),
+            showSuppressed: opts["show-suppressed"] === true,
+            relativize: (uri) => displayPath(uri, cwd),
           });
 
+  for (const n of notes) process.stderr.write(`apiward: ${n}\n`);
   if (toFile) await writeFile(resolve(cwd, opts.output as string), report);
   else process.stdout.write(report);
   return exitCode(result);
+}
+
+/** FR-BL-1: write each API's current issues to its baseline file. */
+async function runBaseline(opts: CheckFlags): Promise<number> {
+  const config = await loadProject(opts);
+  if (config === undefined) throw new UsageError('baselines need a project: run "apiward init" first');
+  const run = await prepareProject(config, host, opts.api ?? []);
+  // Record everything that isn't waived: ignore the old baseline so fixed entries are pruned.
+  const apis = run.apis.map(({ baseline: _old, ...api }) => api);
+  const result = await check(apis, {
+    host,
+    packs,
+    context: opts.context ?? config.context,
+    root: config.root,
+    waivers: run.waivers,
+    today: today(),
+    recommended: run.recommended,
+  });
+  let failed = false;
+  for (const api of result.apis) {
+    const target = config.apis.find((a) => a.id === api.api);
+    if (target === undefined) continue;
+    if (api.toolErrors.length > 0) {
+      process.stderr.write(`✖ ${api.api}: ${api.toolErrors.join("; ")}: baseline not written\n`);
+      failed = true;
+      continue;
+    }
+    const path = fileURLToPath(target.baseline);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, createBaseline(api.api, result.issues));
+    const n = result.issues.filter((i) => i.api === api.api && i.suppressed?.kind !== "waiver").length;
+    process.stdout.write(`✔ ${api.api}: ${n} issue${n === 1 ? "" : "s"} recorded in ${displayPath(target.baseline, process.cwd())}\n`);
+  }
+  return failed ? 3 : 0;
+}
+
+/** FR-IN-10: discover root specs and write a starter config. */
+async function runInit(opts: CheckFlags): Promise<number> {
+  const cwd = process.cwd();
+  const path = resolve(cwd, ".apiward.yaml");
+  const existing = findConfig(cwd);
+  if (existing !== undefined && !opts.force) {
+    throw new UsageError(`${displayPath(pathToFileURL(existing).href, cwd)} already exists (use --force to overwrite)`);
+  }
+  const found = await discover(cwd, packs, host);
+  await writeFile(path, starterConfig(found));
+  process.stdout.write(
+    found.length === 0
+      ? "Wrote .apiward.yaml, but found no API descriptions; add them under apis:\n"
+      : `Wrote .apiward.yaml with ${found.length} API${found.length === 1 ? "" : "s"}:\n${found
+          .map((f) => `  ${f.id.padEnd(24)} ${f.entry}${f.version ? `  (${f.format} ${f.version})` : ""}`)
+          .join("\n")}\nNext: apiward check\n`,
+  );
+  return 0;
 }
 
 function runExplain(args: string[]): number {
@@ -154,7 +283,12 @@ main(process.argv.slice(2)).then(
     process.exitCode = code;
   },
   (err: unknown) => {
-    if (err instanceof UsageError) {
+    if (err instanceof ConfigProblem) {
+      for (const e of err.errors) {
+        const where = e.start ? `${displayPath(e.uri, process.cwd())}:${e.start.line}:${e.start.column}` : displayPath(e.uri, process.cwd());
+        process.stderr.write(`apiward: ${where}: ${e.message}\n`);
+      }
+    } else if (err instanceof UsageError) {
       process.stderr.write(`apiward: ${err.message}\nRun "apiward --help" for usage.\n`);
     } else {
       process.stderr.write(`apiward: internal error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);

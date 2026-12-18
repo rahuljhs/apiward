@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { idFor } from "../src/project.ts";
+
+const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+
+function spec(version: string, extra: Record<string, unknown> = {}): string {
+  return JSON.stringify(
+    {
+      openapi: "3.1.0",
+      info: { title: "Orders", version },
+      paths: {
+        "/orders": {
+          get: {
+            operationId: `list${version.replaceAll(".", "")}`,
+            responses: { "200": { description: "OK", content: { "application/json": { schema: { $ref: "../common/order.json" } } } } },
+          },
+        },
+      },
+      ...extra,
+    },
+    null,
+    2,
+  );
+}
+
+let dir = "";
+const run = (...args: string[]) =>
+  spawnSync(process.execPath, [main, ...args], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...process.env, NO_COLOR: "1", APIWARD_TODAY: "2026-12-17" },
+  });
+
+describe("apiward project workflow (init → check → baseline → waivers)", () => {
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), "apiward-project-"));
+    for (const d of ["specs/v1", "specs/v2", "specs/common", "node_modules/x"]) mkdirSync(join(dir, d), { recursive: true });
+    writeFileSync(join(dir, "specs/v1/openapi.json"), spec("1.0"));
+    writeFileSync(join(dir, "specs/v2/openapi.json"), spec("2.0"));
+    writeFileSync(join(dir, "specs/common/order.json"), JSON.stringify({ type: "object", properties: { id: { type: "string" } } }));
+    writeFileSync(join(dir, "node_modules/x/openapi.json"), spec("9.0")); // never discovered
+  });
+  after(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("init discovers root specs only and writes a config", () => {
+    const r = run("init");
+    assert.equal(r.status, 0, r.stderr);
+    const cfg = readFileSync(join(dir, ".apiward.yaml"), "utf8");
+    assert.match(cfg, /^ {2}v1:\n {4}entry: specs\/v1\/openapi.json/m);
+    assert.match(cfg, /^ {2}v2:\n {4}entry: specs\/v2\/openapi.json/m);
+    assert.doesNotMatch(cfg, /node_modules|common/);
+    assert.equal(run("init").status, 3, "refuses to overwrite");
+  });
+
+  it("check runs every configured API; --api selects", () => {
+    const all = run("check", "--format", "json");
+    assert.deepEqual(JSON.parse(all.stdout).apis.map((a: { api: string }) => a.api), ["v1", "v2"]);
+    const one = run("check", "--api", "v2", "--format", "json");
+    assert.deepEqual(JSON.parse(one.stdout).apis.map((a: { api: string }) => a.api), ["v2"]);
+    assert.equal(run("check", "--api", "nope").status, 3);
+  });
+
+  it("baseline accepts existing issues; only new ones fail", () => {
+    writeFileSync(join(dir, "specs/v2/openapi.json"), spec("2.0", { "x-ok": true, tags: "not-a-list" }));
+    assert.equal(run("check").status, 1);
+    const b = run("baseline");
+    assert.equal(b.status, 0, b.stderr);
+    assert.ok(existsSync(join(dir, ".apiward/baselines/v2.json")));
+    const after = run("check");
+    assert.equal(after.status, 0, after.stdout);
+    assert.match(after.stdout, /baselined\)/);
+
+    // a new error fails even with a baseline
+    writeFileSync(join(dir, "specs/v2/openapi.json"), spec("2.0", { tags: "not-a-list", servers: "nope" }));
+    const fresh = run("check");
+    assert.equal(fresh.status, 1);
+    assert.match(fresh.stdout, /servers/);
+    assert.doesNotMatch(fresh.stdout, /tags: must be array/, "baselined issue not listed");
+  });
+
+  it("waivers (file) suppress with reason; expired ones are reported", () => {
+    mkdirSync(join(dir, ".apiward"), { recursive: true });
+    writeFileSync(
+      join(dir, ".apiward/waivers.yaml"),
+      `- rule: oas3.1/schema-valid
+  api: v2
+  pointer: /servers
+  reason: Being migrated
+  owner: "@team"
+  expires: 2027-01-31
+`,
+    );
+    const r = run("check");
+    assert.equal(r.status, 0, r.stdout);
+    assert.match(r.stdout, /1 waived/);
+
+    writeFileSync(join(dir, ".apiward/waivers.yaml"), readFileSync(join(dir, ".apiward/waivers.yaml"), "utf8").replace("2027-01-31", "2026-12-01"));
+    const expired = run("check");
+    assert.equal(expired.status, 1);
+    assert.match(expired.stdout, /expired on 2026-12-01 \(\.apiward\/waivers\.yaml \[0\]\)/);
+  });
+
+  it("config errors exit 3 with a position", () => {
+    writeFileSync(join(dir, "bad.yaml"), "apis:\n  a:\n    entry: a.json\n    status: gone\n");
+    const r = run("check", "--config", "bad.yaml");
+    assert.equal(r.status, 3);
+    assert.match(r.stderr, /bad\.yaml:4:13: apis\.a\.status: must be one of/);
+  });
+});
+
+describe("init API IDs", () => {
+  it("derives readable IDs from paths", () => {
+    assert.equal(idFor("specs/orders/v2/openapi.yaml"), "orders-v2");
+    assert.equal(idFor("api/petstore.json"), "petstore");
+    assert.equal(idFor("openapi.yaml"), "openapi");
+    assert.equal(idFor("services/billing/openapi.json"), "billing");
+  });
+});
