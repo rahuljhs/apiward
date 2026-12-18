@@ -82,13 +82,13 @@ describe("openapi pack: compliance rules", () => {
     const { issues, messages } = await run("refs.json");
     const base = "/paths/~1pets/get/responses/200/content/application~1json/schema/properties";
     assert.deepEqual(issues.toSorted(), [
+      ["apiward/remote-ref-unchecked", "refs.json", `${base}/c/$ref`],
       ["oas3.0/ref-resolvable", "refs.json", `${base}/a/$ref`],
       ["oas3.0/ref-resolvable", "refs.json", `${base}/b/$ref`],
-      ["oas3.0/ref-resolvable", "refs.json", `${base}/c/$ref`],
     ]);
     assert.ok(messages.some((m) => m.endsWith('"#/components/schemas/Nope" does not exist in this document')));
     assert.ok(messages.some((m) => m.endsWith('file "./missing.json" not found')));
-    assert.ok(messages.some((m) => m.endsWith("remote references are disabled")));
+    assert.ok(messages.some((m) => m.endsWith("was not checked (remote references are disabled)")));
   });
 
   it("security-schemes-defined", async () => {
@@ -195,15 +195,15 @@ describe("openapi pack: versions and formats", () => {
   it("uses version-prefixed, locked compliance rules with spec citations", () => {
     for (const [version, prefix] of [["3.0.3", "oas3.0/"], ["3.1.0", "oas3.1/"]] as const) {
       const rules = openapiPack.compliance(version);
-      assert.equal(rules.length, 9);
+      assert.ok(rules.length >= 20, String(rules.length));
       for (const r of rules) {
-        if (r.meta.id === "apiward/yaml-ambiguous-scalar") {
-          assert.equal(r.meta.severity, "warn");
+        if (r.meta.id.startsWith("apiward/")) {
+          assert.notEqual(r.meta.severity, "error", r.meta.id);
           continue;
         }
         assert.ok(r.meta.id.startsWith(prefix), r.meta.id);
-        // examples-valid is a SHOULD in the spec: a warning that can be turned off
-        assert.equal(r.meta.locked, !r.meta.id.endsWith("/examples-valid"), r.meta.id);
+        // Only MUSTs are locked; SHOULDs ("warn"/"info") can be turned off (FR-SC-5)
+        assert.equal(r.meta.locked, r.meta.severity === "error", r.meta.id);
         assert.match(r.meta.docs, /^https:\/\/spec\.openapis\.org\/oas\/v3\.[01]\.\d#/);
         assert.ok(r.meta.why.length > 20);
       }

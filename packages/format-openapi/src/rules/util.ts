@@ -1,0 +1,58 @@
+import { get, isArray, isObject, isString, type Document, type Node, type PointerSegment, type RuleContext, type Visit } from "@apiward/engine";
+
+/** A node with its physical location. */
+export interface Located {
+  readonly doc: Document;
+  readonly node: Node;
+  readonly pointer: readonly PointerSegment[];
+}
+
+/** Follow a `$ref` if the node is one; undefined if it can't be resolved (ref-resolvable reports that). */
+export function deref(ctx: RuleContext, item: Located): Located | undefined {
+  let current: Located | undefined = item;
+  for (let hops = 0; current !== undefined && hops < 32; hops++) {
+    if (!isString(get(current.node, "$ref"))) return current;
+    current = ctx.resolve(current.doc, current.node);
+  }
+  return undefined;
+}
+
+export function here(visit: Visit): Located {
+  return { doc: visit.doc, node: visit.node, pointer: visit.pointer };
+}
+
+export function child(owner: Located, ...path: PointerSegment[]): Located | undefined {
+  let node: Node | undefined = owner.node;
+  for (const seg of path) {
+    if (node === undefined) return undefined;
+    node = typeof seg === "number" ? (isArray(node) ? node.items[seg] : undefined) : get(node, seg);
+  }
+  return node === undefined ? undefined : { doc: owner.doc, node, pointer: [...owner.pointer, ...path] };
+}
+
+/** Items of an array child, dereferenced. */
+export function listItems(ctx: RuleContext, owner: Located, key: string): Located[] {
+  const list = child(owner, key);
+  if (list === undefined || !isArray(list.node)) return [];
+  const out: Located[] = [];
+  list.node.items.forEach((_, i) => {
+    const item = child(list, i);
+    const target = item && deref(ctx, item);
+    if (target !== undefined) out.push(target);
+  });
+  return out;
+}
+
+export function str(node: Node | undefined, key: string): string | undefined {
+  const v = get(node, key);
+  return isString(v) ? v.value : undefined;
+}
+
+export function keys(node: Node | undefined): string[] {
+  return isObject(node) ? node.entries.map((e) => e.key) : [];
+}
+
+/** "GET /pets" for an Operation visit under Paths; the pointer otherwise. */
+export function operationLabel(pathKey: string, method: string): string {
+  return `${method.toUpperCase()} ${pathKey}`;
+}

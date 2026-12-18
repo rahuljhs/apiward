@@ -1,0 +1,8 @@
+openapi: 3.0.3
+info: {title: Fragments, version: "1"}
+paths:
+  /items:
+    get:
+      parameters: [{$ref: "./parts.yaml#/LimitParam"}]
+      responses:
+        "200": {$ref: "./parts.yaml#/OkResponse"}

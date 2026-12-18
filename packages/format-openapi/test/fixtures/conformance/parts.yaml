@@ -1,0 +1,9 @@
+LimitParam:
+  name: limit
+  in: querry
+  schema: {type: integer}
+OkResponse:
+  descriptin: typo
+  content:
+    application/json:
+      schema: {type: array, items: {type: string}}

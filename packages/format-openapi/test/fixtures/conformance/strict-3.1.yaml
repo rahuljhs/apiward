@@ -1,0 +1,7 @@
+openapi: 3.1.0
+info: {title: Strict, version: "1"}
+components:
+  schemas:
+    A: {type: strnig, minLength: -1}
+    B: {type: object, properties: {x: {items: 5}}, discriminator: {mapping: {}}}
+    C: {type: [string, "null"], examples: [a, null]}

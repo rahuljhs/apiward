@@ -1,0 +1,36 @@
+openapi: 3.0.3
+info: {title: t, version: "1"}
+servers:
+  - url: https://{env}.example.com/{missing}
+    variables:
+      env: {default: prod, enum: [dev, stage]}
+      unused: {default: x}
+      emptyenum: {default: x, enum: []}
+paths:
+  /a/{id}:
+    get:
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}, content: {application/json: {schema: {type: string}}}}
+        - {name: h, in: header, style: form, schema: {type: string}}
+        - {name: q2, in: query, schema: {type: string}, example: 1, examples: {a: {value: 2}}}
+        - {name: q3, in: query}
+        - {name: q4, in: query, content: {a/b: {}, c/d: {}}}
+        - {name: Accept, in: header, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200":
+          description: ok
+          headers:
+            Content-Type: {schema: {type: string}}
+  /a/{other}:
+    get:
+      parameters: [{name: other, in: path, required: true, schema: {type: string}}]
+      responses: {"200": {description: ok}}
+components:
+  schemas:
+    "bad name": {type: strnig}
+    Pet:
+      type: object
+      discriminator: {propertyName: petType}
+      properties: {name: {type: string}}

@@ -1,0 +1,55 @@
+openapi: 3.1.0
+info: {title: Links, version: "1"}
+paths:
+  /users/{id}:
+    get:
+      operationId: getUser
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses:
+        "200":
+          description: ok
+          links:
+            good: {operationId: getUser, parameters: {id: "$response.body#/id"}}
+            goodRef: {operationRef: "#/paths/~1users~1%7Bid%7D/get", parameters: {id: "$request.path.id"}}
+            missingOp: {operationId: nope}
+            both: {operationId: getUser, operationRef: "#/paths/~1users~1%7Bid%7D/get"}
+            neither: {parameters: {id: "x"}}
+            notOperation: {operationRef: "#/paths/~1users~1%7Bid%7D"}
+            badExpr: {operationId: getUser, parameters: {id: "$response.bdy#/id", h: "$request.header.", c: "plain constant", embedded: "id-{$request.query.q}-{$foo}"}}
+            remote: {operationRef: "https://example.com/openapi.json#/paths/~1x/get"}
+    post:
+      operationId: createUser
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {callbackUrl: {type: string}}
+            encoding:
+              callbackUrl: {contentType: text/plain}
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/Upload"
+            encoding:
+              file: {contentType: image/png}
+              missing: {contentType: text/plain}
+      callbacks:
+        onEvent:
+          "{$request.body#/callbackUrl}": {post: {responses: {"200": {description: ok}}}}
+          "{$request.bdy#/callbackUrl}/x": {post: {responses: {"200": {description: ok}}}}
+          "http://example.com?id={$response.header.X-Id}": {post: {responses: {"200": {description: ok}}}}
+      responses: {"201": {description: created}}
+components:
+  schemas:
+    Upload:
+      type: object
+      allOf: [{properties: {file: {type: string, contentMediaType: image/png}}}]
+    Animal:
+      discriminator: {propertyName: kind, mapping: {cat: Cat, dog: "#/components/schemas/Dog", bird: Bird}}
+      oneOf: [{$ref: "#/components/schemas/Cat"}, {$ref: "#/components/schemas/Dog"}]
+    Cat: {type: object, required: [kind], properties: {kind: {type: string}}}
+    Dog: {type: object, required: [kind], properties: {kind: {type: string}}}
+    Loose:
+      type: object
+      properties: {inner: {type: object, discriminator: {propertyName: k}}}

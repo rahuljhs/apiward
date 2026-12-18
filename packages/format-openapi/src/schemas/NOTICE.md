@@ -1,13 +1,17 @@
-# Bundled OpenAPI schemas
+# Bundled schemas
 
-These files are shipped with the package and used at runtime by the
-`oas3.0/schema-valid` and `oas3.1/schema-valid` rules. They are unmodified
-copies of the official schemas published by the OpenAPI Initiative:
+These files ship with the package and are used at runtime by the
+`oas3.0/schema-valid` and `oas3.1/schema-valid` rules. They are unmodified copies.
 
-| File | Source | `$id` |
-|---|---|---|
-| `oas-3.0.json` | https://spec.openapis.org/oas/3.0/schema/2024-10-18 | `https://spec.openapis.org/oas/3.0/schema/2024-10-18` |
-| `oas-3.1.json` | https://spec.openapis.org/oas/3.1/schema/2026-11-05 | `https://spec.openapis.org/oas/3.1/schema/2026-11-05` |
+| File | Source | `$id` | License |
+|---|---|---|---|
+| `oas-3.0.json` | https://spec.openapis.org/oas/3.0/schema/2024-10-18 | same | Apache-2.0 (`LICENSE`) |
+| `oas-3.1.json` | https://spec.openapis.org/oas/3.1/schema/2026-11-05 | same | Apache-2.0 (`LICENSE`) |
+| `oas-3.1-dialect.json` | https://spec.openapis.org/oas/3.1/dialect/2024-11-10 | same | Apache-2.0 (`LICENSE`) |
+| `oas-3.1-meta.json` | https://spec.openapis.org/oas/3.1/meta/2024-11-10 | same | Apache-2.0 (`LICENSE`) |
+| `json-schema-2020-12/*.json` | https://json-schema.org/draft/2020-12/schema and `meta/{core,applicator,unevaluated,validation,meta-data,format-annotation,content}` | same | BSD-3-Clause (`json-schema-2020-12/LICENSE`, from json-schema-org/json-schema-spec) |
 
-Copyright The Linux Foundation / OpenAPI Initiative, licensed under the
-Apache License 2.0 (see `LICENSE`). Pinned source: `vendor/oai-schemas/SOURCE.md`.
+OpenAPI schemas: Copyright The Linux Foundation / OpenAPI Initiative; pinned source in
+`vendor/oai-schemas/SOURCE.md`. In 3.1, Schema Objects are validated against the OAS
+dialect (like OAI's `schema-base.yaml`), which is why the dialect and the JSON Schema
+2020-12 meta-schemas are bundled.

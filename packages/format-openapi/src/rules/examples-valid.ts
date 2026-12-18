@@ -91,8 +91,12 @@ export function examplesValid(family: Family): Rule {
         const schemaAt = schemaLocation(visit, owner);
         if (schemaAt === undefined) return;
         const direction = directionOf(visit);
+        // Non-JSON media types (forms, text, XML) may give examples as the serialized string.
+        const mediaType = visit.type === "MediaType" ? visit.pointer[visit.pointer.length - 1] : undefined;
+        const serialized = typeof mediaType === "string" && !/(^|[/+])json(;|$)|^\*\/\*$/i.test(mediaType.trim());
+        const skip = (n: Node) => serialized && n.kind === "scalar" && typeof n.value === "string";
         const example = get(owner, "example");
-        if (example !== undefined) check(schemaAt, visit.doc, [...visit.pointer, "example"], example, direction, "Example");
+        if (example !== undefined && !skip(example)) check(schemaAt, visit.doc, [...visit.pointer, "example"], example, direction, "Example");
         const examples = get(owner, "examples");
         if (!isObject(examples)) return;
         for (const { key, value } of examples.entries) {
@@ -106,7 +110,7 @@ export function examplesValid(family: Family): Rule {
             exampleObject = target.node;
           }
           const v = get(exampleObject, "value");
-          if (v !== undefined) check(schemaAt, doc, [...pointer, "value"], v, direction, `Example "${key}"`);
+          if (v !== undefined && !skip(v)) check(schemaAt, doc, [...pointer, "value"], v, direction, `Example "${key}"`);
         }
       };
 
