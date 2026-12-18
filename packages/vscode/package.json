@@ -3,7 +3,7 @@
   "displayName": "Apiward: OpenAPI and GraphQL checks",
   "version": "0.4.1",
   "private": true,
-  "publisher": "rahuljhs",
+  "publisher": "apiward",
   "description": "Checks OpenAPI and GraphQL contracts as you type, with the same rules, baselines and waivers as your CI",
   "license": "Apache-2.0",
   "type": "module",
