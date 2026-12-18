@@ -53,9 +53,12 @@ describe("diff helpers", () => {
     assert.deepEqual(m, { removed: ["a1"], added: ["c1"], matched: [["b1", "b3"]] });
   });
 
-  it("classify falls back from direction to both to breaking", () => {
+  it("classify: listed direction, else none → safe, else both, else breaking", () => {
     assert.equal(classify(KINDS[0] as ChangeKind, "input"), "risky");
-    assert.equal(classify(KINDS[0] as ChangeKind, "none"), "breaking");
+    assert.equal(classify(KINDS[0] as ChangeKind, "none"), "safe", "unlisted none: carries no data, safe (ADR 0009 item 7)");
+    assert.equal(classify({ ...(KINDS[0] as ChangeKind), classify: { none: "risky" } }, "none"), "risky", "listed none wins");
+    assert.equal(classify({ ...(KINDS[0] as ChangeKind), classify: { both: "risky" } }, "output"), "risky", "input/output fall back to both");
+    assert.equal(classify({ ...(KINDS[0] as ChangeKind), classify: { input: "safe" } }, "output"), "breaking", "then to breaking");
     assert.equal(classify({ ...(KINDS[0] as ChangeKind), classify: { both: "safe" } }, "none"), "safe");
   });
 

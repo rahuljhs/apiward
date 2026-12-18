@@ -1,4 +1,4 @@
-import type { ApiGraph, Target } from "./format.ts";
+import type { ApiGraph, Concept, Target } from "./format.ts";
 import type { Category, Severity } from "./issue.ts";
 import type { Document, Node, PointerSegment } from "./model.ts";
 
@@ -28,6 +28,8 @@ export interface Visit {
   readonly pointer: readonly PointerSegment[];
   /** Semantic type of the node, e.g. "Operation". */
   readonly type: string;
+  /** Set when the visit is for a shared concept (`concept:<name>` visitors). */
+  readonly concept?: Concept;
   /** Semantic types of the ancestors, outermost first (excluding this node). */
   readonly ancestors: readonly { readonly type: string; readonly node: Node; readonly key: PointerSegment }[];
 }
@@ -53,12 +55,17 @@ export interface RuleContext {
   reportAt(doc: Document, pointer: readonly PointerSegment[], node: Node, message: string, keyOf?: string): void;
   /** Resolve a reference node (e.g. `{ $ref }`) to its target, if possible. */
   resolve(doc: Document, node: Node): Target | undefined;
+  /** Resolve a named definition (GraphQL type name, OpenAPI component name); undefined if the format has none. */
+  resolveName(name: string): Target | undefined;
 }
 
 export type VisitFn = (node: Node, visit: Visit) => void;
 
 export interface RuleVisitors {
-  /** Called for nodes of the given semantic type. */
+  /**
+   * Called for nodes of the given semantic type ("Operation"), or of a shared concept
+   * ("concept:Field", any format that maps it; `visit.concept` is set).
+   */
   readonly visit: Readonly<Record<string, VisitFn>>;
   /** Called for every reference node (before it is followed), with its expected type. */
   readonly reference?: (node: Node, ref: string, visit: Visit, target: Target | undefined) => void;

@@ -51,6 +51,28 @@ export interface ApiGraph {
  * Semantic type tree (ADR 0005, 0007): how the walker knows what each node *is*.
  * Type names are format-specific ("Operation", "Schema", …).
  */
+/**
+ * Shared concepts (architecture §4, FR-FMT-4): one rule can target the same idea
+ * in every format that maps it. Rules visit them with `visit: { "concept:Field": fn }`.
+ */
+export type Concept = "Operation" | "Type" | "Field" | "Argument" | "EnumValue" | "Deprecation" | "Description";
+export const CONCEPTS: readonly Concept[] = ["Operation", "Type", "Field", "Argument", "EnumValue", "Deprecation", "Description"];
+
+/** Visit key for a shared concept: `concept:Field`. */
+export function conceptKey(concept: Concept): string {
+  return `concept:${concept}`;
+}
+
+/** A shared-concept node computed by a pack (for concepts that depend on names, not tree shape). */
+export interface ConceptNode {
+  readonly concept: Concept;
+  readonly doc: Document;
+  readonly pointer: readonly PointerSegment[];
+  readonly node: Node;
+  /** The node's format-specific semantic type, when it has one. */
+  readonly type?: string;
+}
+
 export interface TypeDef {
   /** Known keys and the type of their value. */
   readonly properties?: Readonly<Record<string, string>>;
@@ -60,6 +82,21 @@ export interface TypeDef {
   readonly keyPattern?: RegExp;
   /** Type of array items. */
   readonly items?: string;
+  /**
+   * Discriminator (ADR 0009): the node's type is chosen by the value of its `key`
+   * property, e.g. `{ key: "kind", types: { ENUM: "EnumType" } }`; without `key`, by
+   * the scalar node's own value as a string (`{ types: { true: "Deprecation" } }`).
+   * Values not listed keep this type. Applied once, before visiting.
+   */
+  readonly select?: { readonly key?: string; readonly types: Readonly<Record<string, string>> };
+  /** Shared concepts every node of this type represents (structural mapping). */
+  readonly concepts?: readonly Concept[];
+  /**
+   * Shared concepts of the children reached through `additionalProperties` or `items`
+   * of this type, when the child's own type is too general to say (an OpenAPI property
+   * is a Schema, but as a member of `properties` it is a Field).
+   */
+  readonly childConcepts?: readonly Concept[];
 }
 
 export interface SemanticTypeTree {
@@ -89,4 +126,12 @@ export interface FormatPack {
   recommended?(version: string): readonly Rule[];
   /** Breaking-change detection (FR-BC, FR-FMT-7). */
   readonly diff?: ChangeCatalog;
+  /**
+   * Concept nodes that the type tree can't express structurally (GraphQL `Operation`
+   * = a root type's field, `Deprecation` = `@deprecated`). Dispatched after the walk,
+   * before `end`, only when some rule visits a concept.
+   */
+  concepts?(graph: ApiGraph, version: string): Iterable<ConceptNode>;
+  /** Resolve a named definition (a GraphQL type name, an OpenAPI component) for rules (ADR 0009). */
+  resolveName?(graph: ApiGraph, name: string): Target | undefined;
 }

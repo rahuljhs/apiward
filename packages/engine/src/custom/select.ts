@@ -1,3 +1,4 @@
+import { CONCEPTS, conceptKey, type Concept } from "../format.ts";
 import { parseJsonPath, queryJsonPath, type JsonPathQuery } from "../jsonpath/index.ts";
 import { at, getEntry, type Document, type Node, type PointerSegment } from "../model.ts";
 import type { RuleContext, Visit } from "../rules.ts";
@@ -53,11 +54,18 @@ export function parseGiven(raw: unknown): Given | string {
   }
   if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
     const o = raw as Record<string, unknown>;
-    if (o["concept"] !== undefined) return "shared-concept selectors ({ concept: … }) are not available yet; use { type: … } with formats:";
-    if (typeof o["type"] !== "string" || o["type"] === "") return 'a semantic selector needs "type", e.g. { type: Operation }';
+    // { concept: Field } visits a shared concept in every format that maps it (docs/rules.md §3a).
+    if (o["concept"] !== undefined) {
+      if (o["type"] !== undefined) return 'use either "concept" or "type" in a selector, not both';
+      if (typeof o["concept"] !== "string" || !(CONCEPTS as readonly string[]).includes(o["concept"])) {
+        return `"concept" must be one of: ${CONCEPTS.join(", ")}`;
+      }
+    } else if (typeof o["type"] !== "string" || o["type"] === "") {
+      return 'a semantic selector needs "type" or "concept", e.g. { type: Operation } or { concept: Field }';
+    }
     const filters: Filter[] = [];
     for (const [k, v] of Object.entries(o)) {
-      if (k === "type") continue;
+      if (k === "type" || k === "concept") continue;
       if (k === "where") {
         if (v !== "request" && v !== "response") return '"where" must be "request" or "response"';
         filters.push({ on: "where", value: v });
@@ -81,7 +89,8 @@ export function parseGiven(raw: unknown): Given | string {
         filters.push({ on: "property", name: k, values: Array.isArray(v) ? v : [v] });
       }
     }
-    return { kind: "type", type: o["type"], filters };
+    const type = typeof o["concept"] === "string" ? conceptKey(o["concept"] as Concept) : (o["type"] as string);
+    return { kind: "type", type, filters };
   }
   return '"given" must be a JSONPath string, a list of them, or a semantic selector such as { type: Operation }';
 }

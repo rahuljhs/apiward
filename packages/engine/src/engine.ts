@@ -1,4 +1,4 @@
-import type { ApiGraph, Diagnostic, FormatPack, Target } from "./format.ts";
+import { CONCEPTS, conceptKey, type ApiGraph, type Concept, type Diagnostic, type FormatPack, type Target } from "./format.ts";
 import { HostError, type Host } from "./host.ts";
 import { compareIssues, fingerprint, type Category, type Issue, type Severity } from "./issue.ts";
 import { encodePointer, getEntry, positionAt, type Document, type Node, type PointerSegment } from "./model.ts";
@@ -241,6 +241,7 @@ function walk(
         const ref = pack.refOf(node);
         return ref === undefined ? undefined : graph.resolve(doc, ref);
       },
+      resolveName: (name) => pack.resolveName?.(graph, name),
     };
     active.push({ rule, severity, visitors: guardVisitors(rule, ctx, entry, reporter) });
   }
@@ -255,17 +256,57 @@ function walk(
     }
     if (a.visitors.reference) refListeners.push(a.visitors.reference);
   }
+  // Shared-concept visitors (`concept:Field`); concept dispatch is skipped entirely when none exist.
+  const conceptListeners = new Map<Concept, { visitor: (n: Node, v: Visit) => void }[]>();
+  for (const c of CONCEPTS) {
+    const list = byType.get(conceptKey(c));
+    if (list !== undefined) conceptListeners.set(c, list);
+  }
+  const wantsConcepts = conceptListeners.size > 0;
+  const conceptSeen = new WeakMap<Node, Set<Concept>>();
 
   const seen = new WeakMap<Node, Set<string>>();
   const pointer: PointerSegment[] = [];
   const ancestors: { type: string; node: Node; key: PointerSegment }[] = [];
   let count = 0;
 
-  const visitNode = (doc: Document, node: Node, type: string): void => {
+  /** Each concept fires once per node, however many routes reach it. */
+  const dispatchConcepts = (doc: Document, node: Node, type: string, concepts: readonly Concept[] | undefined) => {
+    if (concepts === undefined) return;
+    for (const c of concepts) {
+      const listeners = conceptListeners.get(c);
+      if (listeners === undefined) continue;
+      let done = conceptSeen.get(node);
+      if (done === undefined) conceptSeen.set(node, (done = new Set()));
+      if (done.has(c)) continue;
+      done.add(c);
+      const v: Visit = { ...makeVisit(doc, node, type), concept: c };
+      for (const l of listeners) l.visitor(node, v);
+    }
+  };
+
+  const visitNode = (doc: Document, node: Node, declared: string, via: readonly Concept[] | undefined): void => {
+    // Discriminated types (ADR 0009): the node's own key picks the type.
+    let type = declared;
+    let def = tree.types[type];
+    if (def?.select !== undefined) {
+      const sel = def.select;
+      const k = sel.key === undefined ? node : node.kind === "object" ? getEntry(node, sel.key)?.value : undefined;
+      const picked = k?.kind === "scalar" && k.value !== null ? sel.types[String(k.value)] : undefined;
+      if (picked !== undefined) {
+        type = picked;
+        def = tree.types[type];
+      }
+    }
+
     // Each (node, type) pair is visited once: stops $ref cycles and repeat work.
     let types = seen.get(node);
     if (types === undefined) seen.set(node, (types = new Set()));
-    if (types.has(type)) return;
+    if (types.has(type)) {
+      // Reached again by another route that adds concepts (a component schema used as a property).
+      if (wantsConcepts && via !== undefined && pack.refOf(node) === undefined) dispatchConcepts(doc, node, type, via);
+      return;
+    }
     types.add(type);
 
     const ref = pack.refOf(node);
@@ -277,7 +318,7 @@ function walk(
       }
       if (target !== undefined) {
         const saved = pointer.splice(0, pointer.length, ...target.pointer);
-        visitNode(target.doc, target.node, type);
+        visitNode(target.doc, target.node, declared, via);
         pointer.splice(0, pointer.length, ...saved);
       }
       return;
@@ -289,20 +330,24 @@ function walk(
       const v = makeVisit(doc, node, type);
       for (const l of listeners) l.visitor(node, v);
     }
+    if (wantsConcepts) {
+      dispatchConcepts(doc, node, type, def?.concepts);
+      dispatchConcepts(doc, node, type, via);
+    }
 
-    const def = tree.types[type];
     if (def === undefined) return;
     if (node.kind === "object") {
       for (const entry of node.entries) {
+        const own = def.properties?.[entry.key];
         const childType =
-          def.properties?.[entry.key] ??
+          own ??
           (def.additionalProperties !== undefined && (def.keyPattern === undefined || def.keyPattern.test(entry.key))
             ? def.additionalProperties
             : undefined);
         if (childType === undefined) continue;
         pointer.push(entry.key);
         ancestors.push({ type, node, key: entry.key });
-        visitNode(doc, entry.value, childType);
+        visitNode(doc, entry.value, childType, own === undefined ? def.childConcepts : undefined);
         ancestors.pop();
         pointer.pop();
       }
@@ -310,7 +355,7 @@ function walk(
       for (let i = 0; i < node.items.length; i++) {
         pointer.push(i);
         ancestors.push({ type, node, key: i });
-        visitNode(doc, node.items[i] as Node, def.items);
+        visitNode(doc, node.items[i] as Node, def.items, def.childConcepts);
         ancestors.pop();
         pointer.pop();
       }
@@ -325,7 +370,21 @@ function walk(
     ancestors: ancestors.slice(),
   });
 
-  for (const root of graph.roots ?? [entry]) visitNode(root, root.root, tree.root);
+  for (const root of graph.roots ?? [entry]) visitNode(root, root.root, tree.root, undefined);
+
+  // Concepts the type tree can't express (they depend on names): computed by the pack.
+  if (wantsConcepts && pack.concepts !== undefined) {
+    for (const c of pack.concepts(graph, version)) {
+      const listeners = conceptListeners.get(c.concept);
+      if (listeners === undefined) continue;
+      let done = conceptSeen.get(c.node);
+      if (done === undefined) conceptSeen.set(c.node, (done = new Set()));
+      if (done.has(c.concept)) continue;
+      done.add(c.concept);
+      const v: Visit = { doc: c.doc, node: c.node, type: c.type ?? c.concept, pointer: c.pointer, ancestors: [], concept: c.concept };
+      for (const l of listeners) l.visitor(c.node, v);
+    }
+  }
   for (const a of active) a.visitors.end?.();
   const asyncEnds = active.flatMap((a) => (a.visitors.endAsync ? [a.visitors.endAsync] : []));
   return { count, asyncEnds };

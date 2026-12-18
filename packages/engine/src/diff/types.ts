@@ -73,9 +73,19 @@ export interface ChangeCatalog {
   diff(input: DiffInput): RawChange[];
 }
 
-/** Resolve a kind's class for a direction. Unknown directions fall back to "both", then "breaking". */
+/**
+ * Resolve a kind's class for a direction (ADR 0009 item 7):
+ * - a direction the kind lists wins;
+ * - "none" (the element carries no request or response data) defaults to "safe":
+ *   nothing a client sends or receives changed shape;
+ * - "input" / "output" fall back to "both", then to "breaking" (unknown impact on a
+ *   payload is treated as breaking until the catalog says otherwise).
+ */
 export function classify(kind: ChangeKind, direction: ChangeDirection): ChangeClass {
   const c = kind.classify;
   if (typeof c === "string") return c;
-  return c[direction] ?? c.both ?? "breaking";
+  const listed = c[direction];
+  if (listed !== undefined) return listed;
+  if (direction === "none") return "safe";
+  return c.both ?? "breaking";
 }
