@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://cdn.jsdelivr.net/npm/apiward@1/schema/config-v1.json",
+  "$id": "https://cdn.jsdelivr.net/npm/apiward/schema/config-v1.json",
   "title": "Apiward project configuration (.apiward.yaml)",
   "type": "object",
   "additionalProperties": false,

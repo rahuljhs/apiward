@@ -10,7 +10,7 @@ Apiward looks for `.apiward.yaml` (or `.apiward.json`) in the current directory 
 
 ```yaml
 # Optional once the schema is in SchemaStore (D9); editors then match .apiward.yaml automatically:
-# yaml-language-server: $schema=https://cdn.jsdelivr.net/npm/apiward@1/schema/config-v1.json
+# yaml-language-server: $schema=https://cdn.jsdelivr.net/npm/apiward/schema/config-v1.json
 apiward: "^1.0"                 # engine version range; CI fails if the installed engine doesn't match
 
 extends:

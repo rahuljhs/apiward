@@ -267,7 +267,7 @@ function uniqueId(base: string, taken: Set<string>): string {
 export function starterConfig(found: readonly Discovered[]): string {
   const lines = [
     "# Apiward project configuration: https://github.com/rahuljhs/apiward/blob/main/docs/configuration.md",
-    "# yaml-language-server: $schema=https://cdn.jsdelivr.net/npm/apiward@1/schema/config-v1.json",
+    "# yaml-language-server: $schema=https://cdn.jsdelivr.net/npm/apiward/schema/config-v1.json",
     "extends:",
     "  - apiward:recommended",
     "",

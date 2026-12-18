@@ -65,7 +65,7 @@ for (const [from, to] of [
   mkdirSync(dirname(join(OUT, to)), { recursive: true });
   cpSync(src, join(OUT, to));
 }
-// Permanent URL for editors (D9): https://cdn.jsdelivr.net/npm/apiward@1/schema/config-v1.json
+// Permanent URL for editors (D9): https://cdn.jsdelivr.net/npm/apiward/schema/config-v1.json
 mkdirSync(join(OUT, "schema"), { recursive: true });
 cpSync(join(ROOT, "packages/engine/src/project/config-v1.json"), join(OUT, "schema", "config-v1.json"));
 
