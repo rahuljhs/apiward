@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import type { Tier3Job, Tier3Module, Tier3RunResult, Tier3Runner } from "@apiward/engine";
 import { validateTier3Definition } from "@apiward/engine";
 
-const CHILD = fileURLToPath(new URL("./child.ts", import.meta.url));
+// Source checkouts run child.ts (type stripping); the published package ships child.js.
+const CHILD = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./child.ts" : "./child.js", import.meta.url));
 
 export interface SandboxOptions {
   /** Rule module files (file:// URIs or paths). Only these (and the sandbox script) are readable. */

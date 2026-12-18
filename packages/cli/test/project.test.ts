@@ -138,6 +138,8 @@ describe("custom rules from .apiward.yaml", () => {
     try {
       mkdirSync(join(c, "rules"));
       mkdirSync(join(c, "fixtures"));
+      // npm's default for new projects: rule modules must still load as ES modules
+      writeFileSync(join(c, "package.json"), '{ "name": "x", "type": "commonjs" }\n');
       const api = (path: string, id: boolean) =>
         JSON.stringify({
           openapi: "3.1.0",

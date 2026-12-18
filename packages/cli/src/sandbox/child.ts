@@ -2,8 +2,23 @@
  * Tier 3 sandbox process. Started by ./index.ts with Node's permission model:
  * it may read only this file and the rule modules; no other file access,
  * network, child processes, workers or native addons. Talks over the IPC channel.
- * Keep this file free of imports: the sandbox can't read any other file.
+ * Keep this file free of file imports (built-in node: modules only): the sandbox
+ * can't read any other file.
  */
+import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+import { fileURLToPath } from "node:url";
+
+/**
+ * Load a rule module as an ES module whatever the surrounding package.json says
+ * ("type": "commonjs" is npm's default): read it, strip TypeScript types, and
+ * import the result from a data: URL. Rules are single self-contained files.
+ */
+async function loadModule(uri: string): Promise<unknown> {
+  let source = readFileSync(fileURLToPath(uri), "utf8");
+  if (/\.[mc]?ts$/i.test(uri)) source = stripTypeScriptTypes(source, { mode: "strip" });
+  return import(`data:text/javascript;base64,${Buffer.from(`${source}\n//# sourceURL=${uri}`).toString("base64")}`);
+}
 
 type Seg = string | number;
 type Json = unknown;
@@ -43,7 +58,7 @@ async function describe(modules: readonly string[]) {
   const errors: { module: string; message: string }[] = [];
   for (const uri of modules) {
     try {
-      const mod = (await import(uri)) as { default?: RuleModule };
+      const mod = (await loadModule(uri)) as { default?: RuleModule };
       const def = mod.default;
       if (def === undefined || typeof def !== "object") throw new Error("the module has no default export");
       if (typeof def.check !== "function") throw new Error("the default export needs a check(value, ctx) function");
