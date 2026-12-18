@@ -91,7 +91,7 @@ The same file accepts [intended breaking changes](breaking-changes.md#accepting-
 
 `npx apiward baseline` records today's problems for each API in `.apiward/baselines/`, so `check` fails only on new ones. Commit these files. Run it again after fixing problems, to remove them from the list.
 
-Moving lines around doesn't affect a baseline. Use `npx apiward check --show-suppressed` to see baselined and waived problems.
+Moving lines around doesn't affect a baseline. Moving to a newer OpenAPI version does: the specification rules get new names (`oas3.1/…` becomes `oas3.2/…`), so run `baseline` again, and rename those rules in your waivers and `rules:`. Use `npx apiward check --show-suppressed` to see baselined and waived problems.
 
 ## Which files to commit
 
