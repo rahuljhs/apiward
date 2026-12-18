@@ -10,7 +10,7 @@ npx apiward diff --base v1.4.0 --format markdown   # a changelog
 
 With `--base`, all the APIs in `.apiward.yaml` are compared. Nothing is checked out, so your files stay as they are.
 
-The [VS Code extension](editors.md#breaking-changes) shows breaking changes while you edit. To try it without installing anything, choose the **Breaking changes** sample in the [playground](https://rahuljhs.github.io/apiward/), or load your own old and new version there; they stay in your browser.
+The [VS Code extension](editors.md#breaking-changes) shows breaking changes while you edit. To try it without installing anything, open the [example in the playground](https://rahuljhs.github.io/apiward/?sample=changes), or load your own old and new version there under **Compare versions**; they stay in your browser.
 
 ## What counts as breaking
 

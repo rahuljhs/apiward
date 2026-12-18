@@ -30,6 +30,11 @@
   <main class="main">
     <aside class="pane files">
       <div class="pane-b">
+        <div class="modes" role="group" aria-label="What to do">
+          <button type="button" id="mode-check" aria-pressed="true">Check</button>
+          <button type="button" id="mode-compare" aria-pressed="false" title="See what would break the clients of an API">Compare versions</button>
+        </div>
+        <div id="check-panel">
         <div id="drop" class="drop" tabindex="0">
           <strong>Drop a folder or spec files</strong>
           <span>YAML, JSON or GraphQL · multi-file specs with relative <code>$ref</code>s work · a dropped <code>.apiward.yaml</code> is used</span>
@@ -48,15 +53,29 @@
           <button type="button" class="chip" data-sample="orders">Orders (3.1, multi-file + config)</button>
           <button type="button" class="chip" data-sample="cinema">Cinema (3.2, new features)</button>
           <button type="button" class="chip" data-sample="graphql">GraphQL schema</button>
-          <button type="button" class="chip" data-sample="changes">Breaking changes (old and new)</button>
         </div>
-        <div class="old">
-          <h3>Breaking changes</h3>
-          <div id="old-set" hidden><span class="small">Compared with <strong id="old-name"></strong></span> <button type="button" class="link small" id="old-clear">Stop</button></div>
-          <div id="old-unset" class="small muted">
-            <button type="button" class="link" id="old-keep">Keep these files as the old version</button>, then edit or load the new one. Or load the old version:
-            <button type="button" class="link" id="old-files">files</button> · <button type="button" class="link" id="old-folder">folder</button> · <button type="button" class="link" id="old-url">URL</button>
+        </div>
+        <div id="compare-panel" hidden>
+          <div class="version" id="old-box">
+            <h3>1 · Old version</h3>
+            <div id="old-set" hidden><strong class="mono" id="old-name"></strong> <button type="button" class="link small" id="old-change">Change</button></div>
+            <div id="old-unset">
+              <button type="button" class="btn small" id="old-keep">Use the loaded files</button>
+              <p class="small muted">or drop it here, or open
+                <button type="button" class="link" id="old-files">files</button> ·
+                <button type="button" class="link" id="old-folder">folder</button> ·
+                <button type="button" class="link" id="old-url">URL</button></p>
+            </div>
           </div>
+          <div class="version" id="new-box">
+            <h3>2 · New version</h3>
+            <div><strong class="mono" id="new-name"></strong></div>
+            <p class="small muted">Edit it on the right, or drop another here, or open
+              <button type="button" class="link" data-as="pick-files">files</button> ·
+              <button type="button" class="link" data-as="pick-folder">folder</button> ·
+              <button type="button" class="link" data-as="open-url">URL</button></p>
+          </div>
+          <button type="button" class="chip" data-sample="changes">Show me an example</button>
           <input id="old-folder-input" type="file" webkitdirectory multiple hidden>
           <input id="old-file-input" type="file" multiple accept=".yaml,.yml,.json,.graphql,.graphqls,.gql" hidden>
         </div>
