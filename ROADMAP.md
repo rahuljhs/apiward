@@ -41,6 +41,7 @@ Prove the architecture end to end on real data before building the remaining par
 
 ## Phase 4: v1.1, developer loop and CI polish
 - [x] LSP server (`apiward lsp`) + VS Code extension ([docs/editors.md](docs/editors.md)); quick fixes and hover ✔
+- [x] `apiward check --fix` for clear mistakes
 - [ ] Watch mode, incremental checks
 - [x] GitHub Action ([action/](action/README.md)): rules and breaking changes on PRs, one updating comment, annotations, SARIF upload
 - [ ] GitLab template, Docker image, JUnit

@@ -183,9 +183,9 @@ type Fix =
   | { named: string; args?: unknown };                // e.g. add-problem-json-response
 ```
 
-Today, built-in rules offer fixes in the editor ([the list](../editors.md#vs-code)), written as a `Change` (packages/engine/src/fix.ts). Fixes declared by custom rules and `--fix` are still planned:
+Today, built-in rules offer fixes in the editor ([the list](../editors.md#vs-code)), written as a `Change` (packages/engine/src/fix.ts). Those marked `safe` have one sensible answer and don't change what the API means; `apiward check --fix` applies them. Fixes declared by custom rules are still planned.
 
-Fixes are applied by `apiward check --fix` and offered as LSP code actions. When editing YAML, comments and formatting are preserved, because the parser keeps exact source ranges.
+Comments and formatting are kept: an edit is made only if the new text parses to exactly the intended change.
 
 ## 6. Rule packs
 

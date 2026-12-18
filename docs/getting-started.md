@@ -73,6 +73,22 @@ rules:
   apiward/info-license: off
 ```
 
+### Fix the simple ones
+
+```sh
+npx apiward check --fix --dry-run   # show what would change
+npx apiward check --fix             # change the files
+```
+
+`--fix` corrects what has only one sensible answer and doesn't change what the API means:
+
+- misspelled fields and values, such as `sumary`
+- a `$ref` that differs from a definition only in capital letters
+- path parameters that aren't marked `required: true`
+- quotes around YAML text that some tools read as something else, such as `NO` or `16:9`
+
+It keeps your comments and formatting, changes only files in the project, and skips waived and baselined problems. Everything else needs a decision from you; the [VS Code extension](editors.md) offers quick fixes for some of it.
+
 ## 3. Already have a long list of problems?
 
 You don't have to fix an existing API before you can use Apiward. Record today's problems once, and only new ones count from then on:
