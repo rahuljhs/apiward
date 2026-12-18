@@ -5,7 +5,7 @@ import { parseJson } from "./syntax/json.ts";
 import { parseYaml } from "./syntax/yaml/index.ts";
 
 /** One change to a document's values. Comments and formatting around it stay as they are. */
-export type Change =
+export type FixChange =
   /** Replace a string, number or boolean. */
   | { readonly set: unknown; readonly at: readonly PointerSegment[] }
   | { readonly rename: string; readonly at: readonly PointerSegment[] }
@@ -18,7 +18,7 @@ export interface Fix {
   /** What it does, as an instruction: `Rename to "description"`. */
   readonly title: string;
   readonly doc: Document;
-  readonly change: Change;
+  readonly change: FixChange;
   /**
    * There is only one sensible answer and the API's meaning doesn't change, so it may be
    * applied without asking (`check --fix`). Leave it out when in doubt.
@@ -51,7 +51,7 @@ export function fixesFor(issue: Issue): readonly Fix[] {
  * The text edit for a change, or undefined when it can't be made safely. The edited
  * text is parsed again, and has to differ in exactly the way that was asked for.
  */
-export function editFor(doc: Document, change: Change): TextEdit | undefined {
+export function editFor(doc: Document, change: FixChange): TextEdit | undefined {
   const isYaml = isYamlUri(doc.uri);
   const wanted = JSON.stringify(applied(toValue(doc.root), change));
   if (wanted === undefined) return undefined;
@@ -68,7 +68,7 @@ export function editFor(doc: Document, change: Change): TextEdit | undefined {
  * Make several changes to one document. Those that can't be made safely are left out;
  * `made` has the others.
  */
-export function applyChanges(doc: Document, changes: readonly Change[]): { text: string; made: readonly Change[] } {
+export function applyChanges(doc: Document, changes: readonly FixChange[]): { text: string; made: readonly FixChange[] } {
   const isYaml = isYamlUri(doc.uri);
   const parse = isYaml ? parseYaml : parseJson;
   // Renames last and innermost first, so that every path still holds when its turn comes
@@ -91,7 +91,7 @@ export function applyChanges(doc: Document, changes: readonly Change[]): { text:
   }
 
   let current = doc;
-  const made: Change[] = [];
+  const made: FixChange[] = [];
   for (const change of ordered) {
     const e = editFor(current, change);
     if (e === undefined) continue;
@@ -112,7 +112,7 @@ function isSound(result: ParseResult): result is ParseResult & { readonly doc: D
 }
 
 /** The change made to plain values; undefined if it doesn't fit them. */
-function applied(root: unknown, change: Change): unknown {
+function applied(root: unknown, change: FixChange): unknown {
   const copy = JSON.parse(JSON.stringify(root)) as unknown;
   const path = [...change.at];
   const last = "set" in change || "rename" in change ? path.pop() : undefined;
@@ -148,7 +148,7 @@ function sameValue(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
-function* candidates(doc: Document, change: Change, isYaml: boolean): Generator<TextEdit> {
+function* candidates(doc: Document, change: FixChange, isYaml: boolean): Generator<TextEdit> {
   const parent = nodeAt(doc.root, "set" in change || "rename" in change ? change.at.slice(0, -1) : change.at);
   if (parent === undefined) return;
   const scalar = (v: unknown) => (isYaml ? yamlScalar(v) : JSON.stringify(v));

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { closest, editFor, parseJson, parseYaml, type Change } from "../src/index.ts";
+import { closest, editFor, parseJson, parseYaml, type FixChange } from "../src/index.ts";
 
 /** The text after a change, or undefined when it can't be made. */
-function edit(text: string, change: Change, uri = "file:///a.yaml"): string | undefined {
+function edit(text: string, change: FixChange, uri = "file:///a.yaml"): string | undefined {
   const { doc } = (uri.endsWith(".json") ? parseJson : parseYaml)(text, uri);
   assert.ok(doc);
   const e = editFor(doc, change);
@@ -12,7 +12,7 @@ function edit(text: string, change: Change, uri = "file:///a.yaml"): string | un
 
 describe("fixes: YAML", () => {
   const param = { name: "id", in: "path", required: true, schema: { type: "string" } };
-  const cases: [name: string, before: string, change: Change, after: string | undefined][] = [
+  const cases: [name: string, before: string, change: FixChange, after: string | undefined][] = [
     ["renames a key, keeping the comment", "a:\n  foo: 1 # why\n", { rename: "bar", at: ["a", "foo"] }, "a:\n  bar: 1 # why\n"],
     ["keeps the quotes of a key", "'foo': 1\n", { rename: "bar", at: ["foo"] }, "'bar': 1\n"],
     ["won't rename onto an existing key", "foo: 1\nbar: 2\n", { rename: "bar", at: ["foo"] }, undefined],
@@ -35,7 +35,7 @@ describe("fixes: YAML", () => {
 });
 
 describe("fixes: JSON", () => {
-  const json = (text: string, change: Change) => edit(text, change, "file:///a.json");
+  const json = (text: string, change: FixChange) => edit(text, change, "file:///a.json");
   it("follows the indentation around it", () =>
     assert.equal(json('{\n    "a": 1\n}\n', { add: "b", value: [{ n: 1 }], at: [] }), '{\n    "a": 1,\n    "b": [\n        {\n            "n": 1\n        }\n    ]\n}\n'));
   it("keeps one line on one line", () => assert.equal(json('{"a": [1]}', { append: 2, at: ["a"] }), '{"a": [1, 2]}'));
