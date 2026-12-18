@@ -65,7 +65,7 @@ class Editor {
     return this.diagnostics.get(uri)?.map((d) => d.code ?? d.message);
   }
   async start(options: Record<string, unknown> = {}): Promise<any> {
-    const r = await this.request("initialize", { processId: null, rootUri: null, capabilities: { workspace: { didChangeWatchedFiles: { dynamicRegistration: true } } }, initializationOptions: options });
+    const r = await this.request("initialize", { processId: null, rootUri: null, capabilities: { workspace: { didChangeWatchedFiles: { dynamicRegistration: true }, workspaceEdit: { documentChanges: true, resourceOperations: ["create"] } } }, initializationOptions: options });
     this.notify("initialized", {});
     return r;
   }
@@ -439,5 +439,27 @@ test("a project opened through a symbolic link, with names that git quotes", asy
   await e.start();
   e.open(uri, sdl.replace("  b: Int\n", ""));
   await e.until(() => (e.diagnostics.get(uri)?.length ?? 0) > 0, "a removed field");
+  await e.stop();
+});
+
+test("accepting a breaking change: a new waivers file, and one that is open with unsaved text", async () => {
+  const { dir } = repo({ ".apiward.yaml": CONFIG, "openapi.yaml": API, "schemas.yaml": PET });
+  const e = new Editor();
+  await e.start();
+  const [api, waivers] = [url(dir, "openapi.yaml"), url(dir, ".apiward/waivers.yaml")];
+  e.open(api, API.slice(0, API.indexOf("    delete:")));
+  const [d] = await e.until(() => only(e, api, "operation-removed").length > 0 && only(e, api, "operation-removed"), "a removed operation");
+  const ask = () => e.request("textDocument/codeAction", { textDocument: { uri: api }, range: d!.range, context: { diagnostics: [] } });
+  const ENTRY = '- change: operation-removed\n  api: "shop"\n  subject: "DELETE /pets"\n  reason: ""\n';
+  const [created] = await ask();
+  assert.equal(created.title, "Accept this breaking change in .apiward/waivers.yaml");
+  assert.deepEqual(created.edit.documentChanges[0], { kind: "create", uri: waivers, options: { ignoreIfExists: true } });
+  assert.equal(created.edit.documentChanges[1].edits[0].newText, ENTRY);
+  e.open(waivers, "# Why\n");
+  const [added] = await ask();
+  assert.deepEqual(added.edit.changes[waivers], [{ range: { start: { line: 1, character: 0 }, end: { line: 1, character: 0 } }, newText: ENTRY }]);
+  assert.deepEqual(added.data.fillIn.position, { line: 4, character: 11 });
+  e.change(waivers, `# Why\n${ENTRY}`);
+  assert.deepEqual(await ask(), [], "it's there already");
   await e.stop();
 });

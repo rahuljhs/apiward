@@ -29,13 +29,14 @@ declare module "vscode" {
   export interface ExtensionContext { readonly subscriptions: Disposable[]; readonly extensionPath: string }
   export class MarkdownString { constructor(value: string) }
   export class Hover { constructor(contents: MarkdownString, range?: Range) }
-  export class WorkspaceEdit { replace(uri: Uri, range: Range, newText: string): void }
+  export class WorkspaceEdit { createFile(uri: Uri, options: { readonly ignoreIfExists: boolean }): void; replace(uri: Uri, range: Range, newText: string): void }
   export class CodeActionKind { static readonly QuickFix: CodeActionKind; readonly value: string; contains(other: CodeActionKind): boolean }
   export class CodeAction {
     constructor(title: string, kind: CodeActionKind);
     edit?: WorkspaceEdit;
     diagnostics?: Diagnostic[];
     isPreferred?: boolean;
+    command?: { title: string; command: string; arguments: unknown[] };
   }
   export interface HoverProvider { provideHover(document: TextDocument, position: Position): Promise<Hover | undefined> }
   export interface CodeActionProvider {
@@ -49,9 +50,10 @@ declare module "vscode" {
     function registerCodeActionsProvider(selector: DocumentFilter, provider: CodeActionProvider, metadata: { readonly providedCodeActionKinds: readonly CodeActionKind[] }): Disposable;
     function registerDefinitionProvider(selector: DocumentFilter, provider: DefinitionProvider): Disposable;
   }
-  export namespace commands { function registerCommand(id: string, run: () => unknown): Disposable }
+  export namespace commands { function registerCommand(id: string, run: (...args: any[]) => unknown): Disposable }
   export namespace window {
     function createOutputChannel(name: string, options: { log: true }): LogOutputChannel;
+    function showTextDocument(document: TextDocument, options: { readonly selection: Range }): Promise<unknown>;
     function showInformationMessage(message: string): Promise<string | undefined>;
     function showErrorMessage(message: string, ...items: string[]): Promise<string | undefined>;
   }
@@ -64,6 +66,7 @@ declare module "vscode" {
     const onDidChangeTextDocument: Event<{ readonly document: TextDocument; readonly contentChanges: readonly unknown[] }>;
     const onDidChangeConfiguration: Event<{ affectsConfiguration(section: string): boolean }>;
     const onDidGrantWorkspaceTrust: Event<void>;
+    function openTextDocument(uri: Uri): Promise<TextDocument>;
     function createFileSystemWatcher(glob: string): FileSystemWatcher;
     function getConfiguration(section: string, scope?: Uri): { get<T>(key: string, fallback: T): T };
   }

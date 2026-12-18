@@ -48,6 +48,22 @@ exports.run = async () => {
   const [change] = await until(() => ours(uri).length > 0 && ours(uri), "a breaking change is shown");
   assert.equal(change.severity, vscode.DiagnosticSeverity.Warning);
   assert.match(change.message, /200[^]*Compared with main/);
+  const waivers = vscode.Uri.joinPath(root, ".apiward/waivers.yaml");
+  const [accept] = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", uri, change.range, vscode.CodeActionKind.QuickFix.value);
+  assert.equal(accept.title, "Accept this breaking change in .apiward/waivers.yaml");
+  assert.ok(await vscode.workspace.applyEdit(accept.edit));
+  await vscode.commands.executeCommand(accept.command.command, ...accept.command.arguments);
+  const editor = vscode.window.activeTextEditor;
+  assert.equal(editor.document.uri.toString(), waivers.toString());
+  await editor.document.save();
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.equal(ours(uri).length, 1, "an empty reason accepts nothing");
+  await editor.edit((e) => e.insert(editor.selection.active, "Intended"));
+  assert.match(editor.document.getText(), /^ {2}reason: "Intended"$/m);
+  await editor.document.save();
+  await until(() => ours(uri).length === 0, "accepted once the reason is saved");
+  await vscode.workspace.fs.delete(waivers);
+  await until(() => ours(uri).length > 0, "shown again without the waiver");
   await replace(doc, '"201"', '"200"');
   await until(() => ours(uri).length === 0, "undoing it clears it");
 

@@ -1,12 +1,13 @@
 import { basename, dirname } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { at, check, decodePointer, editFor, fixesFor, get, getEntry, isString, positionAt, type ApiConfig, type ApiGraph, type ApiSpec, type Change, type CheckOptions, type Document, type FormatPack, type Host, type Issue, type Node, type Position, type ProjectConfig, type RuleMeta, type Target } from "@apiward/engine";
+import { at, check, decodePointer, editFor, fixesFor, get, getEntry, HostError, isString, positionAt, type ApiConfig, type ApiGraph, type ApiSpec, type Change, type CheckOptions, type Document, type FormatPack, type Host, type Issue, type Node, type Position, type ProjectConfig, type RuleMeta, type Target } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 import { ConfigProblem, findConfig, readConfig, type ProjectRun } from "../project.ts";
 import { builtInRules, host as disk, packs, prepare, today, VERSION, withProjectRules } from "../runner.ts";
 import { sandboxUnsupported } from "../sandbox/index.ts";
 import { findBase } from "../base.ts";
+import { accepting } from "./accept.ts";
 import { Baseline, type Place } from "./breaking.ts";
 import { readMessages, writeMessage, type Message } from "./rpc.ts";
 
@@ -71,7 +72,10 @@ export class Server {
   private trusted = true;
   /** A git revision, "" for the main branch, or "off". */
   private compareWith = "";
-  private toldAboutBase = false;
+  /** The editor can create a file as part of a fix. */
+  private canCreate = false;
+  /** The changes that a problem in a project is about. */
+  private readonly changesOf = new WeakMap<Diagnostic, { readonly api: string; readonly changes: readonly Change[] }>();
   private toldAboutModules = false;
   private canWatch = false;
   private stopped = false;
@@ -104,14 +108,17 @@ export class Server {
 
   private async dispatch(method: string, params: Record<string, any>): Promise<unknown> {
     switch (method) {
-      case "initialize":
+      case "initialize": {
         this.trusted = params["initializationOptions"]?.trusted !== false;
         this.compareWith = String(params["initializationOptions"]?.compareWith ?? "").trim();
+        const edits = params["capabilities"]?.workspace?.workspaceEdit;
+        this.canCreate = edits?.documentChanges === true && edits.resourceOperations?.includes("create") === true;
         this.canWatch = params["capabilities"]?.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
         return {
           capabilities: { positionEncoding: "utf-16", textDocumentSync: { openClose: true, change: 1, save: true }, definitionProvider: true, hoverProvider: true, codeActionProvider: { codeActionKinds: ["quickfix"] } },
           serverInfo: { name: "apiward", version: VERSION },
         };
+      }
       case "initialized":
         if (this.canWatch) {
           const watchers = ["**/*.{yaml,yml,json,graphql,graphqls,gql}", "**/*.{ts,js,mts,mjs}", "**/apiward.lock"].map((globPattern) => ({ globPattern }));
@@ -325,7 +332,7 @@ export class Server {
       if (unit.run !== undefined) {
         const found: Found = (unit.removed = new Map());
         for (const { api, result } of await unit.baseline.removed(today(), unit.run.acceptedChanges)) {
-          for (const change of result?.changes ?? []) if (change.fails) add(found, config.uri, changeDiagnostic([change], TOP, base.name, api));
+          for (const change of result?.changes ?? []) if (change.fails) add(found, config.uri, this.changeDiagnostic([change], TOP, base.name, api));
         }
       }
     } catch (err) {
@@ -348,11 +355,17 @@ export class Server {
         if (group === undefined) groups.set(key, { place, changes: [change] });
         else if (!group.changes.some((c) => c.message === change.message)) group.changes.push(change);
       }
-      for (const { place, changes } of groups.values()) add(found, place.uri, changeDiagnostic(changes, rangeOf(place.start, place.end), baseline.base.name, project ? api.id : undefined));
+      for (const { place, changes } of groups.values()) add(found, place.uri, this.changeDiagnostic(changes, rangeOf(place.start, place.end), baseline.base.name, project ? api.id : undefined));
     } catch (err) {
       this.log(2, `${api.id}: breaking changes aren't shown: ${(err as Error).message}`);
     }
     return found;
+  }
+
+  private changeDiagnostic(changes: readonly Change[], range: LspRange, base: string, api: string | undefined): Diagnostic {
+    const d = changeDiagnostic(changes, range, base, api);
+    if (api !== undefined && changes[0]?.fails) this.changesOf.set(d, { api, changes });
+    return d;
   }
 
   private async checkApi(unit: Unit, api: ApiSpec, options: Omit<CheckOptions, "host">, config?: ProjectConfig): Promise<void> {
@@ -485,7 +498,7 @@ export class Server {
   // -------------------------------------------------------------------------
   // Quick fixes
 
-  private quickFixes(clientUri: string, range: LspRange, only: readonly string[] | undefined): unknown {
+  private async quickFixes(clientUri: string, range: LspRange, only: readonly string[] | undefined): Promise<unknown> {
     const uri = normalize(clientUri);
     const unit = uri === undefined || !this.open.has(uri) ? undefined : this.unitOf(uri);
     if (unit === undefined || (only !== undefined && !only.some((k) => k === "" || k === "quickfix"))) return [];
@@ -512,6 +525,47 @@ export class Server {
             ...(i === 0 && { isPreferred: true }),
             edit: { changes: { [this.clientUri(fix.doc.uri)]: [{ range: where, newText: edit.text }] } },
           });
+        });
+      }
+    }
+    actions.push(...(await this.acceptances(unit, uri as string, range)));
+    return actions;
+  }
+
+  /** Accept a breaking change: an entry in the waivers file, whose reason has to be filled in. */
+  private async acceptances(unit: Unit, uri: string, range: LspRange): Promise<unknown[]> {
+    const { config } = unit;
+    const here = [...[...unit.apis.values()].map((a) => a.found), unit.removed ?? (new Map() as Found)].flatMap((f) => f.get(uri) ?? []);
+    const about = here.filter((d) => this.changesOf.has(d) && overlaps(d.range, range));
+    if (config === undefined || about.length === 0) return [];
+    let text: string | undefined;
+    try {
+      text = this.open.get(config.waivers)?.text ?? (await disk.readText(config.waivers));
+    } catch (err) {
+      if (!(err instanceof HostError && err.code === "not-found") || !this.canCreate) return [];
+    }
+    const target = this.clientUri(config.waivers);
+    const name = config.waivers.startsWith(config.root) ? decodeURIComponent(config.waivers.slice(config.root.length)) : basename(fileURLToPath(config.waivers));
+    const actions: unknown[] = [];
+    const seen = new Set<string>();
+    for (const d of about) {
+      const { api, changes } = this.changesOf.get(d) as { api: string; changes: readonly Change[] };
+      for (const change of changes.slice(0, MAX_LISTED)) {
+        const id = `${api} ${change.kind} ${change.subject}`;
+        const entry = seen.has(id) ? undefined : accepting(text ?? "", config.waivers, api, change);
+        seen.add(id);
+        if (entry === undefined) continue;
+        const edits = [{ range: rangeOf(entry.at, entry.at), newText: entry.text }];
+        actions.push({
+          title: changes.length === 1 ? `Accept this breaking change in ${name}` : `Accept in ${name}: ${change.message}`,
+          kind: "quickfix",
+          diagnostics: [d],
+          edit:
+            text !== undefined
+              ? { changes: { [target]: edits } }
+              : { documentChanges: [{ kind: "create", uri: target, options: { ignoreIfExists: true } }, { textDocument: { uri: target, version: null }, edits }] },
+          // For our own extension: where to go on typing
+          data: { fillIn: { uri: target, position: rangeOf(entry.reason, entry.reason).start } },
         });
       }
     }
