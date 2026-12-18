@@ -11,7 +11,7 @@ paths:
         - name: limit
           in: query
           description: How many tasks to return
-          schema: { type: integer, maximum: 100 }
+          schema: { type: integer, maximum: 50 }
       responses:
         "200":
           description: The tasks
@@ -20,24 +20,11 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/Task" }
-  /tasks/{id}:
+  /lists/{id}:
     get:
-      operationId: getTask
-      summary: Get one task
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: The task's ID
-          schema: { type: string }
+      summary: Get a list
       responses:
-        "200":
-          description: The task
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Task" }
-        "404":
-          description: No such task
+        "200": { description: The list }
 components:
   schemas:
     Task:
