@@ -1,6 +1,6 @@
 # 0009: GraphQL spike: what the format-pack interface needs before v1.0
 
-- Status: Proposed
+- Status: Accepted (items 1–5 and 7 implemented; the interface is ready to freeze for v1.0)
 - Date: 2026-12-17
 
 ## Context
@@ -51,19 +51,19 @@ Keep the interface. These parts worked unchanged:
 
 Before freezing the interface at v1.0, make these changes, roughly in order of importance:
 
-1. **`ApiGraph.entry` should be optional when `roots` is set.** `checkApi` stops when there is no `entry`, and crash reports point at it. For a file set the "entry" is arbitrary; the spike uses the first file. The engine should use `roots[0]` for file sets and treat `entry` as meaningful only for entry-plus-references formats.
+1. ✅ *Done (56dabd7).* **`ApiGraph.entry` should be optional when `roots` is set.** `checkApi` stops when there is no `entry`, and crash reports point at it. For a file set the "entry" is arbitrary; the spike uses the first file. The engine should use `roots[0]` for file sets and treat `entry` as meaningful only for entry-plus-references formats.
 
-2. **Add a discriminator to `TypeDef`.** A map whose values have different kinds can't give each value its own semantic type. GraphQL's `types` map mixes objects, inputs and enums; AsyncAPI and protobuf will hit the same problem. The spike works around it with distinct property names (`fields` / `inputFields` / `values`). Proposal: `TypeDef.select?: { key: string; types: Record<string, string> }`. The walker would read `key` on the node (e.g. `kind: "INPUT_OBJECT"`) to choose the child type.
+2. ✅ *Done.* `TypeDef.select: { key?, types }`; without `key`, a scalar's own value picks the type (OpenAPI uses it so only `deprecated: true` is a Deprecation). GraphQL definitions are now `ObjectType`, `InterfaceType`, `UnionType`, `EnumType`, `InputObjectType`, `ScalarType`. The distinct `fields` / `inputFields` / `values` keys stay: they keep pointers (and fingerprints) self-describing. **Add a discriminator to `TypeDef`.** A map whose values have different kinds can't give each value its own semantic type. GraphQL's `types` map mixes objects, inputs and enums; AsyncAPI and protobuf will hit the same problem. The spike works around it with distinct property names (`fields` / `inputFields` / `values`). Proposal: `TypeDef.select?: { key: string; types: Record<string, string> }`. The walker would read `key` on the node (e.g. `kind: "INPUT_OBJECT"`) to choose the child type.
 
-3. **Let packs say where shared concepts are.** `Operation` (a field of the query, mutation or subscription root type) and `Deprecation` (`@deprecated`) depend on name resolution, not on tree shape, so a structural type tree can't express them. Proposal: `FormatPack.concepts?(graph): Iterable<{ concept; doc; pointer; node }>`, computed from the pack's own model, which the engine merges into the visit stream for FR-FMT-4 rules.
+3. ✅ *Done.* Rules visit concepts with `visit: { "concept:Field": fn }` (`visit.concept` is set), so Tier 1/3 selectors `{ concept: Field }` work unchanged. Structural concepts come from the type tree (`TypeDef.concepts`, and `childConcepts` for children of maps/lists, e.g. OpenAPI `properties` → Field, `components.schemas` → Type); name-dependent ones from `FormatPack.concepts(graph, version)` (GraphQL Operation and Deprecation), dispatched after the walk and before `end`, only when some rule visits a concept. Each concept fires once per node. **Let packs say where shared concepts are.** `Operation` (a field of the query, mutation or subscription root type) and `Deprecation` (`@deprecated`) depend on name resolution, not on tree shape, so a structural type tree can't express them. Proposal: `FormatPack.concepts?(graph): Iterable<{ concept; doc; pointer; node }>`, computed from the pack's own model, which the engine merges into the visit stream for FR-FMT-4 rules.
 
-4. **Separate "references the walker follows" from "names a rule can resolve".** `refOf` returns `undefined` for GraphQL, because following named types during the walk would visit each type many times. As a result, `RuleContext.resolve` can't take a rule from a field's type to its definition. Proposal: `FormatPack.resolveName?(graph, name): Target | undefined`, exposed on `RuleContext`. Custom Tier 1 rules need it for GraphQL selectors such as "fields whose type is a connection".
+4. ✅ *Done.* `FormatPack.resolveName(graph, name)` → `RuleContext.resolveName(name)`: GraphQL type names; OpenAPI components (`Pet` = a schema, or `responses/NotFound`). **Separate "references the walker follows" from "names a rule can resolve".** `refOf` returns `undefined` for GraphQL, because following named types during the walk would visit each type many times. As a result, `RuleContext.resolve` can't take a rule from a field's type to its definition. Proposal: `FormatPack.resolveName?(graph, name): Target | undefined`, exposed on `RuleContext`. Custom Tier 1 rules need it for GraphQL selectors such as "fields whose type is a connection".
 
-5. **Give `Diagnostic` an optional severity.** The engine treats every diagnostic as an error. `graphql/executable-definition` (a query inside a schema file) should be a warning, and so should YAML's unknown tags and duplicate keys.
+5. ✅ *Done (56dabd7).* **Give `Diagnostic` an optional severity.** The engine treats every diagnostic as an error. `graphql/executable-definition` (a query inside a schema file) should be a warning, and so should YAML's unknown tags and duplicate keys.
 
 6. **Document what `version` means for formats without an in-document version.** The pack returns the spec edition it validates against (`"2025"`). A config field `apis.<id>.version` would let a team pin an older edition.
 
-7. **Document or tighten `classify` fallbacks.** When a kind doesn't list a direction, `classify` falls back to `both` and then `breaking`. Catalogs must spell out `none`, or the default should be `safe` for `none`. This easily causes misclassification; the spike lists every direction it uses.
+7. ✅ *Done.* A listed direction wins; an unlisted `none` (no request or response data) is `safe`; unlisted `input`/`output` fall back to `both`, then `breaking`. No existing classification changed (all catalogs already listed `none` where it matters). **Document or tighten `classify` fallbacks.** When a kind doesn't list a direction, `classify` falls back to `both` and then `breaking`. Catalogs must spell out `none`, or the default should be `safe` for `none`. This easily causes misclassification; the spike lists every direction it uses.
 
 8. **Smaller items:**
    - `ChangeSide` could take an optional `key`, to point at a name the way `reportAt(…, keyOf)` does. `reportAt` needs the parent node for that, which every pack will have to carry.

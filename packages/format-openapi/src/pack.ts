@@ -1,4 +1,4 @@
-import { get, isString, parseJson, parseYaml, type FormatPack, type ParseResult } from "@apiward/engine";
+import { get, getEntry, isString, parseJson, parseYaml, type ApiGraph, type FormatPack, type ParseResult, type Target } from "@apiward/engine";
 import { assemble } from "./assemble.ts";
 import { openapiChangeCatalog } from "./diff/catalog.ts";
 import { recommendedRules } from "./recommended/index.ts";
@@ -16,6 +16,20 @@ function isYaml(uri: string): boolean {
 /** JSON or YAML, chosen by file extension (`.yaml`/`.yml` → YAML). */
 function parse(text: string, uri: string): ParseResult {
   return isYaml(uri) ? parseYaml(text, uri) : parseJson(text, uri);
+}
+
+/**
+ * A component by name: "Pet" (a schema) or "<section>/<name>", e.g. "responses/NotFound",
+ * "parameters/limit" (ADR 0009 item 4). Looks in the entry document's components.
+ */
+function resolveName(graph: ApiGraph, name: string): Target | undefined {
+  const doc = graph.entry;
+  if (doc === undefined) return undefined;
+  const slash = name.indexOf("/");
+  const section = slash === -1 ? "schemas" : name.slice(0, slash);
+  const key = slash === -1 ? name : name.slice(slash + 1);
+  const entry = getEntry(get(get(doc.root, "components"), section), key);
+  return entry === undefined ? undefined : { doc, node: entry.value, pointer: ["components", section, key] };
 }
 
 function family(version: string) {
@@ -51,4 +65,5 @@ export const openapiPack: FormatPack = {
   compliance: (version) => complianceRules(family(version)),
   recommended: (version) => recommendedRules(family(version)),
   diff: openapiChangeCatalog,
+  resolveName,
 };

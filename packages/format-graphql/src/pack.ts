@@ -1,5 +1,6 @@
 import type { FormatPack } from "@apiward/engine";
 import { assembleFiles } from "./assemble.ts";
+import { graphqlConcepts, graphqlResolveName } from "./concepts.ts";
 import { graphqlDiff } from "./diff/index.ts";
 import { complianceRules } from "./rules/index.ts";
 import { parseGraphql } from "./syntax/parser.ts";
@@ -27,4 +28,6 @@ export const graphqlPack: FormatPack = {
   refOf: () => undefined,
   compliance: () => complianceRules,
   diff: graphqlDiff,
+  concepts: graphqlConcepts,
+  resolveName: graphqlResolveName,
 };

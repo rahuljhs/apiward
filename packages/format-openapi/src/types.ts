@@ -41,6 +41,7 @@ function build(family: Family): SemanticTypeTree {
     PathItemMap: { additionalProperties: "PathItem" },
 
     Operation: {
+      concepts: ["Operation"],
       properties: {
         externalDocs: "ExternalDocs",
         parameters: "ParameterList",
@@ -54,7 +55,7 @@ function build(family: Family): SemanticTypeTree {
 
     ParameterList: { items: "Parameter" },
     ParameterMap: { additionalProperties: "Parameter" },
-    Parameter: { properties: { schema: "Schema", content: "MediaTypeMap", examples: "ExampleMap" } },
+    Parameter: { properties: { schema: "Schema", content: "MediaTypeMap", examples: "ExampleMap" }, concepts: ["Argument"] },
 
     RequestBody: { properties: { content: "MediaTypeMap" } },
     RequestBodyMap: { additionalProperties: "RequestBody" },
@@ -90,7 +91,7 @@ function build(family: Family): SemanticTypeTree {
 
     Components: {
       properties: {
-        schemas: "SchemaMap",
+        schemas: "ComponentSchemaMap",
         responses: "ResponseMap",
         parameters: "ParameterMap",
         examples: "ExampleMap",
@@ -104,10 +105,20 @@ function build(family: Family): SemanticTypeTree {
     },
 
     SchemaMap: { additionalProperties: "Schema" },
+    // Named schemas are the format's types; schemas under `properties` are its fields.
+    ComponentSchemaMap: { additionalProperties: "Schema", childConcepts: ["Type"] },
+    PropertyMap: { additionalProperties: "Schema", childConcepts: ["Field"] },
+    EnumList: { items: "EnumEntry" },
+    EnumEntry: { concepts: ["EnumValue"] },
+    // Only `deprecated: true` is a Deprecation: the scalar's own value picks the type.
+    DeprecatedFlag: { select: { types: { true: "Deprecation" } } },
+    Deprecation: { concepts: ["Deprecation"] },
+    Description: { concepts: ["Description"] },
     SchemaList: { items: "Schema" },
     Schema: {
       properties: {
-        properties: "SchemaMap",
+        properties: "PropertyMap",
+        enum: "EnumList",
         items: "Schema",
         allOf: "SchemaList",
         oneOf: "SchemaList",
@@ -117,8 +128,8 @@ function build(family: Family): SemanticTypeTree {
         externalDocs: "ExternalDocs",
         ...(is31 && {
           prefixItems: "SchemaList",
-          patternProperties: "SchemaMap",
-          $defs: "SchemaMap",
+          patternProperties: "PropertyMap",
+          $defs: "ComponentSchemaMap",
           dependentSchemas: "SchemaMap",
           contains: "Schema",
           propertyNames: "Schema",
@@ -131,7 +142,18 @@ function build(family: Family): SemanticTypeTree {
       },
     },
   };
+  // Shared concepts on common fields (FR-FMT-4): descriptions and deprecation flags.
+  const withDescription = ["Info", "Server", "ServerVariable", "PathItem", "Operation", "Parameter", "RequestBody", "MediaType", "Response", "Header", "Example", "Link", "SecurityScheme", "Tag", "ExternalDocs", "Schema"];
+  const withDeprecated = ["Operation", "Parameter", "Header", "Schema"];
+  for (const name of withDescription) addProperty(types, name, "description", "Description");
+  for (const name of withDeprecated) addProperty(types, name, "deprecated", "DeprecatedFlag");
   return { root: "Root", types };
+}
+
+function addProperty(types: Record<string, TypeDef>, name: string, key: string, type: string): void {
+  const def = types[name];
+  if (def === undefined) throw new Error(`unknown type ${name}`);
+  types[name] = { ...def, properties: { ...def.properties, [key]: type } };
 }
 
 const trees: Record<Family, SemanticTypeTree> = { "3.0": build("3.0"), "3.1": build("3.1") };

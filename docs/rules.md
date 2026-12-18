@@ -124,6 +124,8 @@ Apiward is format-neutral ([ADR 0007](adr/0007-format-packs.md)). A rule reaches
 | **Format type** | `given: { type: ObjectType }` with `formats: [graphql]` | That format only |
 | **JSONPath** | `given: $.paths[*]` | Formats whose tree has that shape; declare `formats:` to be explicit |
 
+Concepts available: `Operation`, `Type`, `Field`, `Argument`, `EnumValue`, `Deprecation`, `Description` (ADR 0007, 0009). TypeScript rules (Tier 3) and built-in rules use the same names: a visitor keyed `"concept:Field"` runs for every field in every format that maps it.
+
 ```yaml
 # One naming rule for REST and GraphQL
 acme/field-casing:
