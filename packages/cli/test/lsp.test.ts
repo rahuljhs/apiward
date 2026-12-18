@@ -228,13 +228,16 @@ test("closing a file while it is being checked leaves nothing behind", async () 
   const sent: Message[] = [];
   const server = new Server((m) => sent.push(m), 0);
   const last = () => (sent.filter((m) => m.method === "textDocument/publishDiagnostics" && (m.params as any).uri === spec).at(-1)?.params as any)?.diagnostics ?? [];
-  for (let turns = 0; turns < 40; turns++) {
+  const finished = () => sent.some((m) => ((m.params as any)?.diagnostics?.length ?? 0) > 0);
+  const limit = Date.now() + 30_000;
+  // Close later and later, at every stage of a check, until one finishes before the close
+  for (let turns = 0; !finished(); turns = Math.ceil(turns * 1.1) + 1) {
+    assert.ok(Date.now() < limit, "no check finished");
     await server.handle({ method: "textDocument/didOpen", params: { textDocument: { uri: spec, text } } });
-    for (let i = 0; i < turns; i++) await new Promise((r) => setImmediate(r));
+    for (let i = 0; i < turns && !finished(); i++) await new Promise((r) => setImmediate(r));
     await server.handle({ method: "textDocument/didClose", params: { textDocument: { uri: spec } } });
-    await new Promise((r) => setTimeout(r, 25));
+    do await new Promise((r) => setTimeout(r, 10)); while ((server as unknown as { running: boolean }).running);
     assert.deepEqual(last(), [], `closed after ${turns} turns`);
   }
-  assert.ok(sent.some((m) => ((m.params as any)?.diagnostics?.length ?? 0) > 0), "some checks finished before the close");
   server.stop();
 });
