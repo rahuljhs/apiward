@@ -90,6 +90,83 @@ describe("apiward diff", () => {
     rmSync(join(dir, ".apiward"), { recursive: true, force: true });
   });
 
+  describe("APIs matched with the base revision's config", () => {
+    const v1 = spec({ withList: true, requiredParam: false });
+    const broken = spec({ withList: false, requiredParam: false });
+    const config = (text: string) => writeFileSync(join(dir, ".apiward.yaml"), text);
+    const remove = (...files: string[]) => files.forEach((f) => rmSync(join(dir, f), { recursive: true, force: true }));
+    /** Commit a project with APIs v1 and v2, then start the "PR" from it. */
+    const commitBase = (v2 = "{ entry: specs/v2.json }") => {
+      remove("moved", ".apiward");
+      mkdirSync(join(dir, "specs"), { recursive: true });
+      writeFileSync(join(dir, "specs/v1.json"), v1);
+      writeFileSync(join(dir, "specs/v2.json"), v1);
+      config(`apis:\n  v1: { entry: specs/v1.json }\n  v2: ${v2}\n`);
+      git("add", "-A");
+      git("commit", "-qm", "two APIs", "--allow-empty");
+    };
+
+    it("an API removed from the config is a breaking change, and can be acknowledged", () => {
+      commitBase();
+      remove("specs/v2.json");
+      config("apis:\n  v1: { entry: specs/v1.json }\n");
+      const r = run("diff", "--base", "HEAD");
+      assert.equal(r.status, 2, r.stdout + r.stderr);
+      assert.match(r.stdout, /breaking API "v2" was removed from the project +api-removed +specs\/v2\.json:1:1 \(in HEAD\)/);
+      assert.match(r.stdout, /to accept: - \{ change: api-removed, api: v2, subject: "v2", reason: "…" \}/);
+      assert.doesNotMatch(r.stdout, /undefined/);
+      assert.match(run("diff", "--base", "HEAD", "--format", "markdown").stdout, /API "v2" was removed/);
+      assert.equal(run("diff", "--base", "HEAD", "--api", "v1").status, 0, "--api limits removals too");
+
+      mkdirSync(join(dir, ".apiward"));
+      writeFileSync(join(dir, ".apiward/waivers.yaml"), '- { change: api-removed, api: v2, subject: "v2", reason: "No clients left" }\n');
+      const accepted = run("diff", "--base", "HEAD");
+      assert.equal(accepted.status, 0, accepted.stdout);
+      assert.match(accepted.stdout, /acknowledged: No clients left/);
+    });
+
+    it("removing it from the config alone counts; removing a retired API is allowed", () => {
+      commitBase();
+      config("apis:\n  v1: { entry: specs/v1.json }\n");
+      assert.equal(run("diff", "--base", "HEAD").status, 2);
+      commitBase("{ entry: specs/v2.json, status: retired }");
+      config("apis:\n  v1: { entry: specs/v1.json }\n");
+      const r = run("diff", "--base", "HEAD");
+      assert.equal(r.status, 0, r.stdout);
+      assert.match(r.stdout, /API "v2" was removed from the project \(allowed\)/);
+    });
+
+    it("a moved spec is compared with its old self; a renamed ID is not a removal", () => {
+      commitBase();
+      mkdirSync(join(dir, "moved"));
+      writeFileSync(join(dir, "moved/v2.json"), broken);
+      remove("specs/v2.json");
+      config("apis:\n  renamed: { entry: specs/v1.json }\n  v2: { entry: moved/v2.json }\n");
+      const r = run("diff", "--base", "HEAD");
+      assert.equal(r.status, 2, r.stdout + r.stderr);
+      assert.match(r.stdout, /GET \/orders was removed/);
+      assert.doesNotMatch(r.stdout, /api-removed|new API|predecessor/);
+    });
+
+    it("an ID reused for a new version still compares each file with itself", () => {
+      commitBase();
+      writeFileSync(join(dir, "specs/v3.json"), broken);
+      config("apis:\n  old: { entry: specs/v2.json }\n  v1: { entry: specs/v1.json }\n  v2: { entry: specs/v3.json, supersedes: old }\n");
+      const r = run("diff", "--base", "HEAD");
+      remove("specs/v3.json");
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.match(r.stdout, /v2 \(compared with old, its predecessor/);
+    });
+
+    it("a spec that is missing but still configured is exit 3 and says so", () => {
+      commitBase();
+      remove("specs/v2.json");
+      const r = run("diff", "--base", "HEAD");
+      assert.equal(r.status, 3);
+      assert.match(r.stdout, /v2: its entry file can't be read/);
+    });
+  });
+
   it("two files; markdown changelog; bad revision is exit 3", () => {
     writeFileSync(join(dir, "old.json"), spec({ withList: true, requiredParam: false }));
     writeFileSync(join(dir, "new.json"), spec({ withList: false, requiredParam: false }));

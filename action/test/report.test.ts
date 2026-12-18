@@ -73,6 +73,9 @@ describe("action report", () => {
     const md = renderReport({ ...rest, exitCode: 3, failures: ["apiward check: bad <config>"] });
     assert.match(md, /^### ❌ Apiward: could not finish/);
     assert.match(md, /bad &lt;config&gt;/);
+    const unread = renderReport(input([], [], { exitCode: 3, diff: { apis: [{ api: "a", note: "can't be read", failed: true }] } }));
+    assert.equal(unread.match(/can't be read/g)?.length, 1);
+    assert.match(unread, /Could not finish\n\n- a: can't be read/);
   });
 
   it("neutralizes Markdown, HTML, mentions and issue links from specs", () => {

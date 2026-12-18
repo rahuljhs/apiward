@@ -114,6 +114,43 @@ export function diffExitCode(result: DiffResult): 0 | 2 | 3 {
   return result.summary.failing > 0 ? 2 : 0;
 }
 
+/** A whole API that is no longer in the project. Every format has this kind; it isn't in the packs' catalogs. */
+export const API_REMOVED: ChangeKind = {
+  id: "api-removed",
+  description: "An API was removed from the project",
+  classify: "breaking",
+  why: "Nothing checks or publishes this contract any more, so its clients can lose every operation at once.",
+};
+
+/**
+ * The result for an API that the base revision has and the new one doesn't.
+ * Allowed when the base already marked it `retired`. `uri` is where the API
+ * was in the base revision, relative to the project root.
+ */
+export function removedApi(api: string, uri: string, retired: boolean, options: DiffOptions = {}): DiffResult {
+  const ack = findAck({ kind: API_REMOVED.id, subject: api }, options);
+  const change: Change = {
+    kind: API_REMOVED.id,
+    class: "breaking",
+    direction: "none",
+    message: `API "${api}" was removed from the project`,
+    subject: api,
+    why: API_REMOVED.why,
+    before: { uri, pointer: "", start: { line: 1, column: 1 } },
+    ...(ack ? { acknowledged: acknowledged(ack) } : {}),
+    fails: !retired && ack === undefined,
+  };
+  return { lineage: "same-version", changes: [change], summary: summarize([change]), toolErrors: [] };
+}
+
+function acknowledged(ack: Acknowledgement): NonNullable<Change["acknowledged"]> {
+  return {
+    reason: ack.reason,
+    ...(ack.owner !== undefined ? { owner: ack.owner } : {}),
+    ...(ack.expires !== undefined ? { expires: ack.expires } : {}),
+  };
+}
+
 function toChange(r: RawChange, kind: ChangeKind, lineage: Lineage, options: DiffOptions): Change {
   const cls = classify(kind, r.direction);
   const ack = cls === "safe" ? undefined : findAck(r, options);
@@ -127,21 +164,13 @@ function toChange(r: RawChange, kind: ChangeKind, lineage: Lineage, options: Dif
     why: kind.why,
     ...(r.before ? { before: locate(r.before, options.root) } : {}),
     ...(r.after ? { after: locate(r.after, options.root) } : {}),
-    ...(ack
-      ? {
-          acknowledged: {
-            reason: ack.reason,
-            ...(ack.owner !== undefined ? { owner: ack.owner } : {}),
-            ...(ack.expires !== undefined ? { expires: ack.expires } : {}),
-          },
-        }
-      : {}),
+    ...(ack ? { acknowledged: acknowledged(ack) } : {}),
     fails: cls === "breaking" && lineage === "same-version" && ack === undefined,
   };
   return change;
 }
 
-function findAck(r: RawChange, options: DiffOptions): Acknowledgement | undefined {
+function findAck(r: Pick<RawChange, "kind" | "subject">, options: DiffOptions): Acknowledgement | undefined {
   for (const a of options.acknowledgements ?? []) {
     if (a.kind !== r.kind && a.kind !== "*") continue;
     const matches = a.subject.endsWith("*") ? r.subject.startsWith(a.subject.slice(0, -1)) : a.subject === r.subject;
