@@ -26,7 +26,7 @@ Prove the architecture end to end on real data before building the remaining par
 7. [x] RFC 9535 JSONPath (CTS 753/753); selector compiler moves to Phase 3 with Tier 1 rules
 8. [x] JSON Schema validator: 2020-12, OAS 3.0 dialect, draft-04 (official suite: 100% of applicable cases); used by `schema-valid` (FR-SC-1) and `examples-valid` (FR-SC-3)
 9. [x] YAML 1.2 parser with positions (yaml-test-suite 402/402), alias-expansion limits, ambiguous-scalar warnings (FR-CP-3)
-10. [ ] GraphQL spike (types + change catalog only) to validate the `FormatPack` interface (NFR-EXT-3)
+10. [x] GraphQL spike to validate the `FormatPack` interface (NFR-EXT-3): grew into a working pack (SDL parser, 12 compliance rules, 28 change kinds; GitHub schema in 75 ms). Interface changes before v1.0 freeze: ADR 0009 (items 1 and 5 done)
 
 ## Phase 3: v1.0, "the Optic replacement" (OpenAPI)
 - [ ] Project model: config, APIs, entry resolution, shared fragments, `init` (FR-IN)
