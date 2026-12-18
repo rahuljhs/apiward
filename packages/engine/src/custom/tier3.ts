@@ -197,7 +197,7 @@ export function tier3Rules(modules: readonly Tier3Module[], runner: Tier3Runner)
     return {
       visit: {},
       end: () => {
-        for (const doc of rootsOf(ctx)) for (const q of given.queries) for (const loc of selectPath(doc, q)) add(loc);
+        for (const doc of rootsOf(ctx)) for (const q of given.queries) for (const loc of selectPath(ctx, doc, q, true)) add(loc);
       },
       endAsync,
     };

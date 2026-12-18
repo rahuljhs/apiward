@@ -80,7 +80,11 @@ export type Comparable = Literal | JsonPathQuery | FunctionCall;
 
 export type FunctionArg = Literal | JsonPathQuery | FunctionCall | LogicalExpr;
 
-export type FunctionName = "length" | "count" | "match" | "search" | "value";
+/**
+ * RFC 9535's five functions, plus two function extensions (§2.4) for API rules:
+ * `key(@)`, the member name or array index a node sits under, and `type(@)`, its JSON type.
+ */
+export type FunctionName = "length" | "count" | "match" | "search" | "value" | "key" | "type";
 
 export interface FunctionCall {
   readonly kind: "call";
@@ -97,6 +101,8 @@ export const FUNCTIONS: Readonly<Record<FunctionName, { readonly params: readonl
   match: { params: ["value", "value"], result: "logical" },
   search: { params: ["value", "value"], result: "logical" },
   value: { params: ["nodes"], result: "value" },
+  key: { params: ["nodes"], result: "value" },
+  type: { params: ["nodes"], result: "value" },
 };
 
 /** A singular query selects at most one node: only name and index selectors, no descendants (§2.3.5.1). */

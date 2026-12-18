@@ -30,7 +30,7 @@ rules:
     why: >
       Consumers parse one error shape for all endpoints. RFC 9457 is the standard.
     docs: https://wiki.acme.example/api/errors
-    given: $.paths[*][*].responses[?(@property >= '400')]
+    given: $.paths[*][*].responses[?key(@) >= '400']
     then:
       field: content
       function: hasKey
@@ -66,6 +66,8 @@ Required fields: `given`, one of `then` / `assert` / `function`, and `message`. 
 | `unique` | No duplicates across the selection (e.g. `operationId`) |
 | `xor` / `or` | Exactly one / at least one of several fields |
 | `refTarget` | `$ref` points into an allowed location |
+
+JSONPath sees through `$ref`s, also into other files, and returns each place once. Set `resolved: false` to query the entry document as written. Two functions extend the standard ones in filters: `key(@)` is the name a value sits under, and `type(@)` its JSON type (`$.paths[?search(key(@), 'admin')]`, `$..[?type(@) == 'array']`).
 
 **Semantic selectors** are shortcuts that follow OpenAPI structure through `$ref`s and work across versions:
 
@@ -205,9 +207,24 @@ apiward rules test acme/error-format --watch
 apiward rules lint               # missing why/docs/tests, slow selectors, ID collisions
 ```
 
-## 8. Spectral compatibility (v1.x)
+## 8. Importing a Spectral ruleset
 
-`apiward import spectral .spectral.yaml` converts `given`/`then`/core functions to Tier 1, maps `spectral:oas` rules to their Apiward equivalents, and wraps JS custom functions as Tier 3 rules where they only use the document and options. Anything that can't be converted is listed with a reason.
+```bash
+apiward import spectral                      # .spectral.yaml in this folder
+apiward import spectral rules.yaml --namespace acme --output ./acme-rules
+```
+
+This writes a rule pack (§6) that is yours to edit, and a starter `.apiward.yaml` if there is none. An existing config is never changed; the command prints the line to add.
+
+| In the ruleset | Becomes |
+|---|---|
+| Rules using Spectral's core functions | Tier 1 rules with the same meaning. JavaScript filters, `@property`, `^` and aliases are rewritten as standard JSONPath |
+| `extends: spectral:oas`, and severities of its rules | The matching Apiward rules with the same severities. Rules Apiward lacks are written into the pack, and Apiward rules that Spectral lacks are listed as `off` |
+| Local rulesets in `extends` | Merged into the pack |
+
+**Not imported**, and listed with the reason in the output and in the pack: rules that call your own JavaScript functions (write those as Tier 3 rules), rules for Swagger 2.0 or AsyncAPI, `overrides`, rulesets from npm or a URL, and rulesets written in JavaScript. The importer never runs a ruleset's code.
+
+Results can differ from Spectral's in two ways: a problem in a shared component is reported once, at the component, and a rule that checks a field skips plain values that can't have one. Specification checks (`oas3.x/…`) always run, even if `oas3-schema` was off.
 
 ## 9. Naming conventions
 

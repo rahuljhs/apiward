@@ -7,12 +7,14 @@
  */
 import type { Node, PointerSegment } from "../model.ts";
 import type { JsonPathQuery } from "./ast.ts";
-import { evaluate, type Match } from "./evaluate.ts";
+import { evaluate } from "./evaluate.ts";
+import type { Match } from "./evaluate.ts";
 import { parseJsonPath, type JsonPathSyntaxError } from "./parser.ts";
 
 export * from "./ast.ts";
 export { parseJsonPath, type JsonPathSyntaxError, type ParseJsonPathResult } from "./parser.ts";
-export type { Match } from "./evaluate.ts";
+export { evaluateAcross, type FollowRef, type Match, type PlacedMatch } from "./evaluate.ts";
+export { translate as translateIRegexp } from "./iregexp.ts";
 
 export class JsonPathError extends Error {
   readonly offset: number;

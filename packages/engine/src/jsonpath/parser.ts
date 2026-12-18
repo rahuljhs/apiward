@@ -514,7 +514,7 @@ class Parser {
 
   parseCall(word: string, start: number): FunctionCall {
     if (!Object.hasOwn(FUNCTIONS, word)) {
-      throw this.fail(start, `Unknown function '${word}()'; available: length, count, match, search, value`);
+      throw this.fail(start, `Unknown function '${word}()'; available: ${Object.keys(FUNCTIONS).join(", ")}`);
     }
     const name = word as FunctionName;
     const def = FUNCTIONS[name];

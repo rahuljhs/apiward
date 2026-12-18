@@ -15,6 +15,7 @@ _None._
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.3.0 | JSONPath in custom rules didn't look through `$ref`, so in a spec split into files a rule like `$.paths[*].get` silently checked nothing; `schema` checks didn't look into nested `$ref`s either | Comparing imported rules with Spectral |
 | 0.2.2 | `oneOf`/`anyOf` variants sharing a title were matched wrongly, so an unchanged spec could report breaking changes (OpenAI's did on every revision); inserting an inline variant reported type changes in the others | Replaying real API histories |
 | 0.2.2 | Changes were missed behind a `$ref` inside `prefixItems`, `patternProperties`, `contains`, `propertyNames`, `unevaluated*`, `not`, `if`/`then`/`else` and `dependentSchemas`, and in a property's second definition when two `allOf` members define it | Checking oasdiff's findings on Plaid's history |
 | 0.2.2 | Media types differing only in parameters (`application/json;stream=watch`) were treated as one, hiding changes in the second | Replaying Kubernetes's history |
