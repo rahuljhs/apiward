@@ -21,16 +21,16 @@
     "654230017d4f: 0 breaking, 0 risky, 0 safe",
     "a69cfd5c2ff1: 0 breaking, 0 risky, 3 safe",
     "215cac9bcc01: 3 breaking, 0 risky, 0 safe",
-    "1d9e9cc2ed93: 77 breaking, 0 risky, 133 safe"
+    "1d9e9cc2ed93: 67 breaking, 0 risky, 125 safe"
   ],
   "box": [
-    "1184dcc54b74: 0 breaking, 0 risky, 6 safe",
+    "1184dcc54b74: 0 breaking, 0 risky, 4 safe",
     "33856a0a3ac2: 0 breaking, 0 risky, 0 safe",
     "528aaa08fb23: 0 breaking, 0 risky, 0 safe",
     "c9699f404395: 0 breaking, 1 risky, 1 safe",
     "6bacaf55a34e: 0 breaking, 0 risky, 0 safe",
     "28d9f44125da: 0 breaking, 0 risky, 0 safe",
-    "cdd4cafcb673: 0 breaking, 0 risky, 31 safe",
+    "cdd4cafcb673: 0 breaking, 0 risky, 5 safe",
     "db3fa1bbc4c3: 0 breaking, 0 risky, 0 safe",
     "b04454c124b0: 0 breaking, 0 risky, 0 safe",
     "b84b43912b59: 0 breaking, 0 risky, 0 safe"
@@ -44,7 +44,7 @@
     "5aa7f31977ce: 0 breaking, 0 risky, 1 safe",
     "218b7821602a: 0 breaking, 0 risky, 0 safe",
     "157fb094bd08: 0 breaking, 0 risky, 0 safe",
-    "689136242823: 0 breaking, 0 risky, 4 safe",
+    "689136242823: 0 breaking, 0 risky, 1 safe",
     "67eef840d693: 0 breaking, 0 risky, 1 safe"
   ],
   "immich": [
@@ -52,9 +52,9 @@
     "aa75c13dfa35: 9 breaking, 0 risky, 1 safe",
     "578c5b9153e8: 0 breaking, 0 risky, 0 safe",
     "031f6ede4eae: 1 breaking, 0 risky, 0 safe",
-    "6ab39f8567c5: 3 breaking, 0 risky, 0 safe",
-    "fb7ba82ff6a0: 23 breaking, 1 risky, 5 safe",
-    "4ffb74c5d41d: 3 breaking, 2 risky, 13 safe",
+    "6ab39f8567c5: 2 breaking, 0 risky, 0 safe",
+    "fb7ba82ff6a0: 6 breaking, 1 risky, 5 safe",
+    "4ffb74c5d41d: 2 breaking, 2 risky, 8 safe",
     "a24ee80125fa: 4 breaking, 0 risky, 13 safe",
     "b701b6fa06a7: 0 breaking, 0 risky, 0 safe",
     "b32fb811cb47: 0 breaking, 1 risky, 1 safe"
@@ -86,9 +86,9 @@
   "adyen": [
     "425d65d12163: 0 breaking, 0 risky, 3 safe",
     "f0d0bd47b721: 0 breaking, 0 risky, 1 safe",
-    "0d81c1d42477: 0 breaking, 1 risky, 11 safe",
+    "0d81c1d42477: 0 breaking, 1 risky, 9 safe",
     "45520ee6246d: 0 breaking, 1 risky, 1 safe",
-    "9969492dafa3: 0 breaking, 1 risky, 7 safe",
+    "9969492dafa3: 0 breaking, 1 risky, 5 safe",
     "aad1cc0bc1b2: 0 breaking, 0 risky, 1 safe",
     "614b01ed6aaa: 0 breaking, 0 risky, 1 safe",
     "7280e1fdc07c: 0 breaking, 0 risky, 2 safe",
@@ -99,8 +99,8 @@
     "46b50b96f0dc: 0 breaking, 0 risky, 3 safe",
     "0846e7c24ead: 0 breaking, 0 risky, 0 safe",
     "363e2c38a3b8: 0 breaking, 0 risky, 4 safe",
-    "94dc211deadf: 0 breaking, 0 risky, 226 safe",
-    "98acf3458fd6: 0 breaking, 127 risky, 127 safe",
+    "94dc211deadf: 0 breaking, 0 risky, 6 safe",
+    "98acf3458fd6: 0 breaking, 2 risky, 2 safe",
     "e90d105fe427: 0 breaking, 0 risky, 0 safe",
     "8cd65c28abd4: 0 breaking, 0 risky, 0 safe",
     "12977555a1ae: 0 breaking, 0 risky, 6 safe",

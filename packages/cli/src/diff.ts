@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { matchesGlob, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
+  describeUses,
   diffApis,
   HostError,
   loadConfig,
@@ -234,7 +235,7 @@ export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: b
       const atBase = c.after === undefined && options.baseRev !== undefined ? ` (in ${options.baseRev})` : "";
       const where = loc ? `  ${loc.uri}:${loc.start.line}:${loc.start.column}${atBase}` : "";
       const tag = c.acknowledged ? ` (acknowledged: ${c.acknowledged.reason})` : c.class === "breaking" && !c.fails ? " (allowed)" : "";
-      const times = count > 1 ? ` (×${count} media types)` : "";
+      const times = (count > 1 ? ` (×${count} media types)` : "") + (c.usedBy ? ` (${describeUses(c.usedBy)})` : "");
       lines.push(`  ${MARK[c.class]} ${c.class.padEnd(8)} ${c.message}${times}${tag}  ${c.kind}${where}`);
       if (c.fails) {
         // What to add to the waivers file if the break is intentional (FR-BC-4).

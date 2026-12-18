@@ -17,6 +17,8 @@ export interface SchemaChange {
    * and the change is reported once for the whole API instead of once per operation.
    */
   readonly anchor?: string;
+  /** The shared component being compared itself: the same edit shows up wherever it is used. */
+  readonly component?: string;
 }
 
 const UPPER = ["maxLength", "maxItems", "maximum", "maxProperties", "maxContains"] as const;
@@ -192,10 +194,13 @@ export class SchemaDiffer {
   /** All changes below this pair, each with the shortest property path that reaches it. */
   compare(b0: Located, a0: Located, dir: Dir): SchemaChange[] {
     const out: SchemaChange[] = [];
+    const name = this.componentName(derefPure(this.after, a0), this.after);
+    // Switching from one component to another is a change of this use only
+    const component = name !== undefined && name === this.componentName(derefPure(this.before, b0), this.before) ? { component: name } : {};
     this.walk(b0, a0, dir, true, (local, prefix, anchor) => {
       for (const c of local) {
         const path = prefix.length === 0 ? c.path : [...prefix, ...c.path];
-        out.push(anchor === undefined ? { ...c, path } : { ...c, path, anchor });
+        out.push(anchor === undefined ? { ...c, path, ...component } : { ...c, path, anchor });
       }
       return true;
     });
@@ -228,7 +233,7 @@ export class SchemaDiffer {
         const r = this.pair(item.b, item.a, dir);
         if (!seen.enter(r.b.node, r.a.node)) continue;
         let { prefix, anchor } = item;
-        const name = anchoring && item.depth > 0 ? this.componentName(r.a) : undefined;
+        const name = anchoring && item.depth > 0 ? this.componentName(r.a, this.after) : undefined;
         if (name !== undefined) {
           if (!this.anchored.enter(r.b.node, r.a.node, dir)) continue; // reported from an earlier operation
           prefix = [];
@@ -246,10 +251,10 @@ export class SchemaDiffer {
   }
 
   /** Name of a reusable schema: components/schemas/<name>, or the root (or top-level key) of another file. */
-  private componentName(loc: Located): string | undefined {
+  private componentName(loc: Located, graph: ApiGraph): string | undefined {
     const p = loc.pointer;
     if (p.length === 3 && p[0] === "components" && p[1] === "schemas") return String(p[2]);
-    if (loc.doc.uri !== this.after.entry?.uri && p.length <= 1) {
+    if (loc.doc.uri !== graph.entry?.uri && p.length <= 1) {
       const file = loc.doc.uri.split("/").pop() ?? loc.doc.uri;
       return p.length === 0 ? file : `${file}#/${String(p[0])}`;
     }

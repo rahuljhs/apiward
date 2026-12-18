@@ -32,6 +32,8 @@ export interface Change {
   readonly before?: ChangeLocation;
   readonly after?: ChangeLocation;
   readonly acknowledged?: { readonly reason: string };
+  /** Where an edited shared schema is used (CLI 0.2.3 and later). */
+  readonly usedBy?: readonly string[];
   readonly fails: boolean;
 }
 
@@ -197,7 +199,9 @@ function headline(input: ReportInput, t: Totals): string {
 
 function changeLine(f: Found, input: ReportInput, why: boolean): string {
   const c = f.change;
-  const times = f.count > 1 ? ` (×${f.count} media types)` : "";
+  const uses = c.usedBy ?? [];
+  const used = uses.length > 0 ? ` (used by ${uses.slice(0, 5).map(escapeMarkdown).join(", ")}${uses.length > 5 ? ` and ${uses.length - 5} more` : ""})` : "";
+  const times = (f.count > 1 ? ` (×${f.count} media types)` : "") + used;
   const at = c.after ?? c.before;
   const rev = c.after !== undefined ? input.head : input.base;
   const note = c.acknowledged ? ` _Acknowledged: ${escapeMarkdown(c.acknowledged.reason)}_` : f.against !== undefined ? ` _New version of ${escapeMarkdown(f.against)}_` : "";

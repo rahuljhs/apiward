@@ -49,6 +49,8 @@ export interface Change {
   readonly before?: ChangeLocation;
   readonly after?: ChangeLocation;
   readonly acknowledged?: { readonly reason: string; readonly owner?: string; readonly expires?: string };
+  /** For an edit to a shared element that was found in several places: those places. */
+  readonly usedBy?: readonly string[];
   /** True when this change fails the run: breaking, same-version lineage, not acknowledged. */
   readonly fails: boolean;
 }
@@ -103,9 +105,56 @@ export function diffApis(before: ApiGraph, after: ApiGraph, pack: FormatPack, op
 
   const kinds = new Map(pack.diff.kinds.map((k) => [k.id, k]));
   const raw = pack.diff.diff({ before, after, beforeVersion, afterVersion });
-  const changes = raw.map((r) => toChange(r, kinds.get(r.kind) ?? UNKNOWN_KIND, lineage, options));
+  const changes = mergeShared(raw, options).map(({ usedBy, ...r }) => ({
+    ...toChange(r, kinds.get(r.kind) ?? UNKNOWN_KIND, lineage, options),
+    ...(usedBy !== undefined ? { usedBy } : {}),
+  }));
   changes.sort(compareChanges);
   return { ...base, beforeVersion, afterVersion, changes, summary: summarize(changes), toolErrors: [] };
+}
+
+/**
+ * Report an edit to a shared element once, with the places it was found in,
+ * instead of once per place. A place that has its own acknowledgement stays
+ * separate: acknowledging one operation must not cover the others. To cover
+ * them all, acknowledge the shared subject.
+ */
+function mergeShared(raw: readonly RawChange[], options: DiffOptions): (RawChange & { usedBy?: readonly string[] })[] {
+  const out: RawChange[] = [];
+  const edits = new Map<string, RawChange[]>();
+  for (const r of raw) {
+    if (r.shared === undefined || (r.subject !== r.shared.subject && findAck(r, options) !== undefined)) {
+      out.push(r);
+      continue;
+    }
+    // Locations too: two files can have the same name
+    const at = (s: ChangeSide | undefined) => (s === undefined ? "" : `${s.doc.uri}#${encodePointer(s.pointer)}`);
+    const key = JSON.stringify([r.kind, r.direction, r.shared.subject, r.shared.message, at(r.before), at(r.after)]);
+    const list = edits.get(key);
+    if (list === undefined) edits.set(key, [r]);
+    else list.push(r);
+  }
+  const merged = [...edits.values()].map((places) => {
+    const [first] = places as [RawChange];
+    const { shared } = first;
+    if (places.length === 1 || shared === undefined) {
+      // Found in one place: name that place, unless the shared subject is what was acknowledged
+      const ack = shared !== undefined && findAck({ kind: first.kind, subject: shared.subject }, options) !== undefined;
+      return ack ? { ...first, ...shared } : first;
+    }
+    const direct = new Set(places.flatMap((p) => (p.subject !== shared.subject && p.group !== undefined ? [p.group] : [])));
+    const nested = places.some((p) => p.subject === shared.subject);
+    const usedBy = [...[...direct].sort(cmp), ...(nested ? ["other schemas"] : [])];
+    return { ...first, ...shared, ...(direct.size > 0 ? { usedBy } : {}) };
+  });
+  return [...out, ...merged];
+}
+
+/** "used by GET /a, POST /b and 3 more", for reports. */
+export function describeUses(usedBy: readonly string[], limit = 3): string {
+  const shown = usedBy.length <= limit + 1 ? usedBy : usedBy.slice(0, limit);
+  const rest = usedBy.length - shown.length;
+  return `used by ${shown.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}`;
 }
 
 /** Exit codes (FR-OUT-5): 2 when a change fails, 3 on tool errors, else 0. */

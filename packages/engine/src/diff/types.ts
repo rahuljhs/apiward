@@ -58,6 +58,12 @@ export interface RawChange {
    * or "type Query". Omit for API-wide changes.
    */
   readonly group?: string;
+  /**
+   * Set when the edit is inside a shared element (e.g. a component schema): how to
+   * describe it there. Changes with the same kind, direction and shared subject are
+   * one edit seen in several places, and are reported as one.
+   */
+  readonly shared?: { readonly message: string; readonly subject: string; readonly group: string };
 }
 
 export interface DiffInput {

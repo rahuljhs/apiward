@@ -478,18 +478,20 @@ class OpenApiDiff {
     for (const c of changes) {
       const path = readable(c.path);
       const sides = { ...(c.before ? { before: c.before } : {}), ...(c.after ? { after: c.after } : {}) };
-      if (c.anchor !== undefined) {
-        // A nested shared component: reported once for the API, not per operation
+      const component = c.anchor ?? c.component;
+      let shared: RawChange["shared"];
+      if (component !== undefined) {
         const side = dir === "input" ? "request" : "response";
-        const what = path === "" ? `Schema "${c.anchor}" (in ${side}s)` : `${cap(side)} property "${path}" of schema "${c.anchor}"`;
-        this.push({
-          kind: c.kind,
-          direction: dir,
+        const what = path === "" ? `Schema "${component}" (in ${side}s)` : `${cap(side)} property "${path}" of schema "${component}"`;
+        shared = {
           message: `${what} ${c.detail}`,
-          subject: `${side} schema ${c.anchor}${c.path.length > 0 ? ` ${c.path.join("/")}` : ""}`,
-          group: `schema ${c.anchor}`,
-          ...sides,
-        });
+          subject: `${side} schema ${component}${c.path.length > 0 ? ` ${c.path.join("/")}` : ""}`,
+          group: `schema ${component}`,
+        };
+      }
+      if (c.anchor !== undefined && shared !== undefined) {
+        // A nested shared component: reported once for the API, not per operation
+        this.push({ kind: c.kind, direction: dir, ...shared, shared, ...sides });
         continue;
       }
       const what =
@@ -504,6 +506,7 @@ class OpenApiDiff {
         message: `${what} ${c.detail}`,
         subject: path === "" ? subject : `${subject} ${c.path.join("/")}`,
         group,
+        ...(shared ? { shared } : {}),
         ...sides,
       });
     }

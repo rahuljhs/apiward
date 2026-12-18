@@ -1,4 +1,4 @@
-import type { Change, DiffResult } from "./run.ts";
+import { describeUses, type Change, type DiffResult } from "./run.ts";
 import type { ChangeClass } from "./types.ts";
 
 export interface ChangelogOptions {
@@ -50,6 +50,7 @@ export function renderChangelog(result: DiffResult, options: ChangelogOptions = 
 
 function line(c: Change): string {
   let text = escape(c.message);
+  if (c.usedBy) text += ` (${escape(describeUses(c.usedBy, 10))})`;
   if (c.acknowledged) text += ` _(acknowledged: ${escape(c.acknowledged.reason)})_`;
   return text;
 }
