@@ -20,7 +20,7 @@ export function refResolvable(family: Family): Rule {
         const graph = ctx.graph;
         let reason: string;
         if (docUri === undefined) reason = "it is not a valid URI reference";
-        else if (isRemote(docUri)) return; // not an error: reported as info by apiward/remote-ref-unchecked
+        else if (isRemote(docUri, graph.entry?.uri)) return; // not an error: reported as info by apiward/remote-ref-unchecked
         else if (isOpenApiGraph(graph) && graph.missing.has(docUri)) reason = `file "${uriPart}" not found`;
         else if (isOpenApiGraph(graph) && graph.failed.has(docUri)) reason = `file "${uriPart}" could not be read or parsed`;
         else reason = `"#${fragment}" does not exist in ${uriPart === "" ? "this document" : `"${uriPart}"`}`;
@@ -46,7 +46,7 @@ export const remoteRefUnchecked: Rule = {
     reference: (node, ref, visit, target) => {
       if (target !== undefined) return;
       const docUri = refDocumentUri(visit.doc.uri, splitRef(ref).uriPart);
-      if (docUri === undefined || !isRemote(docUri)) return;
+      if (docUri === undefined || !isRemote(docUri, ctx.graph.entry?.uri)) return;
       const value = get(node, "$ref");
       ctx.report(visit, { message: `Remote $ref "${ref}" was not checked (remote references are disabled)`, ...(value && { node: value, path: ["$ref"] }) });
     },

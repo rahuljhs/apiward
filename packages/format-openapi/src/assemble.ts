@@ -46,8 +46,17 @@ export function refDocumentUri(fromUri: string, uriPart: string): string | undef
   }
 }
 
-export function isRemote(uri: string): boolean {
-  return uri.startsWith("http:") || uri.startsWith("https:");
+/**
+ * Whether a reference leaves the API's home and so isn't followed (FR-IN-9).
+ * For local entry files every http(s) URI is remote. For an API opened by URL
+ * (the web playground), the entry's own origin is home: its relative $refs are
+ * followed, other hosts are not.
+ */
+export function isRemote(uri: string, entryUri?: string): boolean {
+  if (!(uri.startsWith("http:") || uri.startsWith("https:"))) return false;
+  if (entryUri === undefined || !(entryUri.startsWith("http:") || entryUri.startsWith("https:"))) return true;
+  const origin = (u: string) => /^(https?:\/\/[^/?#]*)/i.exec(u)?.[1]?.toLowerCase();
+  return origin(uri) !== origin(entryUri);
 }
 
 /** Decode a URI fragment into JSON pointer segments (RFC 6901 §6). */
@@ -119,7 +128,7 @@ export async function assemble(
       const { uriPart } = splitRef(ref);
       if (uriPart === "") continue;
       const target = refDocumentUri(uri, uriPart);
-      if (target === undefined || isRemote(target) || queued.has(target)) continue;
+      if (target === undefined || isRemote(target, entryUri) || queued.has(target)) continue;
       queued.add(target);
       queue.push(target);
     }
@@ -135,7 +144,7 @@ export async function assemble(
     resolve(from: Document, ref: string): Target | undefined {
       const { uriPart, fragment } = splitRef(ref);
       const docUri = refDocumentUri(from.uri, uriPart);
-      if (docUri === undefined || isRemote(docUri)) return undefined;
+      if (docUri === undefined || isRemote(docUri, entryUri)) return undefined;
       const doc = documents.get(docUri);
       if (doc === undefined) return undefined;
       const pointer = fragmentToPointer(fragment);

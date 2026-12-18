@@ -105,7 +105,7 @@ export function linkTargetValid(family: Family): Rule {
             if (isString(ref)) {
               const { uriPart, fragment } = splitRef(ref.value);
               const docUri = refDocumentUri(visit.doc.uri, uriPart);
-              if (docUri !== undefined && isRemote(docUri)) continue;
+              if (docUri !== undefined && isRemote(docUri, ctx.graph.entry?.uri)) continue;
               const target = ctx.graph.resolve(visit.doc, ref.value);
               const last = fragment.split("/").pop() ?? "";
               if (target === undefined) {
