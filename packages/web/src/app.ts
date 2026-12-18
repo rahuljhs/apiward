@@ -135,7 +135,11 @@ worker.onmessage = (e: MessageEvent<Partial<Reply> & { ready?: boolean; function
   }
 };
 worker.onerror = (e) => {
-  el.status.textContent = `The engine failed to load: ${e.message}`;
+  // A file that can't be loaded gives an event without a message
+  el.status.textContent = "The checker could not start";
+  const reload = h("button", { class: "btn small", type: "button" }, "Reload");
+  reload.addEventListener("click", () => location.reload());
+  el.problems.replaceChildren(h("div", { class: "problem err", role: "alert" }, h("strong", {}, "The checker could not start, so nothing was checked. "), "Reload the page to load it again. ", reload, ...(e.message ? [h("pre", {}, e.message)] : [])));
 };
 
 let timer = 0;
@@ -270,7 +274,7 @@ async function entriesFromDrop(items: DataTransferItemList): Promise<Record<stri
 }
 
 async function loadSample(name: string) {
-  const res = await fetch(`samples/${name}.json`);
+  const res = await fetch(new URL(`../../../samples/${name}.json`, import.meta.url));
   if (!res.ok) return toast(`Couldn't load the ${name} sample (HTTP ${res.status})`);
   const files = (await res.json()) as Record<string, string>;
   // A sample with an old/ and a new/ folder is a comparison

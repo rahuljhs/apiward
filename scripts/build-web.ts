@@ -9,7 +9,8 @@
  *   node scripts/build-web.ts
  */
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -63,7 +64,6 @@ for (const json of jsonModules) {
 }
 
 // 2. Page, styles, samples.
-writeFileSync(join(OUT, "index.html"), readFileSync(join(WEB, "index.html"), "utf8").replace('content="dev"', `content="${version}"`));
 cpSync(join(WEB, "app.css"), join(OUT, "app.css"));
 // Each sample is one JSON bundle { path: text }: one request, and GitHub Pages
 // won't serve dotfiles such as .apiward.yaml.
@@ -76,6 +76,21 @@ for (const [name, source] of Object.entries(sampleSets)) {
   else bundle[source] = readFileSync(p, "utf8");
   writeFileSync(join(OUT, "samples", `${name}.json`), `${JSON.stringify(bundle)}\n`);
 }
+
+// 3. Everything but the page goes into a folder named after its content. Browsers keep
+// files for a while (GitHub Pages: 10 minutes), and one old script among new ones stops
+// the engine from loading. This way a page only ever loads the files it was built with.
+const hash = createHash("sha256");
+for (const f of walk(OUT).sort()) hash.update(`${relative(OUT, f)}\0`).update(readFileSync(f)).update("\0");
+const folder = `v-${hash.digest("hex").slice(0, 12)}`;
+mkdirSync(join(OUT, folder));
+for (const name of ["js", "samples", "app.css"]) renameSync(join(OUT, name), join(OUT, folder, name));
+let page = readFileSync(join(WEB, "index.html"), "utf8").replace('content="dev"', `content="${version}"`);
+for (const path of ["js/web/src/app.js", "app.css"]) {
+  if (!page.includes(`="${path}"`)) throw new Error(`index.html doesn't load ${path}`);
+  page = page.replace(`="${path}"`, `="${folder}/${path}"`);
+}
+writeFileSync(join(OUT, "index.html"), page);
 writeFileSync(join(OUT, ".nojekyll"), "");
 cpSync(join(ROOT, "LICENSE"), join(OUT, "LICENSE.txt"));
 

@@ -20,6 +20,14 @@ async function replace(doc, from, to) {
   assert.ok(await vscode.workspace.applyEdit(edit));
 }
 
+/** VS Code lists its own actions too ("Fix", with AI), sometimes first. */
+async function action(uri, range, title) {
+  const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", uri, range, vscode.CodeActionKind.QuickFix.value);
+  const found = actions.find((a) => a.title === title);
+  assert.ok(found, `"${title}" is offered, among: ${actions.map((a) => a.title).join(", ")}`);
+  return found;
+}
+
 exports.run = async () => {
   const root = vscode.workspace.workspaceFolders[0].uri;
   const uri = vscode.Uri.joinPath(root, "openapi.yaml");
@@ -31,8 +39,7 @@ exports.run = async () => {
   const [found] = await until(() => ours(uri).length > 0 && ours(uri), "a mistake is shown");
   assert.equal(found.severity, vscode.DiagnosticSeverity.Error);
   assert.match(String(found.code?.value ?? found.code), /^oas3/);
-  const [fix] = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", uri, found.range, vscode.CodeActionKind.QuickFix.value);
-  assert.equal(fix.title, 'Rename to "description"');
+  const fix = await action(uri, found.range, 'Rename to "description"');
   assert.ok(await vscode.workspace.applyEdit(fix.edit));
   assert.match(doc.getText(), /^ {10}description: OK$/m);
   await until(() => ours(uri).length === 0, "the quick fix clears it");
@@ -49,8 +56,7 @@ exports.run = async () => {
   assert.equal(change.severity, vscode.DiagnosticSeverity.Warning);
   assert.match(change.message, /200[^]*Compared with main/);
   const waivers = vscode.Uri.joinPath(root, ".apiward/waivers.yaml");
-  const [accept] = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", uri, change.range, vscode.CodeActionKind.QuickFix.value);
-  assert.equal(accept.title, "Accept this breaking change in .apiward/waivers.yaml");
+  const accept = await action(uri, change.range, "Accept this breaking change in .apiward/waivers.yaml");
   assert.ok(await vscode.workspace.applyEdit(accept.edit));
   await vscode.commands.executeCommand(accept.command.command, ...accept.command.arguments);
   const editor = vscode.window.activeTextEditor;
