@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveBase, type PullEvent } from "./base.ts";
 import { GitHub, GitHubError } from "./github.ts";
-import { annotations, command, renderReport, sarifForCodeScanning, totals, worthCommenting, type CheckReport, type DiffReport, type ReportInput } from "./report.ts";
+import { annotations, command, renderReport, sarifForCodeScanning, toolErrors, totals, worthCommenting, type CheckReport, type DiffReport, type ReportInput } from "./report.ts";
 
 const env = (name: string): string => process.env[name] ?? "";
 const log = (line: string) => process.stdout.write(`${line}\n`);
@@ -146,6 +146,8 @@ async function main(): Promise<number> {
   if (env("GITHUB_OUTPUT")) appendFileSync(env("GITHUB_OUTPUT"), Object.entries(outputs).map(([k, v]) => `${k}=${v}\n`).join(""));
 
   if (wants.annotations) for (const a of annotations(input)) log(a);
+  // Whatever is turned off, the log must say why the job failed
+  for (const e of toolErrors(input)) log(command("error", { title: "Apiward could not finish" }, e));
 
   if (wants.comment && pr !== undefined) {
     const marker = `<!-- apiward-report:${createHash("sha256").update(project).digest("hex").slice(0, 12)} -->`;
