@@ -10,7 +10,7 @@
   },
   "scripts": {
     "test": "node --test \"packages/*/test/**/*.test.ts\" \"action/test/*.test.ts\" \"scripts/test/*.test.ts\"",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.core.json && tsc -p tsconfig.web.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.core.json && tsc -p tsconfig.web.json && tsc -p tsconfig.vscode.json",
     "check:deps": "node scripts/check-deps.ts",
     "bench:fetch": "node bench/fetch-specs.ts",
     "bench": "node bench/run.ts",
@@ -27,6 +27,8 @@
     "docs:reference": "node scripts/gen-reference.ts",
     "check:docs": "node scripts/gen-reference.ts --check",
     "build:web": "node scripts/build-web.ts",
+    "build:vscode": "node scripts/build-vscode.ts",
+    "test:vscode": "node scripts/vscode-smoke.ts",
     "test:web": "node scripts/build-web.ts && node scripts/web-smoke.ts"
   },
   "devDependencies": {

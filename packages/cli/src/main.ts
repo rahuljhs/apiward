@@ -2,7 +2,7 @@
 // In a checkout Node runs this TypeScript directly (type stripping). Node won't
 // strip types under node_modules, so the npm package is compiled JavaScript:
 // `npm run build` (scripts/build.ts) produces build/apiward/.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -13,8 +13,6 @@ import {
   diffExitCode,
   parseWaivers,
   runRuleTests,
-  satisfies,
-  tier3Rules,
   exitCode,
   PACK_FILE,
   formatJson,
@@ -24,24 +22,17 @@ import {
   type CheckOptions,
   type ChangeWaiver,
   type CheckResult,
-  type FormatPack,
   type ProjectConfig,
-  type Rule,
   type RuleMeta,
-  type Tier3Module,
 } from "@apiward/engine";
-import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
+import { GRAPHQL_EDITION } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
-import { NodeHost } from "./node-host.ts";
+import { runServer } from "./lsp/server.ts";
+import { host, packs, prepare, today, VERSION, withProjectRules } from "./runner.ts";
 import { convertRuleset, displaySource, findRuleset, renderPack, RulesetError } from "./spectral/convert.ts";
-import { createSandbox, sandboxUnsupported } from "./sandbox/index.ts";
 import { checkLock, LOCK_FILE, resolvePacks } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
-import { ConfigProblem, discover, displayPath, findConfig, prepareProject, readConfig, starterConfig, type ProjectRun } from "./project.ts";
-
-const packs: readonly FormatPack[] = [openapiPack, graphqlPack];
-
-const VERSION = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
+import { ConfigProblem, discover, displayPath, findConfig, readConfig, starterConfig } from "./project.ts";
 
 const HELP = `apiward ${VERSION}: API contract validator (OpenAPI 3.0/3.1/3.2, GraphQL SDL)
 
@@ -55,6 +46,7 @@ Usage:
   apiward diff --base <git-ref>        Breaking changes in the project's APIs since a git revision
   apiward diff <old> <new>             Breaking changes between two files
   apiward explain <rule-id>            Show what a rule checks and why
+  apiward lsp                          Language server for editors (LSP over stdin and stdout)
   apiward --version | --help
 
 Options for check:
@@ -108,6 +100,7 @@ async function main(argv: string[]): Promise<number> {
         "no-color": { type: "boolean" },
         help: { type: "boolean", short: "h" },
         version: { type: "boolean", short: "v" },
+        stdio: { type: "boolean" }, // what editors pass to a language server; it is the only way
       },
     });
   } catch (err) {
@@ -144,6 +137,8 @@ async function main(argv: string[]): Promise<number> {
       return runRulesTest(values);
     case "explain":
       return runExplain(rest);
+    case "lsp":
+      return runServer(process.stdin, process.stdout);
     default:
       throw new UsageError(`unknown command: ${command}`);
   }
@@ -163,13 +158,6 @@ interface CheckFlags {
   base?: string;
   successor?: boolean;
   "show-safe"?: boolean;
-}
-
-const host = new NodeHost();
-
-/** Today as YYYY-MM-DD in UTC (waiver expiry); APIWARD_TODAY pins it for tests. */
-function today(): string {
-  return process.env["APIWARD_TODAY"] ?? new Date().toISOString().slice(0, 10);
 }
 
 async function loadProject(opts: CheckFlags): Promise<ProjectConfig | undefined> {
@@ -246,20 +234,6 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   return exitCode(result);
 }
 
-/** Packs (extends), the lock file, the engine pin, then rules, baselines and waivers. */
-async function prepare(config: ProjectConfig, only: readonly string[]): Promise<ProjectRun> {
-  if (config.engine !== undefined && !satisfies(VERSION, config.engine)) {
-    throw new ConfigProblem([{ uri: config.uri, pointer: "/apiward", message: `this project needs Apiward ${config.engine}; this is Apiward ${VERSION}` }]);
-  }
-  const packSet = await resolvePacks(config, VERSION);
-  if (packSet.errors.length === 0) {
-    const lock = await checkLock(config, packSet, false);
-    if (lock.errors.length > 0) throw new ConfigProblem(lock.errors);
-    if (lock.wrote) process.stderr.write(`apiward: wrote ${LOCK_FILE} (pins ${packSet.packs.filter((p) => p.source === "npm").length} npm pack(s)); commit it\n`);
-  }
-  return prepareProject(config, host, only, packs.map((p) => p.id), packSet);
-}
-
 /** D5: re-pin npm packs in apiward.lock after reviewing an update. */
 async function runLock(opts: CheckFlags): Promise<number> {
   const config = await loadProject(opts);
@@ -274,44 +248,6 @@ async function runLock(opts: CheckFlags): Promise<number> {
       : `✔ ${LOCK_FILE}:\n${npm.map((p) => `  ${p.manifest.name}@${p.manifest.version}  ${p.integrity}`).join("\n")}\n`,
   );
   return 0;
-}
-
-/**
- * Project rules plus Tier 3 modules, which run in a sandboxed child process
- * (no file, network or process access) for the duration of `fn`.
- */
-async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly Rule[]) => Promise<T>): Promise<T> {
-  if (run.modules.length === 0) return fn(run.rules);
-  const unsupported = sandboxUnsupported();
-  if (unsupported !== undefined) {
-    throw new ConfigProblem(
-      run.modules.map((m) => ({
-        uri: m.module,
-        pointer: "",
-        message: `TypeScript/JavaScript rules need a sandbox that blocks files, network and processes, and ${unsupported}. Upgrade Node or remove the rule.`,
-      })),
-    );
-  }
-  const sandbox = createSandbox({ modules: run.modules.map((m) => m.module) });
-  try {
-    const described = await sandbox.describe([]);
-    const problems = described.errors.map((e) => ({ uri: e.module, pointer: "", message: e.message }));
-    const byUri = new Map(described.modules.map((m) => [m.module, m]));
-    const modules: Tier3Module[] = [];
-    for (const m of run.modules) {
-      const loaded = byUri.get(m.module);
-      if (loaded === undefined) continue; // reported in described.errors
-      if (m.id !== undefined && loaded.definition.id !== m.id) {
-        problems.push({ uri: m.module, pointer: "", message: `the module defines rule "${loaded.definition.id}", but the config names it "${m.id}"` });
-        continue;
-      }
-      modules.push({ ...loaded, ...(m.options ? { options: m.options } : {}) });
-    }
-    if (problems.length > 0) throw new ConfigProblem(problems);
-    return await fn([...run.rules, ...tier3Rules(modules, sandbox).rules]);
-  } finally {
-    await sandbox.close();
-  }
 }
 
 /** FR-BC-1..3: semantic diff of each API against a git revision, or of two files. */

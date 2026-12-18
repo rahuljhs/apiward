@@ -16,6 +16,7 @@
     "bench"
   ],
   "exclude": [
-    "packages/web/src"
+    "packages/web/src",
+    "packages/vscode/src"
   ]
 }

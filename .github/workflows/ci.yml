@@ -41,6 +41,26 @@ jobs:
       - run: npm run bench:fetch
       - run: npm run bench
 
+  vscode:
+    name: VS Code extension, in VS Code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run build:vscode
+      - name: Download VS Code
+        run: curl -fsSL --retry 3 https://update.code.visualstudio.com/latest/linux-x64/stable | tar -xz -C "$RUNNER_TEMP"
+      - run: xvfb-run -a npm run test:vscode -- --vscode "$RUNNER_TEMP/VSCode-linux-x64/code"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vscode-extension
+          path: build/apiward-vscode.vsix
+          if-no-files-found: error
+
   package:
     name: Build and install the npm package (Node ${{ matrix.node }})
     runs-on: ubuntu-latest

@@ -1,0 +1,449 @@
+import { basename, dirname } from "node:path";
+import type { Readable, Writable } from "node:stream";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { at, check, decodePointer, get, getEntry, isString, positionAt, type ApiSpec, type CheckOptions, type Document, type Host, type Issue, type Node, type Position, type ProjectConfig } from "@apiward/engine";
+import { openapiPack } from "@apiward/format-openapi";
+import { ConfigProblem, findConfig, readConfig, type ProjectRun } from "../project.ts";
+import { host as disk, packs, prepare, today, VERSION, withProjectRules } from "../runner.ts";
+import { sandboxUnsupported } from "../sandbox/index.ts";
+import { readMessages, writeMessage, type Message } from "./rpc.ts";
+
+/**
+ * Language server: the same checks as `apiward check`, on the text in the editor.
+ *
+ * A file that belongs to a project (a folder with `.apiward.yaml`) gets the project's
+ * results. Without a project, an OpenAPI file is checked by itself with
+ * `apiward:recommended`.
+ */
+
+interface LspRange {
+  readonly start: { readonly line: number; readonly character: number };
+  readonly end: { readonly line: number; readonly character: number };
+}
+
+interface Diagnostic {
+  readonly range: LspRange;
+  readonly severity: 1 | 2 | 3 | 4;
+  readonly source: "apiward";
+  readonly message: string;
+  readonly code?: string;
+  readonly codeDescription?: { readonly href: string };
+}
+
+type Found = Map<string, Diagnostic[]>;
+
+/** What has to be checked together: a project, or one file. */
+interface Unit {
+  readonly key: string;
+  readonly configPath?: string;
+  config?: ProjectConfig;
+  run?: ProjectRun;
+  /** Files each API reads, and what was found in them. */
+  readonly apis: Map<string, { readonly reads: Set<string>; readonly found: Found }>;
+  /** Files with diagnostics in the editor now. */
+  published: Set<string>;
+}
+
+const DEBOUNCE_MS = 200;
+const SEVERITY = { error: 1, warn: 2, info: 3, hint: 4 } as const;
+const SPEC_FILE = /\.(ya?ml|json|graphqls?|gql)$/i;
+/** Rule modules, when the project uses them. */
+const RULE_FILE = /\.(ts|js|mts|mjs)$/i;
+/** Files that can change a project's setup. Other JSON files only matter when an API reads them. */
+const SETUP_FILE = /(\.(ya?ml|graphqls?|gql)|\/apiward\.lock|\/\.apiward\.json|\/\.apiward\/[^/]+(\/[^/]+)*)$/i;
+
+export class Server {
+  private readonly send: (m: Message) => void;
+  private readonly debounceMs: number;
+  /** Open files: normalized URI → text, and the URI the editor uses. */
+  private readonly open = new Map<string, { text: string; readonly uri: string }>();
+  private readonly units = new Map<string, Unit>();
+  /** Units to check: "all" APIs, or those that read one of these files. */
+  private readonly dirty = new Map<string, "all" | Set<string>>();
+  private timer: NodeJS.Timeout | undefined;
+  private running = false;
+  private trusted = true;
+  private toldAboutModules = false;
+  private canWatch = false;
+  private stopped = false;
+  askedToStop = false;
+
+  constructor(send: (m: Message) => void, debounceMs = DEBOUNCE_MS) {
+    this.send = send;
+    this.debounceMs = debounceMs;
+  }
+
+  stop(): void {
+    this.stopped = true;
+    clearTimeout(this.timer);
+  }
+
+  async handle(m: Message): Promise<void> {
+    if (m.method === undefined) return; // a reply to one of our requests
+    const isRequest = m.id !== undefined && m.id !== null;
+    try {
+      const result = await this.dispatch(m.method, (m.params ?? {}) as Record<string, any>);
+      if (isRequest) {
+        if (result === NOT_FOUND) this.send({ id: m.id as number, error: { code: -32601, message: `unknown method ${m.method}` } });
+        else this.send({ id: m.id as number, result: result ?? null });
+      }
+    } catch (err) {
+      if (isRequest) this.send({ id: m.id as number, error: { code: -32603, message: (err as Error).message } });
+      else this.log(1, `${m.method}: ${(err as Error).stack ?? String(err)}`);
+    }
+  }
+
+  private async dispatch(method: string, params: Record<string, any>): Promise<unknown> {
+    switch (method) {
+      case "initialize":
+        this.trusted = params["initializationOptions"]?.trusted !== false;
+        this.canWatch = params["capabilities"]?.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
+        return {
+          capabilities: { positionEncoding: "utf-16", textDocumentSync: { openClose: true, change: 1, save: true }, definitionProvider: true },
+          serverInfo: { name: "apiward", version: VERSION },
+        };
+      case "initialized":
+        if (this.canWatch) {
+          const watchers = ["**/*.{yaml,yml,json,graphql,graphqls,gql}", "**/*.{ts,js,mts,mjs}", "**/apiward.lock"].map((globPattern) => ({ globPattern }));
+          this.send({ id: "watch", method: "client/registerCapability", params: { registrations: [{ id: "files", method: "workspace/didChangeWatchedFiles", registerOptions: { watchers } }] } });
+        }
+        return undefined;
+      case "shutdown":
+        this.askedToStop = true;
+        this.stop();
+        return null;
+      case "textDocument/didOpen": {
+        const uri = normalize(params["textDocument"].uri);
+        if (uri === undefined || !SPEC_FILE.test(uri)) return undefined;
+        this.open.set(uri, { text: params["textDocument"].text, uri: params["textDocument"].uri });
+        this.changed(uri);
+        return undefined;
+      }
+      case "textDocument/didChange": {
+        const uri = normalize(params["textDocument"].uri);
+        const file = uri === undefined ? undefined : this.open.get(uri);
+        const text = params["contentChanges"].at(-1)?.text;
+        if (uri === undefined || file === undefined || typeof text !== "string") return undefined;
+        file.text = text;
+        this.changed(uri);
+        return undefined;
+      }
+      case "textDocument/didClose": {
+        const uri = normalize(params["textDocument"].uri);
+        if (uri === undefined || !this.open.delete(uri)) return undefined;
+        const unit = this.unitOf(uri);
+        if (unit !== undefined && ![...this.open.keys()].some((u) => this.unitOf(u) === unit)) {
+          this.units.delete(unit.key);
+          this.dirty.delete(unit.key);
+          this.publish(unit, new Map());
+        } else this.changed(uri); // unsaved edits are gone
+        return undefined;
+      }
+      case "textDocument/didSave":
+        this.fileChanged(normalize(params["textDocument"].uri));
+        return undefined;
+      case "workspace/didChangeWatchedFiles":
+        for (const c of params["changes"]) this.fileChanged(normalize(c.uri));
+        return undefined;
+      case "textDocument/definition":
+        return this.definition(params["textDocument"].uri, params["position"]);
+      case "exit":
+        return undefined;
+      default:
+        return method.startsWith("$/") ? undefined : NOT_FOUND;
+    }
+  }
+
+  private log(type: 1 | 2 | 3 | 4, message: string): void {
+    this.send({ method: "window/logMessage", params: { type, message } });
+  }
+
+  // -------------------------------------------------------------------------
+  // What to check
+
+  private unitOf(uri: string): Unit | undefined {
+    const configPath = findConfig(dirname(fileURLToPath(uri)));
+    const key = configPath ?? uri;
+    let unit = this.units.get(key);
+    if (unit === undefined) {
+      if (!this.open.has(uri)) return undefined;
+      unit = { key, ...(configPath !== undefined ? { configPath } : {}), apis: new Map(), published: new Set() };
+      this.units.set(key, unit);
+    }
+    return unit;
+  }
+
+  /** An open file has other text. */
+  private changed(uri: string): void {
+    const unit = this.unitOf(uri);
+    if (unit === undefined) return;
+    const known = this.dirty.get(unit.key);
+    if (unit.apis.size === 0) this.dirty.set(unit.key, "all");
+    else if (known === undefined) this.dirty.set(unit.key, new Set([uri]));
+    else if (known !== "all") known.add(uri);
+    this.schedule();
+  }
+
+  /** A file changed on disk. */
+  private fileChanged(uri: string | undefined): void {
+    if (uri === undefined || /\/(node_modules|\.git)\//.test(uri)) return;
+    const path = fileURLToPath(uri);
+    // A new or removed config can move open files to another project
+    if (/^\.apiward\.(ya?ml|json)$/.test(basename(path))) {
+      for (const unit of this.units.values()) this.publish(unit, new Map());
+      this.units.clear();
+      this.dirty.clear();
+      for (const u of this.open.keys()) this.changed(u);
+      return;
+    }
+    for (const unit of this.units.values()) {
+      if ([...unit.apis.values()].some((a) => a.reads.has(uri))) {
+        if (this.open.has(uri)) continue; // the editor's text is what counts, and it's checked already
+        const known = this.dirty.get(unit.key);
+        if (known === undefined) this.dirty.set(unit.key, new Set([uri]));
+        else if (known !== "all") known.add(uri);
+      } else if (unit.configPath !== undefined && (SETUP_FILE.test(uri) || (RULE_FILE.test(uri) && (unit.run?.modules.some((m) => m.module === uri) ?? true)))) {
+        delete unit.run;
+        this.dirty.set(unit.key, "all");
+      }
+    }
+    if (this.dirty.size > 0) this.schedule();
+  }
+
+  private schedule(): void {
+    if (this.stopped) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.pass(), this.debounceMs);
+  }
+
+  private async pass(): Promise<void> {
+    if (this.running) return this.schedule();
+    this.running = true;
+    try {
+      const work = [...this.dirty];
+      this.dirty.clear();
+      for (const [key, what] of work) {
+        const unit = this.units.get(key);
+        if (unit === undefined) continue;
+        try {
+          await (unit.configPath === undefined ? this.checkFile(unit) : this.checkProject(unit, what));
+        } catch (err) {
+          if (err instanceof ConfigProblem) this.showConfigProblem(unit, err);
+          else this.log(1, `${key}: ${(err as Error).stack ?? String(err)}`);
+        }
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+
+  /** Files as the editor has them, remembering which were read. */
+  private host(reads: Set<string>): Host {
+    return {
+      readText: async (uri) => {
+        reads.add(uri);
+        return this.open.get(uri)?.text ?? disk.readText(uri);
+      },
+    };
+  }
+
+  private async checkFile(unit: Unit): Promise<void> {
+    const text = this.open.get(unit.key)?.text;
+    if (text === undefined || openapiPack.detect(unit.key, text) <= 0.5) return this.publish(unit, new Map());
+    const root = pathToFileURL(`${dirname(fileURLToPath(unit.key))}/`).href;
+    await this.checkApi(unit, { id: basename(fileURLToPath(unit.key)), entry: unit.key }, { packs, root, today: today(), recommended: true });
+    this.publishAll(unit);
+  }
+
+  private async checkProject(unit: Unit, what: "all" | Set<string>): Promise<void> {
+    if (unit.run === undefined || unit.config === undefined) {
+      unit.config = await readConfig(unit.configPath as string);
+      unit.run = this.withoutUnsupportedModules(await prepare(unit.config, [], { readOnly: true }));
+      for (const n of unit.run.notes) this.log(2, n);
+      unit.apis.clear();
+      what = "all";
+    }
+    const { config, run } = unit;
+    const apis = run.apis.filter((api) => {
+      const reads = unit.apis.get(api.id)?.reads;
+      return what === "all" || reads === undefined || [...what].some((u) => reads.has(u));
+    });
+    if (apis.length === 0) return;
+    await withProjectRules(run, async (rules) => {
+      for (const api of apis) {
+        await this.checkApi(unit, api, { packs, context: config.context, root: config.root, rules, overrides: run.overrides, waivers: run.waivers, today: today(), recommended: run.recommended }, config);
+        // Let newer edits in between two APIs
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    });
+    this.publishAll(unit);
+  }
+
+  private withoutUnsupportedModules(run: ProjectRun): ProjectRun {
+    if (run.modules.length === 0) return run;
+    const reason = this.trusted ? sandboxUnsupported() : "this folder isn't trusted";
+    if (reason === undefined) return run;
+    this.log(2, `${run.modules.length} TypeScript or JavaScript rule(s) are skipped in the editor: ${reason}. "apiward check" still runs them on Node 26 or later.`);
+    if (this.trusted && !this.toldAboutModules) {
+      this.toldAboutModules = true;
+      this.send({ method: "window/showMessage", params: { type: 3, message: "Apiward: rules written in TypeScript or JavaScript are skipped in the editor, because they need Node 26 or later. Set apiward.nodePath to use them here." } });
+    }
+    return { ...run, modules: [] };
+  }
+
+  private async checkApi(unit: Unit, api: ApiSpec, options: Omit<CheckOptions, "host">, config?: ProjectConfig): Promise<void> {
+    const reads = new Set<string>();
+    const result = await check([api], { ...options, host: this.host(reads) });
+    const found: Found = new Map();
+    for (const issue of result.issues) if (issue.suppressed === undefined) add(found, issue.location.uri, diagnosticOf(issue));
+    for (const message of result.apis.flatMap((a) => a.toolErrors)) {
+      const key = config === undefined ? undefined : getEntry(at(config.doc.root, ["apis"]), api.id)?.keyRange;
+      add(found, config?.uri ?? unit.key, { range: config && key ? rangeOf(positionAt(config.doc, key.start), positionAt(config.doc, key.end)) : TOP, severity: 1, source: "apiward", message: `${api.id}: ${message}` });
+    }
+    unit.apis.set(api.id, { reads, found });
+  }
+
+  // -------------------------------------------------------------------------
+  // Results
+
+  private showConfigProblem(unit: Unit, problem: ConfigProblem): void {
+    const found: Found = new Map();
+    for (const e of problem.errors) {
+      const start = e.start ?? { line: 1, column: 1 };
+      add(found, e.uri, { range: rangeOf(start, { line: start.line, column: END }), severity: 1, source: "apiward", message: e.message });
+    }
+    delete unit.run;
+    unit.apis.clear();
+    this.publish(unit, found);
+  }
+
+  private publishAll(unit: Unit): void {
+    const all: Found = new Map();
+    const seen = new Set<string>();
+    for (const { found } of unit.apis.values()) {
+      for (const [uri, list] of found) {
+        for (const d of list) {
+          // Two APIs that share a file find the same things in it
+          const id = `${uri} ${d.code} ${d.range.start.line}:${d.range.start.character} ${d.message}`;
+          if (seen.has(id)) continue;
+          seen.add(id);
+          add(all, uri, d);
+        }
+      }
+    }
+    this.publish(unit, all);
+  }
+
+  private publish(unit: Unit, found: Found): void {
+    // Closed, or moved to another project, while it was being checked: only clearing still counts
+    if (found.size > 0 && this.units.get(unit.key) !== unit) return;
+    const before = unit.published;
+    unit.published = new Set(found.keys());
+    for (const uri of new Set([...before, ...found.keys()])) {
+      this.send({ method: "textDocument/publishDiagnostics", params: { uri: this.open.get(uri)?.uri ?? uri, diagnostics: found.get(uri) ?? [] } });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Go to definition of a $ref
+
+  private async definition(clientUri: string, position: { line: number; character: number }): Promise<unknown> {
+    const uri = normalize(clientUri);
+    const text = uri === undefined ? undefined : this.open.get(uri)?.text;
+    if (uri === undefined || text === undefined || !/\.(ya?ml|json)$/i.test(uri)) return null;
+    const doc = openapiPack.parse(text, uri).doc;
+    const ref = doc === undefined ? undefined : refAt(doc.root, offsetAt(text, position));
+    if (doc === undefined || ref === undefined) return null;
+    const graph = await openapiPack.assemble(uri, this.host(new Set()));
+    const target = graph.entry === undefined ? undefined : graph.resolve(graph.entry, ref);
+    if (target === undefined) return null;
+    const pointer = decodePointer(decodeURIComponent(ref.slice(ref.indexOf("#") + 1))) ?? [];
+    const key = ref.includes("#") && pointer.length > 0 ? getEntry(at(target.doc.root, pointer.slice(0, -1)), pointer.at(-1) as string)?.keyRange : undefined;
+    const range = key ?? { start: target.node.range.start, end: target.node.range.start };
+    return { uri: this.open.get(target.doc.uri)?.uri ?? target.doc.uri, range: rangeOf(positionAt(target.doc, range.start), positionAt(target.doc, range.end)) };
+  }
+}
+
+const NOT_FOUND = Symbol("method not found");
+/** Past the end of any line: editors stop at the line's end. */
+const END = 100_000;
+const TOP: LspRange = { start: { line: 0, character: 0 }, end: { line: 0, character: END } };
+
+function add(found: Found, uri: string, d: Diagnostic): void {
+  const list = found.get(uri);
+  if (list === undefined) found.set(uri, [d]);
+  else list.push(d);
+}
+
+function rangeOf(start: Position, end: Position): LspRange {
+  return { start: { line: start.line - 1, character: start.column - 1 }, end: { line: end.line - 1, character: Math.min(end.column - 1, END) } };
+}
+
+function diagnosticOf(issue: Issue): Diagnostic {
+  const { start, end } = issue.location.range;
+  return {
+    // An issue about a whole object marks its first line, not all of it
+    range: rangeOf(start, end.line === start.line ? end : { line: start.line, column: END }),
+    severity: SEVERITY[issue.severity],
+    source: "apiward",
+    code: issue.ruleId,
+    ...(/^https?:/.test(issue.docs ?? "") ? { codeDescription: { href: issue.docs } } : {}),
+    message: issue.why ? `${issue.message}\n${issue.why}` : issue.message,
+  };
+}
+
+/** The same file:// URI the engine uses, whatever the editor escapes. Undefined for anything but files. */
+function normalize(uri: string): string | undefined {
+  if (!uri.startsWith("file:")) return undefined;
+  try {
+    return pathToFileURL(fileURLToPath(uri)).href;
+  } catch {
+    return undefined;
+  }
+}
+
+function offsetAt(text: string, position: { line: number; character: number }): number {
+  let offset = 0;
+  for (let line = 0; line < position.line; line++) {
+    const next = text.indexOf("\n", offset);
+    if (next === -1) return text.length;
+    offset = next + 1;
+  }
+  return offset + position.character;
+}
+
+/** The `$ref` whose key or value is at this offset. */
+function refAt(node: Node, offset: number): string | undefined {
+  if (node.kind === "scalar") return undefined;
+  if (node.kind === "array") {
+    for (const item of node.items) if (offset >= item.range.start && offset <= item.range.end) return refAt(item, offset);
+    return undefined;
+  }
+  for (const e of node.entries) {
+    if (offset < e.keyRange.start || offset > e.value.range.end) continue;
+    if (e.key === "$ref" && isString(e.value)) return get(node, "$ref") === e.value ? e.value.value : undefined;
+    return refAt(e.value, offset);
+  }
+  return undefined;
+}
+
+/** Serve until the editor says `exit` or goes away. */
+export function runServer(input: Readable, output: Writable): Promise<number> {
+  return new Promise((resolve) => {
+    const server = new Server((m) => writeMessage(output, m));
+    const finish = () => {
+      server.stop();
+      input.destroy(); // an open stdin would keep the process alive
+      resolve(server.askedToStop ? 0 : 1);
+    };
+    readMessages(
+      input,
+      (m) => {
+        if (m.method === "exit") finish();
+        else void server.handle(m);
+      },
+      (err) => process.stderr.write(`apiward lsp: ${err.message}\n`),
+    );
+    input.on("end", finish);
+  });
+}

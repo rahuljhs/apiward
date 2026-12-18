@@ -67,9 +67,31 @@ jobs:
           path: build/apiward-*.tgz
           if-no-files-found: error
 
+  extension:
+    name: Build the VS Code extension
+    needs: build
+    if: needs.build.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # Its own job: packaging runs a third-party tool (vsce), which must not touch the npm package.
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run build:vscode
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vscode-extension
+          path: build/apiward-vscode.vsix
+          if-no-files-found: error
+
   publish:
     name: Publish to npm
-    needs: build
+    needs: [build, extension]
     if: needs.build.outputs.new == 'true'
     runs-on: ubuntu-latest
     environment: npm
@@ -111,11 +133,15 @@ jobs:
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.build.outputs.version }}
     steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: vscode-extension
       - name: Create the release and its tag
         run: |
           case "$VERSION" in *-*) pre=--prerelease ;; *) pre= ;; esac
           gh release view "v$VERSION" >/dev/null 2>&1 ||
             gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Apiward $VERSION" --generate-notes $pre
+          gh release upload "v$VERSION" apiward-vscode.vsix --clobber
       - name: Move the tag the GitHub Action is used by (v0.2)
         if: ${{ !contains(needs.build.outputs.version, '-') }}
         run: |
