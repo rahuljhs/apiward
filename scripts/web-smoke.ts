@@ -29,11 +29,12 @@ if (CHROME === undefined) throw new Error("no Chrome found: pass --chrome <path>
 
 // ---- static server ----
 const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".yaml": "text/yaml", ".graphql": "text/plain" };
+let broken = false; // leave out a file of the engine
 const server = createServer((req, res) => {
   const path = normalize(decodeURIComponent((req.url ?? "/").split(/[?#]/)[0] ?? "/")).replace(/^(\.\.[/\\])+/, "");
   let file = join(SITE, path);
   if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
-  if (!file.startsWith(SITE) || !existsSync(file)) {
+  if (!file.startsWith(SITE) || !existsSync(file) || (broken && path.endsWith("/engine/src/index.js"))) {
     res.writeHead(404).end();
     return;
   }
@@ -137,6 +138,9 @@ try {
   await waitFor(checked, "the first check");
   let p = await page();
   expect(p.files.join() === "petstore-3.0.yaml", "loads the pet store sample", p.files.join());
+  const loaded = await evaluate<string[]>("performance.getEntriesByType('resource').map(e => new URL(e.name)).filter(u => u.origin === location.origin && !u.pathname.endsWith('/favicon.ico')).map(u => u.pathname)");
+  const folders = new Set(loaded.map((u) => /\/v-[0-9a-f]{12}\//.exec(u)?.[0]));
+  expect(loaded.length > 2 && folders.size === 1 && !folders.has(undefined), "loads every file from this version's folder", loaded.join("\n    "));
   expect(p.issues.some((i) => i.startsWith("oas3.0/operation-id-unique")), "reports a duplicate operationId", p.issues.join("\n    "));
   expect(p.issues.some((i) => i.startsWith("oas3.0/path-params-declared")), "reports an undeclared path parameter");
   expect(p.issues.some((i) => i.startsWith("apiward/")), "runs apiward:recommended");
@@ -305,6 +309,20 @@ try {
   }
 
   expect(errors.length === 0, "no errors in the browser console", errors.join("\n    "));
+
+  // 10. A page that can't load the engine must say so, not look as if there were no problems.
+  if (arg("--url") === undefined) {
+    broken = true;
+    await s("Network.enable");
+    await s("Network.setCacheDisabled", { cacheDisabled: true });
+    await s("Page.navigate", { url: `${origin}/?broken` });
+    await waitFor("/could not start/.test(document.getElementById('problems').textContent)", "the message");
+    await shot("9-broken");
+    broken = false;
+    await evaluate("document.querySelector('#problems button').click()");
+    await waitFor(`${checked} && document.querySelectorAll('.issue').length > 0`, "the page to work again");
+    expect(true, "says when the engine can't load, and Reload helps");
+  }
 } catch (err) {
   expect(false, "smoke test ran to the end", String(err));
 } finally {
