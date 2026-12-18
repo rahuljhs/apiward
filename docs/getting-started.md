@@ -73,6 +73,14 @@ rules:
   apiward/info-license: off
 ```
 
+### While you edit
+
+```sh
+npx apiward check --watch
+```
+
+It checks again each time you save a file the project uses, and says how many problems are new or fixed. In VS Code you can have [the results in the editor](editors.md) instead.
+
 ### Fix the simple ones
 
 ```sh
