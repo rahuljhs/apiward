@@ -18,6 +18,7 @@ It needs nothing else: Apiward is inside it and runs on VS Code's own Node.js.
 |---|---|
 | Folder with `.apiward.yaml` | The project's rules, baselines and waivers, on every file its APIs use. Mistakes in the configuration are shown in it |
 | Any other OpenAPI file | The specification's rules and `apiward:recommended` |
+| Breaking changes | Compared with the main branch, where you make them |
 | `$ref` | Go to Definition, also into other files. Hover to see the definition |
 | Quick fixes | For the problems below, on the light bulb (<kbd>⌘.</kbd> or <kbd>Ctrl+.</kbd>) |
 | Rule names in `.apiward.yaml` | Hover to see what a rule checks and why |
@@ -34,7 +35,13 @@ A fix changes only what it says: your comments and formatting stay.
 
 Rules written in TypeScript or JavaScript run in a sandbox that needs Node 26 or later. Until VS Code includes it, set `apiward.nodePath` to a Node 26 to see them; otherwise they are skipped in the editor and still run in CI. They never run in a folder you haven't trusted.
 
-Breaking changes aren't shown in the editor; use [`apiward diff`](breaking-changes.md).
+### Breaking changes
+
+In a git repository, an edit that can break clients is underlined as you make it: breaking changes as warnings, risky ones as information. Something you removed is marked at the closest thing around it that is still there.
+
+- The comparison is with the commit where your branch left the main branch, so what others merged since doesn't count as yours. To compare with another branch, tag or commit, set `apiward.compareWith`, for example to `origin/develop`. Set it to `off` to turn this off.
+- Changes accepted in [`.apiward/waivers.yaml`](breaking-changes.md#accepting-an-intended-change) aren't shown. The problem's text has the line to add.
+- It needs `git`, and doesn't run in a folder you haven't trusted.
 
 ## Other editors
 
@@ -57,4 +64,7 @@ vim.lsp.config("apiward", {
 vim.lsp.enable("apiward")
 ```
 
-To run TypeScript rules only in folders you trust, send `{ "trusted": false }` as `initializationOptions` for the others.
+`initializationOptions` can have:
+
+- `compareWith`: the same as `apiward.compareWith` above
+- `trusted`: send `false` for folders you don't trust, to skip TypeScript rules and the comparison, which runs `git`

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -280,5 +280,164 @@ test("hover: what a $ref points to, and what a rule is", async () => {
   const rule = await hover(url(dir, ".apiward.yaml"), config, "apiward/operation-id");
   assert.match(rule.contents.value, /^\*\*apiward\/operation-id\*\* · design · warn by default\n\nSDK generators[^]*\[Documentation\]\(https:/);
   assert.equal(await hover(uri, SPEC, "title: Shop"), null);
+  await e.stop();
+});
+
+// ---------------------------------------------------------------------------
+// Breaking changes
+
+function repo(files: Record<string, string>): { dir: string; git: (...args: string[]) => string } {
+  const dir = folder(files);
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git("commit", "-qm", "first");
+  return { dir, git };
+}
+
+const API = `openapi: 3.1.0
+info: { title: Shop, version: 1.0.0 }
+paths:
+  /pets:
+    get:
+      parameters:
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: sort, in: query, schema: { type: string, enum: [a, b] } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "schemas.yaml#/Pet" }
+    delete:
+      responses:
+        "204": { description: Gone }
+`;
+const PET = "Pet:\n  type: object\n  required: [name]\n  properties:\n    name: { type: string }\n    age: { type: integer }\n";
+const only = (e: Editor, uri: string, code: string) => e.diagnostics.get(uri)?.filter((d) => d.code === code) ?? [];
+
+test("breaking changes are shown where the edit is, and clear when it is undone", async () => {
+  const { dir } = repo({ ".apiward.yaml": CONFIG, "openapi.yaml": API, "schemas.yaml": PET });
+  const e = new Editor();
+  await e.start();
+  const [api, schemas] = [url(dir, "openapi.yaml"), url(dir, "schemas.yaml")];
+  e.open(api, API);
+  e.open(schemas, PET);
+  // Removed: on the path that is still there
+  e.change(api, API.slice(0, API.indexOf("    delete:")));
+  const [gone] = await e.until(() => only(e, api, "operation-removed").length > 0 && only(e, api, "operation-removed"), "a removed operation");
+  assert.equal(gone!.severity, 2);
+  assert.deepEqual(gone!.range, { start: { line: 3, character: 2 }, end: { line: 3, character: 7 } });
+  assert.match(gone!.message, /DELETE \/pets[^]*Compared with main\.[^]*- \{ change: operation-removed, api: shop, subject: "DELETE \/pets", reason: "…" \}/);
+  // Changed in another file
+  e.change(schemas, PET.replace("age: { type: integer }", "age: { type: string }"));
+  const [changed] = await e.until(() => (e.diagnostics.get(schemas)?.length ?? 0) > 0 && e.diagnostics.get(schemas), "a changed type");
+  assert.equal(changed!.range.start.line, 5);
+  // Half-typed text isn't a removal
+  e.change(api, API.replace("    delete:", "    delete: [\n"));
+  await e.until(() => e.codes(api)?.some((c) => /parse|syntax|yaml/.test(c)), "a syntax error");
+  assert.deepEqual(only(e, api, "operation-removed"), []);
+  e.change(api, API);
+  e.change(schemas, PET);
+  await e.until(() => e.codes(api)?.length === 0 && e.codes(schemas)?.length === 0, "all clear");
+  await e.stop();
+});
+
+test("a change inside a list is shown at that item, also when the list shifted", async () => {
+  const { dir } = repo({ ".apiward.yaml": CONFIG, "openapi.yaml": API, "schemas.yaml": PET });
+  const e = new Editor();
+  await e.start();
+  const api = url(dir, "openapi.yaml");
+  e.open(api, API.replace(/.*name: limit.*\n/, "").replace("enum: [a, b]", "enum: [a]"));
+  const found = await e.until(() => (e.diagnostics.get(api)?.length ?? 0) >= 2 && e.diagnostics.get(api), "both changes");
+  assert.deepEqual(found.map((d) => [d.code, d.range.start.line]).sort(), [["enum-value-removed", 6], ["request-parameter-removed", 4]]);
+  await e.stop();
+});
+
+test("the comparison is with where the branch began, and follows commits; accepted changes are not shown", async () => {
+  const { dir, git } = repo({ ".apiward.yaml": CONFIG, "openapi.yaml": API, "schemas.yaml": PET });
+  const without = API.slice(0, API.indexOf("    delete:"));
+  // Main moves on: what it adds isn't removed by this branch
+  git("branch", "work");
+  writeFileSync(join(dir, "openapi.yaml"), `${API}  /new:\n    get: { responses: { "200": { description: OK } } }\n`);
+  git("commit", "-qam", "on main");
+  git("checkout", "-q", "work");
+  const e = new Editor();
+  await e.start();
+  const api = url(dir, "openapi.yaml");
+  e.open(api, API);
+  await e.until(() => e.diagnostics.has(api) || e.messages.some((m) => /compared with main/.test((m.params as any)?.message)), "compared");
+  e.change(api, without);
+  await e.until(() => only(e, api, "operation-removed").length === 1, "only the change made here");
+  mkdirSync(join(dir, ".apiward"));
+  writeFileSync(join(dir, ".apiward/waivers.yaml"), '- { change: operation-removed, api: shop, subject: "DELETE /pets", reason: Unused }\n');
+  e.notify("workspace/didChangeWatchedFiles", { changes: [{ uri: url(dir, ".apiward/waivers.yaml"), type: 1 }] });
+  await e.until(() => e.codes(api)?.length === 0, "accepted");
+  await e.stop();
+
+  rmSync(join(dir, ".apiward"), { recursive: true });
+  const f = new Editor();
+  await f.start();
+  f.open(api, without);
+  await f.until(() => only(f, api, "operation-removed").length === 1, "shown");
+  writeFileSync(join(dir, "openapi.yaml"), without);
+  git("commit", "-qam", "done");
+  git("checkout", "-q", "main");
+  git("merge", "-q", "-X", "theirs", "work");
+  f.change(api, `${git("show", "HEAD:openapi.yaml")}# edit\n`);
+  await f.until(() => f.codes(api)?.length === 0, "merged into main");
+  await f.stop();
+});
+
+test("many changes of one kind at one place are one problem, and a removed API is shown in the configuration", async () => {
+  const path = (n: number) => `  /p${n}:\n    get: { responses: { "200": { description: OK } } }\n`;
+  const { dir } = repo({ ".apiward.yaml": `${CONFIG}  old: { entry: old.yaml }\n`, "openapi.yaml": API + Array.from({ length: 20 }, (_, n) => path(n)).join(""), "schemas.yaml": PET, "old.yaml": API });
+  writeFileSync(join(dir, ".apiward.yaml"), CONFIG);
+  const e = new Editor();
+  await e.start();
+  const api = url(dir, "openapi.yaml");
+  e.open(api, API);
+  const [d, ...rest] = await e.until(() => only(e, api, "operation-removed").length > 0 && only(e, api, "operation-removed"), "removed operations");
+  assert.deepEqual(rest, []);
+  assert.match(d!.message, /and 15 more/);
+  await e.until(() => /"old" was removed/.test(e.diagnostics.get(url(dir, ".apiward.yaml"))?.[0]?.message ?? ""), "a removed API");
+  await e.stop();
+});
+
+test("a single file outside a project, GraphQL, and when not to compare", async () => {
+  const sdl = "type Query {\n  a: Int\n  b: Int\n}\n";
+  const { dir } = repo({ "x/openapi.yaml": API, "x/schemas.yaml": PET, "g/.apiward.yaml": 'extends: []\napis:\n  g: { files: ["*.graphql"] }\n', "g/s.graphql": sdl });
+  const [api, graphql] = [url(dir, "x/openapi.yaml"), url(dir, "g/s.graphql")];
+  const without = API.slice(0, API.indexOf("    delete:"));
+  const e = new Editor();
+  await e.start();
+  e.open(api, without);
+  e.open(graphql, sdl.replace("  b: Int\n", ""));
+  const [d] = await e.until(() => only(e, api, "operation-removed").length > 0 && only(e, api, "operation-removed"), "a single file");
+  assert.doesNotMatch(d!.message, /waivers/);
+  const [g] = await e.until(() => (e.diagnostics.get(graphql)?.length ?? 0) > 0 && e.diagnostics.get(graphql), "a removed field");
+  assert.deepEqual(g!.range, { start: { line: 0, character: 5 }, end: { line: 0, character: 10 } });
+  await e.stop();
+
+  for (const options of [{ compareWith: "off" }, { trusted: false }, { compareWith: "--output=x" }, { compareWith: "nowhere" }]) {
+    const off = new Editor();
+    await off.start(options);
+    off.open(api, without);
+    await off.until(() => off.diagnostics.has(api), "checked");
+    assert.deepEqual(only(off, api, "operation-removed"), [], JSON.stringify(options));
+    await off.stop();
+  }
+});
+
+test("a project opened through a symbolic link, with names that git quotes", async () => {
+  const sdl = "type Query {\n  a: Int\n  b: Int\n}\n";
+  const { dir } = repo({ "sub/.apiward.yaml": 'extends: []\napis:\n  g: { files: ["*.graphql"] }\n', "sub/žluť.graphql": sdl });
+  const link = join(folder({}), "link");
+  symlinkSync(dir, link);
+  const uri = url(join(link, "sub"), "žluť.graphql");
+  const e = new Editor();
+  await e.start();
+  e.open(uri, sdl.replace("  b: Int\n", ""));
+  await e.until(() => (e.diagnostics.get(uri)?.length ?? 0) > 0, "a removed field");
   await e.stop();
 });

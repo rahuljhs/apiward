@@ -44,6 +44,13 @@ exports.run = async () => {
   assert.equal(target.uri.toString(), vscode.Uri.joinPath(root, "schemas.yaml").toString());
   assert.equal(target.range.start.line, 1);
 
+  await replace(doc, '"200"', '"201"');
+  const [change] = await until(() => ours(uri).length > 0 && ours(uri), "a breaking change is shown");
+  assert.equal(change.severity, vscode.DiagnosticSeverity.Warning);
+  assert.match(change.message, /200[^]*Compared with main/);
+  await replace(doc, '"201"', '"200"');
+  await until(() => ours(uri).length === 0, "undoing it clears it");
+
   await vscode.commands.executeCommand("apiward.restart");
   await replace(doc, "description: OK", "descriptio: OK");
   await until(() => ours(uri).length > 0, "works after a restart");

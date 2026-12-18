@@ -21,6 +21,7 @@ import {
   type SeveritySetting,
   type ApiConfig,
   type ApiSpec,
+  type ChangeWaiver,
   type ConfigError,
   type FormatPack,
   type Host,
@@ -64,6 +65,8 @@ export async function readConfig(path: string): Promise<ProjectConfig> {
 export interface ProjectRun {
   readonly apis: ApiSpec[];
   readonly waivers: Waiver[];
+  /** Breaking changes that were accepted. */
+  readonly acceptedChanges: ChangeWaiver[];
   /** Plain-language notes about the project setup (ignored baselines or waivers). */
   readonly notes: string[];
   readonly recommended: boolean;
@@ -141,9 +144,11 @@ export async function prepareProject(
   if (errors.length > 0) throw new ConfigProblem(errors);
 
   let waivers: Waiver[] = [];
+  let acceptedChanges: ChangeWaiver[] = [];
   try {
     const parsed = parseWaivers(await host.readText(config.waivers), config.waivers);
     waivers = parsed.waivers;
+    acceptedChanges = parsed.changes;
     for (const p of parsed.problems) notes.push(`ignored waiver: ${p.message} (${p.source})`);
   } catch {
     // No waivers file: nothing waived.
@@ -152,6 +157,7 @@ export async function prepareProject(
   return {
     apis,
     waivers,
+    acceptedChanges,
     notes,
     recommended: packSet?.recommended ?? config.extends.includes("apiward:recommended"),
     rules: [...byId.values()],

@@ -1,6 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { matchesGlob, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import {
   describeUses,
   diffApis,
@@ -19,6 +20,8 @@ import {
 } from "@apiward/engine";
 import { expandGlobs } from "./project.ts";
 
+const execFileAsync = promisify(execFile);
+
 /**
  * Reads files as they were at a git revision (`git show <rev>:<path>`), so
  * `--base origin/main` needs no checkout. URIs are the working-tree URIs.
@@ -29,7 +32,10 @@ export class GitRevisionHost implements Host {
   constructor(rev: string, cwd: string) {
     this.rev = rev;
     try {
-      this.repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8" }).trim();
+      // Git resolves symbolic links. Keep the path as the caller knows it, so that its URIs are found in here.
+      const [top = "", prefix = ""] = execFileSync("git", ["rev-parse", "--show-toplevel", "--show-prefix"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n");
+      const here = `${cwd.split(sep).join("/")}/`;
+      this.repoRoot = here.endsWith(`/${prefix}`) ? here.slice(0, here.length - prefix.length - 1).split("/").join(sep) || sep : top;
       execFileSync("git", ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], { cwd, stdio: "ignore" });
     } catch {
       throw new Error(`"${rev}" is not a git revision here (is this a git repository, and has the ref been fetched?)`);
@@ -40,7 +46,7 @@ export class GitRevisionHost implements Host {
     const rel = this.relPath(uri);
     if (rel === undefined) throw new HostError("denied", uri, `outside the git repository: ${uri}`);
     try {
-      return execFileSync("git", ["show", `${this.rev}:${rel}`], { cwd: this.repoRoot, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+      return (await execFileAsync("git", ["show", `${this.rev}:${rel}`], { cwd: this.repoRoot, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 })).stdout;
     } catch {
       throw new HostError("not-found", uri);
     }
@@ -49,8 +55,8 @@ export class GitRevisionHost implements Host {
   /** Files at the revision matching globs relative to `rootUri`. */
   listFiles(rootUri: string, patterns: readonly string[]): string[] {
     const root = fileURLToPath(rootUri);
-    const all = execFileSync("git", ["ls-tree", "-r", "--name-only", this.rev], { cwd: this.repoRoot, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })
-      .split("\n")
+    const all = execFileSync("git", ["ls-tree", "-r", "-z", "--name-only", this.rev], { cwd: this.repoRoot, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })
+      .split("\0")
       .filter(Boolean);
     const out: string[] = [];
     for (const f of all) {
@@ -79,7 +85,7 @@ export interface ApiDiff {
   readonly failed?: true;
 }
 
-async function load(pack: FormatPack, host: Host, entry: string | undefined, files: readonly string[] | undefined): Promise<ApiGraph> {
+export async function loadGraph(pack: FormatPack, host: Host, entry: string | undefined, files: readonly string[] | undefined): Promise<ApiGraph> {
   if (files !== undefined && pack.assembleFiles !== undefined) return pack.assembleFiles(files, host);
   return pack.assemble(entry ?? "", host);
 }
@@ -114,8 +120,6 @@ export async function diffProject(
   const out: ApiDiff[] = [];
   const selected = (a: ApiConfig) => only.length === 0 || only.includes(a.id);
   const baseApis = await apisAtBase(config, base);
-  /** Whether some API still describes the same files, possibly under another ID. */
-  const claimed = (b: ApiConfig, except?: ApiConfig) => config.apis.some((a) => a !== except && sameSource(a, b));
 
   for (const api of config.apis.filter(selected)) {
     const headFiles = api.files !== undefined ? await expandGlobs(config.root, api.files) : undefined;
@@ -125,35 +129,58 @@ export async function diffProject(
       continue;
     }
 
-    const sameId = baseApis.find((b) => b.id === api.id);
-    const previous = sameId !== undefined && !claimed(sameId, api) ? { ...api, entry: sameId.entry, files: sameId.files } : api;
-    let source: Pick<ApiConfig, "id" | "entry" | "files"> = previous;
-    let lineage: Lineage = "same-version";
-    const baseFilesFor = (a: Pick<ApiConfig, "files">) => (a.files !== undefined ? base.listFiles(config.root, a.files) : undefined);
-    let baseFiles = baseFilesFor(source);
-    const existedAtBase = source.files !== undefined ? (baseFiles?.length ?? 0) > 0 : await exists(base, source.entry);
-    if (!existedAtBase) {
-      const prev = config.apis.find((a) => a.id === api.supersedes);
-      const prevFiles = prev ? baseFilesFor(prev) : undefined;
-      const prevExisted = prev !== undefined && (prev.files !== undefined ? (prevFiles?.length ?? 0) > 0 : await exists(base, prev.entry));
-      if (prev === undefined || !prevExisted) {
-        out.push({ api: api.id, note: `new API (not in ${base.rev})` });
-        continue;
-      }
-      source = prev;
-      baseFiles = prevFiles;
-      lineage = "successor";
+    const previous = await findPrevious(config, baseApis, api, base);
+    if (previous === undefined) {
+      out.push({ api: api.id, note: `new API (not in ${base.rev})` });
+      continue;
     }
-
-    const before = await load(pack, base, source.entry, baseFiles);
-    const after = await load(pack, head, api.entry, headFiles);
+    const { source, files: baseFiles, lineage } = previous;
+    const before = await loadGraph(pack, base, source.entry, baseFiles);
+    const after = await loadGraph(pack, head, api.entry, headFiles);
     const acks = acknowledgements.filter((a) => a.api === undefined || a.api === api.id);
     const result = diffApis(before, after, pack, { lineage, today, root: config.root, acknowledgements: acks });
-    out.push({ api: api.id, ...(source !== previous ? { against: source.id } : {}), result });
+    out.push({ api: api.id, ...(lineage === "successor" ? { against: source.id } : {}), result });
   }
 
+  out.push(...removedApis(config, baseApis, base, selected, today, acknowledgements));
+  return out;
+}
+
+/** Whether some API still describes the same files, possibly under another ID. */
+function claimed(apis: readonly ApiConfig[], b: ApiConfig, except?: ApiConfig): boolean {
+  return apis.some((a) => a !== except && sameSource(a, b));
+}
+
+/** What an API is compared with: itself at the base revision, or the API it supersedes. Undefined for a new API. */
+export async function findPrevious(
+  config: Pick<ProjectConfig, "apis" | "root">,
+  baseApis: readonly ApiConfig[],
+  api: ApiConfig,
+  base: GitRevisionHost,
+): Promise<{ source: ApiConfig; files?: string[]; lineage: Lineage } | undefined> {
+  const at = async (source: ApiConfig, lineage: Lineage) => {
+    if (source.files === undefined) return (await exists(base, source.entry)) ? { source, lineage } : undefined;
+    const files = base.listFiles(config.root, source.files);
+    return files.length > 0 ? { source, files, lineage } : undefined;
+  };
+  const sameId = baseApis.find((b) => b.id === api.id);
+  const moved = sameId !== undefined && !claimed(config.apis, sameId, api);
+  const prev = config.apis.find((a) => a.id === api.supersedes);
+  return (await at(moved ? { ...api, entry: sameId.entry, files: sameId.files } : api, "same-version")) ?? (prev && (await at(prev, "successor")));
+}
+
+/** APIs that the base revision has and the project doesn't any more. */
+export function removedApis(
+  config: Pick<ProjectConfig, "apis" | "root" | "uri">,
+  baseApis: readonly ApiConfig[],
+  base: GitRevisionHost,
+  selected: (a: ApiConfig) => boolean,
+  today: string,
+  acknowledgements: readonly ChangeWaiver[],
+): ApiDiff[] {
+  const out: ApiDiff[] = [];
   for (const b of baseApis.filter(selected)) {
-    if (config.apis.some((a) => a.id === b.id) || claimed(b)) continue;
+    if (config.apis.some((a) => a.id === b.id) || claimed(config.apis, b)) continue;
     const uri = b.entry ?? base.listFiles(config.root, b.files ?? [])[0];
     const relative = uri?.startsWith(config.root) ? uri.slice(config.root.length) : (uri ?? config.uri);
     const acks = acknowledgements.filter((a) => a.api === undefined || a.api === b.id);
@@ -163,7 +190,7 @@ export async function diffProject(
 }
 
 /** The APIs in the config as it was at the base revision; none if there was no valid config. */
-async function apisAtBase(config: ProjectConfig, base: GitRevisionHost): Promise<readonly ApiConfig[]> {
+export async function apisAtBase(config: Pick<ProjectConfig, "uri">, base: GitRevisionHost): Promise<readonly ApiConfig[]> {
   try {
     return loadConfig(await base.readText(config.uri), config.uri).config?.apis ?? [];
   } catch {

@@ -183,7 +183,7 @@ type Fix =
   | { named: string; args?: unknown };                // e.g. add-problem-json-response
 ```
 
-Today, built-in rules offer fixes in the editor ([the list](../editors.md#vs-code)), written as a `Change` (packages/engine/src/fix.ts). Those marked `safe` have one sensible answer and don't change what the API means; `apiward check --fix` applies them. Fixes declared by custom rules are still planned.
+Today, built-in rules offer fixes in the editor ([the list](../editors.md#vs-code)), written as a `FixChange` (packages/engine/src/fix.ts). Those marked `safe` have one sensible answer and don't change what the API means; `apiward check --fix` applies them. Fixes declared by custom rules are still planned.
 
 Comments and formatting are kept: an edit is made only if the new text parses to exactly the intended change.
 

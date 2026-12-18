@@ -1,11 +1,13 @@
 import { basename, dirname } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { at, check, decodePointer, editFor, fixesFor, get, getEntry, isString, positionAt, type ApiSpec, type CheckOptions, type Document, type Host, type Issue, type Node, type Position, type ProjectConfig, type RuleMeta, type Target } from "@apiward/engine";
+import { at, check, decodePointer, editFor, fixesFor, get, getEntry, isString, positionAt, type ApiConfig, type ApiGraph, type ApiSpec, type Change, type CheckOptions, type Document, type FormatPack, type Host, type Issue, type Node, type Position, type ProjectConfig, type RuleMeta, type Target } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 import { ConfigProblem, findConfig, readConfig, type ProjectRun } from "../project.ts";
 import { builtInRules, host as disk, packs, prepare, today, VERSION, withProjectRules } from "../runner.ts";
 import { sandboxUnsupported } from "../sandbox/index.ts";
+import { findBase } from "../base.ts";
+import { Baseline, type Place } from "./breaking.ts";
 import { readMessages, writeMessage, type Message } from "./rpc.ts";
 
 /**
@@ -40,6 +42,10 @@ interface Unit {
   run?: ProjectRun;
   /** Files each API reads, and what was found in them. */
   readonly apis: Map<string, { readonly reads: Set<string>; readonly found: Found; readonly issues: readonly Issue[] }>;
+  /** What breaking changes are measured against. */
+  baseline?: Baseline;
+  /** APIs that are gone, shown in the configuration. */
+  removed?: Found;
   /** Files with diagnostics in the editor now. */
   published: Set<string>;
 }
@@ -63,6 +69,9 @@ export class Server {
   private timer: NodeJS.Timeout | undefined;
   private running = false;
   private trusted = true;
+  /** A git revision, "" for the main branch, or "off". */
+  private compareWith = "";
+  private toldAboutBase = false;
   private toldAboutModules = false;
   private canWatch = false;
   private stopped = false;
@@ -97,6 +106,7 @@ export class Server {
     switch (method) {
       case "initialize":
         this.trusted = params["initializationOptions"]?.trusted !== false;
+        this.compareWith = String(params["initializationOptions"]?.compareWith ?? "").trim();
         this.canWatch = params["capabilities"]?.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
         return {
           capabilities: { positionEncoding: "utf-16", textDocumentSync: { openClose: true, change: 1, save: true }, definitionProvider: true, hoverProvider: true, codeActionProvider: { codeActionKinds: ["quickfix"] } },
@@ -255,7 +265,9 @@ export class Server {
     const text = this.open.get(unit.key)?.text;
     if (text === undefined || openapiPack.detect(unit.key, text) <= 0.5) return this.publish(unit, new Map());
     const root = pathToFileURL(`${dirname(fileURLToPath(unit.key))}/`).href;
-    await this.checkApi(unit, { id: basename(fileURLToPath(unit.key)), entry: unit.key }, { packs, root, today: today(), recommended: true });
+    const id = basename(fileURLToPath(unit.key));
+    await this.findBaseline(unit, { uri: unit.key, root, apis: [{ id, entry: unit.key } as ApiConfig] });
+    await this.checkApi(unit, { id, entry: unit.key }, { packs, root, today: today(), recommended: true });
     this.publishAll(unit);
   }
 
@@ -265,9 +277,11 @@ export class Server {
       unit.run = this.withoutUnsupportedModules(await prepare(unit.config, [], { readOnly: true }));
       for (const n of unit.run.notes) this.log(2, n);
       unit.apis.clear();
+      delete unit.baseline;
       what = "all";
     }
     const { config, run } = unit;
+    if (await this.findBaseline(unit, config)) what = "all";
     const apis = run.apis.filter((api) => {
       const reads = unit.apis.get(api.id)?.reads;
       return what === "all" || reads === undefined || [...what].some((u) => reads.has(u));
@@ -295,15 +309,75 @@ export class Server {
     return { ...run, modules: [] };
   }
 
+  /** True when the base is another commit than last time: a commit, a pull, or another branch. */
+  private async findBaseline(unit: Unit, config: Pick<ProjectConfig, "uri" | "root" | "apis">): Promise<boolean> {
+    // Git runs programs that a repository's own settings name, so not in a folder that isn't trusted
+    if (this.compareWith === "off" || !this.trusted) return false;
+    const cwd = dirname(fileURLToPath(config.uri));
+    const base = await findBase(cwd, this.compareWith);
+    if (base?.sha === unit.baseline?.base.sha) return false;
+    delete unit.baseline;
+    delete unit.removed;
+    if (base === undefined) return true;
+    try {
+      unit.baseline = new Baseline(base, config, cwd);
+      this.log(3, `Breaking changes are compared with ${base.name} (${base.sha.slice(0, 7)})`);
+      if (unit.run !== undefined) {
+        const found: Found = (unit.removed = new Map());
+        for (const { api, result } of await unit.baseline.removed(today(), unit.run.acceptedChanges)) {
+          for (const change of result?.changes ?? []) if (change.fails) add(found, config.uri, changeDiagnostic([change], TOP, base.name, api));
+        }
+      }
+    } catch (err) {
+      this.log(2, `Breaking changes aren't shown: ${(err as Error).message}`);
+    }
+    return true;
+  }
+
+  /** Breaking changes are extra: a problem in finding them never hides the other results. */
+  private async breakingChanges(unit: Unit, api: ApiSpec, graph: ApiGraph, pack: FormatPack, project: boolean): Promise<Found> {
+    const found: Found = new Map();
+    const { baseline } = unit;
+    if (baseline === undefined) return found;
+    try {
+      // Changes of one kind at one place, such as twenty removed operations, are one diagnostic
+      const groups = new Map<string, { place: Place; changes: Change[] }>();
+      for (const { change, place } of await baseline.changes(api.id, graph, pack, today(), unit.run?.acceptedChanges ?? [])) {
+        const key = `${place.uri} ${place.start.line}:${place.start.column} ${change.kind} ${change.fails}`;
+        const group = groups.get(key);
+        if (group === undefined) groups.set(key, { place, changes: [change] });
+        else if (!group.changes.some((c) => c.message === change.message)) group.changes.push(change);
+      }
+      for (const { place, changes } of groups.values()) add(found, place.uri, changeDiagnostic(changes, rangeOf(place.start, place.end), baseline.base.name, project ? api.id : undefined));
+    } catch (err) {
+      this.log(2, `${api.id}: breaking changes aren't shown: ${(err as Error).message}`);
+    }
+    return found;
+  }
+
   private async checkApi(unit: Unit, api: ApiSpec, options: Omit<CheckOptions, "host">, config?: ProjectConfig): Promise<void> {
     const reads = new Set<string>();
-    const result = await check([api], { ...options, host: this.host(reads) });
+    // Keep what the check reads, so that comparing doesn't read it again
+    let read: { graph: ApiGraph; pack: FormatPack } | undefined;
+    const noting = packs.map((pack): FormatPack => {
+      const keep = (graph: ApiGraph) => ((read = { graph, pack }), graph);
+      const { assembleFiles } = pack;
+      return {
+        ...pack,
+        assemble: async (entry, from) => keep(await pack.assemble(entry, from)),
+        ...(assembleFiles !== undefined ? { assembleFiles: async (uris: readonly string[], from: Host) => keep(await assembleFiles.call(pack, uris, from)) } : {}),
+      };
+    });
+    const result = await check([api], { ...options, packs: noting, host: this.host(reads) });
     const found: Found = new Map();
     const issues = result.issues.filter((i) => i.suppressed === undefined);
     for (const issue of issues) add(found, issue.location.uri, diagnosticOf(issue));
     for (const message of result.apis.flatMap((a) => a.toolErrors)) {
       const key = config === undefined ? undefined : getEntry(at(config.doc.root, ["apis"]), api.id)?.keyRange;
       add(found, config?.uri ?? unit.key, { range: config && key ? rangeOf(positionAt(config.doc, key.start), positionAt(config.doc, key.end)) : TOP, severity: 1, source: "apiward", message: `${api.id}: ${message}` });
+    }
+    if (read !== undefined) {
+      for (const [uri, list] of await this.breakingChanges(unit, api, read.graph, read.pack, config !== undefined)) for (const d of list) add(found, uri, d);
     }
     unit.apis.set(api.id, { reads, found, issues });
   }
@@ -318,6 +392,8 @@ export class Server {
       add(found, e.uri, { range: rangeOf(start, { line: start.line, column: END }), severity: 1, source: "apiward", message: e.message });
     }
     delete unit.run;
+    delete unit.baseline;
+    delete unit.removed;
     unit.apis.clear();
     this.publish(unit, found);
   }
@@ -325,7 +401,7 @@ export class Server {
   private publishAll(unit: Unit): void {
     const all: Found = new Map();
     const seen = new Set<string>();
-    for (const { found } of unit.apis.values()) {
+    for (const found of [...[...unit.apis.values()].map((a) => a.found), unit.removed ?? new Map()]) {
       for (const [uri, list] of found) {
         for (const d of list) {
           // Two APIs that share a file find the same things in it
@@ -530,6 +606,18 @@ function diagnosticOf(issue: Issue): Diagnostic {
     ...(/^https?:/.test(issue.docs ?? "") ? { codeDescription: { href: issue.docs } } : {}),
     message: issue.why ? `${issue.message}\n${issue.why}` : issue.message,
   };
+}
+
+const MAX_LISTED = 5;
+
+/** `changes` are of one kind. `api` is set in a project, which can accept them. */
+function changeDiagnostic(changes: readonly Change[], range: LspRange, base: string, api: string | undefined): Diagnostic {
+  const first = changes[0] as Change;
+  const lines = changes.slice(0, MAX_LISTED).map((c) => c.message);
+  if (changes.length > MAX_LISTED) lines.push(`and ${changes.length - MAX_LISTED} more`);
+  lines.push(first.why, `Compared with ${base}.`);
+  if (first.fails && api !== undefined && changes.length === 1) lines.push(`If it is intended, add to .apiward/waivers.yaml:\n- { change: ${first.kind}, api: ${api}, subject: ${JSON.stringify(first.subject)}, reason: "…" }`);
+  return { range, severity: first.fails ? SEVERITY.warn : SEVERITY.info, source: "apiward", code: first.kind, codeDescription: { href: "https://github.com/rahuljhs/apiward/blob/main/docs/breaking-changes.md" }, message: lines.join("\n") };
 }
 
 /** The same file:// URI the engine uses, whatever the editor escapes. Undefined for anything but files. */
