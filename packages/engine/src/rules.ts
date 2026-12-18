@@ -43,6 +43,8 @@ export interface Report {
 }
 
 export interface RuleContext {
+  /** Severity context of this run (dev, ci, …). */
+  readonly context: string;
   readonly api: { readonly id: string; readonly format: string; readonly version: string };
   readonly graph: ApiGraph;
   /** Report an issue at the current visit (or at a node under it). */
@@ -62,6 +64,11 @@ export interface RuleVisitors {
   readonly reference?: (node: Node, ref: string, visit: Visit, target: Target | undefined) => void;
   /** Called once after the walk, for rules that aggregate (e.g. uniqueness). */
   readonly end?: () => void;
+  /**
+   * Called after `end`, awaited before the API's issues are collected. For rules whose
+   * work happens elsewhere (Tier 3 rules in a host sandbox); report through the context.
+   */
+  readonly endAsync?: () => Promise<void>;
 }
 
 export interface Rule {

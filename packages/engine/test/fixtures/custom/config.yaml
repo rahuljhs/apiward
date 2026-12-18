@@ -1,0 +1,15 @@
+rules:
+  acme/kebab-paths:
+    message: "{{property}} is not kebab-case"
+    given: $.paths[*]~
+    then: { function: pattern, match: "^(/[a-z0-9-]+|/\\{[^}]+\\})+$" }
+    tests:
+      pass: [good.yaml]
+      fail:
+        - file: bad.yaml
+          expect: [{ pointer: /paths/~1Orders_Old, message: "not kebab-case" }]
+  acme/broken:
+    given: $.paths[?@property]
+    then: { function: nope }
+  oas3.1/path-params-declared: off
+  apiward/operation-description: { severity: { dev: info, ci: warn } }

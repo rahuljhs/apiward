@@ -146,7 +146,9 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
     (r) => r.meta.formats === undefined || r.meta.formats.includes(pack.id),
   );
   const overrides = mergeOverrides(options.overrides, api.overrides);
-  const nodesVisited = walk(graph, entry, pack, version, rules, context, reporter, { id: api.id, format: pack.id, version }, overrides);
+  const walked = walk(graph, entry, pack, version, rules, context, reporter, { id: api.id, format: pack.id, version }, overrides);
+  await Promise.all(walked.asyncEnds.map((f) => f()));
+  const nodesVisited = walked.count;
 
   // Waivers first (explicit decisions), then the baseline (FR-WV-1, FR-BL-2).
   const inline = inlineWaivers(graph.documents.values(), api.id);
@@ -216,7 +218,7 @@ function walk(
   reporter: Reporter,
   api: RuleContext["api"],
   overrides: ReadonlyMap<string, SeveritySetting> | undefined,
-): number {
+): { count: number; asyncEnds: (() => Promise<void>)[] } {
   const tree = pack.types(version);
   const active: ActiveRule[] = [];
   for (const rule of rules) {
@@ -227,6 +229,7 @@ function walk(
     }
     const ctx: RuleContext = {
       api,
+      context,
       graph,
       report: (visit, r) => {
         const node = r.node ?? visit.node;
@@ -324,7 +327,8 @@ function walk(
 
   for (const root of graph.roots ?? [entry]) visitNode(root, root.root, tree.root);
   for (const a of active) a.visitors.end?.();
-  return count;
+  const asyncEnds = active.flatMap((a) => (a.visitors.endAsync ? [a.visitors.endAsync] : []));
+  return { count, asyncEnds };
 }
 
 /** A crashing rule becomes an issue instead of aborting the run. */
@@ -350,6 +354,7 @@ function guardVisitors(rule: Rule, ctx: RuleContext, entry: Document, reporter: 
   }
   const ref = visitors.reference;
   const end = visitors.end;
+  const endAsync = visitors.endAsync;
   return {
     visit,
     ...(ref && {
@@ -365,6 +370,15 @@ function guardVisitors(rule: Rule, ctx: RuleContext, entry: Document, reporter: 
       end: () => {
         try {
           end();
+        } catch (err) {
+          crashed(err, entry, [], entry.root);
+        }
+      },
+    }),
+    ...(endAsync && {
+      endAsync: async () => {
+        try {
+          await endAsync();
         } catch (err) {
           crashed(err, entry, [], entry.root);
         }

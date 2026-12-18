@@ -1,0 +1,42 @@
+openapi: 3.1.0
+info:
+  title: Shop
+  version: "1"
+paths:
+  /orders:
+    get:
+      operationId: listOrders
+      summary: List orders
+      parameters:
+        - name: page_size
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          $ref: "#/components/responses/Orders"
+    post:
+      operationId: createOrder
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Order" }
+      responses:
+        "201": { description: Created }
+  /Order_Items/{itemId}:
+    get:
+      operationId: listOrders
+      description: Duplicate id on purpose
+      parameters:
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "" }
+components:
+  responses:
+    Orders:
+      description: ""
+  schemas:
+    Order:
+      type: object
+      properties:
+        id: { type: string }
+        total_amount: { type: number }

@@ -11,6 +11,9 @@ The files under `vendor/` are **test data, not code**. They are never shipped or
 | `yaml-test-suite/` | https://github.com/yaml/yaml-test-suite (branch `data`) | `6ad3d2c62885d82fc349026c136ef560838fdf3d` | MIT (`LICENSE`) | 2026-12-17 | `tests/` (402 cases: in.yaml, in.json, error, === name) |
 | `graphql-js-kitchen-sink/` | https://github.com/graphql/graphql-js (tag `v16.15.0`) | `2b4f68feaed36fd3b221764a467c6fa78a0c9797` | MIT (`LICENSE`) | 2026-12-17 | `kitchenSinkSDL` as a `.graphql` file (parser test) |
 | `graphql-swapi/` | https://github.com/graphql/swapi-graphql | `a3bdd9417584833daa9238c6397bb33ded1428dc` | MIT (`LICENSE`, from `LICENSE-examples`) | 2026-12-17 | Star Wars API schema (valid-schema test) |
+| `rulesets-adidas/` | https://github.com/adidas/api-guidelines | `222b294d13872d55befbf61b3ee60998fcb9e57b` | MIT (`LICENSE`) | 2026-12-17 | Spectral ruleset (custom-rule expressiveness test) |
+| `rulesets-azure/` | https://github.com/Azure/azure-api-style-guide | `66454975aaef74abe6ce9ddab5cc7b5d45259849` | MIT (`LICENSE`) | 2026-12-17 | Spectral ruleset (custom-rule expressiveness test) |
+| `rulesets-digitalocean/` | https://github.com/digitalocean/openapi | `d4b5cb62a031a84c4356854ced9d37d566a66759` | Apache-2.0 (`LICENSE`) | 2026-12-17 | Spectral ruleset (custom-rule expressiveness test) |
 
 ## Updating
 

@@ -1,0 +1,211 @@
+import { parseJsonPath, queryJsonPath, type JsonPathQuery } from "../jsonpath/index.ts";
+import { at, getEntry, type Document, type Node, type PointerSegment } from "../model.ts";
+import type { RuleContext, Visit } from "../rules.ts";
+import type { Located } from "./types.ts";
+
+/**
+ * `given`: an RFC 9535 JSONPath (or a list of them), or a semantic selector.
+ *
+ * Semantic selectors: `{ type: Operation, method: get }`, `{ type: Parameter, in: query }`,
+ * `{ type: Response, key: { match: "^[45]" } }` (the key the node sits under: status code,
+ * path, method, name), `{ type: Schema, where: request }`, `{ type: X, parent: Y }`.
+ *
+ * Extension: a trailing `~` selects the *keys* of the matched members instead of
+ * their values (`$.paths[*]~` → each path string), as in Spectral. It is only
+ * allowed at the very end of the query.
+ *
+ * JSONPath runs on each document as written (it does not cross `$ref`s); the
+ * matched value and each `field` step are resolved through `$ref`s unless the
+ * rule sets `resolved: false`. Semantic selectors follow `$ref`s everywhere,
+ * because they ride on the engine's typed walk.
+ */
+export type Given =
+  | { readonly kind: "path"; readonly queries: readonly { readonly ast: JsonPathQuery; readonly keys: boolean; readonly source: string }[] }
+  | { readonly kind: "type"; readonly type: string; readonly filters: readonly Filter[] };
+
+export type Filter =
+  | { readonly on: "where"; readonly value: "request" | "response" }
+  | { readonly on: "parent"; readonly value: string }
+  | { readonly on: "key"; readonly values: readonly string[] }
+  | { readonly on: "keyMatch"; readonly re: RegExp }
+  | { readonly on: "property"; readonly name: string; readonly values: readonly unknown[] };
+
+const JSONPATH_PLUS = /@property\b|@parentProperty\b|@parent\b|@path\b|@root\b/;
+
+export function parseGiven(raw: unknown): Given | string {
+  if (typeof raw === "string" || (Array.isArray(raw) && raw.length > 0 && raw.every((r) => typeof r === "string"))) {
+    const sources = typeof raw === "string" ? [raw] : (raw as string[]);
+    const queries = [];
+    for (const source of sources) {
+      let text = source.trim();
+      const keys = text.endsWith("~");
+      if (keys) text = text.slice(0, -1);
+      if (text.includes("~")) return `"${source}": "~" is only allowed at the end of the query (it selects keys)`;
+      const plus = JSONPATH_PLUS.exec(text);
+      if (plus) {
+        return `"${source}": ${plus[0]} is a JSONPath-Plus extension, not RFC 9535 JSONPath; select the parent and use \`field\`, a trailing "~" for keys, or a semantic selector ({ type: … })`;
+      }
+      const parsed = parseJsonPath(text);
+      if ("error" in parsed) return `"${source}" is not valid JSONPath (RFC 9535): ${parsed.error.message} at character ${parsed.error.offset + 1}`;
+      queries.push({ ast: parsed.ast, keys, source });
+    }
+    return { kind: "path", queries };
+  }
+  if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+    const o = raw as Record<string, unknown>;
+    if (o["concept"] !== undefined) return "shared-concept selectors ({ concept: … }) are not available yet; use { type: … } with formats:";
+    if (typeof o["type"] !== "string" || o["type"] === "") return 'a semantic selector needs "type", e.g. { type: Operation }';
+    const filters: Filter[] = [];
+    for (const [k, v] of Object.entries(o)) {
+      if (k === "type") continue;
+      if (k === "where") {
+        if (v !== "request" && v !== "response") return '"where" must be "request" or "response"';
+        filters.push({ on: "where", value: v });
+      } else if (k === "parent") {
+        if (typeof v !== "string") return '"parent" must be a type name';
+        filters.push({ on: "parent", value: v });
+      } else if (k === "key" && typeof v === "object" && v !== null && !Array.isArray(v)) {
+        const src = (v as Record<string, unknown>)["match"];
+        if (typeof src !== "string" || Object.keys(v).length !== 1) return '"key" must be a key, a list of keys, or { match: "<regex>" }';
+        try {
+          filters.push({ on: "keyMatch", re: new RegExp(src) });
+        } catch (err) {
+          return `"key.match" is not a valid regular expression: ${(err as Error).message}`;
+        }
+      } else if (k === "method" || k === "key") {
+        const values = typeof v === "string" ? [v] : Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : undefined;
+        if (values === undefined) return `"${k}" must be a string or a list of strings`;
+        filters.push({ on: "key", values: k === "method" ? values.map((x) => x.toLowerCase()) : values });
+      } else {
+        if (v !== null && typeof v === "object" && !Array.isArray(v)) return `"${k}" must be a value or a list of values`;
+        filters.push({ on: "property", name: k, values: Array.isArray(v) ? v : [v] });
+      }
+    }
+    return { kind: "type", type: o["type"], filters };
+  }
+  return '"given" must be a JSONPath string, a list of them, or a semantic selector such as { type: Operation }';
+}
+
+/** Whether a semantic-selector visit passes the selector's filters. */
+export function passesFilters(filters: readonly Filter[], node: Node, visit: Visit): boolean {
+  for (const f of filters) {
+    switch (f.on) {
+      case "where": {
+        let side: "request" | "response" | undefined;
+        if (visit.type === "Parameter" || visit.type === "RequestBody") side = "request";
+        else if (visit.type === "Response" || visit.type === "Header") side = "response";
+        for (let i = visit.ancestors.length - 1; i >= 0 && side === undefined; i--) {
+          const t = visit.ancestors[i]!.type;
+          if (t === "RequestBody" || t === "Parameter") side = "request";
+          else if (t === "Response" || t === "Header") side = "response";
+        }
+        if (side !== f.value) return false;
+        break;
+      }
+      case "parent":
+        if (visit.ancestors.at(-1)?.type !== f.value) return false;
+        break;
+      case "key": {
+        const key = visit.ancestors.at(-1)?.key;
+        if (typeof key !== "string" || !f.values.includes(key)) return false;
+        break;
+      }
+      case "keyMatch": {
+        const key = visit.ancestors.at(-1)?.key;
+        if (typeof key !== "string" || !f.re.test(key)) return false;
+        break;
+      }
+      case "property": {
+        const v = getEntry(node, f.name)?.value;
+        if (v?.kind !== "scalar" || !f.values.includes(v.value)) return false;
+        break;
+      }
+    }
+  }
+  return true;
+}
+
+/** Documents a JSONPath rule runs on: every root of a file-set API, else the entry. */
+export function rootsOf(ctx: RuleContext): readonly Document[] {
+  const g = ctx.graph;
+  return g.roots ?? (g.entry ? [g.entry] : []);
+}
+
+const MAX_REF_HOPS = 32;
+
+/** Follow `$ref`s from a located node (bounded, cycle-safe). */
+export function resolveLocated(ctx: RuleContext, loc: Located): Located {
+  let cur = loc;
+  for (let hop = 0; hop < MAX_REF_HOPS && cur.node !== undefined && cur.key === undefined; hop++) {
+    const target = ctx.resolve(cur.doc, cur.node);
+    if (target === undefined) break;
+    cur = { doc: target.doc, pointer: target.pointer, node: target.node, anchor: { pointer: target.pointer, node: target.node } };
+  }
+  return cur;
+}
+
+/** Matches of a JSONPath `given` in one document. */
+export function selectPath(doc: Document, q: { ast: JsonPathQuery; keys: boolean }): Located[] {
+  const out: Located[] = [];
+  for (const m of queryJsonPath(q.ast, doc.root)) {
+    if (q.keys) {
+      const key = m.path.at(-1);
+      if (key === undefined) continue; // `$~`: the root has no key
+      const parentPointer = m.path.slice(0, -1);
+      const parent = at(doc.root, parentPointer) ?? doc.root;
+      out.push({ doc, pointer: m.path, node: m.node, key, anchor: { pointer: parentPointer, node: parent } });
+    } else {
+      out.push({ doc, pointer: m.path, node: m.node, anchor: { pointer: m.path, node: m.node } });
+    }
+  }
+  return out;
+}
+
+export type Field =
+  | { readonly kind: "key" }
+  | { readonly kind: "path"; readonly ast: JsonPathQuery }
+  | { readonly kind: "steps"; readonly steps: readonly string[] };
+
+export function parseField(raw: unknown): Field | string {
+  if (typeof raw !== "string" || raw === "") return '"field" must be a non-empty string';
+  if (raw === "@key") return { kind: "key" };
+  if (raw === "$" || raw.startsWith("$.") || raw.startsWith("$[")) {
+    const parsed = parseJsonPath(raw);
+    if ("error" in parsed) return `"field" is not valid JSONPath: ${parsed.error.message}`;
+    return { kind: "path", ast: parsed.ast };
+  }
+  return { kind: "steps", steps: raw.split(".") };
+}
+
+/** Apply `field` to a target, following `$ref`s at each step when `resolved`. */
+export function applyField(ctx: RuleContext, loc: Located, field: Field, resolved: boolean): Located[] {
+  if (field.kind === "key") {
+    const key = loc.key ?? loc.pointer.at(-1);
+    if (key === undefined) return [];
+    const parentPointer = loc.pointer.slice(0, -1);
+    const parent = at(loc.doc.root, parentPointer) ?? loc.doc.root;
+    return [{ doc: loc.doc, pointer: loc.pointer, node: loc.node, key, anchor: { pointer: parentPointer, node: parent } }];
+  }
+  if (loc.node === undefined) return [];
+  if (field.kind === "path") {
+    return queryJsonPath(field.ast, loc.node).map((m) => {
+      const pointer = [...loc.pointer, ...m.path];
+      const l: Located = { doc: loc.doc, pointer, node: m.node, anchor: { pointer, node: m.node } };
+      return resolved ? resolveLocated(ctx, l) : l;
+    });
+  }
+  let cur: Located = loc;
+  for (const step of field.steps) {
+    const node: Node | undefined = cur.node;
+    if (node === undefined) return [cur];
+    const child = node.kind === "array" && /^\d+$/.test(step) ? node.items[Number(step)] : getEntry(node, step)?.value;
+    const pointer: PointerSegment[] = [...cur.pointer, node.kind === "array" ? Number(step) : step];
+    if (child === undefined) {
+      // Missing: report at the nearest existing node, with the full intended pointer in messages.
+      return [{ doc: cur.doc, pointer, node: undefined, anchor: cur.anchor }];
+    }
+    cur = { doc: cur.doc, pointer, node: child, anchor: { pointer, node: child } };
+    if (resolved) cur = resolveLocated(ctx, cur);
+  }
+  return [cur];
+}

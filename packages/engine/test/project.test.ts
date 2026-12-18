@@ -100,6 +100,18 @@ function issue(ruleId: string, pointer: string, fingerprint: string, api = "orde
   };
 }
 
+describe("model safety", () => {
+  it("toValue keeps inherited-looking keys and never sets the prototype", async () => {
+    const { toValue } = await import("../src/index.ts");
+    const { doc } = parseJson('{"__proto__":{"polluted":1},"constructor":{"type":"string"},"toString":2}', "mem:///a.json");
+    assert.ok(doc);
+    const v = toValue(doc.root) as Record<string, unknown>;
+    assert.deepEqual(Object.keys(v), ["__proto__", "constructor", "toString"]);
+    assert.equal(Object.getPrototypeOf(v), Object.prototype);
+    assert.equal(({} as Record<string, unknown>)["polluted"], undefined);
+  });
+});
+
 describe("baselines", () => {
   it("round-trips, suppresses known issues by fingerprint and lists fixed ones", () => {
     const old = [issue("r/a", "/paths", "f1"), issue("r/b", "/info", "f2"), issue("r/a", "/x", "f1")];

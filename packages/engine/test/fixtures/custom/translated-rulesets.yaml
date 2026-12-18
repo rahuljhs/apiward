@@ -1,0 +1,206 @@
+# Real Spectral rulesets (vendor/rulesets-*), translated to Apiward Tier 1.
+# Each rule names its source rule in `docs`. `coverage` accounts for every rule
+# in the vendored files: translated (with any change in meaning) or why not.
+rules:
+  # ---- adidas/api-guidelines (MIT) ----
+  adidas/paths-kebab-case:
+    category: naming
+    docs: vendor/rulesets-adidas/adidas-spectral.yaml#adidas-paths-kebab-case
+    message: "{{property}} is not kebab-case: {{error}}"
+    given: $.paths[*]~
+    then: { function: pattern, match: "^\\/([a-z0-9]+(-[a-z0-9]+)*)?(\\/[a-z0-9]+(-[a-z0-9]+)*|\\/{.+})*$" }
+  adidas/path-parameters-camel-case:
+    category: naming
+    docs: vendor/rulesets-adidas/adidas-spectral.yaml#adidas-path-parameters-camelCase-alphanumeric
+    message: "{{value}} path parameter is not camelCase: {{error}}"
+    given: "$..parameters[?(@.in == 'path')].name"
+    then: { function: pattern, match: "^[a-z][a-zA-Z0-9]+$" }
+  adidas/headers-no-x-headers:
+    category: naming
+    docs: vendor/rulesets-adidas/adidas-spectral.yaml#adidas-headers-no-x-headers
+    message: "Header {{value}} must not start with X-"
+    given: "$..parameters[?(@.in == 'header')].name"
+    then: { function: pattern, notMatch: "/^(x|X)-/" }
+  adidas/headers-hyphenated-pascal-case:
+    category: naming
+    docs: vendor/rulesets-adidas/adidas-spectral.yaml#adidas-headers-hyphenated-pascal-case
+    message: "Header {{value}} must be Hyphenated-Pascal-Case"
+    given: "$..parameters[?(@.in == 'header')].name"
+    then: { function: pattern, match: "/^([A-Z][a-z0-9]-)*([A-Z][a-z0-9])+/" }
+  adidas/oas3-protocol-https-only:
+    category: security
+    docs: vendor/rulesets-adidas/adidas-spectral.yaml#adidas-oas3-protocol-https-only
+    message: "Server {{value}} must use https"
+    given: $.servers..url
+    then: { function: pattern, match: "/^https:/" }
+  adidas/oas3-request-support-json:
+    docs: vendor/rulesets-adidas/adidas-spectral.yaml#adidas-oas3-request-support-json
+    message: "Request media type {{property}} is not JSON"
+    given: $.paths[*][*].requestBody.content[*]~
+    then: { function: pattern, match: json }
+  adidas/oas3-response-success-hal:
+    docs: vendor/rulesets-adidas/adidas-spectral.yaml#adidas-oas3-response-success-hal
+    message: "Response documents MUST be of application/hal+json media types: {{error}}"
+    given: { type: Response, key: { match: "^2(0[1-35-9]|[1-9][0-9])$" } }
+    then: { field: content, function: keys, allowed: [application/hal+json] }
+  adidas/oas3-response-success-ok:
+    docs: vendor/rulesets-adidas/adidas-spectral.yaml#adidas-oas3-response-success-OK
+    message: "Response documents MUST be of application/hal+json or application/problem+json media types: {{error}}"
+    given: "$.paths[*][*].responses['200'].content[*]~"
+    then: { function: enumeration, values: [application/hal+json, application/problem+json] }
+
+  # ---- Azure/azure-api-style-guide (MIT) ----
+  azure/default-response:
+    docs: vendor/rulesets-azure/spectral.yaml#az-default-response
+    message: Operation response object should contain a default response.
+    given: $.paths.*.*.responses
+    then: { field: default, function: truthy }
+  azure/lro-get-not-allowed:
+    docs: vendor/rulesets-azure/spectral.yaml#az-lro-get-not-allowed
+    message: An LRO must not be a GET (202 on get).
+    given: "$.paths[*].get.responses['202']"
+    then: { function: falsy }
+  azure/lro-patch-not-allowed:
+    docs: vendor/rulesets-azure/spectral.yaml#az-lro-patch-not-allowed
+    message: An LRO must not be a PATCH (202 on patch).
+    given: "$.paths[*].patch.responses['202']"
+    then: { function: falsy }
+  azure/ms-client-flatten:
+    docs: vendor/rulesets-azure/spectral.yaml#az-ms-client-flatten
+    message: x-ms-client-flatten should not be used.
+    resolved: false
+    given: "$..['x-ms-client-flatten']"
+    then: { function: undefined }
+  azure/nullable:
+    docs: vendor/rulesets-azure/spectral.yaml#az-nullable
+    message: x-nullable should not be used.
+    resolved: false
+    given: "$..['x-nullable']"
+    then: { function: undefined }
+  azure/ms-paths:
+    docs: vendor/rulesets-azure/spectral.yaml#az-ms-paths
+    message: Don't use x-ms-paths.
+    given: "$['x-ms-paths']"
+    then: { function: falsy }
+  azure/operation-summary-or-description:
+    category: docs
+    docs: vendor/rulesets-azure/spectral.yaml#az-operation-summary-or-description
+    message: Operation should have a summary or description.
+    given: { type: Operation }
+    then: { function: or, properties: [summary, description] }
+  azure/pageable-post:
+    docs: vendor/rulesets-azure/spectral.yaml#az-pageable-post
+    message: Don't use x-ms-pageable on POST.
+    given: $.paths.*.post
+    then: { field: x-ms-pageable, function: falsy }
+  azure/patch-path:
+    docs: vendor/rulesets-azure/spectral.yaml#az-patch-path
+    message: PATCH should be on a path ending in a parameter.
+    given: { type: PathItem, key: { match: "[^}]$" } }
+    then: { field: patch, function: falsy }
+  azure/path-case-convention:
+    category: naming
+    docs: vendor/rulesets-azure/spectral.yaml#az-path-case-convention
+    message: Path segments should be kebab-case.
+    given: $.paths.*~
+    then: { function: pattern, match: "^(\\/([a-z][a-z0-9-]+|{[^}]+}))*\\/([a-z][a-z0-9-]+|{[^}]*})?(:[A-Za-z0-9]+)?$" }
+  azure/path-characters:
+    category: naming
+    docs: vendor/rulesets-azure/spectral.yaml#az-path-characters
+    message: Path contains disallowed characters.
+    given: $.paths.*~
+    then: { function: pattern, match: "^(\\/([0-9A-Za-z._~-]+|{[^}]+}))*\\/([0-9A-Za-z._~-]+|{[^}]*})?(:[0-9A-Za-z._~-]+)?$" }
+  azure/property-description:
+    category: docs
+    docs: vendor/rulesets-azure/spectral.yaml#az-property-description
+    message: Property should have a description.
+    resolved: false
+    given: "$..properties[?!@['$ref']]"
+    then: { field: description, function: truthy }
+  azure/property-names-convention:
+    category: naming
+    docs: vendor/rulesets-azure/spectral.yaml#az-property-names-convention
+    message: "Property name should be camel case: {{property}}"
+    resolved: false
+    given: "$..[?@.type == 'object' && @.properties].properties.*~"
+    then: { function: casing, type: camel }
+  azure/property-type:
+    docs: vendor/rulesets-azure/spectral.yaml#az-property-type
+    message: Property should have a defined type.
+    resolved: false
+    given: "$..properties[?!@['$ref'] && !@.allOf && !@.oneOf && !@.anyOf]"
+    then: { field: type, function: truthy }
+  azure/put-path:
+    docs: vendor/rulesets-azure/spectral.yaml#az-put-path
+    message: The path for a put should have a final path parameter.
+    given: "$.paths[?@.put]~"
+    then: { function: pattern, match: "/\\}$/" }
+  azure/response-body-type:
+    docs: vendor/rulesets-azure/spectral.yaml#az-response-body-type
+    message: Response body schema must not be an array.
+    given: $.paths[*][*].responses[*].content[*].schema
+    then: { field: type, function: pattern, notMatch: "/^array$/" }
+  azure/schema-description-or-title:
+    category: docs
+    docs: vendor/rulesets-azure/spectral.yaml#az-schema-description-or-title
+    message: Schema should have a description or title.
+    given: $.components.schemas[*]
+    then: { function: or, properties: [description, title] }
+  azure/security-definition-description:
+    category: docs
+    docs: vendor/rulesets-azure/spectral.yaml#az-security-definition-description
+    message: Security scheme should have a description.
+    given: $.components.securitySchemes[*]
+    then: { field: description, function: truthy }
+  azure/security-min-length:
+    category: security
+    docs: vendor/rulesets-azure/spectral.yaml#az-security-min-length
+    message: Security requirement must specify at least one scheme.
+    given: ["$.security", "$.paths.*['get','put','post','patch','delete','options','head'].security"]
+    then: { function: length, min: 1 }
+  azure/version-convention:
+    docs: vendor/rulesets-azure/spectral.yaml#az-version-convention
+    message: API version should be a date in YYYY-MM-DD format, optionally suffixed with '-preview'.
+    given: $.info.version
+    then: { function: pattern, match: "^\\d\\d\\d\\d-\\d\\d-\\d\\d(-preview)?$" }
+
+  # ---- digitalocean/openapi (Apache-2.0) ----
+  do/params-must-include-examples:
+    docs: vendor/rulesets-digitalocean/ruleset.yml#params-must-include-examples
+    message: "Parameters must include examples: {{error}}"
+    given: $..parameters.*
+    then: { function: xor, properties: [example, examples] }
+  do/path-must-include-version:
+    docs: vendor/rulesets-digitalocean/ruleset.yml#path-must-include-version
+    message: "{{property}} must include a version"
+    resolved: false
+    given: $.paths[*]~
+    then: { function: pattern, match: "^(/v[12]/.*|/api/v[12]/.*|/tools(/search|/invoke)?|/code/execute|/approvals/.+|/<upload_url>)$" }
+  do/endpoint-must-be-ref:
+    docs: vendor/rulesets-digitalocean/ruleset.yml#endpoint-must-be-ref
+    message: Endpoints must be a $ref to a file.
+    resolved: false
+    given: $.paths.*.*
+    then: { field: $ref, function: truthy }
+  do/common-responses-too-many-requests:
+    docs: vendor/rulesets-digitalocean/ruleset.yml#common-responses-too-many-requests
+    message: Operations must define a 429 response.
+    given: $.paths..responses
+    then: { field: "429", function: truthy }
+  do/common-responses-server-error:
+    docs: vendor/rulesets-digitalocean/ruleset.yml#common-responses-server-error
+    message: Operations must define a 500 response.
+    given: $.paths..responses
+    then: { field: "500", function: truthy }
+  do/schema-key-must-be-snake-cased:
+    category: naming
+    docs: vendor/rulesets-digitalocean/ruleset.yml#schema-key-must-be-snake-cased
+    message: "{{property}} must be snake_case"
+    given: "$.components['schemas'].*~"
+    then: { function: casing, type: snake }
+  do/oas3-operation-security-defined:
+    category: security
+    docs: vendor/rulesets-digitalocean/ruleset.yml#oas3-operation-security-defined
+    message: Operations must declare security.
+    given: $.paths.*.*
+    then: { field: security, function: truthy }
