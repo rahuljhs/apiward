@@ -88,7 +88,8 @@ function validatorFor(family: Family, def: string | undefined, strict: boolean):
   } else {
     const [schema, dialect] = family === "3.1" ? [oas31, oas31dialect] : [oas32, oas32dialect];
     const baseUri = `apiward:oas-${family}-base`;
-    const target = def === undefined ? schema.$id : `${schema.$id}#/$defs/${def}`;
+    // A Schema Object in another file is checked against the dialect itself: `$defs/schema` is only the loose version
+    const target = def === undefined ? schema.$id : strict && def === "schema" ? dialect.$id : `${schema.$id}#/$defs/${def}`;
     const wrapper: Record<string, unknown> = { $schema: js2020.$id, $id: baseUri, $ref: target };
     if (strict) wrapper["$defs"] = { schema: { $dynamicAnchor: "meta", $ref: dialect.$id } };
     c = compileSchema(wrapper, { dialect: "2020-12", baseUri, retrieve: (uri) => BUNDLED.get(uri) });

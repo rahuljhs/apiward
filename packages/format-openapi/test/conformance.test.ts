@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
-import { check, HostError, type Host } from "@apiward/engine";
+import { check, HostError, MemoryHost, type Host } from "@apiward/engine";
 import { openapiPack } from "../src/index.ts";
 
 /**
@@ -156,6 +156,17 @@ describe("conformance: spec rules beyond the official schema", () => {
       ["oas3.0/schema-valid", "parts.yaml", "/OkResponse/descriptin"],
     ]);
     assert.ok(messages.includes('OkResponse: missing required property "description"'), messages.join("\n"));
+  });
+
+  it("schemas in other files are validated as strictly as in the entry file", async () => {
+    for (const version of ["3.0.3", "3.1.0", "3.2.0"]) {
+      const host = new MemoryHost({
+        "mem:///api.yaml": `openapi: ${version}\ninfo: { title: T, version: 1.0.0 }\npaths: {}\ncomponents: { schemas: { A: { $ref: "part.yaml#/S" } } }\n`,
+        "mem:///part.yaml": "S: { type: strin, properties: { x: { type: nope }, ok: { type: string } } }\n",
+      });
+      const result = await check([{ id: "t", entry: "mem:///api.yaml" }], { host, packs: [openapiPack] });
+      assert.deepEqual(result.issues.map((i) => `${i.location.uri}#${i.location.pointer}`), ["mem:///part.yaml#/S/type", "mem:///part.yaml#/S/properties/x/type"], version);
+    }
   });
 
   it("3.1 Schema Objects are validated against the OAS dialect", async () => {
