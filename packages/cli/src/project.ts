@@ -4,11 +4,19 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
+  at,
+  compileRules,
   CONFIG_FILES,
+  encodePointer,
   loadConfig,
   parseBaseline,
   parseWaivers,
-  severityOverrides,
+  positionAt,
+  resolveUri,
+  type CustomRule,
+  type Node,
+  type PointerSegment,
+  type SeveritySetting,
   type ApiConfig,
   type ApiSpec,
   type ConfigError,
@@ -54,35 +62,64 @@ export async function readConfig(path: string): Promise<ProjectConfig> {
 export interface ProjectRun {
   readonly apis: ApiSpec[];
   readonly waivers: Waiver[];
-  /** Plain-language notes about the project setup (missing baseline, unsupported rule definitions). */
+  /** Plain-language notes about the project setup (ignored baselines or waivers). */
   readonly notes: string[];
   readonly recommended: boolean;
+  /** Tier 1 rules from the top-level `rules:` map. */
+  readonly rules: CustomRule[];
+  /** Severity overrides from the top-level `rules:` map. */
+  readonly overrides: Map<string, SeveritySetting>;
+  /** Tier 3 rule modules (`id: { module: path, options }`); run in the host sandbox. */
+  readonly modules: { readonly id: string; readonly module: string; readonly options?: Record<string, unknown> }[];
 }
 
-/** Turn a loaded config into engine inputs: APIs with overrides and baselines, waivers. */
-export async function prepareProject(config: ProjectConfig, host: Host, only: readonly string[] = []): Promise<ProjectRun> {
+/** Turn a loaded config into engine inputs: compiled rules, overrides, baselines, waivers. */
+export async function prepareProject(config: ProjectConfig, host: Host, only: readonly string[] = [], packIds: readonly string[] = []): Promise<ProjectRun> {
   const notes: string[] = [];
+  const errors: ConfigError[] = [];
   const unknown = only.filter((id) => !config.apis.some((a) => a.id === id));
   if (unknown.length > 0) {
     throw new ConfigProblem(unknown.map((id) => ({ uri: config.uri, pointer: "/apis", message: `no API named "${id}" in ${config.uri}` })));
   }
   const selected = config.apis.filter((a) => only.length === 0 || only.includes(a.id));
-  const projectOverrides = severityOverrides(config.rules);
-  noteRuleDefinitions(config.rules, projectOverrides, "rules", notes);
 
+  const modules: ProjectRun["modules"] = [];
+  const compile = (defs: Readonly<Record<string, unknown>>, pointer: string[], allowModules: boolean) => {
+    const plain: Record<string, unknown> = {};
+    for (const [id, value] of Object.entries(defs)) {
+      if (isRecord(value) && "module" in value) {
+        if (!allowModules) {
+          errors.push(configError(config, [...pointer, id], `${id}: rule modules can only be declared in the top-level rules`));
+        } else if (typeof value["module"] !== "string") {
+          errors.push(configError(config, [...pointer, id, "module"], `${id}: module must be a path to a .ts or .js file`));
+        } else {
+          const options = value["options"];
+          modules.push({ id, module: resolveUri(config.root, value["module"]), ...(isRecord(options) ? { options } : {}) });
+        }
+        continue;
+      }
+      plain[id] = value;
+    }
+    const result = compileRules(plain, { baseUri: config.uri, formats: packIds, pointer });
+    for (const e of result.errors) errors.push(configError(config, e.pointer, e.message));
+    return result;
+  };
+
+  const project = compile(config.rules, ["rules"], true);
   const apis: ApiSpec[] = [];
   for (const api of selected) {
-    const overrides = severityOverrides(api.rules ?? {});
-    noteRuleDefinitions(api.rules ?? {}, overrides, `apis.${api.id}.rules`, notes);
+    const compiled = compile(api.rules ?? {}, ["apis", api.id, "rules"], false);
     const spec: { -readonly [K in keyof ApiSpec]: ApiSpec[K] } = { id: api.id };
     if (api.format !== undefined) spec.format = api.format;
     if (api.entry !== undefined) spec.entry = api.entry;
     if (api.files !== undefined) spec.files = await expandGlobs(config.root, api.files);
-    if (overrides.size > 0) spec.overrides = overrides;
+    if (compiled.overrides.size > 0) spec.overrides = compiled.overrides;
+    if (compiled.rules.length > 0) spec.rules = compiled.rules;
     const baseline = await readBaseline(api, host, notes);
     if (baseline !== undefined) spec.baseline = baseline;
     apis.push(spec);
   }
+  if (errors.length > 0) throw new ConfigProblem(errors);
 
   let waivers: Waiver[] = [];
   try {
@@ -98,7 +135,20 @@ export async function prepareProject(config: ProjectConfig, host: Host, only: re
     waivers,
     notes,
     recommended: config.extends.includes("apiward:recommended"),
+    rules: project.rules,
+    overrides: project.overrides,
+    modules,
   };
+}
+
+function configError(config: ProjectConfig, pointer: readonly PointerSegment[], message: string): ConfigError {
+  let node: Node | undefined;
+  for (let n = pointer.length; n >= 0 && node === undefined; n--) node = at(config.doc.root, pointer.slice(0, n));
+  return { uri: config.uri, pointer: encodePointer(pointer), message, ...(node ? { start: positionAt(config.doc, node.range.start) } : {}) };
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 async function readBaseline(api: ApiConfig, host: Host, notes: string[]) {
@@ -115,10 +165,6 @@ async function readBaseline(api: ApiConfig, host: Host, notes: string[]) {
   return undefined;
 }
 
-function noteRuleDefinitions(rules: Readonly<Record<string, unknown>>, overrides: Map<string, unknown>, where: string, notes: string[]): void {
-  const defs = Object.keys(rules).filter((id) => !overrides.has(id));
-  if (defs.length > 0) notes.push(`${where}: custom rule definitions are not supported yet, skipped: ${defs.join(", ")}`);
-}
 
 /** Expand globs relative to the project root into sorted file URIs. */
 export async function expandGlobs(rootUri: string, patterns: readonly string[]): Promise<string[]> {

@@ -10,6 +10,8 @@ import { parseArgs } from "node:util";
 import {
   check,
   createBaseline,
+  runRuleTests,
+  tier3Rules,
   exitCode,
   formatJson,
   formatSarif,
@@ -19,12 +21,15 @@ import {
   type CheckResult,
   type FormatPack,
   type ProjectConfig,
+  type Rule,
   type RuleMeta,
+  type Tier3Module,
 } from "@apiward/engine";
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
-import { ConfigProblem, discover, displayPath, findConfig, prepareProject, readConfig, starterConfig } from "./project.ts";
+import { createSandbox } from "./sandbox/index.ts";
+import { ConfigProblem, discover, displayPath, findConfig, prepareProject, readConfig, starterConfig, type ProjectRun } from "./project.ts";
 
 const packs: readonly FormatPack[] = [openapiPack, graphqlPack];
 
@@ -36,6 +41,7 @@ Usage:
   apiward init                         Find API descriptions and write .apiward.yaml
   apiward check [files...] [options]   Validate the project's APIs (or the given files)
   apiward baseline [--api <id>]        Accept current issues; later runs fail only on new ones
+  apiward rules test                   Run the tests declared on the project's custom rules
   apiward explain <rule-id>            Show what a rule checks and why
   apiward --version | --help
 
@@ -97,6 +103,9 @@ async function main(argv: string[]): Promise<number> {
       return runBaseline(values);
     case "init":
       return runInit(values);
+    case "rules":
+      if (rest[0] !== "test") throw new UsageError('unknown rules command; did you mean "apiward rules test"?');
+      return runRulesTest(values);
     case "explain":
       return runExplain(rest);
     default:
@@ -155,16 +164,20 @@ async function runProject(files: string[], opts: CheckFlags): Promise<{ result: 
   if (config === undefined) {
     throw new UsageError('no .apiward.yaml found here or in a parent folder; pass files to check, or run "apiward init"');
   }
-  const run = await prepareProject(config, host, opts.api ?? []);
-  const result = await check(run.apis, {
-    host,
-    packs,
-    context: opts.context ?? config.context,
-    root: config.root,
-    waivers: run.waivers,
-    today: today(),
-    recommended: run.recommended || opts.recommended === true,
-  });
+  const run = await prepareProject(config, host, opts.api ?? [], packs.map((p) => p.id));
+  const result = await withProjectRules(run, (rules) =>
+    check(run.apis, {
+      host,
+      packs,
+      context: opts.context ?? config.context,
+      root: config.root,
+      rules,
+      overrides: run.overrides,
+      waivers: run.waivers,
+      today: today(),
+      recommended: run.recommended || opts.recommended === true,
+    }),
+  );
   return { result, root: config.root, notes: run.notes };
 }
 
@@ -193,22 +206,77 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   return exitCode(result);
 }
 
+/**
+ * Project rules plus Tier 3 modules, which run in a sandboxed child process
+ * (no file, network or process access) for the duration of `fn`.
+ */
+async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly Rule[]) => Promise<T>): Promise<T> {
+  if (run.modules.length === 0) return fn(run.rules);
+  const sandbox = createSandbox({ modules: run.modules.map((m) => m.module) });
+  try {
+    const described = await sandbox.describe([]);
+    const problems = described.errors.map((e) => ({ uri: e.module, pointer: "", message: e.message }));
+    const byUri = new Map(described.modules.map((m) => [m.module, m]));
+    const modules: Tier3Module[] = [];
+    for (const m of run.modules) {
+      const loaded = byUri.get(m.module);
+      if (loaded === undefined) continue; // reported in described.errors
+      if (loaded.definition.id !== m.id) {
+        problems.push({ uri: m.module, pointer: "", message: `the module defines rule "${loaded.definition.id}", but the config names it "${m.id}"` });
+        continue;
+      }
+      modules.push({ ...loaded, ...(m.options ? { options: m.options } : {}) });
+    }
+    if (problems.length > 0) throw new ConfigProblem(problems);
+    return await fn([...run.rules, ...tier3Rules(modules, sandbox).rules]);
+  } finally {
+    await sandbox.close();
+  }
+}
+
+/** FR-RU-9: run each project rule's `tests:` (pass/fail fixtures). */
+async function runRulesTest(opts: CheckFlags): Promise<number> {
+  const config = await loadProject(opts);
+  if (config === undefined) throw new UsageError('rule tests need a project: run "apiward init" first');
+  const run = await prepareProject(config, host, [], packs.map((p) => p.id));
+  const withTests = run.rules.filter((r) => r.tests !== undefined);
+  if (withTests.length === 0) {
+    process.stdout.write("No rules with tests: add tests: { pass: [...], fail: [...] } to a rule\n");
+    return 0;
+  }
+  let failed = 0;
+  for (const rule of withTests) {
+    const r = await runRuleTests(rule, { host, packs });
+    for (const c of r.cases) {
+      process.stdout.write(`${c.ok ? "✔" : "✖"} ${rule.meta.id}  ${c.kind} ${displayPath(c.file, process.cwd())}\n`);
+      for (const p of c.problems) process.stdout.write(`    ${p}\n`);
+      if (!c.ok) failed++;
+    }
+  }
+  process.stdout.write(failed === 0 ? `\n✔ All rule tests passed\n` : `\n✖ ${failed} rule test${failed === 1 ? "" : "s"} failed\n`);
+  return failed === 0 ? 0 : 1;
+}
+
 /** FR-BL-1: write each API's current issues to its baseline file. */
 async function runBaseline(opts: CheckFlags): Promise<number> {
   const config = await loadProject(opts);
   if (config === undefined) throw new UsageError('baselines need a project: run "apiward init" first');
-  const run = await prepareProject(config, host, opts.api ?? []);
+  const run = await prepareProject(config, host, opts.api ?? [], packs.map((p) => p.id));
   // Record everything that isn't waived: ignore the old baseline so fixed entries are pruned.
   const apis = run.apis.map(({ baseline: _old, ...api }) => api);
-  const result = await check(apis, {
-    host,
-    packs,
-    context: opts.context ?? config.context,
-    root: config.root,
-    waivers: run.waivers,
-    today: today(),
-    recommended: run.recommended,
-  });
+  const result = await withProjectRules(run, (rules) =>
+    check(apis, {
+      host,
+      packs,
+      context: opts.context ?? config.context,
+      root: config.root,
+      rules,
+      overrides: run.overrides,
+      waivers: run.waivers,
+      today: today(),
+      recommended: run.recommended,
+    }),
+  );
   let failed = false;
   for (const api of result.apis) {
     const target = config.apis.find((a) => a.id === api.api);

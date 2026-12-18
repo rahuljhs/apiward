@@ -132,6 +132,62 @@ describe("GraphQL file-set APIs", () => {
   });
 });
 
+describe("custom rules from .apiward.yaml", () => {
+  it("runs Tier 1 rules, Tier 3 modules in the sandbox, overrides and rule tests", () => {
+    const c = mkdtempSync(join(tmpdir(), "apiward-rules-"));
+    try {
+      mkdirSync(join(c, "rules"));
+      mkdirSync(join(c, "fixtures"));
+      const api = (path: string, id: boolean) =>
+        JSON.stringify({
+          openapi: "3.1.0",
+          info: { title: "t", version: "1" },
+          paths: { [path]: { get: { responses: { "200": { description: "ok" } } } } },
+          components: { schemas: { Pet: { type: "object", properties: id ? { id: { type: "string" } } : {} } } },
+        });
+      writeFileSync(join(c, "openapi.json"), api("/petOwners", true));
+      writeFileSync(join(c, "fixtures/ok.json"), api("/pet-owners", false));
+      writeFileSync(join(c, "fixtures/bad.json"), api("/petOwners", false));
+      writeFileSync(
+        join(c, "rules/id-readonly.ts"),
+        `export default { id: "acme/id-readonly", given: { type: "Schema" }, check(s: any, ctx: any) {
+          if (s?.properties?.id && !s.properties.id.readOnly) ctx.report({ message: "id must be readOnly", at: ctx.pointer("properties", "id") });
+        } };\n`,
+      );
+      writeFileSync(
+        join(c, ".apiward.yaml"),
+        `apis:
+  pets: { entry: openapi.json }
+rules:
+  acme/kebab-paths:
+    severity: { dev: warn, ci: error }
+    message: "Path {{property}} should be kebab-case"
+    given: $.paths[*]
+    then: { field: "@key", function: pattern, match: "^(/[a-z0-9-]+)+$" }
+    tests:
+      pass: [fixtures/ok.json]
+      fail: [{ file: fixtures/bad.json, expect: [{ pointer: "/paths/~1petOwners" }] }]
+  acme/id-readonly: { module: rules/id-readonly.ts }
+`,
+      );
+      const run = (...args: string[]) =>
+        spawnSync(process.execPath, [main, ...args], { cwd: c, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+
+      const dev = run("check");
+      assert.equal(dev.status, 0, dev.stdout + dev.stderr);
+      assert.match(dev.stdout, /warn +Path \/petOwners should be kebab-case +acme\/kebab-paths/);
+      assert.match(dev.stdout, /warn +id must be readOnly +acme\/id-readonly/);
+      assert.equal(run("check", "--context", "ci").status, 1, "ci severity applies");
+
+      const tests = run("rules", "test");
+      assert.equal(tests.status, 0, tests.stdout);
+      assert.match(tests.stdout, /All rule tests passed/);
+    } finally {
+      rmSync(c, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("init API IDs", () => {
   it("derives readable IDs from paths", () => {
     assert.equal(idFor("specs/orders/v2/openapi.yaml"), "orders-v2");
