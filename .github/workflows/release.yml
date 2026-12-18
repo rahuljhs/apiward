@@ -1,0 +1,127 @@
+name: Release
+
+# Publishes to npm and tags when main gets a version that isn't on npm yet
+# (npm run release patch). npm trusts this workflow file by name (trusted
+# publishing), so there is no npm token. If a step fails, use "Re-run failed jobs".
+on:
+  push:
+    branches: [main]
+    paths: [packages/cli/package.json]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Test and build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          package-manager-cache: false # no caches in a release build
+      - id: version
+        name: Is this version new?
+        run: |
+          version="$(node -p 'require("./packages/cli/package.json").version')"
+          status="$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/apiward/$version")"
+          case "$status" in
+            404) new=true ;;
+            200) new=false ;;
+            *) echo "::error::npm answered HTTP $status for apiward@$version"; exit 1 ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          echo "apiward@$version new: $new" | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: steps.version.outputs.new == 'true'
+        run: npm ci
+      - if: steps.version.outputs.new == 'true'
+        run: npm run ci
+      - if: steps.version.outputs.new == 'true'
+        run: npm run build:pack
+      - if: steps.version.outputs.new == 'true'
+        name: Install the package in a fresh project and run it
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          dir="$(mktemp -d)"
+          cp packages/format-openapi/test/fixtures/clean-3.1.json "$dir/openapi.json"
+          cd "$dir"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "$GITHUB_WORKSPACE/build/apiward-$VERSION.tgz"
+          test "$(npx apiward --version)" = "$VERSION"
+          npx apiward check openapi.json
+      - if: steps.version.outputs.new == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: build/apiward-*.tgz
+          if-no-files-found: error
+
+  publish:
+    name: Publish to npm
+    needs: build
+    if: needs.build.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      id-token: write # proves to npm that this is the trusted workflow
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      # Nothing from the repository or its dependencies runs in this job.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+      - name: Publish
+        run: |
+          case "$VERSION" in *-*) tag=next ;; *) tag=latest ;; esac
+          npm publish "./apiward-$VERSION.tgz" --access public --tag "$tag" --ignore-scripts
+      - name: Wait until npm serves it
+        run: |
+          for _ in $(seq 1 60); do
+            if curl -sf -o /dev/null "https://registry.npmjs.org/apiward/$VERSION"; then exit 0; fi
+            sleep 10
+          done
+          echo "::error::npm accepted apiward@$VERSION but doesn't serve it after 10 minutes. If it was staged, approve it on npmjs.com. Then tag the commit by hand."
+          exit 1
+
+  tag:
+    name: Tag and create the GitHub release
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Create the release and its tag
+        run: |
+          case "$VERSION" in *-*) pre=--prerelease ;; *) pre= ;; esac
+          gh release view "v$VERSION" >/dev/null 2>&1 ||
+            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Apiward $VERSION" --generate-notes $pre
+      - name: Move the tag the GitHub Action is used by (v0.2)
+        if: ${{ !contains(needs.build.outputs.version, '-') }}
+        run: |
+          line="v${VERSION%.*}"
+          if gh api "repos/$GH_REPO/git/ref/tags/$line" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$line" -f sha="$GITHUB_SHA" -F force=true
+          else
+            gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$line" -f sha="$GITHUB_SHA"
+          fi

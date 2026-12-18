@@ -9,11 +9,12 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --test \"packages/*/test/**/*.test.ts\" \"action/test/*.test.ts\"",
+    "test": "node --test \"packages/*/test/**/*.test.ts\" \"action/test/*.test.ts\" \"scripts/test/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.core.json && tsc -p tsconfig.web.json",
     "check:deps": "node scripts/check-deps.ts",
     "bench:fetch": "node bench/fetch-specs.ts",
     "bench": "node bench/run.ts",
+    "release": "node scripts/release.ts",
     "ci": "npm run typecheck && npm run check:deps && npm test && npm run check:docs",
     "apiward": "node packages/cli/src/main.ts",
     "diff:corpus": "node scripts/diff-corpus.ts",
