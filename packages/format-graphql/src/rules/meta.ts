@@ -1,4 +1,4 @@
-import type { Fix, Rule, RuleContext, RuleMeta } from "@apiward/engine";
+import type { Fix, Node, Rule, RuleContext, RuleMeta } from "@apiward/engine";
 import { HOW_TO_FIX } from "./advice.ts";
 import { schemaModel, type Loc, type SchemaModel } from "../model.ts";
 
@@ -20,6 +20,11 @@ export function meta(name: string, anchor: string, why: string): RuleMeta {
 
 export type Report = (loc: Loc, message: string, fixes?: () => readonly Fix[]) => void;
 
+/** A name can be there twice: keep the one this is about, so that it is the one that gets marked. */
+function onlyEntry(parent: Node, value: Node): Node {
+  return parent.kind === "object" ? { ...parent, entries: parent.entries.filter((e) => e.value === value) } : parent;
+}
+
 /**
  * GraphQL validation is schema-wide (names resolve across files), so these
  * rules check the merged model once, after the walk.
@@ -32,7 +37,7 @@ export function schemaRule(m: RuleMeta, check: (model: SchemaModel, report: Repo
       end: () => {
         const report: Report = (loc, message, fixes) =>
           loc.key !== undefined && loc.parent !== undefined
-            ? ctx.reportAt(loc.doc, loc.pointer.slice(0, -1), loc.parent, message, loc.key, fixes)
+            ? ctx.reportAt(loc.doc, loc.pointer.slice(0, -1), onlyEntry(loc.parent, loc.node), message, loc.key, fixes)
             : ctx.reportAt(loc.doc, loc.pointer, loc.node, message, undefined, fixes);
         check(schemaModel(ctx.graph), report);
       },
