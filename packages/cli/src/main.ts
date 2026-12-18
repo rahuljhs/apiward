@@ -12,6 +12,7 @@ import {
   createBaseline,
   diffExitCode,
   runRuleTests,
+  satisfies,
   tier3Rules,
   exitCode,
   formatJson,
@@ -30,6 +31,7 @@ import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
 import { createSandbox } from "./sandbox/index.ts";
+import { checkLock, LOCK_FILE, resolvePacks } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
 import { ConfigProblem, discover, displayPath, findConfig, prepareProject, readConfig, starterConfig, type ProjectRun } from "./project.ts";
 
@@ -44,6 +46,7 @@ Usage:
   apiward check [files...] [options]   Validate the project's APIs (or the given files)
   apiward baseline [--api <id>]        Accept current issues; later runs fail only on new ones
   apiward rules test                   Run the tests declared on the project's custom rules
+  apiward lock                         Re-pin npm rule packs in apiward.lock after an update
   apiward diff --base <git-ref>        Breaking changes in the project's APIs since a git revision
   apiward diff <old> <new>             Breaking changes between two files
   apiward explain <rule-id>            Show what a rule checks and why
@@ -119,6 +122,8 @@ async function main(argv: string[]): Promise<number> {
       return runInit(values);
     case "diff":
       return runDiff(rest, values);
+    case "lock":
+      return runLock(values);
     case "rules":
       if (rest[0] !== "test") throw new UsageError('unknown rules command; did you mean "apiward rules test"?');
       return runRulesTest(values);
@@ -183,7 +188,7 @@ async function runProject(files: string[], opts: CheckFlags): Promise<{ result: 
   if (config === undefined) {
     throw new UsageError('no .apiward.yaml found here or in a parent folder; pass files to check, or run "apiward init"');
   }
-  const run = await prepareProject(config, host, opts.api ?? [], packs.map((p) => p.id));
+  const run = await prepare(config, opts.api ?? []);
   const result = await withProjectRules(run, (rules) =>
     check(run.apis, {
       host,
@@ -225,6 +230,36 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   return exitCode(result);
 }
 
+/** Packs (extends), the lock file, the engine pin, then rules, baselines and waivers. */
+async function prepare(config: ProjectConfig, only: readonly string[]): Promise<ProjectRun> {
+  if (config.engine !== undefined && !satisfies(VERSION, config.engine)) {
+    throw new ConfigProblem([{ uri: config.uri, pointer: "/apiward", message: `this project needs Apiward ${config.engine}; this is Apiward ${VERSION}` }]);
+  }
+  const packSet = await resolvePacks(config, VERSION);
+  if (packSet.errors.length === 0) {
+    const lock = await checkLock(config, packSet, false);
+    if (lock.errors.length > 0) throw new ConfigProblem(lock.errors);
+    if (lock.wrote) process.stderr.write(`apiward: wrote ${LOCK_FILE} (pins ${packSet.packs.filter((p) => p.source === "npm").length} npm pack(s)); commit it\n`);
+  }
+  return prepareProject(config, host, only, packs.map((p) => p.id), packSet);
+}
+
+/** D5: re-pin npm packs in apiward.lock after reviewing an update. */
+async function runLock(opts: CheckFlags): Promise<number> {
+  const config = await loadProject(opts);
+  if (config === undefined) throw new UsageError('no .apiward.yaml found; run "apiward init" first');
+  const packSet = await resolvePacks(config, VERSION);
+  if (packSet.errors.length > 0) throw new ConfigProblem(packSet.errors);
+  await checkLock(config, packSet, true);
+  const npm = packSet.packs.filter((p) => p.source === "npm");
+  process.stdout.write(
+    npm.length === 0
+      ? `✔ ${LOCK_FILE}: no npm packs to pin\n`
+      : `✔ ${LOCK_FILE}:\n${npm.map((p) => `  ${p.manifest.name}@${p.manifest.version}  ${p.integrity}`).join("\n")}\n`,
+  );
+  return 0;
+}
+
 /**
  * Project rules plus Tier 3 modules, which run in a sandboxed child process
  * (no file, network or process access) for the duration of `fn`.
@@ -240,7 +275,7 @@ async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly Rule[])
     for (const m of run.modules) {
       const loaded = byUri.get(m.module);
       if (loaded === undefined) continue; // reported in described.errors
-      if (loaded.definition.id !== m.id) {
+      if (m.id !== undefined && loaded.definition.id !== m.id) {
         problems.push({ uri: m.module, pointer: "", message: `the module defines rule "${loaded.definition.id}", but the config names it "${m.id}"` });
         continue;
       }
@@ -299,7 +334,7 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
 async function runRulesTest(opts: CheckFlags): Promise<number> {
   const config = await loadProject(opts);
   if (config === undefined) throw new UsageError('rule tests need a project: run "apiward init" first');
-  const run = await prepareProject(config, host, [], packs.map((p) => p.id));
+  const run = await prepare(config, []);
   const withTests = run.rules.filter((r) => r.tests !== undefined);
   if (withTests.length === 0) {
     process.stdout.write("No rules with tests: add tests: { pass: [...], fail: [...] } to a rule\n");
@@ -322,7 +357,7 @@ async function runRulesTest(opts: CheckFlags): Promise<number> {
 async function runBaseline(opts: CheckFlags): Promise<number> {
   const config = await loadProject(opts);
   if (config === undefined) throw new UsageError('baselines need a project: run "apiward init" first');
-  const run = await prepareProject(config, host, opts.api ?? [], packs.map((p) => p.id));
+  const run = await prepare(config, opts.api ?? []);
   // Record everything that isn't waived: ignore the old baseline so fixed entries are pruned.
   const apis = run.apis.map(({ baseline: _old, ...api }) => api);
   const result = await withProjectRules(run, (rules) =>

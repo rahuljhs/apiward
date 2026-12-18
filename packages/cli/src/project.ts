@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import type { PackSet, RuleLayer } from "./packs.ts";
 import {
   at,
   compileRules,
@@ -14,6 +15,7 @@ import {
   positionAt,
   resolveUri,
   type CustomRule,
+  type Document,
   type Node,
   type PointerSegment,
   type SeveritySetting,
@@ -69,46 +71,61 @@ export interface ProjectRun {
   readonly rules: CustomRule[];
   /** Severity overrides from the top-level `rules:` map. */
   readonly overrides: Map<string, SeveritySetting>;
-  /** Tier 3 rule modules (`id: { module: path, options }`); run in the host sandbox. */
-  readonly modules: { readonly id: string; readonly module: string; readonly options?: Record<string, unknown> }[];
+  /** Tier 3 rule modules (`id: { module: path, options }`, or a pack's rule files); run in the host sandbox. */
+  readonly modules: { readonly id?: string; readonly module: string; readonly options?: Record<string, unknown> }[];
 }
 
-/** Turn a loaded config into engine inputs: compiled rules, overrides, baselines, waivers. */
-export async function prepareProject(config: ProjectConfig, host: Host, only: readonly string[] = [], packIds: readonly string[] = []): Promise<ProjectRun> {
+/** Turn a loaded config into engine inputs: compiled rules (packs, then project), overrides, baselines, waivers. */
+export async function prepareProject(
+  config: ProjectConfig,
+  host: Host,
+  only: readonly string[] = [],
+  packIds: readonly string[] = [],
+  packSet?: PackSet,
+): Promise<ProjectRun> {
   const notes: string[] = [];
-  const errors: ConfigError[] = [];
+  const errors: ConfigError[] = [...(packSet?.errors ?? [])];
   const unknown = only.filter((id) => !config.apis.some((a) => a.id === id));
   if (unknown.length > 0) {
     throw new ConfigProblem(unknown.map((id) => ({ uri: config.uri, pointer: "/apis", message: `no API named "${id}" in ${config.uri}` })));
   }
   const selected = config.apis.filter((a) => only.length === 0 || only.includes(a.id));
 
-  const modules: ProjectRun["modules"] = [];
-  const compile = (defs: Readonly<Record<string, unknown>>, pointer: string[], allowModules: boolean) => {
+  const modules: ProjectRun["modules"] = (packSet?.modules ?? []).map((module) => ({ module }));
+  const compile = (layer: RuleLayer, allowModules: boolean) => {
     const plain: Record<string, unknown> = {};
-    for (const [id, value] of Object.entries(defs)) {
+    for (const [id, value] of Object.entries(layer.defs)) {
       if (isRecord(value) && "module" in value) {
         if (!allowModules) {
-          errors.push(configError(config, [...pointer, id], `${id}: rule modules can only be declared in the top-level rules`));
+          errors.push(errorIn(layer.doc, layer.uri, [...layer.pointer, id], `${id}: rule modules can only be declared in the top-level rules`));
         } else if (typeof value["module"] !== "string") {
-          errors.push(configError(config, [...pointer, id, "module"], `${id}: module must be a path to a .ts or .js file`));
+          errors.push(errorIn(layer.doc, layer.uri, [...layer.pointer, id, "module"], `${id}: module must be a path to a .ts or .js file`));
         } else {
           const options = value["options"];
-          modules.push({ id, module: resolveUri(config.root, value["module"]), ...(isRecord(options) ? { options } : {}) });
+          modules.push({ id, module: resolveUri(layer.baseUri, value["module"]), ...(isRecord(options) ? { options } : {}) });
         }
         continue;
       }
       plain[id] = value;
     }
-    const result = compileRules(plain, { baseUri: config.uri, formats: packIds, pointer });
-    for (const e of result.errors) errors.push(configError(config, e.pointer, e.message));
+    const result = compileRules(plain, { baseUri: layer.baseUri, formats: packIds, pointer: [...layer.pointer] });
+    for (const e of result.errors) errors.push(errorIn(layer.doc, layer.uri, e.pointer, e.message));
     return result;
   };
 
-  const project = compile(config.rules, ["rules"], true);
+  // Layers (docs/rules.md §1): packs in dependency order, then the project's own rules; later definitions win.
+  const byId = new Map<string, CustomRule>();
+  const overrides = new Map<string, SeveritySetting>();
+  const projectLayer: RuleLayer = { defs: config.rules, doc: config.doc, uri: config.uri, pointer: ["rules"], baseUri: config.uri };
+  for (const layer of [...(packSet?.layers ?? []), projectLayer]) {
+    const r = compile(layer, true);
+    for (const rule of r.rules) byId.set(rule.meta.id, rule);
+    for (const [id, sev] of r.overrides) overrides.set(id, sev);
+  }
+
   const apis: ApiSpec[] = [];
   for (const api of selected) {
-    const compiled = compile(api.rules ?? {}, ["apis", api.id, "rules"], false);
+    const compiled = compile({ defs: api.rules ?? {}, doc: config.doc, uri: config.uri, pointer: ["apis", api.id, "rules"], baseUri: config.uri }, false);
     const spec: { -readonly [K in keyof ApiSpec]: ApiSpec[K] } = { id: api.id };
     if (api.format !== undefined) spec.format = api.format;
     if (api.entry !== undefined) spec.entry = api.entry;
@@ -134,18 +151,19 @@ export async function prepareProject(config: ProjectConfig, host: Host, only: re
     apis,
     waivers,
     notes,
-    recommended: config.extends.includes("apiward:recommended"),
-    rules: project.rules,
-    overrides: project.overrides,
+    recommended: packSet?.recommended ?? config.extends.includes("apiward:recommended"),
+    rules: [...byId.values()],
+    overrides,
     modules,
   };
 }
 
-function configError(config: ProjectConfig, pointer: readonly PointerSegment[], message: string): ConfigError {
+function errorIn(doc: Document, uri: string, pointer: readonly PointerSegment[], message: string): ConfigError {
   let node: Node | undefined;
-  for (let n = pointer.length; n >= 0 && node === undefined; n--) node = at(config.doc.root, pointer.slice(0, n));
-  return { uri: config.uri, pointer: encodePointer(pointer), message, ...(node ? { start: positionAt(config.doc, node.range.start) } : {}) };
+  for (let n = pointer.length; n >= 0 && node === undefined; n--) node = at(doc.root, pointer.slice(0, n));
+  return { uri, pointer: encodePointer(pointer), message, ...(node ? { start: positionAt(doc, node.range.start) } : {}) };
 }
+
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);

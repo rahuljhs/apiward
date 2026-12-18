@@ -1,0 +1,206 @@
+import { createHash } from "node:crypto";
+import { existsSync, glob, readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { loadPackManifest, PACK_FILE, parseNpmRef, parseYaml, satisfies, toValue, type ConfigError, type Document, type PackManifest, type ProjectConfig } from "@apiward/engine";
+
+const globAsync = promisify(glob) as (pattern: string | string[], options: { cwd: string }) => Promise<string[]>;
+
+/** One layer of rule definitions (a pack's map, a pack rule file, or the project config). */
+export interface RuleLayer {
+  readonly defs: Readonly<Record<string, unknown>>;
+  readonly doc: Document;
+  readonly uri: string;
+  /** Where `defs` sits in `doc`, for error positions. */
+  readonly pointer: readonly string[];
+  /** Base for relative paths in rules (fixtures). */
+  readonly baseUri: string;
+}
+
+export interface ResolvedPack {
+  readonly ref: string;
+  readonly manifest: PackManifest;
+  readonly dir: string;
+  readonly source: "local" | "npm";
+  /** sha256 over the pack's files: what apiward.lock pins (D5). */
+  readonly integrity: string;
+}
+
+export interface PackSet {
+  readonly recommended: boolean;
+  /** Dependency order: a pack's own `extends` come before it. */
+  readonly packs: ResolvedPack[];
+  /** Rule maps in layer order (packs first, in dependency order). */
+  readonly layers: RuleLayer[];
+  /** Tier 3 module files from packs (`rules: rules/*.ts`). */
+  readonly modules: string[];
+  readonly errors: ConfigError[];
+}
+
+export const LOCK_FILE = "apiward.lock";
+
+/** Resolve `extends` (FR-RU-8, D5): apiward:recommended, local folders, npm packages. */
+export async function resolvePacks(config: ProjectConfig, engineVersion: string): Promise<PackSet> {
+  const set: { recommended: boolean; packs: ResolvedPack[]; layers: RuleLayer[]; modules: string[]; errors: ConfigError[] } = {
+    recommended: false,
+    packs: [],
+    layers: [],
+    modules: [],
+    errors: [],
+  };
+  const done = new Set<string>();
+  const visiting: string[] = [];
+  const configDir = fileURLToPath(config.root);
+
+  const visit = async (ref: string, fromDir: string, citedBy: { uri: string; pointer: string }): Promise<void> => {
+    const fail = (message: string) => set.errors.push({ uri: citedBy.uri, pointer: citedBy.pointer, message });
+    if (ref === "apiward:recommended") {
+      set.recommended = true;
+      return;
+    }
+    if (ref.startsWith("apiward:")) return void fail(`unknown built-in pack "${ref}" (available: apiward:recommended)`);
+    if (/^(github:|gitlab:|git\+|https?:)/.test(ref)) return void fail(`"${ref}": git and URL packs come after v1.0 (D5); use npm:<package>@<range> or a local path`);
+
+    let dir: string;
+    let source: ResolvedPack["source"];
+    const npm = parseNpmRef(ref);
+    if (npm !== undefined) {
+      const found = findNodeModule(npm.name, fromDir);
+      if (found === undefined) return void fail(`pack ${npm.name} is not installed; run: npm install --save-dev ${npm.name}`);
+      const installed = (JSON.parse(readFileSync(join(found, "package.json"), "utf8")) as { version?: string }).version ?? "0.0.0";
+      if (!satisfies(installed, npm.range)) return void fail(`${npm.name}@${installed} is installed, but the config asks for ${npm.range}`);
+      dir = found;
+      source = "npm";
+    } else if (/^(\.{1,2}[\\/]|\/)/.test(ref)) {
+      dir = resolve(fromDir, ref);
+      source = "local";
+    } else {
+      return void fail(`"${ref}" is not a pack reference; use apiward:recommended, npm:<package>@<range> or a path starting with ./`);
+    }
+
+    if (done.has(dir)) return;
+    if (visiting.includes(dir)) return void fail(`packs extend each other in a cycle: ${[...visiting, dir].map((d) => relative(configDir, d) || ".").join(" → ")}`);
+    const manifestPath = join(dir, PACK_FILE);
+    if (!existsSync(manifestPath)) return void fail(`${ref}: no ${PACK_FILE} in ${relative(configDir, dir) || dir}`);
+    const uri = pathToFileURL(manifestPath).href;
+    const { manifest, errors } = loadPackManifest(readFileSync(manifestPath, "utf8"), uri);
+    if (manifest === undefined) {
+      set.errors.push(...errors);
+      return;
+    }
+    if (manifest.engine !== undefined && !satisfies(engineVersion, manifest.engine)) {
+      return void fail(`${manifest.name}@${manifest.version} needs Apiward ${manifest.engine}; this is Apiward ${engineVersion}`);
+    }
+
+    visiting.push(dir);
+    for (let i = 0; i < manifest.extends.length; i++) {
+      await visit(manifest.extends[i] as string, dir, { uri, pointer: `/extends/${i}` });
+    }
+    visiting.pop();
+
+    const hashed: string[] = [manifestPath];
+    if (Object.keys(manifest.rules).length > 0) {
+      set.layers.push({ defs: manifest.rules, doc: manifest.doc, uri, pointer: ["rules"], baseUri: uri });
+    }
+    for (const rel of (await globAsync([...manifest.ruleFiles], { cwd: dir })).sort()) {
+      const file = resolve(dir, rel);
+      hashed.push(file);
+      if (/\.(ya?ml|json)$/i.test(file)) {
+        const fileUri = pathToFileURL(file).href;
+        const parsed = parseYaml(readFileSync(file, "utf8"), fileUri);
+        const value = parsed.doc ? toValue(parsed.doc.root) : undefined;
+        const defs = isRecord(value) && isRecord(value["rules"]) ? value["rules"] : isRecord(value) ? value : undefined;
+        if (parsed.doc === undefined || defs === undefined) {
+          set.errors.push({ uri: fileUri, pointer: "", message: parsed.diagnostics[0]?.message ?? "a rule file must be a map of rule IDs (optionally under rules:)" });
+          continue;
+        }
+        set.layers.push({ defs, doc: parsed.doc, uri: fileUri, pointer: isRecord(value) && isRecord(value["rules"]) ? ["rules"] : [], baseUri: fileUri });
+      } else if (/\.(m?[jt]s)$/i.test(file)) {
+        set.modules.push(pathToFileURL(file).href);
+      }
+    }
+    done.add(dir);
+    set.packs.push({ ref, manifest, dir, source, integrity: integrity(dir, hashed) });
+  };
+
+  for (let i = 0; i < config.extends.length; i++) {
+    await visit(config.extends[i] as string, configDir, { uri: config.uri, pointer: `/extends/${i}` });
+  }
+  return set;
+}
+
+/** Find node_modules/<name> from `dir` upwards, like Node's resolution. */
+function findNodeModule(name: string, dir: string): string | undefined {
+  let cur = dir;
+  for (;;) {
+    const p = join(cur, "node_modules", ...name.split("/"));
+    if (existsSync(join(p, "package.json"))) return p;
+    const up = dirname(cur);
+    if (up === cur) return undefined;
+    cur = up;
+  }
+}
+
+function integrity(dir: string, files: readonly string[]): string {
+  const h = createHash("sha256");
+  for (const f of [...files].sort()) {
+    h.update(relative(dir, f).split(sep).join("/"));
+    h.update("\0");
+    h.update(readFileSync(f));
+    h.update("\0");
+  }
+  return `sha256-${h.digest("base64")}`;
+}
+
+// ---------------------------------------------------------------------------
+// apiward.lock (D5): npm packs pinned by version and content hash
+
+interface LockFile {
+  readonly lockfileVersion: 1;
+  readonly packs: Record<string, { readonly name: string; readonly version: string; readonly integrity: string }>;
+}
+
+/**
+ * Check npm packs against apiward.lock. Missing lock → written (like npm).
+ * A pack whose version or content changed fails until `apiward lock` is run.
+ */
+export async function checkLock(config: ProjectConfig, set: PackSet, update: boolean): Promise<{ errors: ConfigError[]; wrote: boolean }> {
+  const npmPacks = set.packs.filter((p) => p.source === "npm");
+  const path = join(fileURLToPath(config.root), LOCK_FILE);
+  const uri = pathToFileURL(path).href;
+  const fresh: LockFile = {
+    lockfileVersion: 1,
+    packs: Object.fromEntries(npmPacks.map((p) => [p.ref, { name: p.manifest.name, version: p.manifest.version, integrity: p.integrity }])),
+  };
+  const write = async () => writeFile(path, `${JSON.stringify(fresh, null, 2)}\n`);
+  if (npmPacks.length === 0 && !existsSync(path)) return { errors: [], wrote: false };
+  if (update || !existsSync(path)) {
+    await write();
+    return { errors: [], wrote: true };
+  }
+  let lock: LockFile;
+  try {
+    lock = JSON.parse(readFileSync(path, "utf8")) as LockFile;
+  } catch {
+    return { errors: [{ uri, pointer: "", message: `${LOCK_FILE} is not valid JSON; run "apiward lock" to recreate it` }], wrote: false };
+  }
+  const errors: ConfigError[] = [];
+  for (const p of npmPacks) {
+    const pinned = lock.packs?.[p.ref];
+    if (pinned === undefined) errors.push({ uri, pointer: "", message: `${p.ref} is not in ${LOCK_FILE}; run "apiward lock" to add it` });
+    else if (pinned.version !== p.manifest.version || pinned.integrity !== p.integrity) {
+      errors.push({
+        uri,
+        pointer: "",
+        message: `${p.manifest.name} changed since ${LOCK_FILE} was written (locked ${pinned.version}, installed ${p.manifest.version}${pinned.version === p.manifest.version ? " with different content" : ""}); review it, then run "apiward lock"`,
+      });
+    }
+  }
+  return { errors, wrote: false };
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}

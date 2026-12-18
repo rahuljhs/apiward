@@ -2,7 +2,7 @@
 
 Status: **Draft v0.2**. Field names may change before v1.0.
 
-**Implemented** (validated by [`config-v1.json`](../packages/engine/src/project/config-v1.json)): `apis` (`entry`, `files`, `format`, `status`, `sunset`, `supersedes`, `baseline`, `rules` severity overrides, `generated`), `extends: [apiward:recommended]`, `context`, top-level `rules` severity overrides, `waivers`, inline `x-apiward-waive`. **Not yet:** custom rule definitions in `rules`, npm rule packs in `extends`, `formats`, `remote`, `output`, `mock`, the `apiward` version pin. Unknown top-level fields are rejected so typos are caught.
+**Implemented** (validated by [`config-v1.json`](../packages/engine/src/project/config-v1.json)): `apiward` engine pin, `extends` (`apiward:recommended`, local pack folders, `npm:` packs pinned in `apiward.lock`), `apis` (`entry`, `files`, `format`, `status`, `sunset`, `supersedes`, `baseline`, `rules`, `generated`), `context`, `rules` (Tier 1 definitions, `{ module: … }` Tier 3 rules, severity overrides), `waivers`, inline `x-apiward-waive`. **Not yet:** git/URL packs (after v1.0, D5), `formats`, `remote`, `output`, `mock`. Unknown top-level fields are rejected so typos are caught.
 
 Apiward looks for `.apiward.yaml` (or `.apiward.json`) in the current directory and its parents. `apiward init` writes a starter file.
 
@@ -145,6 +145,10 @@ x-apiward-waive:
 ```
 
 Baselined and waived issues are still in JSON and SARIF output (SARIF marks them as accepted `suppressions`, so code scanning hides them) but never fail a run. `apiward check --show-suppressed` lists them in text output.
+
+## `apiward.lock`
+
+Written the first time a project uses `npm:` packs; commit it. It pins each npm pack's version and a sha256 of its files. If an installed pack changes (an upgrade, or different content at the same version) `apiward check` exits 3 until someone reviews the change and runs `apiward lock`. Local packs (`./standards`) aren't locked: they live in your repository and are reviewed with it.
 
 ## Generated files
 
