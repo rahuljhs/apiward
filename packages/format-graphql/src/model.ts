@@ -19,6 +19,8 @@ export interface DirectiveUse {
   readonly args: ReadonlyMap<string, { readonly node: Node; readonly loc: Loc }>;
   /** Where it is used: OBJECT, FIELD_DEFINITION, … */
   readonly location: string;
+  /** Where the list that it is in starts: the same for all directives on one element. */
+  readonly list: number;
 }
 
 export interface InputValue {
@@ -98,6 +100,9 @@ export interface SchemaModel {
   readonly schemaLocs: readonly Loc[];
   readonly schemaDirectives: readonly DirectiveUse[];
   readonly problems: readonly MergeProblem[];
+  /** Every directive, argument and input field as written, including those on duplicates, which the types above leave out. */
+  readonly directiveUses: readonly DirectiveUse[];
+  readonly inputValues: readonly { readonly value: InputValue; readonly label: string; readonly kind: "argument" | "input field" }[];
   /** Every type reference with the position kind it appears in (for known-types and positions). */
   readonly typeRefs: readonly { readonly type: string; readonly loc: Loc; readonly position: "output" | "input"; readonly owner: string }[];
 }
@@ -164,7 +169,7 @@ function build(graph: ApiGraph): SchemaModel {
   const types = new Map<string, TypeDef>();
   const directives = new Map<string, DirectiveDef>();
   const problems: MergeProblem[] = [];
-  const typeRefs: { type: string; loc: Loc; position: "output" | "input"; owner: string }[] = [];
+  const written: Written = { typeRefs: [], directiveUses: [], inputValues: [] };
   const schemaLocs: Loc[] = [];
   const schemaDirectives: DirectiveUse[] = [];
   const operations = new Map<string, NamedRef>();
@@ -180,12 +185,12 @@ function build(graph: ApiGraph): SchemaModel {
     if (!isObject(defs)) continue;
     for (const e of defs.entries) {
       const loc: Loc = { doc, pointer: ["directiveDefinitions", e.key], node: e.value, key: e.key, parent: defs };
+      const args = readInputValues(doc, get(e.value, "args"), [...loc.pointer, "args"], written, `@${e.key}`, "ARGUMENT_DEFINITION", dup, `directive "@${e.key}"`);
       const existing = directives.get(e.key);
       if (existing !== undefined && !existing.builtin) {
         dup(loc, `Directive "@${e.key}" is defined more than once`);
         continue;
       }
-      const args = readInputValues(doc, get(e.value, "args"), [...loc.pointer, "args"], typeRefs, `@${e.key}`, "ARGUMENT_DEFINITION", dup, `directive "@${e.key}"`);
       const locs = get(e.value, "locations");
       const repeatable = get(e.value, "repeatable");
       directives.set(e.key, {
@@ -219,15 +224,16 @@ function build(graph: ApiGraph): SchemaModel {
           if (existing.builtin && kind === "SCALAR") {
             // Redefining a built-in scalar in SDL is allowed (and common in generated schemas).
             types.set(e.key, emptyType(e.key, kind, loc, false));
-            applyBody(types.get(e.key) as TypeDef, doc, e.value as ObjectNode, loc.pointer, typeRefs, dup);
+            applyBody(types.get(e.key) as TypeDef, doc, e.value as ObjectNode, loc.pointer, written, dup);
             continue;
           }
           dup(loc, `Type "${e.key}" is defined more than once`);
+          applyBody(emptyType(e.key, kind, loc, false), doc, e.value as ObjectNode, loc.pointer, written, dup);
           continue;
         }
         const t = emptyType(e.key, kind, loc, false, str(get(e.value, "description")));
         types.set(e.key, t);
-        applyBody(t, doc, e.value as ObjectNode, loc.pointer, typeRefs, dup);
+        applyBody(t, doc, e.value as ObjectNode, loc.pointer, written, dup);
       }
     }
     const exts = get(doc.root, "typeExtensions");
@@ -238,7 +244,7 @@ function build(graph: ApiGraph): SchemaModel {
         const loc: Loc = { doc, pointer: ["schema", index], node: n };
         if (schemaLocs.length > 0) dup(loc, "The schema is defined more than once; use `extend schema` to add to it");
         schemaLocs.push(loc);
-        applySchema(doc, n, loc.pointer, operations, schemaDirectives, dup);
+        applySchema(doc, n, loc.pointer, operations, schemaDirectives, dup, written);
       });
     }
     const sExts = get(doc.root, "schemaExtensions");
@@ -253,6 +259,7 @@ function build(graph: ApiGraph): SchemaModel {
     const target = types.get(name);
     const nameNode = get(node, "name") as Node;
     const loc: Loc = { doc, pointer: [...pointer, "name"], node: nameNode };
+    if (target === undefined || target.kind !== kind || target.builtin) applyBody(emptyType(name, kind, loc, false), doc, node, pointer, written, dup);
     if (target === undefined) {
       problems.push({ rule: "extension-targets", loc, message: `Can't extend ${KIND_WORD[kind]} "${name}": no type with that name is defined`, unknown: { name, kind } });
       continue;
@@ -269,14 +276,14 @@ function build(graph: ApiGraph): SchemaModel {
       problems.push({ rule: "extension-targets", loc, message: `Built-in scalar "${name}" can't be extended` });
       continue;
     }
-    applyBody(target, doc, node, pointer, typeRefs, dup);
+    applyBody(target, doc, node, pointer, written, dup);
   }
   for (const { doc, node, index } of schemaExtensions) {
     const loc: Loc = { doc, pointer: ["schemaExtensions", index], node };
     if (schemaLocs.length === 0) {
       problems.push({ rule: "extension-targets", loc, message: "`extend schema` needs a `schema { … }` definition to extend" });
     }
-    applySchema(doc, node, loc.pointer, operations, schemaDirectives, dup);
+    applySchema(doc, node, loc.pointer, operations, schemaDirectives, dup, written);
   }
 
   // Default root operation type names when there is no schema definition (§3.3.1).
@@ -295,7 +302,7 @@ function build(graph: ApiGraph): SchemaModel {
     schemaLocs,
     schemaDirectives,
     problems,
-    typeRefs,
+    ...written,
   };
 }
 
@@ -319,6 +326,13 @@ function emptyType(name: string, kind: TypeKind, loc: Loc | undefined, builtin: 
   };
 }
 
+/** What rules check wherever it is written. */
+interface Written {
+  readonly typeRefs: SchemaModel["typeRefs"][number][];
+  readonly directiveUses: DirectiveUse[];
+  readonly inputValues: SchemaModel["inputValues"][number][];
+}
+
 type Dup = (loc: Loc, message: string) => void;
 
 const TYPE_LOCATION: Record<TypeKind, string> = {
@@ -335,10 +349,10 @@ function applyBody(
   doc: Document,
   node: ObjectNode,
   pointer: readonly PointerSegment[],
-  typeRefs: { type: string; loc: Loc; position: "output" | "input"; owner: string }[],
+  written: Written,
   dup: Dup,
 ): void {
-  t.directives.push(...readDirectives(doc, get(node, "directives"), [...pointer, "directives"], TYPE_LOCATION[t.kind]));
+  t.directives.push(...readDirectives(doc, get(node, "directives"), [...pointer, "directives"], TYPE_LOCATION[t.kind], written));
   const refs = (key: "interfaces" | "members", into: NamedRef[], what: string) => {
     const list = get(node, key);
     if (!isArray(list)) return;
@@ -357,29 +371,27 @@ function applyBody(
     for (const e of fields.entries) {
       const fp = [...pointer, "fields", e.key];
       const loc: Loc = { doc, pointer: fp, node: e.value, key: e.key, parent: fields };
-      if (t.fields.has(e.key)) {
-        dup(loc, `Field "${t.name}.${e.key}" is defined more than once`);
-        continue;
-      }
       const typeNode = get(e.value, "type") as Node;
       const typeLoc: Loc = { doc, pointer: [...fp, "type"], node: typeNode };
       const type = str(typeNode) ?? "";
-      typeRefs.push({ type, loc: typeLoc, position: "output", owner: `${t.name}.${e.key}` });
+      written.typeRefs.push({ type, loc: typeLoc, position: "output", owner: `${t.name}.${e.key}` });
       const description = str(get(e.value, "description"));
-      t.fields.set(e.key, {
+      const field: Field = {
         name: e.key,
         type,
         typeLoc,
-        args: readInputValues(doc, get(e.value, "args"), [...fp, "args"], typeRefs, `${t.name}.${e.key}`, "ARGUMENT_DEFINITION", dup, `field "${t.name}.${e.key}"`),
-        directives: readDirectives(doc, get(e.value, "directives"), [...fp, "directives"], "FIELD_DEFINITION"),
+        args: readInputValues(doc, get(e.value, "args"), [...fp, "args"], written, `${t.name}.${e.key}`, "ARGUMENT_DEFINITION", dup, `field "${t.name}.${e.key}"`),
+        directives: readDirectives(doc, get(e.value, "directives"), [...fp, "directives"], "FIELD_DEFINITION", written),
         loc,
         ...(description !== undefined && { description }),
-      });
+      };
+      if (t.fields.has(e.key)) dup(loc, `Field "${t.name}.${e.key}" is defined more than once`);
+      else t.fields.set(e.key, field);
     }
   }
   const inputFields = get(node, "inputFields");
   if (isObject(inputFields)) {
-    const read = readInputValues(doc, inputFields, [...pointer, "inputFields"], typeRefs, t.name, "INPUT_FIELD_DEFINITION", dup, `input "${t.name}"`);
+    const read = readInputValues(doc, inputFields, [...pointer, "inputFields"], written, t.name, "INPUT_FIELD_DEFINITION", dup, `input "${t.name}"`);
     for (const [k, v] of read) {
       if (t.inputFields.has(k)) dup(v.loc, `Input field "${t.name}.${k}" is defined more than once`);
       else t.inputFields.set(k, v);
@@ -390,11 +402,9 @@ function applyBody(
     for (const e of values.entries) {
       const vp = [...pointer, "values", e.key];
       const loc: Loc = { doc, pointer: vp, node: e.value, key: e.key, parent: values };
-      if (t.values.has(e.key)) {
-        dup(loc, `Enum value "${t.name}.${e.key}" is defined more than once`);
-        continue;
-      }
-      t.values.set(e.key, { name: e.key, loc, directives: readDirectives(doc, get(e.value, "directives"), [...vp, "directives"], "ENUM_VALUE") });
+      const value: EnumValue = { name: e.key, loc, directives: readDirectives(doc, get(e.value, "directives"), [...vp, "directives"], "ENUM_VALUE", written) };
+      if (t.values.has(e.key)) dup(loc, `Enum value "${t.name}.${e.key}" is defined more than once`);
+      else t.values.set(e.key, value);
     }
   }
 }
@@ -403,7 +413,7 @@ function readInputValues(
   doc: Document,
   node: Node | undefined,
   pointer: readonly PointerSegment[],
-  typeRefs: { type: string; loc: Loc; position: "output" | "input"; owner: string }[],
+  written: Written,
   owner: string,
   location: string,
   dup: Dup,
@@ -414,40 +424,42 @@ function readInputValues(
   for (const e of node.entries) {
     const p = [...pointer, e.key];
     const loc: Loc = { doc, pointer: p, node: e.value, key: e.key, parent: node };
-    if (out.has(e.key)) {
-      dup(loc, `"${e.key}" is defined more than once on ${where}`);
-      continue;
-    }
     const typeNode = get(e.value, "type") as Node;
     const typeLoc: Loc = { doc, pointer: [...p, "type"], node: typeNode };
     const type = str(typeNode) ?? "";
-    typeRefs.push({ type, loc: typeLoc, position: "input", owner: `${owner}(${e.key})` });
+    written.typeRefs.push({ type, loc: typeLoc, position: "input", owner: `${owner}(${e.key})` });
     const def = get(e.value, "default");
     const description = str(get(e.value, "description"));
-    out.set(e.key, {
+    const value: InputValue = {
       name: e.key,
       type,
       typeLoc,
       ...(def !== undefined && { default: def }),
-      directives: readDirectives(doc, get(e.value, "directives"), [...p, "directives"], location),
+      directives: readDirectives(doc, get(e.value, "directives"), [...p, "directives"], location, written),
       loc,
       ...(description !== undefined && { description }),
-    });
+    };
+    const isField = location === "INPUT_FIELD_DEFINITION";
+    written.inputValues.push({ value, label: isField ? `${owner}.${e.key}` : `${owner}(${e.key})`, kind: isField ? "input field" : "argument" });
+    if (out.has(e.key)) dup(loc, `"${e.key}" is defined more than once on ${where}`);
+    else out.set(e.key, value);
   }
   return out;
 }
 
-function readDirectives(doc: Document, node: Node | undefined, pointer: readonly PointerSegment[], location: string): DirectiveUse[] {
+function readDirectives(doc: Document, node: Node | undefined, pointer: readonly PointerSegment[], location: string, written: Written): DirectiveUse[] {
   if (!isArray(node)) return [];
-  return node.items.map((n, i) => {
+  const uses = node.items.map((n, i): DirectiveUse => {
     const p = [...pointer, i];
     const args = new Map<string, { node: Node; loc: Loc }>();
     const a = get(n, "args");
     if (isObject(a)) {
       for (const e of a.entries) args.set(e.key, { node: e.value, loc: { doc, pointer: [...p, "args", e.key], node: e.value, key: e.key, parent: a } });
     }
-    return { name: str(get(n, "name")) ?? "", loc: { doc, pointer: p, node: n }, args, location };
+    return { name: str(get(n, "name")) ?? "", loc: { doc, pointer: p, node: n }, args, location, list: node.range.start };
   });
+  written.directiveUses.push(...uses);
+  return uses;
 }
 
 function applySchema(
@@ -457,8 +469,9 @@ function applySchema(
   operations: Map<string, NamedRef>,
   schemaDirectives: DirectiveUse[],
   dup: Dup,
+  written: Written,
 ): void {
-  schemaDirectives.push(...readDirectives(doc, get(node, "directives"), [...pointer, "directives"], "SCHEMA"));
+  schemaDirectives.push(...readDirectives(doc, get(node, "directives"), [...pointer, "directives"], "SCHEMA", written));
   const ops = get(node, "operationTypes");
   if (!isObject(ops)) return;
   for (const e of ops.entries) {

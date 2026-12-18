@@ -15,6 +15,7 @@ _None._
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.10.0 | GraphQL: when a field, argument or type was defined twice, mistakes inside the second one weren't reported, and the duplicate was marked at the first one's line | The user, editing the playground's sample |
 | Playground, until 2026-12-18 | For some minutes after an update, a browser that had been there before could mix old and new files. The engine then didn't load and no spec showed any problems, with only a small message at the bottom | The user, after 0.9.0; now each version has its own folder, and a load failure is shown in the results |
 | Playground, until 2026-12-18 | The page had no styling in light mode | The first Linux run of a check that needs the layout; now both modes are tested, on pull requests too |
 | 0.4.1 | OpenAPI 3.1 and 3.2: mistakes inside a schema in another file (`type: strin`) weren't reported | Writing a test for `$self` |

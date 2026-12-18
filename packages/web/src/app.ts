@@ -574,7 +574,7 @@ function renderIssueList() {
   el.tabProblems.setAttribute("aria-selected", String(!onChanges));
   el.changeFilters.hidden = !onChanges;
   el.issueFilters.hidden = onChanges;
-  el.fixAll.hidden = (state.output?.fixable ?? 0) < 2;
+  el.fixAll.hidden = (state.output?.fixable ?? 0) === 0;
   el.fixAll.textContent = `Fix all (${state.output?.fixable ?? 0})`;
   renderFixed();
   if (onChanges) return renderChangeList();

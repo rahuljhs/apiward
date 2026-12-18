@@ -36,36 +36,6 @@ function valueFixes(p: ValueProblem, loc: Loc, value: Node): Fix[] {
 const isRequired = (v: InputValue) => isNonNull(v.type) && v.default === undefined;
 const userTypes = (m: SchemaModel) => [...m.types.values()].filter((t) => !t.builtin && t.loc !== undefined);
 
-/** Every directive use in the schema. */
-function allDirectiveUses(m: SchemaModel): DirectiveUse[] {
-  const uses: DirectiveUse[] = [...m.schemaDirectives];
-  for (const t of userTypes(m)) {
-    uses.push(...t.directives);
-    for (const f of t.fields.values()) {
-      uses.push(...f.directives);
-      for (const a of f.args.values()) uses.push(...a.directives);
-    }
-    for (const f of t.inputFields.values()) uses.push(...f.directives);
-    for (const v of t.values.values()) uses.push(...v.directives);
-  }
-  for (const d of m.directives.values()) for (const a of d.args.values()) uses.push(...a.directives);
-  return uses;
-}
-
-/** Every argument and input field, with a label for messages. */
-function allInputValues(m: SchemaModel): { value: InputValue; label: string; kind: "argument" | "input field" }[] {
-  const out: { value: InputValue; label: string; kind: "argument" | "input field" }[] = [];
-  for (const t of userTypes(m)) {
-    for (const f of t.fields.values()) for (const a of f.args.values()) out.push({ value: a, label: `${t.name}.${f.name}(${a.name})`, kind: "argument" });
-    for (const f of t.inputFields.values()) out.push({ value: f, label: `${t.name}.${f.name}`, kind: "input field" });
-  }
-  for (const d of m.directives.values()) {
-    if (d.builtin) continue;
-    for (const a of d.args.values()) out.push({ value: a, label: `@${d.name}(${a.name})`, kind: "argument" });
-  }
-  return out;
-}
-
 const uniqueNames = schemaRule(
   meta("unique-names", "sec-Schema", "Every type, field, argument, enum value and directive needs a unique name; with duplicates, tools silently keep one and drop the other."),
   (m, report) => {
@@ -270,7 +240,7 @@ function checkFields(t: TypeDef, iface: TypeDef, subtype: (a: string, b: string)
 const directivesValid = schemaRule(
   meta("directives-valid", "sec-Type-System.Directives", "Directives must be defined, used only where their definition allows, at most once unless repeatable, and with their required arguments."),
   (m, report) => {
-    for (const use of allDirectiveUses(m)) {
+    for (const use of m.directiveUses) {
       const def = m.directives.get(use.name);
       if (def === undefined) {
         report(use.loc, `Unknown directive "@${use.name}"`, () => renames(use.name, [...m.directives.values()].filter((d) => d.locations.has(use.location)).map((d) => d.name), use.loc, "@"));
@@ -296,8 +266,8 @@ const directivesValid = schemaRule(
     }
     // Uniqueness per location: group by the element the directives are on.
     const groups = new Map<string, DirectiveUse[]>();
-    for (const use of allDirectiveUses(m)) {
-      const k = `${use.loc.doc.uri}#${use.loc.pointer.slice(0, -2).join("/")}`;
+    for (const use of m.directiveUses) {
+      const k = `${use.loc.doc.uri}#${use.list}`;
       let g = groups.get(k);
       if (g === undefined) groups.set(k, (g = []));
       g.push(use);
@@ -321,7 +291,7 @@ const defaultValuesValid = schemaRule(
     "A default value must be valid for its type (the spec's input coercion rules); otherwise every request that relies on the default fails, or servers disagree on what it means.",
   ),
   (m, report) => {
-    for (const { value, label, kind } of allInputValues(m)) {
+    for (const { value, label, kind } of m.inputValues) {
       if (value.default === undefined) continue;
       for (const p of valueProblems(m, value.type, value.default, value.loc.doc)) {
         const loc: Loc = { doc: value.loc.doc, pointer: [...value.loc.pointer, "default", ...p.path], node: p.node };
@@ -334,7 +304,7 @@ const defaultValuesValid = schemaRule(
 const deprecatedRequired = schemaRule(
   meta("deprecated-required", "sec--deprecated", "A required argument or input field can't be deprecated: clients have no way to stop sending it."),
   (m, report) => {
-    for (const { value, label, kind } of allInputValues(m)) {
+    for (const { value, label, kind } of m.inputValues) {
       if (!isRequired(value)) continue;
       const d = value.directives.find((x) => x.name === "deprecated");
       if (d !== undefined) report(d.loc, `Required ${kind} ${label} can't be deprecated; make it optional or give it a default first`, () => makeOptional(value, { decision: true }));

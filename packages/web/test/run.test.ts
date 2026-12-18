@@ -250,3 +250,11 @@ components: { schemas: { UserV1: { type: string } } }
     assert.deepEqual(fixed, []);
   });
 });
+
+it("playground: a mistake in a duplicate GraphQL field is shown and can be fixed", async () => {
+  const text = readFileSync(join(SAMPLES, "graphql/schema.graphql"), "utf8").replace("status: String", "status: tring");
+  const out = await check({ "schema.graphql": text });
+  const line = text.split("\n").findIndex((l) => l.includes("tring") && !l.includes("Strng")) + 1;
+  assert.ok(out.issues.some((i) => i.line === line && /Unknown type "tring"/.test(i.message) && i.fixes?.includes('Change to "String"')));
+  assert.equal(out.fixable, 2);
+});

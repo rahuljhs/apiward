@@ -278,3 +278,32 @@ describe("graphql pack: rule metadata and interface", () => {
     assert.deepEqual(issues.map((i) => i[0]), ["graphql/syntax"]);
   });
 });
+
+describe("graphql pack: duplicates are checked too", () => {
+  const found = async (text: string) => (await run({ "a.graphql": QUERY + text })).messages;
+
+  it("a duplicate field, argument, input field, type and directive, and a lost extension", async () => {
+    for (const text of [
+      "type A { b: Int, b: Strng }",
+      "type A { b(c: Int, c: Strng): Int }",
+      "input A { b: Int, b: Strng }",
+      "type A { b: Int } type A { c: Strng }",
+      "directive @d on FIELD directive @d(a: Strng) on FIELD",
+      "extend type Nope { b: Strng }",
+      "enum E { X } extend type E { b: Strng }",
+    ]) {
+      assert.ok((await found(text)).some((m) => m.startsWith('Unknown type "Strng"')), text);
+    }
+    assert.ok((await found("type A { b: Int, b: Int @nope }")).includes('Unknown directive "@nope"'));
+    assert.ok((await found("type A { b(c: Int, c: Int = true): Int }")).some((m) => m.startsWith("Default value of argument A.b(c)")));
+  });
+
+  it("the same directive on both is not a repeat", async () => {
+    assert.deepEqual(await found("type A { b: Int @deprecated, b: Int @deprecated }"), ['Field "A.b" is defined more than once']);
+  });
+
+  it("is reported where it is written", async () => {
+    const { result } = await run({ "a.graphql": "type Query {\n  a: Int\n  a: Strng\n}\n" });
+    assert.deepEqual(result.issues.map((i) => [i.ruleId, i.location.range.start.line]), [["graphql/unique-names", 3], ["graphql/known-types", 3]]);
+  });
+});
