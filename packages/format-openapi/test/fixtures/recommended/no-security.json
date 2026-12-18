@@ -1,0 +1,10 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Open", "version": "1", "description": "d", "contact": { "name": "x" }, "license": { "name": "MIT" } },
+  "servers": [{ "url": "https://open.example.com" }],
+  "paths": {
+    "/a": { "get": { "operationId": "a", "summary": "A", "tags": ["t"], "responses": { "200": { "description": "ok" }, "400": { "description": "bad" } } } },
+    "/b": { "get": { "operationId": "b", "summary": "B", "tags": ["t"], "responses": { "200": { "description": "ok" }, "400": { "description": "bad" } } } }
+  },
+  "tags": [{ "name": "t" }]
+}

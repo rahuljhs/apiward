@@ -1,0 +1,10 @@
+openapi: 3.1.0
+info: { title: Shared, version: "1", description: d, contact: { name: x }, license: { name: MIT, identifier: MIT } }
+servers: [{ url: "https://x.example.com" }]
+components:
+  schemas:
+    Money:
+      type: object
+      example: { amount: 1 }
+      properties:
+        amount: { type: integer, description: Minor units }

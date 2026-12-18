@@ -1,0 +1,70 @@
+openapi: 3.0.3
+info:
+  title: Bad API
+  version: "1"
+servers:
+  - url: http://api.acme.io
+tags:
+  - name: pets
+  - name: unused
+paths:
+  /pets/:
+    get:
+      tags: [pets, ghost]
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json: {}
+  /pets/{id}:
+    get:
+      operationId: getPet
+      summary: Get a pet
+      tags: [pets]
+      security:
+        - key: []
+      parameters:
+        - { name: id, in: path, required: true, description: Pet id, schema: { type: string } }
+      responses:
+        "200": { description: OK }
+        default: { description: Error }
+  /pets/{petId}:
+    delete:
+      operationId: deletePet
+      summary: Delete
+      deprecated: true
+      parameters:
+        - { name: petId, in: path, required: true, description: Pet id, schema: { type: string } }
+      responses:
+        "404": { description: Not found }
+  /pets/{id}/photo:
+    post:
+      operationId: upload
+      summary: Upload
+      parameters:
+        - { name: id, in: path, required: true, description: Pet id, schema: { type: string } }
+      requestBody:
+        content: {}
+      responses:
+        "204": { description: Done }
+        "400": { description: Bad }
+components:
+  securitySchemes:
+    key: { type: apiKey, in: query, name: api_key }
+  schemas:
+    Pet:
+      type: object
+      properties:
+        name: { type: string }
+    Orphan:
+      type: object
+      properties:
+        loop: { $ref: "#/components/schemas/Orphan2" }
+    Orphan2:
+      type: object
+      properties:
+        back: { $ref: "#/components/schemas/Orphan" }

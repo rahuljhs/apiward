@@ -1,0 +1,102 @@
+openapi: 3.1.0
+info:
+  title: Orders API
+  version: "1.0"
+  description: Create and track orders.
+  contact: { name: Orders team, email: orders@example.com }
+  license: { name: Apache-2.0, identifier: Apache-2.0 }
+servers:
+  - url: https://api.example.com/v1
+  - url: http://localhost:8080
+security:
+  - bearer: []
+tags:
+  - name: orders
+    description: Orders
+paths:
+  /orders:
+    get:
+      operationId: listOrders
+      summary: List orders
+      tags: [orders]
+      parameters:
+        - name: status
+          in: query
+          description: Only orders in this status
+          schema: { type: string }
+      responses:
+        "200":
+          description: Orders
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Order" }
+        "400": { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createOrder
+      summary: Create an order
+      tags: [orders]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Order" }
+      responses:
+        "201": { description: Created }
+        4XX: { $ref: "#/components/responses/Problem" }
+  /health:
+    get:
+      operationId: health
+      summary: Health check
+      tags: [orders]
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            text/plain: {}
+        "503": { description: Unavailable }
+        "429": { description: Slow down }
+  /legacy:
+    get:
+      operationId: legacy
+      summary: Old listing
+      description: Deprecated; use GET /orders instead.
+      deprecated: true
+      tags: [orders]
+      responses:
+        "200": { description: OK }
+        "404": { description: Gone soon }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+  responses:
+    Problem:
+      description: A problem
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Order:
+      type: object
+      example: { id: "o1", kind: card }
+      properties:
+        id: { type: string, description: Order ID }
+        payment: { $ref: "#/components/schemas/Payment" }
+      discriminator:
+        propertyName: kind
+        mapping:
+          card: "#/components/schemas/Card"
+    Payment:
+      oneOf:
+        - $ref: "#/components/schemas/Card"
+    Card:
+      type: object
+      examples: [{ last4: "4242" }]
+      properties:
+        last4: { type: string, title: Last four digits }
+    Problem:
+      type: object
+      example: { title: Bad request }
+      properties:
+        title: { type: string, description: Short summary }

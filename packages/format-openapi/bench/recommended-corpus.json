@@ -1,0 +1,169 @@
+{
+  "//": "Real-world OpenAPI 3.0/3.1 specs (YAML) from APIs.guru openapi-directory (CC0), pinned by commit and sha256. Used to check apiward:recommended findings for false positives. Fetch with recommended-corpus.ts; files are gitignored.",
+  "source": "https://github.com/APIs-guru/openapi-directory",
+  "commit": "f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49",
+  "specs": [
+    {
+      "name": "adyen.com-CheckoutService",
+      "openapi": "3.1.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/adyen.com/CheckoutService/70/openapi.yaml",
+      "sha256": "4a46201a5b0d13cddf0671dc2fd91a35126061c800c1dcc37062508b77baf7fd"
+    },
+    {
+      "name": "vercel.com",
+      "openapi": "3.1.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/vercel.com/0.0.1/openapi.yaml",
+      "sha256": "65e9c34eefc5925ec44f6a375912deabcd7354f9e15d1af94533cf98b7bb2b48"
+    },
+    {
+      "name": "discourse.local",
+      "openapi": "3.1.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/discourse.local/latest/openapi.yaml",
+      "sha256": "c33959469abd6fc4bb64480bf7d034d4b5f6f0e8a83751cc433387de11f4a70e"
+    },
+    {
+      "name": "codat.io-accounting",
+      "openapi": "3.1.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/codat.io/accounting/2.1.0/openapi.yaml",
+      "sha256": "15751f97e6e3fbaf48e880fe0425686daa7adb299adf8f0897641a38b2008b80"
+    },
+    {
+      "name": "wolframalpha.com",
+      "openapi": "3.1.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/wolframalpha.com/v0.1/openapi.yaml",
+      "sha256": "5eeb391e903122a844ddb93b218e989b4f0e52d06e29add10d6bc9d63ad083bc"
+    },
+    {
+      "name": "urlbox.io",
+      "openapi": "3.1.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/urlbox.io/v1/openapi.yaml",
+      "sha256": "803c92283eeb122de18f87dd8b390c933c4fb4f94da78ea8e5c16e12517bd8ba"
+    },
+    {
+      "name": "spotify.com",
+      "openapi": "3.0.1",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/spotify.com/1.0.0/openapi.yaml",
+      "sha256": "4edb1dbfc6a5fec53e52d738561c56817b9a66f5c171dc236222a0bb43142b83"
+    },
+    {
+      "name": "box.com",
+      "openapi": "3.0.2",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/box.com/2.0.0/openapi.yaml",
+      "sha256": "8fdc22ddf19d734dd3372a5545324ac43eae55e169651e22bb31b85f0623bc9e"
+    },
+    {
+      "name": "asana.com",
+      "openapi": "3.0.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/asana.com/1.0/openapi.yaml",
+      "sha256": "4ce2c6eafa40cc6e3d40c1b2534cb95fd0d8511902a7cdb00a8c4847b239510d"
+    },
+    {
+      "name": "digitalocean.com",
+      "openapi": "3.0.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/digitalocean.com/2.0/openapi.yaml",
+      "sha256": "5bd3a4800c4396372cb80d99cc82b49463e4a3f136b63d1794c19f13da37cf63"
+    },
+    {
+      "name": "docker.com-engine",
+      "openapi": "3.0.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/docker.com/engine/1.33/openapi.yaml",
+      "sha256": "ef745f532a047f49b482445842188777d465c6473d146cef537f63195907953e"
+    },
+    {
+      "name": "zoom.us",
+      "openapi": "3.0.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/zoom.us/2.0.0/openapi.yaml",
+      "sha256": "dfb27518884bb1b5940763ded19c8f848e2e519ce5f29a37420ec4e5312390d2"
+    },
+    {
+      "name": "xero.com-xero_accounting",
+      "openapi": "3.0.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/xero.com/xero_accounting/2.9.4/openapi.yaml",
+      "sha256": "f83a65a9203292053d87add06c80a27ac56cc0f6e2b275e44178ee687b263558"
+    },
+    {
+      "name": "atlassian.com-jira",
+      "openapi": "3.0.1",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/atlassian.com/jira/1001.0.0-SNAPSHOT/openapi.yaml",
+      "sha256": "af66914f0d43b7c45c46a69e7619d3a7e008eff4668fc4caa43145170f9b97a3"
+    },
+    {
+      "name": "bitbucket.org",
+      "openapi": "3.0.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/bitbucket.org/2.0/openapi.yaml",
+      "sha256": "1765d8a44451249986f9aeaa99d9dda8134cd68e447af4d68460826daff47a85"
+    },
+    {
+      "name": "nytimes.com-books_api",
+      "openapi": "3.0.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/nytimes.com/books_api/3.0.0/openapi.yaml",
+      "sha256": "6282ff0b596e2bf986ea5a58c022606510c24c6f84143bbb3eed423d799e75b0"
+    },
+    {
+      "name": "openai.com",
+      "openapi": "3.0.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/openai.com/1.2.0/openapi.yaml",
+      "sha256": "a0b0676b9737dd2b9f3ac1838c67eb11838540b824513420b3968015e4ed933a"
+    },
+    {
+      "name": "pandascore.co",
+      "openapi": "3.0.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/pandascore.co/2.23.1/openapi.yaml",
+      "sha256": "c897eef05f5948bf9329516408143580ab063b288c646b86fc5338a29b050d50"
+    },
+    {
+      "name": "sendgrid.com",
+      "openapi": "3.0.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/sendgrid.com/1.0.0/openapi.yaml",
+      "sha256": "a3794ef6ff4338a61cb4285a195214b38e7ebe754858ff8830fa63c521f4a2ed"
+    },
+    {
+      "name": "vimeo.com",
+      "openapi": "3.0.2",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/vimeo.com/3.4/openapi.yaml",
+      "sha256": "3c3376025d9f36348ba64a2c50c4326fe864a72880451b2eccf2eab986cf9c58"
+    },
+    {
+      "name": "circleci.com",
+      "openapi": "3.0.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/circleci.com/v1/openapi.yaml",
+      "sha256": "5d4a1a3cc0473a44b0c8098a4e649bb4a1343a6ba3ac025f87a89f7a1c6dc599"
+    },
+    {
+      "name": "hubapi.com-crm",
+      "openapi": "3.0.1",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/hubapi.com/crm/v3/openapi.yaml",
+      "sha256": "02da8acdeb154d6cbd1a4fab2a894d468938fc43215ef11b9e7d929e4c43f57b"
+    },
+    {
+      "name": "amazonaws.com-s3",
+      "openapi": "3.0.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/s3/2006-03-01/openapi.yaml",
+      "sha256": "043afe0dc9212eb5512743fbcf4d56ac72f5f6bb79663d509a370b599cb157c0"
+    },
+    {
+      "name": "googleapis.com-youtube",
+      "openapi": "3.0.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/youtube/v3/openapi.yaml",
+      "sha256": "64368a8846394137924f0492053bb05b54049826df83920a8e2eeae2ec30fb12"
+    },
+    {
+      "name": "ably.io-platform",
+      "openapi": "3.0.1",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/ably.io/platform/1.1.0/openapi.yaml",
+      "sha256": "87a9a24552041b3a7cd6f175be52ecd36f95e357ccef44241a41d62e3bcf1ad4"
+    },
+    {
+      "name": "shutterstock.com",
+      "openapi": "3.0.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/shutterstock.com/1.1.32/openapi.yaml",
+      "sha256": "5e69bb331ede4cf9117a54d68a158576691048eb88f0507d3a50b4aab3386592"
+    },
+    {
+      "name": "slack.com",
+      "openapi": "3.0.0",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/slack.com/1.7.0/openapi.yaml",
+      "sha256": "01c97099c4eb149567d42eb870cb2e0b89e68dabf8bc8ad46f02f448351a5387"
+    }
+  ]
+}

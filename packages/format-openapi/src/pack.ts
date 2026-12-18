@@ -1,5 +1,6 @@
 import { get, isString, parseJson, parseYaml, type FormatPack, type ParseResult } from "@apiward/engine";
 import { assemble } from "./assemble.ts";
+import { recommendedRules } from "./recommended/index.ts";
 import { complianceRules } from "./rules/index.ts";
 import { familyOf, typesFor } from "./types.ts";
 
@@ -47,4 +48,5 @@ export const openapiPack: FormatPack = {
     return isString(ref) ? ref.value : undefined;
   },
   compliance: (version) => complianceRules(family(version)),
+  recommended: (version) => recommendedRules(family(version)),
 };
