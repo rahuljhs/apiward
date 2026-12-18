@@ -166,7 +166,7 @@ interface LockFile {
  * Check npm packs against apiward.lock. Missing lock → written (like npm).
  * A pack whose version or content changed fails until `apiward lock` is run.
  */
-export async function checkLock(config: ProjectConfig, set: PackSet, update: boolean): Promise<{ errors: ConfigError[]; wrote: boolean }> {
+export async function checkLock(config: ProjectConfig, set: PackSet, update: boolean, readOnly = false): Promise<{ errors: ConfigError[]; wrote: boolean }> {
   const npmPacks = set.packs.filter((p) => p.source === "npm");
   const path = join(fileURLToPath(config.root), LOCK_FILE);
   const uri = pathToFileURL(path).href;
@@ -176,6 +176,7 @@ export async function checkLock(config: ProjectConfig, set: PackSet, update: boo
   };
   const write = async () => writeFile(path, `${JSON.stringify(fresh, null, 2)}\n`);
   if (npmPacks.length === 0 && !existsSync(path)) return { errors: [], wrote: false };
+  if (readOnly && !existsSync(path)) return { errors: [], wrote: false };
   if (update || !existsSync(path)) {
     await write();
     return { errors: [], wrote: true };

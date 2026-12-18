@@ -1,0 +1,72 @@
+/** Running a project's rules, shared by the commands and the language server. */
+import { readFileSync } from "node:fs";
+import { satisfies, tier3Rules, type FormatPack, type ProjectConfig, type Rule, type Tier3Module } from "@apiward/engine";
+import { graphqlPack } from "@apiward/format-graphql";
+import { openapiPack } from "@apiward/format-openapi";
+import { NodeHost } from "./node-host.ts";
+import { checkLock, LOCK_FILE, resolvePacks } from "./packs.ts";
+import { ConfigProblem, prepareProject, type ProjectRun } from "./project.ts";
+import { createSandbox, sandboxUnsupported } from "./sandbox/index.ts";
+
+export const packs: readonly FormatPack[] = [openapiPack, graphqlPack];
+
+export const VERSION = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
+
+export const host = new NodeHost();
+
+/** Today as YYYY-MM-DD in UTC (waiver expiry); APIWARD_TODAY pins it for tests. */
+export function today(): string {
+  return process.env["APIWARD_TODAY"] ?? new Date().toISOString().slice(0, 10);
+}
+
+/** Packs (extends), the lock file, the engine pin, then rules, baselines and waivers. `readOnly` never writes a lock file. */
+export async function prepare(config: ProjectConfig, only: readonly string[], options: { readonly readOnly?: boolean } = {}): Promise<ProjectRun> {
+  if (config.engine !== undefined && !satisfies(VERSION, config.engine)) {
+    throw new ConfigProblem([{ uri: config.uri, pointer: "/apiward", message: `this project needs Apiward ${config.engine}; this is Apiward ${VERSION}` }]);
+  }
+  const packSet = await resolvePacks(config, VERSION);
+  if (packSet.errors.length === 0) {
+    const lock = await checkLock(config, packSet, false, options.readOnly);
+    if (lock.errors.length > 0) throw new ConfigProblem(lock.errors);
+    if (lock.wrote) process.stderr.write(`apiward: wrote ${LOCK_FILE} (pins ${packSet.packs.filter((p) => p.source === "npm").length} npm pack(s)); commit it\n`);
+  }
+  return prepareProject(config, host, only, packs.map((p) => p.id), packSet);
+}
+
+/**
+ * Project rules plus Tier 3 modules, which run in a sandboxed child process
+ * (no file, network or process access) for the duration of `fn`.
+ */
+export async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly Rule[]) => Promise<T>): Promise<T> {
+  if (run.modules.length === 0) return fn(run.rules);
+  const unsupported = sandboxUnsupported();
+  if (unsupported !== undefined) {
+    throw new ConfigProblem(
+      run.modules.map((m) => ({
+        uri: m.module,
+        pointer: "",
+        message: `TypeScript/JavaScript rules need a sandbox that blocks files, network and processes, and ${unsupported}. Upgrade Node or remove the rule.`,
+      })),
+    );
+  }
+  const sandbox = createSandbox({ modules: run.modules.map((m) => m.module) });
+  try {
+    const described = await sandbox.describe([]);
+    const problems = described.errors.map((e) => ({ uri: e.module, pointer: "", message: e.message }));
+    const byUri = new Map(described.modules.map((m) => [m.module, m]));
+    const modules: Tier3Module[] = [];
+    for (const m of run.modules) {
+      const loaded = byUri.get(m.module);
+      if (loaded === undefined) continue; // reported in described.errors
+      if (m.id !== undefined && loaded.definition.id !== m.id) {
+        problems.push({ uri: m.module, pointer: "", message: `the module defines rule "${loaded.definition.id}", but the config names it "${m.id}"` });
+        continue;
+      }
+      modules.push({ ...loaded, ...(m.options ? { options: m.options } : {}) });
+    }
+    if (problems.length > 0) throw new ConfigProblem(problems);
+    return await fn([...run.rules, ...tier3Rules(modules, sandbox).rules]);
+  } finally {
+    await sandbox.close();
+  }
+}
