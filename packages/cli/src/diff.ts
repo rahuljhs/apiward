@@ -4,7 +4,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   diffApis,
   HostError,
+  loadConfig,
+  removedApi,
   renderChangelog,
+  type ApiConfig,
   type ApiGraph,
   type ChangeWaiver,
   type DiffResult,
@@ -71,6 +74,8 @@ export interface ApiDiff {
   readonly result?: DiffResult;
   /** Why there is nothing to compare (e.g. a new API). */
   readonly note?: string;
+  /** Set when the API couldn't be read: exit code 3, with the reason in `note`. */
+  readonly failed?: true;
 }
 
 async function load(pack: FormatPack, host: Host, entry: string | undefined, files: readonly string[] | undefined): Promise<ApiGraph> {
@@ -92,6 +97,9 @@ async function exists(host: Host, uri: string | undefined): Promise<boolean> {
  * Diff every selected API against the base revision (FR-BC-1, FR-BC-3).
  * An API that is new at HEAD but `supersedes` one that existed is compared
  * with its predecessor, and its breaking changes are allowed.
+ *
+ * APIs are matched with the base revision's own config, so a spec that moved is
+ * still compared with its old self, and an API that is gone is reported.
  */
 export async function diffProject(
   config: ProjectConfig,
@@ -103,19 +111,26 @@ export async function diffProject(
   acknowledgements: readonly ChangeWaiver[] = [],
 ): Promise<ApiDiff[]> {
   const out: ApiDiff[] = [];
-  for (const api of config.apis.filter((a) => only.length === 0 || only.includes(a.id))) {
+  const selected = (a: ApiConfig) => only.length === 0 || only.includes(a.id);
+  const baseApis = await apisAtBase(config, base);
+  /** Whether some API still describes the same files, possibly under another ID. */
+  const claimed = (b: ApiConfig, except?: ApiConfig) => config.apis.some((a) => a !== except && sameSource(a, b));
+
+  for (const api of config.apis.filter(selected)) {
     const headFiles = api.files !== undefined ? await expandGlobs(config.root, api.files) : undefined;
     const pack = await pickPack(packs, head, api.format, api.entry ?? headFiles?.[0]);
     if (pack === undefined) {
-      out.push({ api: api.id, note: "not a recognized API description" });
+      out.push({ api: api.id, note: await unreadable(head, api), failed: true });
       continue;
     }
 
-    let source = api;
+    const sameId = baseApis.find((b) => b.id === api.id);
+    const previous = sameId !== undefined && !claimed(sameId, api) ? { ...api, entry: sameId.entry, files: sameId.files } : api;
+    let source: Pick<ApiConfig, "id" | "entry" | "files"> = previous;
     let lineage: Lineage = "same-version";
-    const baseFilesFor = (a: typeof api) => (a.files !== undefined ? base.listFiles(config.root, a.files) : undefined);
-    let baseFiles = baseFilesFor(api);
-    const existedAtBase = api.files !== undefined ? (baseFiles?.length ?? 0) > 0 : await exists(base, api.entry);
+    const baseFilesFor = (a: Pick<ApiConfig, "files">) => (a.files !== undefined ? base.listFiles(config.root, a.files) : undefined);
+    let baseFiles = baseFilesFor(source);
+    const existedAtBase = source.files !== undefined ? (baseFiles?.length ?? 0) > 0 : await exists(base, source.entry);
     if (!existedAtBase) {
       const prev = config.apis.find((a) => a.id === api.supersedes);
       const prevFiles = prev ? baseFilesFor(prev) : undefined;
@@ -133,14 +148,41 @@ export async function diffProject(
     const after = await load(pack, head, api.entry, headFiles);
     const acks = acknowledgements.filter((a) => a.api === undefined || a.api === api.id);
     const result = diffApis(before, after, pack, { lineage, today, root: config.root, acknowledgements: acks });
-    out.push({ api: api.id, ...(source !== api ? { against: source.id } : {}), result });
+    out.push({ api: api.id, ...(source !== previous ? { against: source.id } : {}), result });
+  }
+
+  for (const b of baseApis.filter(selected)) {
+    if (config.apis.some((a) => a.id === b.id) || claimed(b)) continue;
+    const uri = b.entry ?? base.listFiles(config.root, b.files ?? [])[0];
+    const relative = uri?.startsWith(config.root) ? uri.slice(config.root.length) : (uri ?? config.uri);
+    const acks = acknowledgements.filter((a) => a.api === undefined || a.api === b.id);
+    out.push({ api: b.id, result: removedApi(b.id, relative, b.status === "retired", { today, acknowledgements: acks }) });
   }
   return out;
 }
 
+/** The APIs in the config as it was at the base revision; none if there was no valid config. */
+async function apisAtBase(config: ProjectConfig, base: GitRevisionHost): Promise<readonly ApiConfig[]> {
+  try {
+    return loadConfig(await base.readText(config.uri), config.uri).config?.apis ?? [];
+  } catch {
+    return [];
+  }
+}
+
+function sameSource(a: ApiConfig, b: ApiConfig): boolean {
+  if (a.entry !== undefined || b.entry !== undefined) return a.entry === b.entry;
+  return JSON.stringify(a.files) === JSON.stringify(b.files);
+}
+
+async function unreadable(host: Host, api: ApiConfig): Promise<string> {
+  if (api.entry === undefined) return "no files match its `files` patterns, or they are not a recognized API description";
+  return (await exists(host, api.entry)) ? "not a recognized API description" : "its entry file can't be read; if the API is gone, remove it from the config";
+}
+
 export async function diffFiles(packs: readonly FormatPack[], host: Host, a: string, b: string, lineage: Lineage, today: string, root: string): Promise<ApiDiff> {
   const pack = await pickPack(packs, host, undefined, b);
-  if (pack === undefined) return { api: b, note: "not a recognized API description" };
+  if (pack === undefined) return { api: b, note: "not a recognized API description", failed: true };
   const result = diffApis(await pack.assemble(a, host), await pack.assemble(b, host), pack, { lineage, today, root });
   return { api: relative(fileURLToPath(root), fileURLToPath(b)) || b, result };
 }
@@ -177,7 +219,7 @@ export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: b
       continue;
     }
     failing += r.summary.failing;
-    lines.push(`${title}  ${r.beforeVersion} → ${r.afterVersion}`);
+    lines.push(r.afterVersion === undefined ? title : `${title}  ${r.beforeVersion} → ${r.afterVersion}`);
     // The same change in several media types (JSON, XML, form…) reads identically: show it once.
     const shown = new Map<string, { change: (typeof r.changes)[number]; count: number }>();
     for (const c of r.changes) {

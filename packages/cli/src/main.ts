@@ -344,7 +344,7 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
 
   let code = 0;
   for (const d of diffs) {
-    const c = d.result ? diffExitCode(d.result) : d.note?.startsWith("not a recognized") ? 3 : 0;
+    const c = d.result ? diffExitCode(d.result) : d.failed ? 3 : 0;
     code = Math.max(code, c);
   }
   return code;

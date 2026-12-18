@@ -7,7 +7,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { ChangeKind, Rule, RuleMeta } from "@apiward/engine";
+import { API_REMOVED, type ChangeKind, type Rule, type RuleMeta } from "@apiward/engine";
 import { GRAPHQL_CHANGE_KINDS, GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { OPENAPI_CHANGE_KINDS, openapiPack } from "@apiward/format-openapi";
 
@@ -67,6 +67,12 @@ const text = [
   "",
   ...rulesTable(gql),
   "",
+  "## Breaking-change kinds for every format",
+  "",
+  "Found by comparing the project's config with the base revision's. Allowed when the base revision already marked the API `status: retired`.",
+  "",
+  ...kindsTable([API_REMOVED]),
+  "",
   `## OpenAPI breaking-change kinds (${OPENAPI_CHANGE_KINDS.length})`,
   "",
   "Directions: `input` is data clients send (requests), `output` is data clients receive (responses). Inputs may widen but not narrow; outputs may grow but not shrink.",
@@ -93,5 +99,5 @@ if (process.argv.includes("--check")) {
   process.stdout.write("✔ docs/reference.md is up to date\n");
 } else {
   writeFileSync(OUT, text);
-  process.stdout.write(`✔ wrote docs/reference.md (${count(oas30) + count(oas31) + count(recommended) + count(gql)} rules, ${OPENAPI_CHANGE_KINDS.length + GRAPHQL_CHANGE_KINDS.length} change kinds)\n`);
+  process.stdout.write(`✔ wrote docs/reference.md (${count(oas30) + count(oas31) + count(recommended) + count(gql)} rules, ${OPENAPI_CHANGE_KINDS.length + GRAPHQL_CHANGE_KINDS.length + 1} change kinds)\n`);
 }

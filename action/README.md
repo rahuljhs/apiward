@@ -69,4 +69,3 @@ Use the Action once per project with a different `working-directory` or `config`
 ## Limits
 
 - Tested on GitHub's Linux runners.
-- Removing a whole API from `.apiward.yaml` is not reported as a breaking change yet; see [known issues](../docs/known-issues.md).

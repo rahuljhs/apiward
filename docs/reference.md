@@ -111,6 +111,14 @@ Locked rules check the specification itself: they can be waived one issue at a t
 | [`graphql/union-members`](https://spec.graphql.org/September2025/#sec-Unions.Type-Validation) | error (locked) | compliance | Union members must be object types; interfaces, scalars and other unions can't be members. |
 | [`graphql/unique-names`](https://spec.graphql.org/September2025/#sec-Schema) | error (locked) | compliance | Every type, field, argument, enum value and directive needs a unique name; with duplicates, tools silently keep one and drop the other. |
 
+## Breaking-change kinds for every format
+
+Found by comparing the project's config with the base revision's. Allowed when the base revision already marked the API `status: retired`.
+
+| Change | Classification | Description | Why |
+|---|---|---|---|
+| `api-removed` | breaking | An API was removed from the project | Nothing checks or publishes this contract any more, so its clients can lose every operation at once. |
+
 ## OpenAPI breaking-change kinds (73)
 
 Directions: `input` is data clients send (requests), `output` is data clients receive (responses). Inputs may widen but not narrow; outputs may grow but not shrink.
