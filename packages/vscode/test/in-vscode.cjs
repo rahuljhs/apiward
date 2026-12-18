@@ -31,8 +31,14 @@ exports.run = async () => {
   const [found] = await until(() => ours(uri).length > 0 && ours(uri), "a mistake is shown");
   assert.equal(found.severity, vscode.DiagnosticSeverity.Error);
   assert.match(String(found.code?.value ?? found.code), /^oas3/);
-  await replace(doc, "descriptio: OK", "description: OK");
-  await until(() => ours(uri).length === 0, "the fix clears it");
+  const [fix] = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", uri, found.range, vscode.CodeActionKind.QuickFix.value);
+  assert.equal(fix.title, 'Rename to "description"');
+  assert.ok(await vscode.workspace.applyEdit(fix.edit));
+  assert.match(doc.getText(), /^ {10}description: OK$/m);
+  await until(() => ours(uri).length === 0, "the quick fix clears it");
+
+  const hovers = await vscode.commands.executeCommand("vscode.executeHoverProvider", uri, doc.positionAt(doc.getText().indexOf("schemas.yaml") + 2));
+  assert.ok(hovers.some((h) => h.contents.some((c) => /Pet[^]*type: object/.test(c.value))), JSON.stringify(hovers));
 
   const [target] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", uri, doc.positionAt(doc.getText().indexOf("schemas.yaml") + 2));
   assert.equal(target.uri.toString(), vscode.Uri.joinPath(root, "schemas.yaml").toString());

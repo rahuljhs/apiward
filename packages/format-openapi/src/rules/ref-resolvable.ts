@@ -1,4 +1,4 @@
-import { get, type Rule } from "@apiward/engine";
+import { at, closest, encodePointer, decodePointer, get, isObject, type Document, type Fix, type PointerSegment, type Rule } from "@apiward/engine";
 import { isOpenApiGraph, isUnchecked, refDocumentUri, splitRef } from "../assemble.ts";
 import type { Family } from "../types.ts";
 import { complianceMeta } from "./meta.ts";
@@ -25,10 +25,30 @@ export function refResolvable(family: Family): Rule {
         else if (isOpenApiGraph(graph) && graph.failed.has(docUri)) reason = `file "${uriPart}" could not be read or parsed`;
         else reason = `"#${fragment}" does not exist in ${uriPart === "" ? "this document" : `"${uriPart}"`}`;
         const value = get(node, "$ref");
-        ctx.report(visit, { message: `Cannot resolve $ref "${ref}": ${reason}`, ...(value && { node: value, path: ["$ref"] }) });
+        ctx.report(visit, { message: `Cannot resolve $ref "${ref}": ${reason}`, ...(value && { node: value, path: ["$ref"] }), fixes: () => similarTargets(ctx.graph.documents.get(docUri ?? ""), ref, visit.doc, [...visit.pointer, "$ref"]) });
       },
     }),
   };
+}
+
+/** Definitions in the same place with almost the same name. */
+function similarTargets(target: Document | undefined, ref: string, doc: Document, at$: readonly PointerSegment[]): Fix[] {
+  const { uriPart, fragment } = splitRef(ref);
+  let path: string[] | undefined;
+  try {
+    path = decodePointer(decodeURIComponent(fragment));
+  } catch {
+    return [];
+  }
+  const name = path?.pop();
+  if (target === undefined || path === undefined || name === undefined) return [];
+  const siblings = at(target.root, path);
+  if (!isObject(siblings)) return [];
+  const prefix = path;
+  return closest(name, siblings.entries.map((e) => e.key)).map((k) => {
+    const fixed = `${uriPart}#${encodePointer([...prefix, k]).split("/").map(encodeURIComponent).join("/")}`;
+    return { title: `Change to "${fixed}"`, doc, change: { set: fixed, at: at$ } };
+  });
 }
 
 /** Remote $refs are not followed unless enabled (FR-IN-9); say so instead of failing the API. */

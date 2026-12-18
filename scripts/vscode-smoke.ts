@@ -28,7 +28,7 @@ try {
   if (r.status !== 0) {
     console.error(`✖ exit code ${r.status ?? r.signal}\n${(r.stdout + r.stderr).slice(-6000)}`);
     process.exitCode = 1;
-  } else console.log("✔ The extension works in VS Code: mistakes as you type, fixes, and $ref navigation");
+  } else console.log("✔ The extension works in VS Code: mistakes as you type, quick fixes, hover and $ref navigation");
 } finally {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

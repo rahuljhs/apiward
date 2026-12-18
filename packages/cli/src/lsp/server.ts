@@ -1,10 +1,10 @@
 import { basename, dirname } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { at, check, decodePointer, get, getEntry, isString, positionAt, type ApiSpec, type CheckOptions, type Document, type Host, type Issue, type Node, type Position, type ProjectConfig } from "@apiward/engine";
+import { at, check, decodePointer, editFor, fixesFor, get, getEntry, isString, positionAt, type ApiSpec, type CheckOptions, type Document, type Host, type Issue, type Node, type Position, type ProjectConfig, type RuleMeta, type Target } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 import { ConfigProblem, findConfig, readConfig, type ProjectRun } from "../project.ts";
-import { host as disk, packs, prepare, today, VERSION, withProjectRules } from "../runner.ts";
+import { builtInRules, host as disk, packs, prepare, today, VERSION, withProjectRules } from "../runner.ts";
 import { sandboxUnsupported } from "../sandbox/index.ts";
 import { readMessages, writeMessage, type Message } from "./rpc.ts";
 
@@ -39,7 +39,7 @@ interface Unit {
   config?: ProjectConfig;
   run?: ProjectRun;
   /** Files each API reads, and what was found in them. */
-  readonly apis: Map<string, { readonly reads: Set<string>; readonly found: Found }>;
+  readonly apis: Map<string, { readonly reads: Set<string>; readonly found: Found; readonly issues: readonly Issue[] }>;
   /** Files with diagnostics in the editor now. */
   published: Set<string>;
 }
@@ -99,7 +99,7 @@ export class Server {
         this.trusted = params["initializationOptions"]?.trusted !== false;
         this.canWatch = params["capabilities"]?.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
         return {
-          capabilities: { positionEncoding: "utf-16", textDocumentSync: { openClose: true, change: 1, save: true }, definitionProvider: true },
+          capabilities: { positionEncoding: "utf-16", textDocumentSync: { openClose: true, change: 1, save: true }, definitionProvider: true, hoverProvider: true, codeActionProvider: { codeActionKinds: ["quickfix"] } },
           serverInfo: { name: "apiward", version: VERSION },
         };
       case "initialized":
@@ -147,6 +147,10 @@ export class Server {
         return undefined;
       case "textDocument/definition":
         return this.definition(params["textDocument"].uri, params["position"]);
+      case "textDocument/hover":
+        return this.hover(params["textDocument"].uri, params["position"]);
+      case "textDocument/codeAction":
+        return this.quickFixes(params["textDocument"].uri, params["range"], params["context"]?.only);
       case "exit":
         return undefined;
       default:
@@ -295,12 +299,13 @@ export class Server {
     const reads = new Set<string>();
     const result = await check([api], { ...options, host: this.host(reads) });
     const found: Found = new Map();
-    for (const issue of result.issues) if (issue.suppressed === undefined) add(found, issue.location.uri, diagnosticOf(issue));
+    const issues = result.issues.filter((i) => i.suppressed === undefined);
+    for (const issue of issues) add(found, issue.location.uri, diagnosticOf(issue));
     for (const message of result.apis.flatMap((a) => a.toolErrors)) {
       const key = config === undefined ? undefined : getEntry(at(config.doc.root, ["apis"]), api.id)?.keyRange;
       add(found, config?.uri ?? unit.key, { range: config && key ? rangeOf(positionAt(config.doc, key.start), positionAt(config.doc, key.end)) : TOP, severity: 1, source: "apiward", message: `${api.id}: ${message}` });
     }
-    unit.apis.set(api.id, { reads, found });
+    unit.apis.set(api.id, { reads, found, issues });
   }
 
   // -------------------------------------------------------------------------
@@ -347,21 +352,156 @@ export class Server {
   // -------------------------------------------------------------------------
   // Go to definition of a $ref
 
-  private async definition(clientUri: string, position: { line: number; character: number }): Promise<unknown> {
+  private async definition(clientUri: string, position: LspPosition): Promise<unknown> {
+    const found = await this.refTarget(clientUri, position);
+    if (found === undefined) return null;
+    const { ref, target } = found;
+    const pointer = pointerOf(ref);
+    const key = pointer.length > 0 ? getEntry(at(target.doc.root, pointer.slice(0, -1)), pointer.at(-1) as string)?.keyRange : undefined;
+    const range = key ?? { start: target.node.range.start, end: target.node.range.start };
+    return { uri: this.clientUri(target.doc.uri), range: rangeOf(positionAt(target.doc, range.start), positionAt(target.doc, range.end)) };
+  }
+
+  private async refTarget(clientUri: string, position: LspPosition): Promise<{ ref: string; node: Node; doc: Document; target: Target } | undefined> {
+    const doc = this.parsed(clientUri);
+    const found = doc === undefined ? undefined : refAt(doc.root, offsetAt(doc.text, position));
+    if (doc === undefined || found === undefined) return undefined;
+    const graph = await openapiPack.assemble(doc.uri, this.host(new Set()));
+    const target = graph.entry === undefined ? undefined : graph.resolve(graph.entry, found.ref);
+    return target === undefined ? undefined : { ...found, doc, target };
+  }
+
+  private parsed(clientUri: string): Document | undefined {
     const uri = normalize(clientUri);
     const text = uri === undefined ? undefined : this.open.get(uri)?.text;
-    if (uri === undefined || text === undefined || !/\.(ya?ml|json)$/i.test(uri)) return null;
-    const doc = openapiPack.parse(text, uri).doc;
-    const ref = doc === undefined ? undefined : refAt(doc.root, offsetAt(text, position));
-    if (doc === undefined || ref === undefined) return null;
-    const graph = await openapiPack.assemble(uri, this.host(new Set()));
-    const target = graph.entry === undefined ? undefined : graph.resolve(graph.entry, ref);
-    if (target === undefined) return null;
-    const pointer = decodePointer(decodeURIComponent(ref.slice(ref.indexOf("#") + 1))) ?? [];
-    const key = ref.includes("#") && pointer.length > 0 ? getEntry(at(target.doc.root, pointer.slice(0, -1)), pointer.at(-1) as string)?.keyRange : undefined;
-    const range = key ?? { start: target.node.range.start, end: target.node.range.start };
-    return { uri: this.open.get(target.doc.uri)?.uri ?? target.doc.uri, range: rangeOf(positionAt(target.doc, range.start), positionAt(target.doc, range.end)) };
+    return uri === undefined || text === undefined || !/\.(ya?ml|json)$/i.test(uri) ? undefined : openapiPack.parse(text, uri).doc;
   }
+
+  private clientUri(uri: string): string {
+    return this.open.get(uri)?.uri ?? uri;
+  }
+
+  // -------------------------------------------------------------------------
+  // Hover: what a $ref points to, and what a rule named in the project's files means
+
+  private async hover(clientUri: string, position: LspPosition): Promise<unknown> {
+    const path = normalize(clientUri);
+    if (path !== undefined && /\/\.apiward(\.(ya?ml|json)$|\/)|\/apiward-pack\.yaml$/.test(path)) {
+      const doc = this.parsed(clientUri);
+      const word = doc && wordAt(doc.root, offsetAt(doc.text, position));
+      const rule = word && this.rules.get(word.text);
+      if (!rule) return null;
+      return { contents: { kind: "markdown", value: describeRule(rule) }, range: rangeOf(positionAt(doc, word.range.start), positionAt(doc, word.range.end)) };
+    }
+    const found = await this.refTarget(clientUri, position);
+    if (found === undefined) return null;
+    const { doc, node, ref, target } = found;
+    const file = target.doc.uri === doc.uri ? "" : ` in ${basename(fileURLToPath(target.doc.uri))}`;
+    const value = `**${escapeMarkdown(pointerOf(ref).at(-1) ?? basename(ref))}**${escapeMarkdown(file)}\n\n${snippet(target)}`;
+    return { contents: { kind: "markdown", value }, range: rangeOf(positionAt(doc, node.range.start), positionAt(doc, node.range.end)) };
+  }
+
+  private get rules(): Map<string, RuleMeta> {
+    return (this.ruleCache ??= builtInRules());
+  }
+  private ruleCache: Map<string, RuleMeta> | undefined;
+
+  // -------------------------------------------------------------------------
+  // Quick fixes
+
+  private quickFixes(clientUri: string, range: LspRange, only: readonly string[] | undefined): unknown {
+    const uri = normalize(clientUri);
+    const unit = uri === undefined || !this.open.has(uri) ? undefined : this.unitOf(uri);
+    if (unit === undefined || (only !== undefined && !only.some((k) => k === "" || k === "quickfix"))) return [];
+    const actions: unknown[] = [];
+    const seen = new Set<string>();
+    for (const { issues } of unit.apis.values()) {
+      for (const issue of issues) {
+        if (issue.location.uri !== uri) continue;
+        const diagnostic = diagnosticOf(issue);
+        if (!overlaps(diagnostic.range, range)) continue;
+        fixesFor(issue).forEach((fix, i) => {
+          // Only for the text it was worked out on; newer text is being checked now
+          const open = this.open.get(fix.doc.uri);
+          if (open !== undefined && open.text !== fix.doc.text) return;
+          const edit = editFor(fix.doc, fix.change);
+          const id = edit && `${fix.title} ${fix.doc.uri} ${edit.start} ${edit.text}`;
+          if (edit === undefined || id === undefined || seen.has(id)) return;
+          seen.add(id);
+          const where = rangeOf(positionAt(fix.doc, edit.start), positionAt(fix.doc, edit.end));
+          actions.push({
+            title: fix.title,
+            kind: "quickfix",
+            diagnostics: [diagnostic],
+            ...(i === 0 && { isPreferred: true }),
+            edit: { changes: { [this.clientUri(fix.doc.uri)]: [{ range: where, newText: edit.text }] } },
+          });
+        });
+      }
+    }
+    return actions;
+  }
+}
+
+interface LspPosition { readonly line: number; readonly character: number }
+
+const MAX_SNIPPET_LINES = 25;
+
+/** The definition as written, without its indentation. */
+function snippet({ doc, node }: Target): string {
+  const lineStart = doc.text.lastIndexOf("\n", node.range.start - 1) + 1;
+  const indent = node.range.start - lineStart;
+  const lines = (" ".repeat(indent) + doc.text.slice(node.range.start, node.range.end)).split(/\r?\n/);
+  const isFlow = /^[{[]/.test(doc.text.slice(node.range.start, node.range.start + 1));
+  const margin = isFlow ? (/^ */.exec(lines.at(-1) ?? "")?.[0].length ?? 0) : indent;
+  const shown = lines.slice(0, MAX_SNIPPET_LINES).map((l, i) => (i === 0 ? l.trimStart() : l.slice(Math.min(margin, /^ */.exec(l)?.[0].length ?? 0))));
+  if (lines.length > MAX_SNIPPET_LINES) shown.push("…");
+  const fence = "`".repeat(Math.max(3, ...[...shown.join("\n").matchAll(/`+/g)].map((m) => m[0].length + 1)));
+  return `${fence}${/\.json$/i.test(doc.uri) ? "json" : "yaml"}\n${shown.join("\n")}\n${fence}`;
+}
+
+function describeRule(rule: RuleMeta): string {
+  const severity = typeof rule.severity === "string" ? rule.severity : Object.entries(rule.severity).map(([c, s]) => `${c}: ${s}`).join(", ");
+  return [
+    `**${rule.id}** · ${rule.category} · ${severity} by default${rule.locked ? ", can be waived but not turned off" : ""}`,
+    escapeMarkdown(rule.why),
+    ...(/^https?:/.test(rule.docs) ? [`[Documentation](${rule.docs})`] : []),
+  ].join("\n\n");
+}
+
+function escapeMarkdown(text: string): string {
+  return text.replace(/[\\*_[\]<>]/g, "\\$&");
+}
+
+function pointerOf(ref: string): string[] {
+  const i = ref.indexOf("#");
+  if (i === -1) return [];
+  try {
+    return decodePointer(decodeURIComponent(ref.slice(i + 1))) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+function overlaps(a: LspRange, b: LspRange): boolean {
+  const after = (p: LspPosition, q: LspPosition) => p.line > q.line || (p.line === q.line && p.character > q.character);
+  return !after(a.start, b.end) && !after(b.start, a.end);
+}
+
+/** The key or text value at this offset. */
+function wordAt(node: Node, offset: number): { text: string; range: { start: number; end: number } } | undefined {
+  if (offset < node.range.start || offset > node.range.end) return undefined;
+  if (node.kind === "scalar") return isString(node) ? { text: node.value, range: node.range } : undefined;
+  for (const e of node.kind === "object" ? node.entries : []) {
+    if (offset >= e.keyRange.start && offset <= e.keyRange.end) return { text: e.key, range: e.keyRange };
+    const found = wordAt(e.value, offset);
+    if (found !== undefined) return found;
+  }
+  for (const item of node.kind === "array" ? node.items : []) {
+    const found = wordAt(item, offset);
+    if (found !== undefined) return found;
+  }
+  return undefined;
 }
 
 const NOT_FOUND = Symbol("method not found");
@@ -413,7 +553,7 @@ function offsetAt(text: string, position: { line: number; character: number }): 
 }
 
 /** The `$ref` whose key or value is at this offset. */
-function refAt(node: Node, offset: number): string | undefined {
+function refAt(node: Node, offset: number): { ref: string; node: Node } | undefined {
   if (node.kind === "scalar") return undefined;
   if (node.kind === "array") {
     for (const item of node.items) if (offset >= item.range.start && offset <= item.range.end) return refAt(item, offset);
@@ -421,7 +561,7 @@ function refAt(node: Node, offset: number): string | undefined {
   }
   for (const e of node.entries) {
     if (offset < e.keyRange.start || offset > e.value.range.end) continue;
-    if (e.key === "$ref" && isString(e.value)) return get(node, "$ref") === e.value ? e.value.value : undefined;
+    if (e.key === "$ref" && isString(e.value)) return get(node, "$ref") === e.value ? { ref: e.value.value, node: e.value } : undefined;
     return refAt(e.value, offset);
   }
   return undefined;

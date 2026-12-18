@@ -7,9 +7,17 @@ import { readMessages, writeMessage, type Message } from "../../cli/src/lsp/rpc.
 /** A thin client: everything about contracts happens in the language server (packages/cli/src/lsp). */
 
 const FILES = "**/*.{yaml,yml,json,graphql,graphqls,gql}";
+const SPECS = { scheme: "file", pattern: "**/*.{yaml,yml,json}" };
 const MAX_RESTARTS = 4;
 
 interface LspRange { readonly start: { readonly line: number; readonly character: number }; readonly end: { readonly line: number; readonly character: number } }
+
+interface LspAction {
+  readonly title: string;
+  readonly isPreferred?: boolean;
+  readonly diagnostics: readonly { readonly message: string; readonly range: LspRange }[];
+  readonly edit: { readonly changes: Readonly<Record<string, readonly { readonly range: LspRange; readonly newText: string }[]>> };
+}
 
 class Client {
   private readonly context: vscode.ExtensionContext;
@@ -146,6 +154,29 @@ class Client {
     const found = await this.request("textDocument/definition", { textDocument: { uri: doc.uri.toString() }, position: { line: position.line, character: position.character } });
     return found === null ? undefined : new vscode.Location(vscode.Uri.parse(found.uri), toRange(found.range));
   }
+
+  async hover(doc: vscode.TextDocument, position: vscode.Position): Promise<vscode.Hover | undefined> {
+    if (!this.synced.has(doc.uri.toString())) return undefined;
+    const found = await this.request("textDocument/hover", { textDocument: { uri: doc.uri.toString() }, position: { line: position.line, character: position.character } });
+    return found === null ? undefined : new vscode.Hover(new vscode.MarkdownString(found.contents.value), toRange(found.range));
+  }
+
+  async quickFixes(doc: vscode.TextDocument, range: vscode.Range, context: { readonly only?: vscode.CodeActionKind; readonly diagnostics: readonly vscode.Diagnostic[] }): Promise<vscode.CodeAction[]> {
+    if (!this.synced.has(doc.uri.toString()) || (context.only !== undefined && !context.only.contains(vscode.CodeActionKind.QuickFix))) return [];
+    const lsp = { start: { line: range.start.line, character: range.start.character }, end: { line: range.end.line, character: range.end.character } };
+    const version = doc.version;
+    const found: LspAction[] = await this.request("textDocument/codeAction", { textDocument: { uri: doc.uri.toString() }, range: lsp, context: { diagnostics: [] } });
+    if (doc.version !== version) return []; // edited meanwhile: VS Code asks again
+    return found.map((a) => {
+      const action = new vscode.CodeAction(a.title, vscode.CodeActionKind.QuickFix);
+      action.edit = new vscode.WorkspaceEdit();
+      for (const [uri, edits] of Object.entries(a.edit.changes)) for (const e of edits) action.edit.replace(vscode.Uri.parse(uri), toRange(e.range), e.newText);
+      // The same diagnostic objects VS Code has, so it can link the fix to the problem
+      action.diagnostics = context.diagnostics.filter((d) => a.diagnostics.some((x) => x.message === d.message && x.range.start.line === d.range.start.line));
+      if (a.isPreferred) action.isPreferred = true;
+      return action;
+    });
+  }
 }
 
 function toRange(r: LspRange): vscode.Range {
@@ -183,7 +214,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.workspace.onDidCloseTextDocument((doc) => c.closed(doc)),
     vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration("apiward") && c.restart()),
     vscode.workspace.onDidGrantWorkspaceTrust(() => c.restart()),
-    vscode.languages.registerDefinitionProvider({ scheme: "file", pattern: "**/*.{yaml,yml,json}" }, { provideDefinition: (doc, position) => c.definition(doc, position) }),
+    vscode.languages.registerHoverProvider(SPECS, { provideHover: (doc, position) => c.hover(doc, position) }),
+    vscode.languages.registerCodeActionsProvider(SPECS, { provideCodeActions: (doc, range, ctx) => c.quickFixes(doc, range, ctx) }, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
+    vscode.languages.registerDefinitionProvider(SPECS, { provideDefinition: (doc, position) => c.definition(doc, position) }),
     vscode.commands.registerCommand("apiward.restart", () => c.restart()),
     vscode.commands.registerCommand("apiward.showOutput", () => log.show()),
   );

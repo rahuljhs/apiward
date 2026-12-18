@@ -240,7 +240,7 @@ export const serverHttps: Rule = {
       Server: (server, visit) => {
         const url = get(server, "url");
         if (!isString(url) || !/^http:\/\//i.test(url.value) || LOCAL_HOST.test(url.value)) return;
-        ctx.report(visit, { message: `Server URL "${url.value}" uses http instead of https`, node: url, path: ["url"] });
+        ctx.report(visit, { message: `Server URL "${url.value}" uses http instead of https`, node: url, path: ["url"], fixes: () => [{ title: "Use https", doc: visit.doc, change: { set: url.value.replace(/^http:/i, "https:"), at: [...visit.pointer, "url"] } }] });
       },
     },
   }),

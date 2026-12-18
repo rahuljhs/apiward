@@ -1,4 +1,4 @@
-import { compileSchema, get, isString, type CompiledSchema, type Document, type PointerSegment, type Rule, type SchemaError } from "@apiward/engine";
+import { closest, compileSchema, at, get, isObject, isString, type CompiledSchema, type Document, type Fix, type PointerSegment, type Rule, type SchemaError } from "@apiward/engine";
 import oas30 from "../schemas/oas-3.0.json" with { type: "json" };
 import oas31dialect from "../schemas/oas-3.1-dialect.json" with { type: "json" };
 import oas31 from "../schemas/oas-3.1.json" with { type: "json" };
@@ -119,7 +119,7 @@ export function schemaValid(family: Family): Rule {
         for (const err of errors) {
           const path = [...base, ...err.instancePointer];
           if (coveredElsewhere(err, family, fragment === undefined ? err.instancePointer : [fragment, ...err.instancePointer])) continue;
-          ctx.reportAt(doc, path, err.instance, describe(path, plainMessage(err) ?? err.message));
+          ctx.reportAt(doc, path, err.instance, describe(path, plainMessage(err) ?? err.message), undefined, () => spellingFixes(err, doc, path));
         }
       };
       return {
@@ -142,6 +142,48 @@ export function schemaValid(family: Family): Rule {
       };
     },
   };
+}
+
+/** A field or value that is a typo away from one the schema knows. */
+function spellingFixes(err: SchemaError, doc: Document, path: readonly PointerSegment[]): Fix[] {
+  const last = path[path.length - 1];
+  if ((err.keyword === "additionalProperties" || err.keyword === "unevaluatedProperties") && typeof last === "string") {
+    const owner = at(doc.root, path.slice(0, -1));
+    const taken = new Set(isObject(owner) ? owner.entries.map((e) => e.key) : []);
+    const known = new Set<string>();
+    const [uri, pointer] = splitOnce(err.schemaPointer);
+    const root = uri === "" ? oas30 : BUNDLED.get(uri); // the 3.0 schema's own errors have no address
+    if (root !== undefined) collectFields(root, root, pointer.split("/").slice(1, -1).map((s) => s.replaceAll("~1", "/").replaceAll("~0", "~")), known);
+    return closest(last, [...known].filter((k) => !taken.has(k))).map((k) => ({ title: `Rename to "${k}"`, doc, change: { rename: k, at: path } }));
+  }
+  if (err.keyword === "enum" && isString(err.instance)) {
+    const listed = /^must be one of: (.+)$/.exec(err.message)?.[1];
+    try {
+      const values = (JSON.parse(`[${listed}]`) as unknown[]).filter((v) => typeof v === "string");
+      return closest(err.instance.value, values).map((v) => ({ title: `Change to "${v}"`, doc, change: { set: v, at: path } }));
+    } catch {
+      return []; // a long list is shortened in the message
+    }
+  }
+  return [];
+}
+
+function splitOnce(schemaPointer: string): [string, string] {
+  const i = schemaPointer.indexOf("#");
+  return i === -1 ? [schemaPointer, ""] : [schemaPointer.slice(0, i), schemaPointer.slice(i + 1)];
+}
+
+/** The field names a schema defines, through its references and conditions. */
+function collectFields(document: unknown, start: unknown, path: readonly string[], out: Set<string>, seen = new Set<unknown>()): void {
+  let schema = start as Record<string, any> | undefined;
+  for (const seg of path) schema = schema?.[seg];
+  if (typeof schema !== "object" || schema === null || seen.has(schema)) return;
+  seen.add(schema);
+  for (const k of Object.keys(schema["properties"] ?? {})) out.add(k);
+  const inner = [...(schema["allOf"] ?? []), ...(schema["anyOf"] ?? []), ...(schema["oneOf"] ?? []), schema["then"], schema["else"], ...Object.values(schema["dependentSchemas"] ?? {})];
+  for (const s of inner) collectFields(document, s, [], out, seen);
+  const ref: unknown = schema["$ref"];
+  if (typeof ref === "string" && ref.startsWith("#/")) collectFields(document, document, ref.slice(2).split("/"), out, seen);
 }
 
 /** Errors that a more specific rule already reports with a better message. */

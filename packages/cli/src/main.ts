@@ -23,12 +23,10 @@ import {
   type ChangeWaiver,
   type CheckResult,
   type ProjectConfig,
-  type RuleMeta,
 } from "@apiward/engine";
-import { GRAPHQL_EDITION } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { runServer } from "./lsp/server.ts";
-import { host, packs, prepare, today, VERSION, withProjectRules } from "./runner.ts";
+import { builtInRules, host, packs, prepare, today, VERSION, withProjectRules } from "./runner.ts";
 import { convertRuleset, displaySource, findRuleset, renderPack, RulesetError } from "./spectral/convert.ts";
 import { checkLock, LOCK_FILE, resolvePacks } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
@@ -433,13 +431,7 @@ async function runImport(file: string | undefined, opts: CheckFlags): Promise<nu
 function runExplain(args: string[]): number {
   const [id] = args;
   if (id === undefined) throw new UsageError("explain needs a rule ID, e.g. apiward explain oas3.1/path-params-declared");
-  const metas = new Map<string, RuleMeta>();
-  for (const pack of packs) {
-    for (const version of ["3.0.0", "3.1.0", "3.2.0", GRAPHQL_EDITION]) {
-      if (!pack.supports(version)) continue;
-      for (const rule of [...pack.compliance(version), ...(pack.recommended?.(version) ?? [])]) metas.set(rule.meta.id, rule.meta);
-    }
-  }
+  const metas = builtInRules();
   const meta = metas.get(id);
   if (meta === undefined) {
     process.stderr.write(`Unknown rule: ${id}\nKnown rules:\n${[...metas.keys()].sort().map((k) => `  ${k}`).join("\n")}\n`);
