@@ -25,7 +25,7 @@ exports.run = async () => {
   const uri = vscode.Uri.joinPath(root, "openapi.yaml");
   const doc = await vscode.workspace.openTextDocument(uri);
   await vscode.window.showTextDocument(doc);
-  await until(() => vscode.extensions.getExtension("rahuljhs.apiward-vscode")?.isActive, "activated");
+  await until(() => vscode.extensions.getExtension("apiward.apiward-vscode")?.isActive, "activated");
 
   await replace(doc, "description: OK", "descriptio: OK");
   const [found] = await until(() => ours(uri).length > 0 && ours(uri), "a mistake is shown");
