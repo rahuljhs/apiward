@@ -32,7 +32,7 @@ import {
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
-import { createSandbox } from "./sandbox/index.ts";
+import { createSandbox, sandboxUnsupported } from "./sandbox/index.ts";
 import { checkLock, LOCK_FILE, resolvePacks } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
 import { ConfigProblem, discover, displayPath, findConfig, prepareProject, readConfig, starterConfig, type ProjectRun } from "./project.ts";
@@ -268,6 +268,16 @@ async function runLock(opts: CheckFlags): Promise<number> {
  */
 async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly Rule[]) => Promise<T>): Promise<T> {
   if (run.modules.length === 0) return fn(run.rules);
+  const unsupported = sandboxUnsupported();
+  if (unsupported !== undefined) {
+    throw new ConfigProblem(
+      run.modules.map((m) => ({
+        uri: m.module,
+        pointer: "",
+        message: `TypeScript/JavaScript rules need a sandbox that blocks files, network and processes, and ${unsupported}. Upgrade Node or remove the rule.`,
+      })),
+    );
+  }
   const sandbox = createSandbox({ modules: run.modules.map((m) => m.module) });
   try {
     const described = await sandbox.describe([]);

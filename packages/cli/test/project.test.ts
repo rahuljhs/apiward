@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { idFor } from "../src/project.ts";
+import { sandboxUnsupported } from "../src/sandbox/index.ts";
 
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
@@ -176,6 +177,12 @@ rules:
         spawnSync(process.execPath, [main, ...args], { cwd: c, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
 
       const dev = run("check");
+      if (sandboxUnsupported() !== undefined) {
+        // Node 24: TypeScript rules are refused rather than run with network access
+        assert.equal(dev.status, 3, dev.stdout + dev.stderr);
+        assert.match(dev.stderr, /can't block network access/);
+        return;
+      }
       assert.equal(dev.status, 0, dev.stdout + dev.stderr);
       assert.match(dev.stdout, /warn +Path \/petOwners should be kebab-case +acme\/kebab-paths/);
       assert.match(dev.stdout, /warn +id must be readOnly +acme\/id-readonly/);

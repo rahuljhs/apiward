@@ -4,7 +4,7 @@ import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { check, HostError, tier3Rules, type Host } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
-import { createSandbox } from "../src/sandbox/index.ts";
+import { createSandbox, sandboxUnsupported } from "../src/sandbox/index.ts";
 
 const DIR = new URL("../../engine/test/fixtures/custom/", import.meta.url).href;
 const mod = (name: string) => fileURLToPath(new URL(name, DIR));
@@ -18,12 +18,28 @@ const fileHost: Host = {
   },
 };
 
-describe("Tier 3 rules in the Node sandbox", () => {
-  const sandbox = createSandbox({
-    modules: ["tier3-id-readonly.ts", "tier3-escape.ts", "tier3-crash.ts", "tier3-bad.ts"].map(mod),
-    timeoutMs: 10_000,
+const unsupported = sandboxUnsupported();
+
+describe("Tier 3 sandbox availability", () => {
+  it("refuses to start where Node can't block the network (Node < 25)", { skip: unsupported === undefined && "this Node can isolate rules" }, () => {
+    assert.throws(() => createSandbox({ modules: [] }), /can't run safely/);
   });
-  after(() => sandbox.close());
+});
+
+describe("Tier 3 rules in the Node sandbox", { skip: unsupported }, () => {
+  // Created lazily: the suite body still runs when skipped (Node 24), and createSandbox refuses there.
+  let sandboxInstance: ReturnType<typeof createSandbox> | undefined;
+  const sandbox = new Proxy({} as ReturnType<typeof createSandbox>, {
+    get: (_t, prop) => {
+      sandboxInstance ??= createSandbox({
+        modules: ["tier3-id-readonly.ts", "tier3-escape.ts", "tier3-crash.ts", "tier3-bad.ts"].map(mod),
+        timeoutMs: 10_000,
+      });
+      const value = sandboxInstance[prop as keyof typeof sandboxInstance];
+      return typeof value === "function" ? value.bind(sandboxInstance) : value;
+    },
+  });
+  after(() => sandboxInstance?.close());
 
   it("loads modules, rejects invalid definitions, and runs checks on semantic and JSONPath targets", async () => {
     const described = await sandbox.describe([]);

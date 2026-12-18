@@ -23,7 +23,21 @@ export interface SandboxOptions {
  * A child process, not a worker thread: the permission model is process-wide,
  * so a worker would share the CLI's own (unrestricted) permissions.
  */
+/**
+ * Why this Node can't isolate rule code, or undefined if it can. The permission
+ * model only covers the network from Node 25 (--allow-net); on Node 24 a rule
+ * could make network requests, so Tier 3 rules refuse to run there.
+ */
+export function sandboxUnsupported(): string | undefined {
+  const flags = process.allowedNodeEnvironmentFlags;
+  if (!flags.has("--permission")) return `Node ${process.versions.node} has no permission model`;
+  if (!flags.has("--allow-net")) return `Node ${process.versions.node} can't block network access from rule code (needs Node 25 or later)`;
+  return undefined;
+}
+
 export function createSandbox(options: SandboxOptions): Tier3Runner {
+  const unsupported = sandboxUnsupported();
+  if (unsupported !== undefined) throw new Error(`TypeScript/JavaScript rules can't run safely: ${unsupported}`);
   const files = options.modules.map((m) => (m.startsWith("file:") ? fileURLToPath(m) : m));
   const uris = files.map((f) => new URL(`file://${f}`).href);
   const timeoutMs = options.timeoutMs ?? 30_000;
