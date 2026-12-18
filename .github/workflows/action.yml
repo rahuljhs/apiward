@@ -31,7 +31,7 @@ jobs:
           working-directory: action/example
 
   published:
-    name: Same, as users run it (latest v0.2 release)
+    name: Same, as users run it (latest release)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
