@@ -40,6 +40,8 @@ export interface DiffReport {
     readonly api: string;
     readonly against?: string;
     readonly note?: string;
+    /** The API could not be read; `note` says why (CLI 0.2.1 and later). */
+    readonly failed?: true;
     readonly result?: { readonly changes: readonly Change[]; readonly toolErrors: readonly string[] };
   }[];
 }
@@ -111,6 +113,7 @@ function toolErrors(input: ReportInput): string[] {
   const out = new Set(input.failures);
   for (const a of input.check?.apis ?? []) for (const e of a.toolErrors) out.add(`${a.api}: ${e}`);
   for (const a of input.diff?.apis ?? []) for (const e of a.result?.toolErrors ?? []) out.add(`${a.api}: ${e}`);
+  for (const a of input.diff?.apis ?? []) if (a.failed && a.note !== undefined) out.add(`${a.api}: ${a.note}`);
   return [...out];
 }
 
@@ -159,7 +162,7 @@ export function renderReport(input: ReportInput): string {
   const safe = all.filter((c) => c.change.class === "safe");
   out.push(...details(`Safe changes (${safe.length})`, safe.map((c) => changeLine(c, input, false))));
 
-  const notes = (input.diff?.apis ?? []).filter((a) => a.note !== undefined).map((a) => `${code(a.api)}: ${escapeMarkdown(a.note ?? "")}`);
+  const notes = (input.diff?.apis ?? []).filter((a) => a.note !== undefined && !a.failed).map((a) => `${code(a.api)}: ${escapeMarkdown(a.note ?? "")}`);
   if (notes.length > 0) out.push(...limit(notes.map((n) => `- ${n}`)), "");
 
   const suppressed = (input.check?.issues ?? []).filter((i) => i.suppressed !== undefined).length;

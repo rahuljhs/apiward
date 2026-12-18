@@ -31,11 +31,11 @@ jobs:
           working-directory: action/example
 
   published:
-    name: Same, with the default published version
+    name: Same, as users run it (latest v0.2 release)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: ./action
+      - uses: rahuljhs/apiward/action@v0.2
         with:
           working-directory: action/example
           comment: false
