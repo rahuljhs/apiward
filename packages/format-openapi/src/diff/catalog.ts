@@ -1,0 +1,541 @@
+import {
+  get,
+  getString,
+  matchBy,
+  type ApiGraph,
+  type ChangeCatalog,
+  type DiffInput,
+  type Located,
+  type Node,
+  type RawChange,
+} from "@apiward/engine";
+import { HTTP_METHODS } from "../types.ts";
+import { OPENAPI_CHANGE_KINDS } from "./kinds.ts";
+import { derefPure, SchemaDiffer, type Dir, type SchemaChange } from "./schema.ts";
+
+/** Media type without parameters, lower-cased: "application/json; charset=utf-8" → "application/json". */
+function essence(mediaType: string): string {
+  return (mediaType.split(";")[0] ?? "").trim().toLowerCase();
+}
+
+/** OpenAPI change catalog: what changed between two revisions of one API. */
+export const openapiChangeCatalog: ChangeCatalog = {
+  kinds: OPENAPI_CHANGE_KINDS,
+  diff: (input) => new OpenApiDiff(input).run(),
+};
+
+const IGNORED_HEADERS = new Set(["accept", "content-type", "authorization"]);
+
+interface Operation {
+  readonly method: string;
+  /** Path template as written, e.g. /orders/{orderId}. */
+  readonly template: string;
+  /** Template with parameter names removed: /orders/{}. */
+  readonly key: string;
+  readonly loc: Located;
+  readonly pathItem: Located;
+  /** OAS 3.1 webhook: the API sends the request and receives the response, so directions flip. */
+  readonly webhook: boolean;
+}
+
+/** OAS 3.2 adds QUERY; harmless for earlier versions. */
+const METHODS = [...HTTP_METHODS, "query"] as const;
+
+interface Param {
+  readonly key: string;
+  readonly name: string;
+  readonly in: string;
+  readonly loc: Located;
+}
+
+const loc = (parent: Located, segs: readonly (string | number)[], node: Node): Located => ({
+  doc: parent.doc,
+  pointer: [...parent.pointer, ...segs],
+  node,
+});
+
+export function normalizeTemplate(template: string): string {
+  return template.replace(/\{[^}]*\}/g, "{}");
+}
+
+function templateParams(template: string): string[] {
+  return [...template.matchAll(/\{([^}]*)\}/g)].map((m) => m[1] ?? "");
+}
+
+class OpenApiDiff {
+  private readonly before: ApiGraph;
+  private readonly after: ApiGraph;
+  private readonly schemas: SchemaDiffer;
+  private readonly out: RawChange[] = [];
+
+  constructor(input: DiffInput) {
+    this.before = input.before;
+    this.after = input.after;
+    this.schemas = new SchemaDiffer(input.before, input.after);
+  }
+
+  run(): RawChange[] {
+    const b = this.before.entry;
+    const a = this.after.entry;
+    if (b === undefined || a === undefined) return [];
+    const bOps = [...this.operations(this.before, "paths"), ...this.operations(this.before, "webhooks")];
+    const aOps = [...this.operations(this.after, "paths"), ...this.operations(this.after, "webhooks")];
+    const m = matchBy(bOps, aOps, (o) => `${o.method} ${o.key}`);
+    for (const op of m.removed) {
+      const deprecated = get(op.loc.node, "deprecated");
+      const wasDeprecated = deprecated?.kind === "scalar" && deprecated.value === true;
+      this.push({
+        kind: wasDeprecated ? "deprecated-operation-removed" : op.webhook ? "webhook-removed" : "operation-removed",
+        direction: "none",
+        message: `${label(op)} was removed${wasDeprecated ? " (it was deprecated)" : ""}`,
+        subject: subjectOf(op),
+        group: label(op),
+        before: op.loc,
+      });
+    }
+    for (const op of m.added) {
+      this.push({ kind: op.webhook ? "webhook-added" : "operation-added", direction: "none", message: `${label(op)} was added`, subject: subjectOf(op), group: label(op), after: op.loc });
+    }
+    for (const [bo, ao] of m.matched) this.operation(bo, ao);
+    this.securitySchemes();
+    return this.out;
+  }
+
+  private push(c: RawChange): void {
+    this.out.push(c);
+  }
+
+  private operations(graph: ApiGraph, section: "paths" | "webhooks"): Operation[] {
+    const root = graph.entry;
+    if (root === undefined) return [];
+    const paths = get(root.root, section);
+    const ops: Operation[] = [];
+    if (paths?.kind !== "object") return ops;
+    const webhook = section === "webhooks";
+    for (const e of paths.entries) {
+      if (!webhook && !e.key.startsWith("/")) continue;
+      if (e.key.startsWith("x-")) continue;
+      const item = derefPure(graph, { doc: root, pointer: [section, e.key], node: e.value });
+      for (const method of METHODS) {
+        const op = get(item.node, method);
+        if (op?.kind !== "object") continue;
+        const key = webhook ? `webhook ${e.key}` : normalizeTemplate(e.key);
+        ops.push({ method, template: e.key, key, loc: loc(item, [method], op), pathItem: item, webhook });
+      }
+    }
+    return ops;
+  }
+
+  private operation(bo: Operation, ao: Operation): void {
+    const group = label(ao);
+    const subject = subjectOf(ao);
+    const both = { group, before: bo.loc, after: ao.loc };
+
+    const bDep = get(bo.loc.node, "deprecated");
+    const aDep = get(ao.loc.node, "deprecated");
+    const isTrue = (n: Node | undefined) => n?.kind === "scalar" && n.value === true;
+    if (!isTrue(bDep) && isTrue(aDep)) this.push({ kind: "operation-deprecated", direction: "none", message: `${group} was marked deprecated`, subject, ...both });
+    if (isTrue(bDep) && !isTrue(aDep)) this.push({ kind: "operation-undeprecated", direction: "none", message: `${group} is no longer deprecated`, subject, ...both });
+    const bId = getString(bo.loc.node, "operationId");
+    const aId = getString(ao.loc.node, "operationId");
+    if (bId !== undefined && aId !== undefined && bId !== aId) {
+      this.push({ kind: "operation-id-changed", direction: "none", message: `operationId of ${group} changed from "${bId}" to "${aId}"`, subject, ...both });
+    }
+
+    if (ao.webhook) {
+      // The API sends webhook requests and receives the responses: compare content with directions flipped
+      const bb = this.body(this.before, bo.loc);
+      const ab = this.body(this.after, ao.loc);
+      if (bb !== undefined && ab !== undefined) this.content(bb, ab, "output", "webhook payload", group, `${subject} request`);
+      return;
+    }
+    this.parameters(bo, ao, group, subject);
+    this.requestBody(bo, ao, group, subject);
+    this.responses(bo, ao, group, subject);
+    this.security(bo, ao, group, subject);
+  }
+
+  // -------------------------------------------------------------------------
+  // Parameters
+
+  private params(graph: ApiGraph, op: Operation): Param[] {
+    const positions = templateParams(op.template);
+    const byKey = new Map<string, Param>();
+    for (const [owner, ownerLoc] of [
+      [op.pathItem.node, op.pathItem],
+      [op.loc.node, op.loc],
+    ] as const) {
+      const list = get(owner, "parameters");
+      if (list?.kind !== "array") continue;
+      list.items.forEach((item, i) => {
+        const p = derefPure(graph, loc(ownerLoc, ["parameters", i], item));
+        const name = getString(p.node, "name");
+        const where = getString(p.node, "in");
+        if (name === undefined || where === undefined) return;
+        if (where === "header" && IGNORED_HEADERS.has(name.toLowerCase())) return;
+        let key = `${where}:${where === "header" ? name.toLowerCase() : name}`;
+        if (where === "path") {
+          const idx = positions.indexOf(name);
+          if (idx >= 0) key = `path:#${idx}`;
+        }
+        byKey.set(key, { key, name, in: where, loc: p }); // operation level overrides path level
+      });
+    }
+    return [...byKey.values()];
+  }
+
+  private parameters(bo: Operation, ao: Operation, group: string, opSubject: string): void {
+    const m = matchBy(this.params(this.before, bo), this.params(this.after, ao), (p) => p.key);
+    const required = (p: Param) => p.in === "path" || isTrue(get(p.loc.node, "required"));
+    const desc = (p: Param) => `${p.in} parameter "${p.name}"`;
+    const subj = (p: Param) => `${opSubject} ${p.in} ${p.in === "path" ? p.key.slice(5) : p.name}`;
+    for (const p of m.removed) {
+      this.push({ kind: "request-parameter-removed", direction: "input", message: `${cap(desc(p))} was removed from ${group}`, subject: subj(p), group, before: p.loc, after: ao.loc });
+    }
+    for (const p of m.added) {
+      const req = required(p);
+      this.push({
+        kind: req ? "request-parameter-required-added" : "request-parameter-added",
+        direction: "input",
+        message: `${req ? "Required" : "Optional"} ${desc(p)} was added to ${group}`,
+        subject: subj(p),
+        group,
+        before: bo.loc,
+        after: p.loc,
+      });
+    }
+    for (const [bp, ap] of m.matched) {
+      const sides = { group, before: bp.loc, after: ap.loc, subject: subj(ap) };
+      if (bp.in === "path" && bp.name !== ap.name) {
+        this.push({ kind: "path-parameter-renamed", direction: "input", message: `Path parameter "${bp.name}" was renamed to "${ap.name}" in ${group}`, ...sides });
+      }
+      const br = required(bp);
+      const ar = required(ap);
+      if (!br && ar) this.push({ kind: "request-parameter-became-required", direction: "input", message: `${cap(desc(ap))} became required in ${group}`, ...sides });
+      if (br && !ar) this.push({ kind: "request-parameter-became-optional", direction: "input", message: `${cap(desc(ap))} became optional in ${group}`, ...sides });
+      if (!isTrue(get(bp.loc.node, "deprecated")) && isTrue(get(ap.loc.node, "deprecated"))) {
+        this.push({ kind: "request-parameter-deprecated", direction: "input", message: `${cap(desc(ap))} was marked deprecated in ${group}`, ...sides });
+      }
+      const bs = paramSchema(bp.loc);
+      const as = paramSchema(ap.loc);
+      if (bs !== undefined && as !== undefined) {
+        this.schemaChanges(this.schemas.compare(bs, as, "input"), "input", desc(ap), "", group, subj(ap));
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Bodies and responses
+
+  private requestBody(bo: Operation, ao: Operation, group: string, opSubject: string): void {
+    const bb = this.body(this.before, bo.loc);
+    const ab = this.body(this.after, ao.loc);
+    const subject = `${opSubject} request`;
+    if (bb === undefined && ab === undefined) return;
+    if (bb === undefined && ab !== undefined) {
+      const req = isTrue(get(ab.node, "required"));
+      this.push({ kind: req ? "request-body-required-added" : "request-body-added", direction: "input", message: `${req ? "A required" : "An optional"} request body was added to ${group}`, subject, group, before: bo.loc, after: ab });
+      return;
+    }
+    if (bb !== undefined && ab === undefined) {
+      this.push({ kind: "request-body-removed", direction: "input", message: `The request body was removed from ${group}`, subject, group, before: bb, after: ao.loc });
+      return;
+    }
+    if (bb === undefined || ab === undefined) return;
+    const br = isTrue(get(bb.node, "required"));
+    const ar = isTrue(get(ab.node, "required"));
+    if (!br && ar) this.push({ kind: "request-body-became-required", direction: "input", message: `The request body of ${group} became required`, subject, group, before: bb, after: ab });
+    if (br && !ar) this.push({ kind: "request-body-became-optional", direction: "input", message: `The request body of ${group} became optional`, subject, group, before: bb, after: ab });
+    this.content(bb, ab, "input", "request body", group, subject);
+  }
+
+  private body(graph: ApiGraph, op: Located): Located | undefined {
+    const n = get(op.node, "requestBody");
+    return n === undefined ? undefined : derefPure(graph, loc(op, ["requestBody"], n));
+  }
+
+  private content(b: Located, a: Located, dir: Dir, what: string, group: string, subject: string): void {
+    const bc = get(b.node, "content");
+    const ac = get(a.node, "content");
+    const entries = (parent: Located, n: Node | undefined) =>
+      n?.kind === "object" ? n.entries.map((e) => ({ key: essence(e.key), label: e.key, loc: loc(parent, ["content", e.key], e.value) })) : [];
+    const m = matchBy(entries(b, bc), entries(a, ac), (x) => x.key);
+    for (const x of m.removed) {
+      this.push({ kind: "media-type-removed", direction: dir, message: `Media type ${x.label} was removed from the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: x.loc, after: a });
+    }
+    for (const x of m.added) {
+      this.push({ kind: "media-type-added", direction: dir, message: `Media type ${x.label} was added to the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: b, after: x.loc });
+    }
+    for (const [x, y] of m.matched) {
+      const full = (t: string) => t.replace(/\s+/g, "").toLowerCase();
+      if (full(x.label) !== full(y.label)) {
+        this.push({ kind: "media-type-parameters-changed", direction: dir, message: `Media type ${x.label} changed to ${y.label} in the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: x.loc, after: y.loc });
+      }
+      const anySchema = (n: Node | undefined) => (n?.kind === "scalar" && n.value === true ? undefined : n);
+      const bs = anySchema(get(x.loc.node, "schema"));
+      const as = anySchema(get(y.loc.node, "schema"));
+      const label = m.matched.length > 1 ? `${what} (${y.label})` : what;
+      if (bs === undefined && as === undefined) continue;
+      if (bs === undefined || as === undefined) {
+        const change: SchemaChange =
+          bs === undefined
+            ? { kind: "type-narrowed", path: [], detail: "now has a schema (any value was allowed)", before: x.loc, after: y.loc }
+            : { kind: "type-widened", path: [], detail: "no longer has a schema (any value is allowed)", before: x.loc, after: y.loc };
+        this.schemaChanges([change], dir, label, "", group, `${subject} ${y.key}`);
+        continue;
+      }
+      this.schemaChanges(
+        this.schemas.compare(loc(x.loc, ["schema"], bs), loc(y.loc, ["schema"], as), dir),
+        dir,
+        label,
+        `${dir === "input" ? "request" : "response"} property`,
+        group,
+        `${subject} ${y.key}`,
+      );
+    }
+  }
+
+  private responses(bo: Operation, ao: Operation, group: string, opSubject: string): void {
+    const list = (graph: ApiGraph, op: Located) => {
+      const r = get(op.node, "responses");
+      return r?.kind === "object"
+        ? r.entries.filter((e) => !e.key.startsWith("x-")).map((e) => ({ key: e.key.toUpperCase(), label: e.key, loc: derefPure(graph, loc(op, ["responses", e.key], e.value)) }))
+        : [];
+    };
+    const m = matchBy(list(this.before, bo.loc), list(this.after, ao.loc), (x) => x.key);
+    for (const x of m.removed) {
+      const success = /^2/.test(x.key);
+      this.push({
+        kind: success ? "response-success-status-removed" : "response-status-removed",
+        direction: "output",
+        message: `Response ${x.label} was removed from ${group}`,
+        subject: `${opSubject} response ${x.key}`,
+        group,
+        before: x.loc,
+        after: ao.loc,
+      });
+    }
+    for (const x of m.added) {
+      this.push({ kind: "response-status-added", direction: "output", message: `Response ${x.label} was added to ${group}`, subject: `${opSubject} response ${x.key}`, group, before: bo.loc, after: x.loc });
+    }
+    for (const [x, y] of m.matched) {
+      const subject = `${opSubject} response ${y.key}`;
+      this.headers(x.loc, y.loc, y.label, group, subject);
+      this.content(x.loc, y.loc, "output", `${y.label} response`, group, subject);
+    }
+  }
+
+  private headers(b: Located, a: Located, status: string, group: string, subject: string): void {
+    const list = (graph: ApiGraph, r: Located) => {
+      const h = get(r.node, "headers");
+      return h?.kind === "object"
+        ? h.entries
+            .filter((e) => e.key.toLowerCase() !== "content-type")
+            .map((e) => ({ key: e.key.toLowerCase(), label: e.key, loc: derefPure(graph, loc(r, ["headers", e.key], e.value)) }))
+        : [];
+    };
+    const m = matchBy(list(this.before, b), list(this.after, a), (x) => x.key);
+    for (const x of m.removed) {
+      const req = isTrue(get(x.loc.node, "required"));
+      this.push({
+        kind: req ? "response-required-header-removed" : "response-header-removed",
+        direction: "output",
+        message: `Response header ${x.label} was removed from the ${status} response of ${group}`,
+        subject: `${subject} header ${x.key}`,
+        group,
+        before: x.loc,
+        after: a,
+      });
+    }
+    for (const x of m.added) {
+      this.push({ kind: "response-header-added", direction: "output", message: `Response header ${x.label} was added to the ${status} response of ${group}`, subject: `${subject} header ${x.key}`, group, before: b, after: x.loc });
+    }
+    for (const [x, y] of m.matched) {
+      const hs = `${subject} header ${y.key}`;
+      if (isTrue(get(x.loc.node, "required")) && !isTrue(get(y.loc.node, "required"))) {
+        this.push({ kind: "response-header-became-optional", direction: "output", message: `Response header ${y.label} of the ${status} response of ${group} is no longer required`, subject: hs, group, before: x.loc, after: y.loc });
+      }
+      const bs = paramSchema(x.loc);
+      const as = paramSchema(y.loc);
+      if (bs !== undefined && as !== undefined) {
+        this.schemaChanges(this.schemas.compare(bs, as, "output"), "output", `response header ${y.label}`, "", group, hs);
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Security
+
+  private security(bo: Operation, ao: Operation, group: string, subject: string): void {
+    /** Requirement alternatives keyed by their scheme names; values are the scopes per scheme. */
+    const reqs = (graph: ApiGraph, op: Located) => {
+      const n = get(op.node, "security") ?? get(graph.entry?.root, "security");
+      const out = new Map<string, Map<string, Set<string>>>();
+      if (n?.kind !== "array") return out;
+      for (const r of n.items) {
+        if (r.kind !== "object") continue;
+        const key = r.entries.map((e) => e.key).sort().join(" + ");
+        if (out.has(key)) continue;
+        const scopes = new Map<string, Set<string>>();
+        for (const e of r.entries) {
+          scopes.set(e.key, new Set(e.value.kind === "array" ? e.value.items.map((s) => String(s.kind === "scalar" ? s.value : "")) : []));
+        }
+        out.set(key, scopes);
+      }
+      return out;
+    };
+    const b = reqs(this.before, bo.loc);
+    const a = reqs(this.after, ao.loc);
+    const name = (k: string) => (k === "" ? "anonymous access" : k);
+    const sides = { group, before: bo.loc, after: ao.loc };
+    if (b.size === 0 && a.size > 0) {
+      if (!a.has("")) this.push({ kind: "security-added", direction: "input", message: `${group} now requires authentication (${[...a.keys()].map(name).join(" or ")})`, subject: `${subject} security`, ...sides });
+      return;
+    }
+    if (b.size > 0 && a.size === 0) {
+      this.push({ kind: "security-removed", direction: "input", message: `${group} no longer requires authentication`, subject: `${subject} security`, ...sides });
+      return;
+    }
+    for (const [k, bScopes] of b) {
+      const aScopes = a.get(k);
+      if (aScopes === undefined) {
+        this.push({ kind: "security-requirement-removed", direction: "input", message: `${group} no longer accepts ${name(k)}`, subject: `${subject} security ${k}`, ...sides });
+        continue;
+      }
+      for (const [scheme, before] of bScopes) {
+        const after = aScopes.get(scheme) ?? new Set<string>();
+        const added = [...after].filter((x) => !before.has(x));
+        const removed = [...before].filter((x) => !after.has(x));
+        if (added.length > 0) this.push({ kind: "security-scopes-added", direction: "input", message: `${group} now requires the ${scheme} scopes ${added.join(", ")}`, subject: `${subject} security ${k}`, ...sides });
+        if (removed.length > 0) this.push({ kind: "security-scopes-reduced", direction: "input", message: `${group} no longer requires the ${scheme} scopes ${removed.join(", ")}`, subject: `${subject} security ${k}`, ...sides });
+      }
+    }
+    for (const k of a.keys()) {
+      if (!b.has(k)) this.push({ kind: "security-requirement-added", direction: "input", message: `${group} now also accepts ${name(k)}`, subject: `${subject} security ${k}`, ...sides });
+    }
+  }
+
+  /** Changes to how credentials are sent, in components.securitySchemes. */
+  private securitySchemes(): void {
+    const list = (graph: ApiGraph) => {
+      const root = graph.entry;
+      const n = get(get(root?.root, "components"), "securitySchemes");
+      if (root === undefined || n?.kind !== "object") return [];
+      return n.entries.map((e) => ({ key: e.key, loc: derefPure(graph, { doc: root, pointer: ["components", "securitySchemes", e.key], node: e.value }) }));
+    };
+    const m = matchBy(list(this.before), list(this.after), (x) => x.key);
+    for (const [x, y] of m.matched) {
+      const subject = `security scheme ${y.key}`;
+      const group = `Security scheme "${y.key}"`;
+      const headerKey = getString(y.loc.node, "in") === "header";
+      for (const field of ["type", "in", "name", "scheme"]) {
+        let bv = getString(x.loc.node, field);
+        let av = getString(y.loc.node, field);
+        if (field === "scheme" || (field === "name" && headerKey)) {
+          bv = bv?.toLowerCase();
+          av = av?.toLowerCase();
+        }
+        if (bv === av) continue;
+        this.push({ kind: "security-scheme-changed", direction: "none", message: `${group}: ${field} changed from ${bv ?? "none"} to ${av ?? "none"}`, subject: `${subject} ${field}`, group, before: x.loc, after: y.loc });
+      }
+      const urls = (n: Node) => {
+        const out = new Map<string, string>();
+        const oidc = getString(n, "openIdConnectUrl");
+        if (oidc !== undefined) out.set("openIdConnectUrl", oidc);
+        const flows = get(n, "flows");
+        if (flows?.kind === "object") {
+          for (const f of flows.entries) {
+            for (const u of ["authorizationUrl", "tokenUrl", "refreshUrl"]) {
+              const v = getString(f.value, u);
+              if (v !== undefined) out.set(`${f.key}.${u}`, v);
+            }
+          }
+        }
+        return out;
+      };
+      const bu = urls(x.loc.node);
+      const au = urls(y.loc.node);
+      for (const [k, v] of bu) {
+        const w = au.get(k);
+        if (w !== undefined && w !== v) {
+          this.push({ kind: "security-scheme-url-changed", direction: "none", message: `${group}: ${k} changed from ${v} to ${w}`, subject: `${subject} ${k}`, group, before: x.loc, after: y.loc });
+        }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+
+  private schemaChanges(changes: readonly SchemaChange[], dir: Dir, whole: string, prop: string, group: string, subject: string): void {
+    for (const c of changes) {
+      const path = readable(c.path);
+      const sides = { ...(c.before ? { before: c.before } : {}), ...(c.after ? { after: c.after } : {}) };
+      if (c.anchor !== undefined) {
+        // A nested shared component: reported once for the API, not per operation
+        const side = dir === "input" ? "request" : "response";
+        const what = path === "" ? `Schema "${c.anchor}" (in ${side}s)` : `${cap(side)} property "${path}" of schema "${c.anchor}"`;
+        this.push({
+          kind: c.kind,
+          direction: dir,
+          message: `${what} ${c.detail}`,
+          subject: `${side} schema ${c.anchor}${c.path.length > 0 ? ` ${c.path.join("/")}` : ""}`,
+          group: `schema ${c.anchor}`,
+          ...sides,
+        });
+        continue;
+      }
+      const what =
+        path === ""
+          ? `The ${whole} of ${group}`
+          : prop === ""
+            ? `Property "${path}" of the ${whole} in ${group}`
+            : `${cap(prop)} "${path}" of ${group}`;
+      this.push({
+        kind: c.kind,
+        direction: dir,
+        message: `${what} ${c.detail}`,
+        subject: path === "" ? subject : `${subject} ${c.path.join("/")}`,
+        group,
+        ...sides,
+      });
+    }
+  }
+}
+
+function isTrue(n: Node | undefined): boolean {
+  return n?.kind === "scalar" && n.value === true;
+}
+
+/** Schema of a parameter or header: `schema`, or the schema of its single `content` entry. */
+function paramSchema(p: Located): Located | undefined {
+  const s = get(p.node, "schema");
+  if (s !== undefined) return loc(p, ["schema"], s);
+  const content = get(p.node, "content");
+  if (content?.kind !== "object") return undefined;
+  const e = content.entries[0];
+  const cs = get(e?.value, "schema");
+  return e === undefined || cs === undefined ? undefined : loc(p, ["content", e.key, "schema"], cs);
+}
+
+function label(op: Operation): string {
+  return `${op.method.toUpperCase()} ${op.template}`;
+}
+
+function subjectOf(op: Operation): string {
+  return `${op.method.toUpperCase()} ${op.key}`;
+}
+
+function cap(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** ["items", "[]", "id"] → "items[].id" */
+function readable(path: readonly string[]): string {
+  let out = "";
+  for (const seg of path) {
+    if (seg === "[]") out += "[]";
+    else if (seg.startsWith("(")) out += out === "" ? seg : ` ${seg}`;
+    else out += out === "" ? seg : `.${seg}`;
+  }
+  return out;
+}

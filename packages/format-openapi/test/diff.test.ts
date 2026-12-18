@@ -1,0 +1,396 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { diffApis, MemoryHost, renderChangelog, type DiffOptions } from "@apiward/engine";
+import { openapiChangeCatalog } from "../src/diff/catalog.ts";
+import { openapiPack } from "../src/index.ts";
+
+const pack = { ...openapiPack, diff: openapiChangeCatalog };
+
+type Spec = Record<string, unknown>;
+
+/** A 3.0 spec with one GET /items/{id} operation; tweak it per test. */
+function spec(patch: (s: Spec & { paths: Record<string, Record<string, Spec>>; components: { schemas: Record<string, Spec> } }) => void, version = "3.0.3"): string {
+  const s = {
+    openapi: version,
+    info: { title: "T", version: "1" },
+    paths: {
+      "/items/{id}": {
+        get: {
+          operationId: "getItem",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "ok", content: { "application/json": { schema: { $ref: "#/components/schemas/Item" } } } } },
+        },
+        put: {
+          operationId: "putItem",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/Item" } } } },
+          responses: { "204": { description: "ok" } },
+        },
+      },
+    },
+    components: {
+      schemas: {
+        Item: {
+          type: "object",
+          required: ["name"],
+          properties: {
+            id: { type: "string", readOnly: true },
+            name: { type: "string", maxLength: 50 },
+            status: { type: "string", enum: ["open", "closed"] },
+            tags: { type: "array", items: { type: "string" } },
+          },
+        },
+      },
+    },
+  };
+  patch(s as never);
+  return JSON.stringify(s, null, 2);
+}
+
+async function diff(before: string, after: string, options?: DiffOptions) {
+  const host = new MemoryHost({ "mem:///a/openapi.json": before, "mem:///b/openapi.json": after });
+  const b = await pack.assemble("mem:///a/openapi.json", host);
+  const a = await pack.assemble("mem:///b/openapi.json", host);
+  const result = diffApis(b, a, pack, options);
+  return { result, list: result.changes.map((c) => `${c.class} ${c.kind} ${c.subject}`) };
+}
+
+const item = (s: { components: { schemas: Record<string, Spec> } }) => s.components.schemas.Item as { properties: Record<string, Spec>; required: string[] } & Spec;
+
+describe("openapi diff: operations and parameters", () => {
+  it("no changes for identical specs", async () => {
+    const s = spec(() => {});
+    const { list } = await diff(s, s);
+    assert.deepEqual(list, []);
+  });
+
+  it("operation removed and added; renamed path parameter is not a removal", async () => {
+    const { list } = await diff(
+      spec(() => {}),
+      spec((s) => {
+        const p = s.paths["/items/{id}"] as Record<string, Spec>;
+        delete p.put;
+        s.paths["/items/{itemId}"] = p;
+        delete s.paths["/items/{id}"];
+        (p.get as { parameters: Spec[] }).parameters[0] = { name: "itemId", in: "path", required: true, schema: { type: "string" } };
+        s.paths["/health"] = { get: { responses: { "200": { description: "ok" } } } };
+      }),
+    );
+    assert.deepEqual(list, [
+      "breaking operation-removed PUT /items/{}",
+      "safe operation-added GET /health",
+      "safe path-parameter-renamed GET /items/{} path #0",
+    ]);
+  });
+
+  it("required parameter added is breaking, optional is safe, became required is breaking", async () => {
+    const { list } = await diff(
+      spec((s) => {
+        (s.paths["/items/{id}"]!.get as { parameters: Spec[] }).parameters.push({ name: "q", in: "query", schema: { type: "string" } });
+      }),
+      spec((s) => {
+        const params = (s.paths["/items/{id}"]!.get as { parameters: Spec[] }).parameters;
+        params.push({ name: "q", in: "query", required: true, schema: { type: "string" } });
+        params.push({ name: "X-Trace", in: "header", schema: { type: "string" } });
+        params.push({ name: "page", in: "query", required: true, schema: { type: "integer" } });
+      }),
+    );
+    assert.deepEqual(list, [
+      "breaking request-parameter-required-added GET /items/{} query page",
+      "breaking request-parameter-became-required GET /items/{} query q",
+      "safe request-parameter-added GET /items/{} header X-Trace",
+    ]);
+  });
+
+  it("deprecation is safe; operationId change is risky", async () => {
+    const { list } = await diff(
+      spec(() => {}),
+      spec((s) => {
+        const get = s.paths["/items/{id}"]!.get as Spec;
+        get.deprecated = true;
+        get.operationId = "fetchItem";
+      }),
+    );
+    assert.deepEqual(list, ["risky operation-id-changed GET /items/{}", "safe operation-deprecated GET /items/{}"]);
+  });
+});
+
+describe("openapi diff: schemas by direction", () => {
+  it("enum value removed breaks requests, not responses; added is risky for responses", async () => {
+    const { list } = await diff(
+      spec(() => {}),
+      spec((s) => {
+        item(s).properties.status = { type: "string", enum: ["open", "archived"] };
+      }),
+    );
+    assert.deepEqual(list, [
+      'breaking enum-value-removed PUT /items/{} request application/json status',
+      'risky enum-value-added GET /items/{} response 200 application/json status',
+      'safe enum-value-removed GET /items/{} response 200 application/json status',
+      'safe enum-value-added PUT /items/{} request application/json status',
+    ]);
+  });
+
+  it("maxLength tightened breaks requests; loosened breaks responses", async () => {
+    const tight = await diff(spec(() => {}), spec((s) => void (item(s).properties.name!.maxLength = 20)));
+    assert.deepEqual(tight.list, [
+      "breaking constraint-tightened PUT /items/{} request application/json name",
+      "safe constraint-tightened GET /items/{} response 200 application/json name",
+    ]);
+    const loose = await diff(spec(() => {}), spec((s) => void (item(s).properties.name!.maxLength = 80)));
+    assert.deepEqual(loose.list, [
+      "breaking constraint-loosened GET /items/{} response 200 application/json name",
+      "safe constraint-loosened PUT /items/{} request application/json name",
+    ]);
+  });
+
+  it("properties: removed, added required, became optional; readOnly ignored in requests", async () => {
+    const { list, result } = await diff(
+      spec(() => {}),
+      spec((s) => {
+        const it = item(s);
+        delete it.properties.status;
+        it.properties.color = { type: "string" };
+        it.properties.code = { type: "string", readOnly: true };
+        it.required = ["color", "code"];
+      }),
+    );
+    assert.deepEqual(list, [
+      "breaking property-became-optional GET /items/{} response 200 application/json name",
+      "breaking required-property-added PUT /items/{} request application/json color",
+      "risky optional-property-removed GET /items/{} response 200 application/json status",
+      "risky optional-property-removed PUT /items/{} request application/json status",
+      "safe required-property-added GET /items/{} response 200 application/json code",
+      "safe required-property-added GET /items/{} response 200 application/json color",
+      "safe property-became-optional PUT /items/{} request application/json name",
+    ]);
+    const added = result.changes.find((c) => c.kind === "required-property-added" && c.class === "breaking");
+    assert.equal(added?.message, 'Request property "color" of PUT /items/{id} was added as required');
+    assert.equal(added?.after?.pointer, "/components/schemas/Item/properties/color");
+    assert.ok((added?.after?.start.line ?? 0) > 1);
+  });
+
+  it("type narrowed and widened, nullable added (3.0 nullable and 3.1 type arrays)", async () => {
+    const r30 = await diff(
+      spec(() => {}),
+      spec((s) => {
+        item(s).properties.name = { type: "string", maxLength: 50, nullable: true };
+        item(s).properties.tags = { type: "array", items: { type: "integer" } };
+      }),
+    );
+    assert.deepEqual(r30.list, [
+      "breaking nullable-added GET /items/{} response 200 application/json name",
+      "breaking type-changed GET /items/{} response 200 application/json tags/[]",
+      "breaking type-changed PUT /items/{} request application/json tags/[]",
+      "safe nullable-added PUT /items/{} request application/json name",
+    ]);
+    const r31 = await diff(
+      spec(() => {}, "3.1.0"),
+      spec((s) => void (item(s).properties.name = { type: ["string", "null"], maxLength: 50 }), "3.1.0"),
+    );
+    assert.deepEqual(r31.list, [
+      "breaking nullable-added GET /items/{} response 200 application/json name",
+      "safe nullable-added PUT /items/{} request application/json name",
+    ]);
+  });
+
+  it("additionalProperties: false added breaks requests", async () => {
+    const { list } = await diff(spec(() => {}), spec((s) => void (item(s).additionalProperties = false)));
+    assert.deepEqual(list, [
+      "breaking additional-properties-restricted PUT /items/{} request application/json",
+      "safe additional-properties-restricted GET /items/{} response 200 application/json",
+    ]);
+  });
+
+  it("oneOf: new variant breaks responses; moving an inline variant to a component is no change", async () => {
+    const base = spec((s) => {
+      item(s).properties.owner = { oneOf: [{ $ref: "#/components/schemas/User" }, { type: "object", properties: { team: { type: "string" } } }] };
+      s.components.schemas.User = { type: "object", properties: { login: { type: "string" } } };
+    });
+    const moved = spec((s) => {
+      item(s).properties.owner = { oneOf: [{ $ref: "#/components/schemas/User" }, { $ref: "#/components/schemas/Team" }] };
+      s.components.schemas.User = { type: "object", properties: { login: { type: "string" } } };
+      s.components.schemas.Team = { type: "object", properties: { team: { type: "string" } } };
+    });
+    assert.deepEqual((await diff(base, moved)).list, []);
+    const added = spec((s) => {
+      item(s).properties.owner = {
+        oneOf: [{ $ref: "#/components/schemas/User" }, { type: "object", properties: { team: { type: "string" } } }, { $ref: "#/components/schemas/Bot" }],
+      };
+      s.components.schemas.User = { type: "object", properties: { login: { type: "string" } } };
+      s.components.schemas.Bot = { type: "object" };
+    });
+    assert.deepEqual((await diff(base, added)).list, [
+      "breaking variant-added GET /items/{} response 200 application/json owner",
+      "safe variant-added PUT /items/{} request application/json owner",
+    ]);
+  });
+
+  it("wrapping a schema in anyOf (an expandable field) is a variant change, not a rewrite", async () => {
+    const { list, result } = await diff(
+      spec((s) => void (item(s).properties.owner = { type: "string", maxLength: 50, nullable: true })),
+      spec((s) => {
+        item(s).properties.owner = { anyOf: [{ type: "string", maxLength: 50 }, { $ref: "#/components/schemas/User" }], nullable: true };
+        s.components.schemas.User = { type: "object" };
+      }),
+    );
+    assert.deepEqual(list, [
+      "breaking variant-added GET /items/{} response 200 application/json owner",
+      "safe variant-added PUT /items/{} request application/json owner",
+    ]);
+    assert.equal(result.changes[0]?.message, 'Response property "owner" of GET /items/{id} can now also be the anyOf "User"');
+  });
+
+  it("changes inside nested shared components are reported once for the API", async () => {
+    const { list, result } = await diff(
+      spec((s) => {
+        item(s).properties.owner = { $ref: "#/components/schemas/User" };
+        s.components.schemas.User = { type: "object", required: ["login"], properties: { login: { type: "string" } } };
+        (s.paths["/items/{id}"]!.put as { responses: Record<string, Spec> }).responses["200"] = {
+          description: "ok",
+          content: { "application/json": { schema: { $ref: "#/components/schemas/Item" } } },
+        };
+      }),
+      spec((s) => {
+        item(s).properties.owner = { $ref: "#/components/schemas/User" };
+        s.components.schemas.User = { type: "object", properties: { login: { type: "string" } } };
+        (s.paths["/items/{id}"]!.put as { responses: Record<string, Spec> }).responses["200"] = {
+          description: "ok",
+          content: { "application/json": { schema: { $ref: "#/components/schemas/Item" } } },
+        };
+      }),
+    );
+    assert.deepEqual(list, [
+      "breaking property-became-optional response schema User login",
+      "safe property-became-optional request schema User login",
+    ]);
+    assert.equal(result.changes[0]?.message, 'Response property "login" of schema "User" became optional');
+    assert.equal(result.changes[0]?.group, "schema User");
+  });
+
+  it("recursive schemas terminate and report once per operation", async () => {
+    const tree = (extra: Spec) =>
+      spec((s) => {
+        s.components.schemas.Item = { type: "object", properties: { children: { type: "array", items: { $ref: "#/components/schemas/Item" } }, ...extra } };
+      });
+    const { list } = await diff(tree({}), tree({ name: { type: "string" } }));
+    assert.deepEqual(list, [
+      "safe optional-property-added GET /items/{} response 200 application/json name",
+      "safe optional-property-added PUT /items/{} request application/json name",
+    ]);
+  });
+
+  it("allOf members are merged: moving properties into allOf is no change", async () => {
+    const { list } = await diff(
+      spec(() => {}),
+      spec((s) => {
+        const it = item(s);
+        s.components.schemas.Base = { type: "object", required: ["name"], properties: { id: it.properties.id, name: it.properties.name } };
+        s.components.schemas.Item = {
+          allOf: [{ $ref: "#/components/schemas/Base" }, { type: "object", properties: { status: it.properties.status, tags: it.properties.tags } }],
+        };
+      }),
+    );
+    assert.deepEqual(list, []);
+  });
+});
+
+describe("openapi diff: responses, media types and security", () => {
+  it("success response removed and media type removed are breaking; charset parameter is not a new media type", async () => {
+    const { list } = await diff(
+      spec((s) => {
+        const put = s.paths["/items/{id}"]!.put as { responses: Record<string, Spec> };
+        put.responses["200"] = { description: "ok", content: { "application/json": { schema: { type: "object" } }, "application/xml": { schema: { type: "object" } } } };
+      }),
+      spec((s) => {
+        const put = s.paths["/items/{id}"]!.put as { responses: Record<string, Spec> };
+        put.responses["200"] = { description: "ok", content: { "application/json; charset=utf-8": { schema: { type: "object" } } } };
+        delete put.responses["204"];
+      }),
+    );
+    assert.deepEqual(list, [
+      "breaking media-type-removed PUT /items/{} response 200 application/xml",
+      "breaking response-success-status-removed PUT /items/{} response 204",
+      "risky media-type-parameters-changed PUT /items/{} response 200 application/json",
+    ]);
+  });
+
+  it("security added is breaking; fewer scopes is safe; more scopes is breaking", async () => {
+    const withScopes = (scopes: string[]) =>
+      spec((s) => {
+        (s.paths["/items/{id}"]!.get as Spec).security = [{ oauth: scopes }];
+      });
+    assert.deepEqual((await diff(spec(() => {}), withScopes(["read"]))).list.slice(0, 1), ["breaking security-added GET /items/{} security"]);
+    assert.deepEqual((await diff(withScopes(["read", "admin"]), withScopes(["read"]))).list, ["safe security-scopes-reduced GET /items/{} security oauth"]);
+    assert.deepEqual((await diff(withScopes(["read"]), withScopes(["read", "admin"]))).list, ["breaking security-scopes-added GET /items/{} security oauth"]);
+  });
+
+  it("follows refs across files", async () => {
+    const host = new MemoryHost({
+      "mem:///a/openapi.yaml": "openapi: 3.0.3\ninfo: {title: t, version: '1'}\npaths:\n  /x:\n    get:\n      responses:\n        '200':\n          description: ok\n          content:\n            application/json:\n              schema: {$ref: './schemas.yaml#/Thing'}\n",
+      "mem:///a/schemas.yaml": "Thing:\n  type: object\n  required: [a]\n  properties:\n    a: {type: string}\n",
+      "mem:///b/openapi.yaml": "openapi: 3.0.3\ninfo: {title: t, version: '1'}\npaths:\n  /x:\n    get:\n      responses:\n        '200':\n          description: ok\n          content:\n            application/json:\n              schema: {$ref: './schemas.yaml#/Thing'}\n",
+      "mem:///b/schemas.yaml": "Thing:\n  type: object\n  properties:\n    b: {type: string}\n",
+    });
+    const result = diffApis(await pack.assemble("mem:///a/openapi.yaml", host), await pack.assemble("mem:///b/openapi.yaml", host), pack);
+    assert.deepEqual(
+      result.changes.map((c) => {
+        const at = c.kind.endsWith("-added") ? c.after : c.before;
+        return [c.class, c.kind, at?.uri, at?.start.line];
+      }),
+      [
+        ["breaking", "required-property-removed", "mem:///a/schemas.yaml", 5],
+        ["safe", "optional-property-added", "mem:///b/schemas.yaml", 4],
+      ],
+    );
+  });
+});
+
+describe("openapi diff: policy and changelog", () => {
+  it("successor lineage reports breaking changes without failing; acknowledgements apply until they expire", async () => {
+    const before = spec(() => {});
+    const after = spec((s) => void delete s.paths["/items/{id}"]!.put);
+    const same = await diff(before, after);
+    assert.equal(same.result.summary.failing, 1);
+    const successor = await diff(before, after, { lineage: "successor" });
+    assert.equal(successor.result.summary.breaking, 1);
+    assert.equal(successor.result.summary.failing, 0);
+    const ack = { kind: "operation-removed", subject: "PUT /items/{}", reason: "Moved to PATCH", expires: "2027-01-31" };
+    const acked = await diff(before, after, { acknowledgements: [ack], today: "2027-01-01" });
+    assert.equal(acked.result.summary.failing, 0);
+    assert.equal(acked.result.changes[0]?.acknowledged?.reason, "Moved to PATCH");
+    const expired = await diff(before, after, { acknowledgements: [ack], today: "2027-02-01" });
+    assert.equal(expired.result.summary.failing, 1);
+  });
+
+  it("renders a changelog grouped by class and operation", async () => {
+    const { result } = await diff(
+      spec(() => {}),
+      spec((s) => {
+        delete s.paths["/items/{id}"]!.put;
+        item(s).properties.color = { type: "string" };
+      }),
+    );
+    assert.equal(
+      renderChangelog(result, { title: "items" }),
+      [
+        "# items",
+        "",
+        "1 breaking · 0 risky · 1 safe",
+        "",
+        "## Breaking changes (1)",
+        "",
+        "### `PUT /items/{id}`",
+        "",
+        "- PUT /items/{id} was removed",
+        "",
+        "## Safe changes (1)",
+        "",
+        "### `GET /items/{id}`",
+        "",
+        '- Response property "color" of GET /items/{id} was added',
+        "",
+      ].join("\n"),
+    );
+  });
+});

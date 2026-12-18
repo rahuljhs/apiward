@@ -7,3 +7,5 @@ import { openapiPack } from "./pack.ts";
 
 /** All format packs this package provides, for `check({ packs })`. */
 export const formatPacks = [openapiPack] as const;
+export { openapiChangeCatalog } from "./diff/catalog.ts";
+export { OPENAPI_CHANGE_KINDS } from "./diff/kinds.ts";

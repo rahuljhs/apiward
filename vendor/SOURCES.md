@@ -14,6 +14,7 @@ The files under `vendor/` are **test data, not code**. They are never shipped or
 | `rulesets-adidas/` | https://github.com/adidas/api-guidelines | `222b294d13872d55befbf61b3ee60998fcb9e57b` | MIT (`LICENSE`) | 2026-12-17 | Spectral ruleset (custom-rule expressiveness test) |
 | `rulesets-azure/` | https://github.com/Azure/azure-api-style-guide | `66454975aaef74abe6ce9ddab5cc7b5d45259849` | MIT (`LICENSE`) | 2026-12-17 | Spectral ruleset (custom-rule expressiveness test) |
 | `rulesets-digitalocean/` | https://github.com/digitalocean/openapi | `d4b5cb62a031a84c4356854ced9d37d566a66759` | Apache-2.0 (`LICENSE`) | 2026-12-17 | Spectral ruleset (custom-rule expressiveness test) |
+| `oasdiff-cases/` | https://github.com/oasdiff/oasdiff (`data/cases`) | `79853f8a03da6e3ee3d3928817c861f75fa66608` | Apache-2.0 (`LICENSE`) | 2026-12-17 | `data/cases/` (648 base/revision cases) |
 
 ## Updating
 

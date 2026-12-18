@@ -1,0 +1,105 @@
+import type { ChangeKind } from "@apiward/engine";
+
+/**
+ * The OpenAPI change catalog (FR-BC-2). Schema kinds are classified by
+ * direction: requests (input) may widen but not narrow; responses (output)
+ * may narrow but not widen.
+ */
+const k = (id: string, classify: ChangeKind["classify"], description: string, why: string): ChangeKind => ({
+  id,
+  classify,
+  description,
+  why,
+});
+
+const IN_BREAKS = { input: "breaking", output: "safe", both: "breaking" } as const;
+const OUT_BREAKS = { input: "safe", output: "breaking", both: "breaking" } as const;
+const IN_SAFE_OUT_RISKY = { input: "safe", output: "risky", both: "risky" } as const;
+const IN_RISKY_OUT_SAFE = { input: "risky", output: "safe", both: "risky" } as const;
+
+export const OPENAPI_CHANGE_KINDS: readonly ChangeKind[] = [
+  // Operations
+  k("operation-removed", "breaking", "An operation (path + method) was removed", "Clients calling it now get 404 or 405."),
+  k("deprecated-operation-removed", "risky", "A deprecated operation was removed", "Clients were warned, but any that still call it will fail."),
+  k("webhook-removed", "breaking", "A webhook was removed", "Subscribers stop receiving events they rely on."),
+  k("webhook-added", "safe", "A webhook was added", "Existing subscribers are unaffected."),
+  k("operation-added", "safe", "An operation was added", "Existing clients are unaffected."),
+  k("operation-deprecated", "safe", "An operation was marked deprecated", "Nothing breaks yet; clients are told to move away."),
+  k("operation-undeprecated", "safe", "An operation is no longer deprecated", "Existing clients are unaffected."),
+  k("operation-id-changed", "risky", "An operationId changed", "Generated SDKs name methods after operationIds; regenerating renames them."),
+  k("path-parameter-renamed", "safe", "A path parameter was renamed (same position)", "The URL clients send is unchanged."),
+
+  // Parameters
+  k("request-parameter-required-added", "breaking", "A required request parameter was added", "Existing requests don't send it and will be rejected."),
+  k("request-parameter-added", "safe", "An optional request parameter was added", "Existing requests remain valid."),
+  k("request-parameter-removed", "risky", "A request parameter was removed", "Clients that still send it may see it ignored or rejected."),
+  k("request-parameter-became-required", "breaking", "A request parameter became required", "Requests that omit it will be rejected."),
+  k("request-parameter-became-optional", "safe", "A request parameter became optional", "Existing requests remain valid."),
+  k("request-parameter-deprecated", "safe", "A request parameter was marked deprecated", "Nothing breaks yet."),
+
+  // Request bodies
+  k("request-body-required-added", "breaking", "A required request body was added", "Existing requests have no body and will be rejected."),
+  k("request-body-added", "safe", "An optional request body was added", "Existing requests remain valid."),
+  k("request-body-removed", "breaking", "The request body was removed", "Clients still sending a body may have it rejected."),
+  k("request-body-became-required", "breaking", "The request body became required", "Requests without a body will be rejected."),
+  k("request-body-became-optional", "safe", "The request body became optional", "Existing requests remain valid."),
+
+  // Media types, responses, headers
+  k("media-type-removed", "breaking", "A media type was removed from a request or response", "Clients sending or expecting that content type break."),
+  k("media-type-parameters-changed", "risky", "A media type's parameters changed (e.g. charset, profile)", "Clients that match on the full media type may not recognize it."),
+  k("media-type-added", "safe", "A media type was added", "Existing clients keep using the ones they know."),
+  k("response-success-status-removed", "breaking", "A success (2xx) response was removed", "Clients expecting that response now get a different one."),
+  k("response-status-removed", "safe", "A non-success response was removed", "Clients that handled that status simply no longer see it."),
+  k("response-status-added", "safe", "A response status was added", "Documents a response clients may already receive."),
+  k("response-required-header-removed", "breaking", "A required response header was removed", "Clients reading it (e.g. Location) break."),
+  k("response-header-removed", "risky", "An optional response header was removed", "Clients reading it may break."),
+  k("response-header-became-optional", "breaking", "A response header is no longer always sent", "Clients that rely on it may break."),
+  k("response-header-added", "safe", "A response header was added", "Existing clients ignore unknown headers."),
+
+  // Security
+  k("security-added", "breaking", "Authentication is now required where it wasn't", "Anonymous requests will be rejected."),
+  k("security-requirement-removed", "breaking", "An accepted security requirement was removed", "Clients authenticating that way will be rejected."),
+  k("security-requirement-added", "safe", "An alternative security requirement was added", "Existing clients keep authenticating the old way."),
+  k("security-removed", "safe", "Authentication is no longer required", "Existing authenticated requests still work."),
+  k("security-scopes-added", "breaking", "A security requirement needs more scopes", "Existing tokens without the new scopes will be rejected."),
+  k("security-scopes-reduced", "safe", "A security requirement needs fewer scopes", "Existing tokens still have every scope required."),
+  k("security-scheme-changed", "breaking", "A security scheme's type, location, name or HTTP scheme changed", "Clients send credentials the old way and will be rejected."),
+  k("security-scheme-url-changed", "risky", "A security scheme's OAuth or OpenID Connect URL changed", "Clients with the old URL configured fetch tokens from the wrong place."),
+
+  // Schemas (direction-dependent)
+  k("type-changed", "breaking", "A schema's type changed", "Values of the old type are no longer valid, and clients receive a different type."),
+  k("type-narrowed", IN_BREAKS, "A schema accepts fewer types", "Requests may send a type that's no longer accepted; responses only get stricter."),
+  k("type-widened", OUT_BREAKS, "A schema allows more types", "Responses may now contain a type clients don't handle; requests only get more lenient."),
+  k("nullable-added", OUT_BREAKS, "A value can now be null", "Clients may receive null where they didn't before."),
+  k("nullable-removed", IN_BREAKS, "A value can no longer be null", "Requests sending null will be rejected."),
+  k("enum-value-removed", IN_BREAKS, "An enum value was removed", "Requests using that value will be rejected."),
+  k("enum-value-added", IN_SAFE_OUT_RISKY, "An enum value was added", "Clients may receive a value they don't handle."),
+  k("enum-added", IN_BREAKS, "A value is now restricted to an enum", "Requests sending other values will be rejected."),
+  k("enum-removed", OUT_BREAKS, "A value is no longer restricted to an enum", "Clients may receive values outside the old list."),
+  k("required-property-removed", { input: "risky", output: "breaking", both: "breaking" }, "A required property was removed", "Clients reading it from responses break."),
+  k("optional-property-removed", { input: "risky", output: "risky", both: "risky" }, "An optional property was removed", "Clients reading it may break; clients sending it may see it ignored or rejected."),
+  k("deprecated-property-removed", "risky", "A deprecated property was removed", "Clients were warned, but any that still use it will break."),
+  k("required-property-added", IN_BREAKS, "A required property was added", "Existing requests don't send it and will be rejected."),
+  k("optional-property-added", "safe", "An optional property was added", "Existing requests remain valid; clients ignore unknown response fields."),
+  k("property-became-required", IN_BREAKS, "A property became required", "Requests that omit it will be rejected."),
+  k("property-became-optional", OUT_BREAKS, "A property is no longer always present", "Clients that expect it in responses may break."),
+  k("property-became-read-only", IN_RISKY_OUT_SAFE, "A property became readOnly", "Clients that send it will have it ignored or rejected."),
+  k("property-became-write-only", { input: "safe", output: "breaking", both: "breaking" }, "A property became writeOnly", "Responses no longer include it."),
+  k("property-became-not-read-only", IN_RISKY_OUT_SAFE, "A required property is no longer readOnly", "Requests must now send a property clients used to leave out."),
+  k("additional-properties-restricted", IN_BREAKS, "Additional properties are no longer allowed", "Requests with extra fields will be rejected."),
+  k("additional-properties-allowed", IN_SAFE_OUT_RISKY, "Additional properties are now allowed", "Responses may contain fields clients don't expect."),
+  k("constraint-tightened", IN_BREAKS, "A validation constraint got stricter (length, range, items, uniqueItems, multipleOf)", "Requests valid before may now be rejected."),
+  k("constraint-loosened", OUT_BREAKS, "A validation constraint got looser", "Responses may contain values outside the old limits that clients don't handle."),
+  k("constraint-changed", "breaking", "A validation keyword changed (not, if/then/else, patternProperties, dependentRequired, …)", "Values valid before may not be valid now, in either direction."),
+  k("pattern-added", IN_BREAKS, "A pattern was added", "Requests that don't match will be rejected."),
+  k("pattern-changed", { input: "risky", output: "risky", both: "risky" }, "A pattern changed", "Values valid before may not match the new pattern."),
+  k("pattern-removed", OUT_BREAKS, "A pattern was removed", "Responses may contain values the old pattern excluded."),
+  k("format-changed", "breaking", "A format changed", "Clients that produce or parse the value (dates, UUIDs) break."),
+  k("format-added", IN_BREAKS, "A format was added", "Requests whose values don't have that format will be rejected."),
+  k("format-removed", OUT_BREAKS, "A format was removed", "Responses may contain values clients can't parse as the old format."),
+  k("variant-removed", IN_BREAKS, "A oneOf/anyOf variant was removed", "Requests using that variant will be rejected."),
+  k("variant-added", OUT_BREAKS, "A oneOf/anyOf variant was added", "Clients may receive a shape they don't handle."),
+  k("discriminator-changed", "risky", "A discriminator changed", "Clients choose variants by the discriminator property and mapping."),
+  k("default-changed", IN_RISKY_OUT_SAFE, "A default value changed", "Requests that omit the value now get different behaviour."),
+  k("schema-deprecated", "safe", "A schema or property was marked deprecated", "Nothing breaks yet."),
+];

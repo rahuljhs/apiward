@@ -1,0 +1,410 @@
+{
+  "//": "Reviewed cases where Apiward's verdict (breaking or not) differs from oasdiff's error level. diff-oasdiff.test.ts fails if a case listed here starts agreeing (remove it) or an unlisted case starts differing.",
+  "cases": {
+    "additional-properties/additional-properties-widened": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "Apiward: clients ignore unknown response fields, so newly allowed extra properties in responses are risky, not breaking"
+    },
+    "all-of/disclaimer-all-of-caps-severity": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "oasdiff lowers findings under allOf to warnings; Apiward merges allOf and classifies them normally"
+    },
+    "all-of/disclaimer-all-of-on-an-ancestor-property": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "oasdiff lowers findings under allOf to warnings; Apiward merges allOf and classifies them normally"
+    },
+    "all-of/request-property-all-of-added": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "Apiward merges allOf members into one view, so adding an allOf with no new constraints isn't a change"
+    },
+    "all-of/request-property-all-of-added-with-sources-inline": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "Apiward merges allOf members into one view, so adding an allOf with no new constraints isn't a change"
+    },
+    "all-of/required-property-added-across-all-of": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "oasdiff lowers findings under allOf to warnings; Apiward merges allOf and classifies them normally"
+    },
+    "all-of/required-property-removed-across-all-of": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "oasdiff lowers findings under allOf to warnings; Apiward merges allOf and classifies them normally"
+    },
+    "any-of/request-body-any-of-multi-media-type-details": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "Apiward matches oneOf/anyOf variants by $ref, title, position or identical structure, and doesn't model wrapping a schema in oneOf or swapping oneOf/anyOf"
+    },
+    "api-removed/deprecation-path-mixed": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "api-removed/deprecation-path-mixed-rfc3339-sunset": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "api-removed/remove-before-sunset": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "api-removed/remove-endpoint-with-invalid-sunset": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "const/response-property-const-changed": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "A changed response const is reported as enum value added (risky) + removed (safe)"
+    },
+    "deprecation/api-deprecated-message-includes-sunset-and-stability": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "deprecation/property-deprecation-with-invalid-stability": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "deprecation/property-deprecation-with-invalid-sunset": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "enum/response-media-type-enum-value-added": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "New response enum values are risky, not breaking, in Apiward (extensible enums are common practice)"
+    },
+    "enum/response-property-enum-value-added": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "New response enum values are risky, not breaking, in Apiward (extensible enums are common practice)"
+    },
+    "false-schema/schema-became-not-false": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Boolean schema edge case: Apiward reports the direction-specific change on both request and response sides"
+    },
+    "headers/response-header-type-changed-string-to-integer-is-compatible": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward does not yet relax type changes for text-serialized values (non-JSON media types, parameters, headers)"
+    },
+    "item-schema/item-schema-does-not-report-the-body-schema": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "OAS 3.2 itemSchema is not compared yet"
+    },
+    "level-adjustment/additional-properties-false-pattern-admits-the-name": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "Apiward treats new response properties as safe even in closed objects (clients ignore unknown fields)"
+    },
+    "level-adjustment/additional-properties-false-request-property-removed": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "Apiward reports a removed request property as risky even when the object is closed (additionalProperties: false)"
+    },
+    "level-adjustment/additional-properties-false-response-property-added": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "Apiward treats new response properties as safe even in closed objects (clients ignore unknown fields)"
+    },
+    "level-adjustment/additional-properties-false-under-not": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward compares `not` as a whole (changing it is breaking); oasdiff traverses into it"
+    },
+    "level-adjustment/negated-raises-level": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "Apiward compares this keyword as a whole (adding restricts, removing relaxes, changing is breaking); oasdiff traverses into it"
+    },
+    "media-type/change-media-type-parameters": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward matches media types without parameters and reports parameter changes as risky; it doesn't model media type specialization"
+    },
+    "media-type/response-media-type-parameter-changed": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "Apiward matches media types without parameters and reports parameter changes as risky; it doesn't model media type specialization"
+    },
+    "media-type/response-media-type-parameter-removed": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "Apiward matches media types without parameters and reports parameter changes as risky; it doesn't model media type specialization"
+    },
+    "media-type/specialize-media-type-name": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward matches media types without parameters and reports parameter changes as risky; it doesn't model media type specialization"
+    },
+    "nullable/one-of-nullable-branch-open-api30-untyped-branch-accepts-null": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward matches oneOf/anyOf variants by $ref, title, position or identical structure, and doesn't model wrapping a schema in oneOf or swapping oneOf/anyOf"
+    },
+    "one-of/response-two-subschemas-edited-and-reordered": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward matches oneOf/anyOf variants by $ref, title, position or identical structure, and doesn't model wrapping a schema in oneOf or swapping oneOf/anyOf"
+    },
+    "parameters/parameter-deprecation-future": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "parameters/remove-parameter-with-invalid-sunset": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "prefix-items/body-prefix-items-added": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward compares this keyword as a whole (adding restricts, removing relaxes, changing is breaking); oasdiff traverses into it"
+    },
+    "prefix-items/body-prefix-items-removed": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward compares this keyword as a whole (adding restricts, removing relaxes, changing is breaking); oasdiff traverses into it"
+    },
+    "prefix-items/body-prefix-items-same-as-items": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward compares this keyword as a whole (adding restricts, removing relaxes, changing is breaking); oasdiff traverses into it"
+    },
+    "prefix-items/property-prefix-items-added": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward compares this keyword as a whole (adding restricts, removing relaxes, changing is breaking); oasdiff traverses into it"
+    },
+    "prefix-items/property-prefix-items-removed": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward compares this keyword as a whole (adding restricts, removing relaxes, changing is breaking); oasdiff traverses into it"
+    },
+    "properties/property-deprecation-future": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "properties/remove-property-with-invalid-sunset": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "properties/request-property-all-of-branch-existence-carries-disclaimer": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "oasdiff lowers findings under allOf to warnings; Apiward merges allOf and classifies them normally"
+    },
+    "properties/request-property-one-of-wrapping-is-breaking": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "Apiward matches oneOf/anyOf variants by $ref, title, position or identical structure, and doesn't model wrapping a schema in oneOf or swapping oneOf/anyOf"
+    },
+    "properties/request-property-unchanged-all-of-sibling-carries-disclaimer": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "oasdiff lowers findings under allOf to warnings; Apiward merges allOf and classifies them normally"
+    },
+    "properties/resp-body-delete-all-of-required-property": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "oasdiff lowers findings under allOf to warnings; Apiward merges allOf and classifies them normally"
+    },
+    "properties/response-property-one-of-wrapped-original-preserved": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward matches oneOf/anyOf variants by $ref, title, position or identical structure, and doesn't model wrapping a schema in oneOf or swapping oneOf/anyOf"
+    },
+    "properties/response-undeclared-property-became-optional": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "Apiward doesn't track properties that were only listed in required"
+    },
+    "properties/write-only-property-deprecation-future": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "read-only-write-only/request-required-property-became-non-read-only": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "A required property that stops being readOnly is risky in Apiward (requests must now send it)"
+    },
+    "security/webhook-inherits-root-security": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "Webhook security inheritance is not compared yet"
+    },
+    "stability/added-operation-invalid-stability-level": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "stability/endpoint-stability-stable-to-draft-decreased": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "stability/invalid-non-json-stability-level": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "stability/invalid-stability-level-in-revision": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "stability/property-stability-item-schema-decreased": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "stability/property-stability-stable-to-draft-decreased": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "stability/request-property-stability-invalid-level": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "stability/stability-level-decreased": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "stability/webhook-added-invalid-stability-level": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "stability/webhook-invalid-stability-level": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "stability/webhook-operation-below-threshold": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "stability/webhook-removed-below-threshold": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "stability/webhook-stability-decreased": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "sub-schema-traversal/not-sub-schema-traversal-added-property": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward compares this keyword as a whole (adding restricts, removing relaxes, changing is breaking); oasdiff traverses into it"
+    },
+    "sub-schema-traversal/sub-schema-traversal-deleted-property": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward compares this keyword as a whole (adding restricts, removing relaxes, changing is breaking); oasdiff traverses into it"
+    },
+    "sunset/property-sunset-changed-deleted": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "sunset/property-sunset-changed-to-invalid": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "sunset/property-sunset-changed-with-invalid-stability": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "sunset/sunset-changed-deleted-with-invalid-stability": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "sunset/sunset-changed-earlier-with-invalid-stability": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-stability-level policy (extension); not implemented"
+    },
+    "sunset/sunset-changed-parse-failure-is-one-sided": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "sunset/sunset-deleted": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "sunset/sunset-deleted-for-deprecated-and-renamed-parameter": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "sunset/sunset-deleted-for-deprecated-parameter": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "sunset/sunset-modified-to-invalid-for-deprecated-parameter": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
+    },
+    "type/req-query-param-type-number-to-string": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward does not yet relax type changes for text-serialized values (non-JSON media types, parameters, headers)"
+    },
+    "type/request-body-type-loosely-typed-compatible": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward does not yet relax type changes for text-serialized values (non-JSON media types, parameters, headers)"
+    },
+    "type/request-query-param-multi-type-to-form-explode-array-safe": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward does not yet relax type changes for text-serialized values (non-JSON media types, parameters, headers)"
+    },
+    "type/request-query-param-scalar-to-form-explode-array": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward does not yet relax type changes for text-serialized values (non-JSON media types, parameters, headers)"
+    },
+    "type/response-body-type-loosely-typed-compatible": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "Apiward does not yet relax type changes for text-serialized values (non-JSON media types, parameters, headers)"
+    },
+    "webhooks/webhook-removed-before-sunset": {
+      "oasdiff": "breaking",
+      "apiward": "not breaking",
+      "reason": "Removing a deprecated webhook is risky in Apiward (sunset policy not implemented)"
+    }
+  }
+}
