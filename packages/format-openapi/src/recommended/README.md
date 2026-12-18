@@ -2,7 +2,7 @@
 
 Completeness and good-practice rules (FR-CP-1). They are **not** spec compliance: a spec can be valid and still fail them. Unlike the locked `oas3.x/*` rules, each one can be re-ranked or turned `off` in `.apiward.yaml`. Every finding is a `warn` or `info` by default, so the recommended set never fails CI on its own unless a project raises a severity.
 
-The same rules run on OpenAPI 3.0 and 3.1.
+The same rules run on OpenAPI 3.0, 3.1 and 3.2.
 
 | Rule | Default | Category | Flags |
 |---|---|---|---|

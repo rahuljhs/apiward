@@ -1,6 +1,5 @@
 import {
   get,
-  getEntry,
   isArray,
   isObject,
   isString,
@@ -10,7 +9,7 @@ import {
   type Rule,
   type RuleContext,
 } from "@apiward/engine";
-import { HTTP_METHODS, type Family } from "../types.ts";
+import { operationsOf, type Family } from "../types.ts";
 import { complianceMeta } from "./meta.ts";
 
 interface Located {
@@ -51,14 +50,36 @@ export function pathParamsDeclared(family: Family): Rule {
       "path-templating",
       "Every {variable} in a path must be declared as a required path parameter, and every path parameter must appear in the path; otherwise generated clients and servers can't bind the URL.",
     ),
-    create: (ctx) => ({
+    create: (ctx) => {
+      const reported = new Set<Node>();
+      const shared: PathParam[] = [];
+      const checkRequired = (p: PathParam) => {
+        const required = get(p.node, "required");
+        if ((required?.kind === "scalar" && required.value === true) || reported.has(p.node)) return;
+        reported.add(p.node);
+        ctx.reportAt(p.doc, p.pointer, p.node, `Path parameter "${p.name}" must be marked "required: true"`);
+      };
+      return {
       visit: {
+        // The official 3.2 schema misses an unused shared parameter that has "content"
+        Parameter: (p, visit) => {
+          const name = get(p, "name");
+          const where = get(p, "in");
+          if (family === "3.2" && visit.pointer[0] === "components" && isString(name) && isString(where) && where.value === "path" && get(p, "schema") === undefined) {
+            shared.push({ doc: visit.doc, node: p, pointer: visit.pointer, name: name.value });
+          }
+        },
         Paths: (paths, visit) => {
           if (!isObject(paths)) return;
           for (const entry of paths.entries) {
             if (!entry.key.startsWith("/")) continue;
             const template = entry.key;
-            const inTemplate = new Set([...template.matchAll(/\{([^{}]+)\}/g)].map((m) => m[1] as string));
+            const names = [...template.matchAll(/\{([^{}]+)\}/g)].map((m) => m[1] as string);
+            const inTemplate = new Set(names);
+            if (family === "3.2" && inTemplate.size < names.length) {
+              const twice = names.find((n, i) => names.indexOf(n) !== i);
+              ctx.report(visit, { message: `Path "${template}" uses {${twice}} more than once`, onKey: template });
+            }
             const item = deref(ctx, { doc: visit.doc, node: entry.value, pointer: [...visit.pointer, template] });
             if (item === undefined || !isObject(item.node)) continue;
 
@@ -70,33 +91,31 @@ export function pathParamsDeclared(family: Family): Rule {
               if (!inTemplate.has(p.name)) {
                 ctx.reportAt(p.doc, p.pointer, p.node, `Path parameter "${p.name}" does not appear in the path template "${template}"`);
               }
-              const required = get(p.node, "required");
-              if (!(required?.kind === "scalar" && required.value === true)) {
-                ctx.reportAt(p.doc, p.pointer, p.node, `Path parameter "${p.name}" must be marked "required: true"`);
-              }
+              checkRequired(p);
             };
             shared.forEach(checkDeclared);
 
-            for (const method of HTTP_METHODS) {
-              const op = getEntry(item.node, method);
-              if (op === undefined || !isObject(op.value)) continue;
-              const own = pathParams(ctx, { doc: item.doc, node: op.value, pointer: [...item.pointer, method] });
+            for (const op of operationsOf(item.node, family)) {
+              if (!isObject(op.node)) continue;
+              const own = pathParams(ctx, { doc: item.doc, node: op.node, pointer: [...item.pointer, ...op.path] });
               own.forEach(checkDeclared);
               const declared = new Set([...shared, ...own].map((p) => p.name));
               for (const name of inTemplate) {
                 if (declared.has(name)) continue;
                 ctx.reportAt(
                   item.doc,
-                  item.pointer,
-                  item.node,
-                  `${method.toUpperCase()} ${template} uses {${name}} but declares no "in: path" parameter named "${name}"`,
-                  method,
+                  [...item.pointer, ...op.path.slice(0, -1)],
+                  op.path.length > 1 ? (get(item.node, "additionalOperations") as Node) : item.node,
+                  `${op.method} ${template} uses {${name}} but declares no "in: path" parameter named "${name}"`,
+                  op.path[op.path.length - 1] as string,
                 );
               }
             }
           }
         },
       },
-    }),
+      end: () => shared.forEach(checkRequired),
+      };
+    },
   };
 }

@@ -185,15 +185,16 @@ describe("openapi pack: versions and formats", () => {
     assert.equal(openapiPack.detect("a.json", '{"asyncapi":"3.0.0"}'), 0);
   });
 
-  it("supports 3.0.x and 3.1.x only", () => {
+  it("supports 3.0.x, 3.1.x and 3.2.x", () => {
     assert.equal(familyOf("3.0.3"), "3.0");
     assert.equal(familyOf("3.1.1"), "3.1");
-    assert.equal(openapiPack.supports("3.2.0"), false);
+    assert.equal(familyOf("3.2.1"), "3.2");
+    assert.equal(openapiPack.supports("3.3.0"), false);
     assert.equal(openapiPack.supports("2.0"), false);
   });
 
   it("uses version-prefixed, locked compliance rules with spec citations", () => {
-    for (const [version, prefix] of [["3.0.3", "oas3.0/"], ["3.1.0", "oas3.1/"]] as const) {
+    for (const [version, prefix] of [["3.0.3", "oas3.0/"], ["3.1.0", "oas3.1/"], ["3.2.0", "oas3.2/"]] as const) {
       const rules = openapiPack.compliance(version);
       assert.ok(rules.length >= 20, String(rules.length));
       for (const r of rules) {
@@ -204,7 +205,7 @@ describe("openapi pack: versions and formats", () => {
         assert.ok(r.meta.id.startsWith(prefix), r.meta.id);
         // Only MUSTs are locked; SHOULDs ("warn"/"info") can be turned off (FR-SC-5)
         assert.equal(r.meta.locked, r.meta.severity === "error", r.meta.id);
-        assert.match(r.meta.docs, /^https:\/\/spec\.openapis\.org\/oas\/v3\.[01]\.\d#/);
+        assert.match(r.meta.docs, /^https:\/\/spec\.openapis\.org\/oas\/v3\.[012]\.\d#/);
         assert.ok(r.meta.why.length > 20);
       }
     }

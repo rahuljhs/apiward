@@ -1,4 +1,5 @@
 import { get, getEntry, isArray, isObject, isString, type Document, type Node, type Rule } from "@apiward/engine";
+import { mediaTypeName } from "../rules/util.ts";
 import { hasText, recommendedMeta } from "./meta.ts";
 
 function scanRefs(node: Node, onRef: (ref: string) => void): void {
@@ -12,7 +13,7 @@ function scanRefs(node: Node, onRef: (ref: string) => void): void {
   }
 }
 
-const COMPONENT_KINDS = ["schemas", "responses", "parameters", "examples", "requestBodies", "headers", "links", "callbacks", "pathItems"];
+const COMPONENT_KINDS = ["schemas", "responses", "parameters", "examples", "requestBodies", "headers", "links", "callbacks", "pathItems", "mediaTypes"];
 
 /**
  * Components that nothing outside `components` reaches, directly or through other
@@ -43,10 +44,13 @@ export const unusedComponents: Rule = {
       visit: {
         Schema: (schema, visit) => {
           // discriminator.mapping values name schemas without $ref nodes the walker sees.
-          const mapping = get(get(schema, "discriminator"), "mapping");
-          if (!isObject(mapping) || entry === undefined) return;
+          const disc = get(schema, "discriminator");
+          const mapping = get(disc, "mapping");
+          const fallback = get(disc, "defaultMapping");
+          const values = [...(isObject(mapping) ? mapping.entries.map((e) => e.value) : []), ...(fallback === undefined ? [] : [fallback])];
+          if (entry === undefined) return;
           const from = componentKey(visit.doc, visit.pointer) ?? "#root";
-          for (const { value } of mapping.entries) {
+          for (const value of values) {
             if (!isString(value)) continue;
             const target = value.value.includes("/") || value.value.includes("#") ? ctx.graph.resolve(visit.doc, value.value) : undefined;
             const to = target ? componentKey(target.doc, target.pointer) : `schemas/${value.value}`;
@@ -293,9 +297,9 @@ export const mediaTypeSchema: Rule = {
   create: (ctx) => ({
     visit: {
       MediaType: (media, visit) => {
-        if (get(media, "schema") !== undefined) return;
-        const type = String(visit.pointer[visit.pointer.length - 1] ?? "");
-        if (OPAQUE.test(type)) return;
+        if (get(media, "schema") !== undefined || get(media, "itemSchema") !== undefined) return;
+        const type = mediaTypeName(visit);
+        if (type === undefined || OPAQUE.test(type)) return;
         const inRequest = visit.ancestors.some((a) => a.type === "RequestBody");
         const inParamOrHeader = visit.ancestors.some((a) => a.type === "Parameter" || a.type === "Header");
         const what = inParamOrHeader ? "Parameter content" : inRequest ? "Request body" : "Response";

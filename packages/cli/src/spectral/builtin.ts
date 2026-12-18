@@ -17,7 +17,7 @@ export interface BuiltIn {
   readonly missing?: string;
 }
 
-const METHODS = "['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']";
+const METHODS = "['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace', 'query']";
 const OPERATION = `$.paths[*]${METHODS}`;
 const MARKDOWN = "$..['description', 'title']";
 
@@ -73,7 +73,10 @@ export const BUILT_IN: Readonly<Record<string, BuiltIn>> = {
     definition: {
       message: "An example needs either value or externalValue",
       given: ["$.components.examples[*]", "$.paths[*][*]..content[*].examples[*]", "$.paths[*][*]..parameters[*].examples[*]", "$.components.parameters[*].examples[*]", "$.paths[*][*]..headers[*].examples[*]", "$.components.headers[*].examples[*]"],
-      then: { function: "xor", properties: ["externalValue", "value"] },
+      then: [
+        { function: "or", properties: ["externalValue", "value", "dataValue", "serializedValue"] }, // the last two: OpenAPI 3.2
+        { function: "schema", schema: { not: { required: ["externalValue", "value"] } } },
+      ],
     },
   },
   "oas3-operation-security-defined": { compliance: "security-schemes-defined" },
@@ -88,13 +91,13 @@ export const BUILT_IN: Readonly<Record<string, BuiltIn>> = {
   "oas3-callbacks-in-callbacks": { definition: { message: "A callback must not define callbacks itself", given: `${OPERATION}.callbacks[*][*][*].callbacks`, then: { function: "undefined" } } },
   "oas3_1-servers-in-webhook": { definition: { message: "Servers have no meaning in a webhook", given: ["$.webhooks.servers", "$.webhooks[*][*].servers"], then: { function: "undefined" } } },
   "oas3_1-callbacks-in-webhook": { definition: { message: "Callbacks have no meaning in a webhook", given: "$.webhooks[*][*].callbacks", then: { function: "undefined" } } },
-  "oas3_2-no-deprecated-xml-attribute": { missing: "OpenAPI 3.2 is not supported yet" },
+  "oas3_2-no-deprecated-xml-attribute": { missing: "Apiward has no rule for the XML fields that OpenAPI 3.2 deprecates" },
 };
 
 /** Aliases a ruleset gets by extending `spectral:oas` (OpenAPI 3 variants). */
 export const ALIASES: Readonly<Record<string, readonly string[]>> = {
   PathItem: ["$.paths[*]"],
-  OperationObject: ["#PathItem[get,put,post,delete,options,head,patch,trace]"],
+  OperationObject: ["#PathItem[get,put,post,delete,options,head,patch,trace,query]", "#PathItem.additionalOperations[*]"],
   SecurityRequirementObject: ["$.security[*]", "#OperationObject.security[*]"],
   ResponseObject: ["#OperationObject.responses[*]", "$.components.responses[*]"],
   LinkObject: ["$.components.links[*]", "#ResponseObject.links[*]"],

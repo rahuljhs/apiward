@@ -11,12 +11,13 @@ interface Use {
 
 /** "GET /pets" when the operation sits under a path; otherwise file#pointer. */
 function label(visit: Visit): string {
-  const n = visit.ancestors.length;
+  // An operation under `additionalOperations` is one level deeper
+  const n = visit.ancestors.length - (visit.ancestors.at(-1)?.type === "OperationMap" ? 1 : 0);
   const item = visit.ancestors[n - 1];
   const owner = visit.ancestors[n - 2];
   if (item?.type === "PathItem" && owner !== undefined && typeof item.key === "string") {
     const where = owner.type === "Webhooks" ? `webhook "${String(owner.key)}"` : String(owner.key);
-    return `${item.key.toUpperCase()} ${where}`;
+    return `${item.key === "additionalOperations" ? String(visit.ancestors.at(-1)?.key) : item.key.toUpperCase()} ${where}`;
   }
   const file = visit.doc.uri.slice(visit.doc.uri.lastIndexOf("/") + 1);
   return `${file}#${encodePointer(visit.pointer)}`;

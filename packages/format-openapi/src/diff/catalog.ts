@@ -9,7 +9,7 @@ import {
   type Node,
   type RawChange,
 } from "@apiward/engine";
-import { HTTP_METHODS } from "../types.ts";
+import { operationsOf } from "../types.ts";
 import { OPENAPI_CHANGE_KINDS } from "./kinds.ts";
 import { derefPure, SchemaDiffer, type Dir, type SchemaChange } from "./schema.ts";
 
@@ -27,6 +27,7 @@ export const openapiChangeCatalog: ChangeCatalog = {
 const IGNORED_HEADERS = new Set(["accept", "content-type", "authorization"]);
 
 interface Operation {
+  /** As sent: "GET", or any method in OAS 3.2 `additionalOperations`. */
   readonly method: string;
   /** Path template as written, e.g. /orders/{orderId}. */
   readonly template: string;
@@ -37,9 +38,6 @@ interface Operation {
   /** OAS 3.1 webhook: the API sends the request and receives the response, so directions flip. */
   readonly webhook: boolean;
 }
-
-/** OAS 3.2 adds QUERY; harmless for earlier versions. */
-const METHODS = [...HTTP_METHODS, "query"] as const;
 
 interface Param {
   readonly key: string;
@@ -116,11 +114,10 @@ class OpenApiDiff {
       if (!webhook && !e.key.startsWith("/")) continue;
       if (e.key.startsWith("x-")) continue;
       const item = derefPure(graph, { doc: root, pointer: [section, e.key], node: e.value });
-      for (const method of METHODS) {
-        const op = get(item.node, method);
-        if (op?.kind !== "object") continue;
+      for (const { method, path, node: op } of operationsOf(item.node)) {
+        if (op.kind !== "object") continue;
         const key = webhook ? `webhook ${e.key}` : normalizeTemplate(e.key);
-        ops.push({ method, template: e.key, key, loc: loc(item, [method], op), pathItem: item, webhook });
+        ops.push({ method, template: e.key, key, loc: loc(item, path, op), pathItem: item, webhook });
       }
     }
     return ops;
@@ -178,6 +175,7 @@ class OpenApiDiff {
           const idx = positions.indexOf(name);
           if (idx >= 0) key = `path:#${idx}`;
         }
+        if (where === "querystring") key = where; // at most one, and its name is never sent
         byKey.set(key, { key, name, in: where, loc: p }); // operation level overrides path level
       });
     }
@@ -216,8 +214,8 @@ class OpenApiDiff {
       if (!isTrue(get(bp.loc.node, "deprecated")) && isTrue(get(ap.loc.node, "deprecated"))) {
         this.push({ kind: "request-parameter-deprecated", direction: "input", message: `${cap(desc(ap))} was marked deprecated in ${group}`, ...sides });
       }
-      const bs = paramSchema(bp.loc);
-      const as = paramSchema(ap.loc);
+      const bs = paramSchema(this.before, bp.loc);
+      const as = paramSchema(this.after, ap.loc);
       if (bs !== undefined && as !== undefined) {
         this.schemaChanges(this.schemas.compare(bs, as, "input"), "input", desc(ap), "", group, subj(ap));
       }
@@ -257,11 +255,11 @@ class OpenApiDiff {
   private content(b: Located, a: Located, dir: Dir, what: string, group: string, subject: string): void {
     const bc = get(b.node, "content");
     const ac = get(a.node, "content");
-    const entries = (parent: Located, n: Node | undefined) =>
-      n?.kind === "object" ? n.entries.map((e) => ({ key: essence(e.key), label: e.key, loc: loc(parent, ["content", e.key], e.value) })) : [];
+    const entries = (graph: ApiGraph, parent: Located, n: Node | undefined) =>
+      n?.kind === "object" ? n.entries.map((e) => ({ key: essence(e.key), label: e.key, loc: derefPure(graph, loc(parent, ["content", e.key], e.value)) })) : [];
     const full = (t: string) => t.replace(/\s+/g, "").toLowerCase();
     // Exact names first: `application/json` and `application/json;stream=watch` can both be there
-    const exact = matchBy(entries(b, bc), entries(a, ac), (x) => full(x.label));
+    const exact = matchBy(entries(this.before, b, bc), entries(this.after, a, ac), (x) => full(x.label));
     const rest = matchBy(exact.removed, exact.added, (x) => x.key);
     const left = (all: typeof exact.removed, used: typeof exact.removed) => all.filter((x) => !used.includes(x));
     const m = {
@@ -279,9 +277,7 @@ class OpenApiDiff {
       if (full(x.label) !== full(y.label)) {
         this.push({ kind: "media-type-parameters-changed", direction: dir, message: `Media type ${x.label} changed to ${y.label} in the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: x.loc, after: y.loc });
       }
-      const anySchema = (n: Node | undefined) => (n?.kind === "scalar" && n.value === true ? undefined : n);
-      const bs = anySchema(get(x.loc.node, "schema"));
-      const as = anySchema(get(y.loc.node, "schema"));
+      const [bs, as] = contentSchemas(this.before, x.loc, this.after, y.loc);
       const label = m.matched.length > 1 ? `${what} (${y.label})` : what;
       if (bs === undefined && as === undefined) continue;
       if (bs === undefined || as === undefined) {
@@ -293,7 +289,7 @@ class OpenApiDiff {
         continue;
       }
       this.schemaChanges(
-        this.schemas.compare(loc(x.loc, ["schema"], bs), loc(y.loc, ["schema"], as), dir),
+        this.schemas.compare(bs, as, dir),
         dir,
         label,
         `${dir === "input" ? "request" : "response"} property`,
@@ -363,8 +359,8 @@ class OpenApiDiff {
       if (isTrue(get(x.loc.node, "required")) && !isTrue(get(y.loc.node, "required"))) {
         this.push({ kind: "response-header-became-optional", direction: "output", message: `Response header ${y.label} of the ${status} response of ${group} is no longer required`, subject: hs, group, before: x.loc, after: y.loc });
       }
-      const bs = paramSchema(x.loc);
-      const as = paramSchema(y.loc);
+      const bs = paramSchema(this.before, x.loc);
+      const as = paramSchema(this.after, y.loc);
       if (bs !== undefined && as !== undefined) {
         this.schemaChanges(this.schemas.compare(bs, as, "output"), "output", `response header ${y.label}`, "", group, hs);
       }
@@ -382,11 +378,12 @@ class OpenApiDiff {
       if (n?.kind !== "array") return out;
       for (const r of n.items) {
         if (r.kind !== "object") continue;
-        const key = r.entries.map((e) => e.key).sort().join(" + ");
+        const nameOf = (k: string) => k.replace(/^#\/components\/securitySchemes\//, ""); // 3.2 also allows the URI
+        const key = r.entries.map((e) => nameOf(e.key)).sort().join(" + ");
         if (out.has(key)) continue;
         const scopes = new Map<string, Set<string>>();
         for (const e of r.entries) {
-          scopes.set(e.key, new Set(e.value.kind === "array" ? e.value.items.map((s) => String(s.kind === "scalar" ? s.value : "")) : []));
+          scopes.set(nameOf(e.key), new Set(e.value.kind === "array" ? e.value.items.map((s) => String(s.kind === "scalar" ? s.value : "")) : []));
         }
         out.set(key, scopes);
       }
@@ -450,10 +447,12 @@ class OpenApiDiff {
         const out = new Map<string, string>();
         const oidc = getString(n, "openIdConnectUrl");
         if (oidc !== undefined) out.set("openIdConnectUrl", oidc);
+        const metadata = getString(n, "oauth2MetadataUrl");
+        if (metadata !== undefined) out.set("oauth2MetadataUrl", metadata);
         const flows = get(n, "flows");
         if (flows?.kind === "object") {
           for (const f of flows.entries) {
-            for (const u of ["authorizationUrl", "tokenUrl", "refreshUrl"]) {
+            for (const u of ["authorizationUrl", "deviceAuthorizationUrl", "tokenUrl", "refreshUrl"]) {
               const v = getString(f.value, u);
               if (v !== undefined) out.set(`${f.key}.${u}`, v);
             }
@@ -517,23 +516,49 @@ function isTrue(n: Node | undefined): boolean {
   return n?.kind === "scalar" && n.value === true;
 }
 
+/**
+ * The schemas to compare for one media type. From OAS 3.2, `itemSchema` describes each
+ * item of a stream. Before, people wrote that as the `schema` itself or as an array of
+ * items, so moving to `itemSchema` compares those instead of reporting a lost schema.
+ */
+function contentSchemas(bg: ApiGraph, b: Located, ag: ApiGraph, a: Located): [Located | undefined, Located | undefined] {
+  const at = (l: Located, key: string) => {
+    const n = get(l.node, key);
+    return n === undefined || (n.kind === "scalar" && n.value === true) ? undefined : loc(l, [key], n);
+  };
+  const bs = at(b, "schema");
+  const as = at(a, "schema");
+  if (bs !== undefined && as !== undefined) return [bs, as];
+  const bi = at(b, "itemSchema");
+  const ai = at(a, "itemSchema");
+  const itemsOf = (graph: ApiGraph, schema: Located): Located => {
+    const s = derefPure(graph, schema);
+    return getString(s.node, "type") === "array" ? (at(s, "items") ?? s) : schema;
+  };
+  if (bs === undefined && as === undefined) return [bi, ai];
+  if (bs !== undefined) return ai === undefined ? [bs, undefined] : bi === undefined ? [itemsOf(bg, bs), ai] : [bi, ai];
+  return bi === undefined ? [undefined, as] : ai === undefined ? [bi, itemsOf(ag, as as Located)] : [bi, ai];
+}
+
 /** Schema of a parameter or header: `schema`, or the schema of its single `content` entry. */
-function paramSchema(p: Located): Located | undefined {
+function paramSchema(graph: ApiGraph, p: Located): Located | undefined {
   const s = get(p.node, "schema");
   if (s !== undefined) return loc(p, ["schema"], s);
   const content = get(p.node, "content");
   if (content?.kind !== "object") return undefined;
   const e = content.entries[0];
-  const cs = get(e?.value, "schema");
-  return e === undefined || cs === undefined ? undefined : loc(p, ["content", e.key, "schema"], cs);
+  if (e === undefined) return undefined;
+  const media = derefPure(graph, loc(p, ["content", e.key], e.value));
+  const cs = get(media.node, "schema");
+  return cs === undefined ? undefined : loc(media, ["schema"], cs);
 }
 
 function label(op: Operation): string {
-  return `${op.method.toUpperCase()} ${op.template}`;
+  return `${op.method} ${op.template}`;
 }
 
 function subjectOf(op: Operation): string {
-  return `${op.method.toUpperCase()} ${op.key}`;
+  return `${op.method} ${op.key}`;
 }
 
 function cap(s: string): string {

@@ -43,7 +43,7 @@ const packs: readonly FormatPack[] = [openapiPack, graphqlPack];
 
 const VERSION = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
 
-const HELP = `apiward ${VERSION}: API contract validator (OpenAPI 3.0/3.1, GraphQL SDL)
+const HELP = `apiward ${VERSION}: API contract validator (OpenAPI 3.0/3.1/3.2, GraphQL SDL)
 
 Usage:
   apiward init                         Find API descriptions and write .apiward.yaml
@@ -499,7 +499,7 @@ function runExplain(args: string[]): number {
   if (id === undefined) throw new UsageError("explain needs a rule ID, e.g. apiward explain oas3.1/path-params-declared");
   const metas = new Map<string, RuleMeta>();
   for (const pack of packs) {
-    for (const version of ["3.0.0", "3.1.0", GRAPHQL_EDITION]) {
+    for (const version of ["3.0.0", "3.1.0", "3.2.0", GRAPHQL_EDITION]) {
       if (!pack.supports(version)) continue;
       for (const rule of [...pack.compliance(version), ...(pack.recommended?.(version) ?? [])]) metas.set(rule.meta.id, rule.meta);
     }

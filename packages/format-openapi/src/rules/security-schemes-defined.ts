@@ -1,4 +1,5 @@
 import { get, getEntry, isObject, type Rule } from "@apiward/engine";
+import { isUnchecked, splitRef } from "../assemble.ts";
 import type { Family } from "../types.ts";
 import { complianceMeta } from "./meta.ts";
 
@@ -18,6 +19,13 @@ export function securitySchemesDefined(family: Family): Rule {
             if (!isObject(req)) return;
             for (const { key } of req.entries) {
               if (getEntry(schemes, key) !== undefined) continue;
+              // 3.2: a name that isn't a component may be the URI of a scheme
+              if (family === "3.2" && /[/#]/.test(key)) {
+                if (ctx.graph.resolve(visit.doc, key) !== undefined) continue;
+                if (isUnchecked(ctx.graph, visit.doc, splitRef(key).uriPart)) continue;
+                ctx.report(visit, { message: `Security scheme "${key}" is not defined in components.securitySchemes, and can't be resolved as a URI`, onKey: key });
+                continue;
+              }
               ctx.report(visit, { message: `Security scheme "${key}" is not defined in components.securitySchemes`, onKey: key });
             }
           },

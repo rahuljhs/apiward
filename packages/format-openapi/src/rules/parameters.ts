@@ -91,6 +91,10 @@ const STYLES: Record<string, readonly string[]> = {
   cookie: ["form"],
 };
 
+function stylesFor(family: Family, where: string): readonly string[] | undefined {
+  return family === "3.2" && where === "cookie" ? ["form", "cookie"] : STYLES[where];
+}
+
 /** `style` must be allowed for the parameter's location (Style Values table). */
 export function parameterStyleValid(family: Family): Rule {
   return {
@@ -111,7 +115,7 @@ export function parameterStyleValid(family: Family): Rule {
           }
           const style = str(node, "style");
           if (where === undefined || style === undefined) return;
-          const allowed = STYLES[where];
+          const allowed = stylesFor(family, where);
           if (allowed === undefined || allowed.includes(style)) return;
           ctx.report(visit, {
             node: get(node, "style"),
