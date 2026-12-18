@@ -259,7 +259,16 @@ class OpenApiDiff {
     const ac = get(a.node, "content");
     const entries = (parent: Located, n: Node | undefined) =>
       n?.kind === "object" ? n.entries.map((e) => ({ key: essence(e.key), label: e.key, loc: loc(parent, ["content", e.key], e.value) })) : [];
-    const m = matchBy(entries(b, bc), entries(a, ac), (x) => x.key);
+    const full = (t: string) => t.replace(/\s+/g, "").toLowerCase();
+    // Exact names first: `application/json` and `application/json;stream=watch` can both be there
+    const exact = matchBy(entries(b, bc), entries(a, ac), (x) => full(x.label));
+    const rest = matchBy(exact.removed, exact.added, (x) => x.key);
+    const left = (all: typeof exact.removed, used: typeof exact.removed) => all.filter((x) => !used.includes(x));
+    const m = {
+      matched: [...exact.matched, ...rest.matched],
+      removed: left(exact.removed, rest.matched.map(([x]) => x)),
+      added: left(exact.added, rest.matched.map(([, y]) => y)),
+    };
     for (const x of m.removed) {
       this.push({ kind: "media-type-removed", direction: dir, message: `Media type ${x.label} was removed from the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: x.loc, after: a });
     }
@@ -267,7 +276,6 @@ class OpenApiDiff {
       this.push({ kind: "media-type-added", direction: dir, message: `Media type ${x.label} was added to the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: b, after: x.loc });
     }
     for (const [x, y] of m.matched) {
-      const full = (t: string) => t.replace(/\s+/g, "").toLowerCase();
       if (full(x.label) !== full(y.label)) {
         this.push({ kind: "media-type-parameters-changed", direction: dir, message: `Media type ${x.label} changed to ${y.label} in the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: x.loc, after: y.loc });
       }

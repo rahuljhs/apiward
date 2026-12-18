@@ -24,11 +24,20 @@ const LOWER = ["minLength", "minItems", "minimum", "minProperties", "minContains
 const ANNOTATION_KEYS = new Set(["$ref", "description", "summary", "title", "example", "examples", "externalDocs"]);
 const MAX_LAYERS = 64;
 const NULLABILITY: ReadonlySet<string> = new Set(["nullable-added", "nullable-removed"]);
-/** Keywords compared as a whole: adding restricts, removing relaxes, changing may do either. */
-const GENERIC_KEYWORDS = [
-  "not", "if", "then", "else", "dependentRequired", "dependentSchemas", "patternProperties", "propertyNames",
-  "contains", "unevaluatedProperties", "unevaluatedItems", "prefixItems", "contentSchema", "contentMediaType", "contentEncoding",
-] as const;
+/**
+ * Keywords without a change kind of their own: adding one restricts, removing
+ * one relaxes. What a change inside one means depends on what it holds:
+ * - `value`: plain data, compared as a whole;
+ * - `schema`, `map`, `list`: schemas that values must match, compared like any other schema;
+ * - `condition`, `conditions`: schemas whose effect isn't direct (`not` inverts it),
+ *   so any change inside may go either way.
+ */
+const GENERIC_KEYWORDS = {
+  not: "condition", if: "condition", then: "condition", else: "condition", dependentSchemas: "conditions",
+  dependentRequired: "value", contentMediaType: "value", contentEncoding: "value",
+  patternProperties: "map", prefixItems: "list",
+  propertyNames: "schema", contains: "schema", unevaluatedProperties: "schema", unevaluatedItems: "schema", contentSchema: "schema",
+} as const;
 
 export function refOf(node: Node | undefined): string | undefined {
   const r = get(node, "$ref");
@@ -58,6 +67,8 @@ export function derefPure(graph: ApiGraph, loc: Located): Located {
 interface View {
   readonly layers: readonly Located[];
   readonly properties: Map<string, Located>;
+  /** Further definitions of a property by other `allOf` members; they apply as well. */
+  readonly more: Map<string, Located[]>;
   readonly required: Set<string>;
 }
 
@@ -84,18 +95,21 @@ function viewOf(graph: ApiGraph, loc: Located): View {
   const layers: Located[] = [];
   layersOf(graph, loc, layers, new Set());
   const properties = new Map<string, Located>();
+  const more = new Map<string, Located[]>();
   const required = new Set<string>();
   for (const l of layers) {
     const props = get(l.node, "properties");
     if (props?.kind === "object") {
       for (const e of props.entries) {
-        if (!properties.has(e.key)) properties.set(e.key, child(l, ["properties", e.key], e.value));
+        const loc = child(l, ["properties", e.key], e.value);
+        if (!properties.has(e.key)) properties.set(e.key, loc);
+        else more.set(e.key, [...(more.get(e.key) ?? []), loc]);
       }
     }
     const req = get(l.node, "required");
     if (req?.kind === "array") for (const r of req.items) if (r.kind === "scalar" && typeof r.value === "string") required.add(r.value);
   }
-  return { layers, properties, required };
+  return { layers, properties, more, required };
 }
 
 /** First layer that sets `key`. */
@@ -131,7 +145,11 @@ function covered(type: string, by: Set<string>): boolean {
   return by.has(type) || (type === "integer" && by.has("number"));
 }
 
-const json = (v: unknown) => JSON.stringify(v);
+/** JSON text that is the same whatever order an object's keys are written in. */
+const json = (v: unknown) =>
+  JSON.stringify(v, (_key, x: unknown) =>
+    typeof x === "object" && x !== null && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x,
+  );
 
 /** Compares two schemas structurally, following references on both sides. */
 interface Edge {
@@ -425,13 +443,22 @@ export class SchemaDiffer {
       else if (af === undefined) add("format-removed", `no longer has format ${json(bf)}`);
       else add("format-changed", `format changed from ${json(bf)} to ${json(af)}`);
     }
-    for (const kw of GENERIC_KEYWORDS) {
-      const x = json(scalar(bv, kw));
-      const y = json(scalar(av, kw));
-      if (x === y) continue;
+    for (const [kw, holds] of Object.entries(GENERIC_KEYWORDS)) {
+      const x = first(bv, kw);
+      const y = first(av, kw);
+      if (x === undefined && y === undefined) continue;
       if (x === undefined) add("constraint-tightened", `${kw} was added`);
       else if (y === undefined) add("constraint-loosened", `${kw} was removed`);
-      else add("constraint-changed", `${kw} changed`);
+      else if (holds === "value") {
+        if (json(toValue(x.node)) !== json(toValue(y.node))) add("constraint-changed", `${kw} changed`);
+      } else {
+        const pairs = schemaPairs(kw, x.loc, y.loc);
+        if (pairs === undefined) {
+          if (json(toValue(x.node)) !== json(toValue(y.node))) add("constraint-changed", `${kw} changed`);
+        } else if (holds === "condition" || holds === "conditions") {
+          if (pairs.some((e) => this.hasChanges(e.b, e.a, dir))) add("constraint-changed", `changed its \`${kw}\` condition`);
+        } else children.push(...pairs);
+      }
     }
     const bx = first(bv, "x-extensible-enum")?.node;
     const ax = first(av, "x-extensible-enum")?.node;
@@ -492,6 +519,10 @@ export class SchemaDiffer {
       } else if (!breq && areq) out.push({ kind: "property-became-required", path: [name], detail: "became required", before: bl, after: al });
       else if (breq && !areq) out.push({ kind: "property-became-optional", path: [name], detail: "became optional", before: bl, after: al });
       children.push({ prefix: [name], b: bl, a: al });
+      const bmore = bv.more.get(name) ?? [];
+      const amore = av.more.get(name) ?? [];
+      // With a definition more or less there is no telling which belong together
+      if (bmore.length === amore.length) bmore.forEach((x, i) => children.push({ prefix: [name], b: x, a: amore[i] as Located }));
     }
     for (const [name, al] of av.properties) {
       if (bv.properties.has(name) || visible(av, name, al) !== "visible") continue;
@@ -557,29 +588,56 @@ interface Variant {
 }
 
 /**
- * Match variants by $ref, title or position; then pair leftovers that are
- * structurally identical (an inline schema moved to a component).
+ * Pairs of schemas below a keyword that holds one schema, a list or a map of
+ * them; undefined if the two sides don't hold the same places.
+ */
+function schemaPairs(kw: string, b: Located, a: Located): Edge[] | undefined {
+  const holds = GENERIC_KEYWORDS[kw as keyof typeof GENERIC_KEYWORDS];
+  if (holds === "list") {
+    if (b.node.kind !== "array" || a.node.kind !== "array" || b.node.items.length !== a.node.items.length) return undefined;
+    const items = a.node.items;
+    return b.node.items.map((n, i) => ({ prefix: [`(${kw} ${i + 1})`], b: child(b, [i], n), a: child(a, [i], items[i] as Node) }));
+  }
+  if (holds === "map" || holds === "conditions") {
+    if (b.node.kind !== "object" || a.node.kind !== "object" || b.node.entries.length !== a.node.entries.length) return undefined;
+    const out: Edge[] = [];
+    for (const e of b.node.entries) {
+      const other = get(a.node, e.key);
+      if (other === undefined) return undefined;
+      out.push({ prefix: [`(${kw} ${json(e.key)})`], b: child(b, [e.key], e.value), a: child(a, [e.key], other) });
+    }
+    return out;
+  }
+  return [{ prefix: [`(${kw})`], b, a }];
+}
+
+/**
+ * Match variants by $ref; then those that are structurally identical (so
+ * reordering, inserting one, or moving an inline schema to a component isn't a
+ * change); then by title or position, in order where several share a title.
  */
 function matchVariants<T extends Variant>(bl: readonly T[], al: readonly T[], same: (x: T, y: T) => boolean) {
-  const amap = new Map(al.map((y) => [y.key, y]));
   const matched: [T, T][] = [];
-  const removed: T[] = [];
-  const used = new Set<T>();
-  for (const x of bl) {
-    const y = amap.get(x.key);
-    if (y !== undefined && !used.has(y)) {
-      matched.push([x, y]);
-      used.add(y);
-    } else removed.push(x);
-  }
-  let added = al.filter((y) => !used.has(y));
-  const stillRemoved: T[] = [];
-  for (const x of removed) {
-    const y = added.find((c) => same(x, c));
-    if (y === undefined) stillRemoved.push(x);
-    else added = added.filter((c) => c !== y);
-  }
-  return { matched, removed: stillRemoved, added };
+  let removed = [...bl];
+  let added = [...al];
+  const pass = (pairs: (x: T, y: T) => boolean) => {
+    const left: T[] = [];
+    for (const x of removed) {
+      const y = added.find((c) => pairs(x, c));
+      if (y === undefined) left.push(x);
+      else {
+        matched.push([x, y]);
+        added = added.filter((c) => c !== y);
+      }
+    }
+    removed = left;
+  };
+  const isRef = (v: T) => !v.key.startsWith("title:") && !/^#\d+$/.test(v.key);
+  pass((x, y) => isRef(x) && x.key === y.key);
+  pass((x, y) => x.key === y.key && same(x, y));
+  pass(same);
+  pass((x, y) => x.key === y.key);
+  return { matched, removed, added };
 }
 
 function trueNode(at: Node): Node {
@@ -592,6 +650,7 @@ function isFalseNode(n: Node): boolean {
 
 function refName(key: string): string | undefined {
   if (key.startsWith("#") && !key.startsWith("#/")) return undefined;
+  if (key.startsWith("title:")) return `"${key.slice("title:".length)}"`;
   const last = key.split("/").pop() ?? key;
   return `"${last.replace(/~1/g, "/").replace(/~0/g, "~")}"`;
 }

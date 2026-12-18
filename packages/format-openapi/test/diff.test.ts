@@ -394,3 +394,83 @@ describe("openapi diff: policy and changelog", () => {
     );
   });
 });
+
+// Found by replaying the real histories of public APIs (scripts/history.ts).
+describe("OpenAPI diff: cases from real API histories", () => {
+  const ref = { $ref: "#/components/schemas/T" };
+  /** The messages for POST /a with this request body, as "class kind". */
+  const body = async (before: unknown, after: unknown, t: [unknown, unknown] = [{ type: "string" }, { type: "string" }]) => {
+    const api = (schema: unknown, T: unknown) =>
+      JSON.stringify({
+        openapi: "3.1.0",
+        info: { title: "T", version: "1" },
+        paths: { "/a": { post: { requestBody: { content: { "application/json": { schema } } }, responses: { "200": { description: "ok" } } } } },
+        components: { schemas: { T, Base: { type: "object", properties: { x: { type: ["string", "integer"] } } } } },
+      });
+    return (await diff(api(before, t[0]), api(after, t[1]))).result.changes.map((c) => `${c.class} ${c.kind}`);
+  };
+
+  it("variants that share a title are matched by content (OpenAI embeddings input)", async () => {
+    const array = (items: unknown) => ({ title: "array", type: "array", items });
+    const oneOf = [{ title: "string", type: "string" }, array({ type: "string" }), array({ type: "integer" }), array(array({ type: "integer" }))];
+    assert.deepEqual(await body({ oneOf }, { oneOf }), []);
+    assert.deepEqual(await body({ oneOf }, { oneOf: [...oneOf].reverse() }), []);
+    assert.deepEqual(await body({ oneOf }, { oneOf: oneOf.filter((_, i) => i !== 2) }), ["breaking variant-removed"]);
+  });
+
+  it("an inline variant inserted first is one addition, not a change to all of them", async () => {
+    const before = { oneOf: [{ type: "string" }, { type: "integer" }] };
+    const after = { oneOf: [{ type: "boolean" }, ...before.oneOf] };
+    assert.deepEqual((await body(before, after)).sort(), ["safe type-widened", "safe variant-added"]);
+  });
+
+  it("key order in a discriminator mapping doesn't matter; its content does (Adyen, Plaid)", async () => {
+    const d = (mapping: object) => ({ oneOf: [ref], discriminator: { propertyName: "type", mapping } });
+    assert.deepEqual(await body(d({ a: "A", b: "B" }), d({ b: "B", a: "A" })), []);
+    assert.deepEqual(await body(d({ a: "A" }), d({ a: "B" })), ["risky discriminator-changed"]);
+  });
+
+  it("changes behind a $ref are found inside every schema keyword", async () => {
+    const schemas: Record<string, unknown> = {
+      prefixItems: [ref],
+      patternProperties: { "^a": ref },
+      contains: ref,
+      propertyNames: ref,
+      unevaluatedProperties: ref,
+      unevaluatedItems: ref,
+    };
+    for (const [kw, value] of Object.entries(schemas)) {
+      assert.deepEqual(await body({ [kw]: value }, { [kw]: value }, [{ type: "string" }, { type: "integer" }]), ["breaking type-changed"], kw);
+    }
+    for (const [kw, value] of Object.entries({ not: ref, if: ref, then: ref, else: ref, dependentSchemas: { a: ref } })) {
+      assert.deepEqual(await body({ [kw]: value }, { [kw]: value }, [{ type: "string" }, { type: "integer" }]), ["breaking constraint-changed"], kw);
+    }
+  });
+
+  it("a description inside a schema keyword isn't a contract change", async () => {
+    for (const wrap of [(s: object) => ({ prefixItems: [s] }), (s: object) => ({ not: s }), (s: object) => ({ patternProperties: { "^a": s } })]) {
+      assert.deepEqual(await body(wrap({ type: "string", description: "old" }), wrap({ type: "string", description: "new" })), []);
+    }
+  });
+
+  it("a property defined by two allOf members is compared in both (Plaid InvestmentAccount)", async () => {
+    const schema = { allOf: [{ $ref: "#/components/schemas/Base" }, { type: "object", properties: { x: ref } }] };
+    assert.deepEqual(await body(schema, schema, [{ type: "string" }, { type: "integer" }]), ["breaking type-changed"]);
+  });
+
+  it("wrapping a $ref in allOf to annotate it is not a change (Plaid)", async () => {
+    assert.deepEqual(await body({ type: "object", properties: { n: ref } }, { type: "object", properties: { n: { "x-hidden": true, allOf: [ref] } } }), []);
+  });
+
+  it("media types that differ only in parameters are separate (Kubernetes watch streams)", async () => {
+    const api = (content: Record<string, unknown>) =>
+      JSON.stringify({ openapi: "3.0.3", info: { title: "T", version: "1" }, paths: { "/a": { get: { responses: { "200": { description: "ok", content } } } } } });
+    const json = { schema: { type: "object" } };
+    const both = { "application/json": json, "application/json;stream=watch": json };
+    const kinds = async (b: Record<string, unknown>, a: Record<string, unknown>) => (await diff(api(b), api(a))).result.changes.map((c) => c.kind);
+    assert.deepEqual(await kinds(both, { "application/json;stream=watch": json, "application/json": json }), []);
+    assert.deepEqual(await kinds(both, { "application/json": json }), ["media-type-removed"]);
+    assert.deepEqual(await kinds(both, { ...both, "application/json;stream=watch": { schema: { type: "array" } } }), ["type-changed"]);
+    assert.deepEqual(await kinds({ "application/json": json }, { "application/json; charset=utf-8": json }), ["media-type-parameters-changed"]);
+  });
+});

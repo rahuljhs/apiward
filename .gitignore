@@ -15,3 +15,6 @@ vendor/openapi-corpus/specs/
 
 # npm package build output (npm run build)
 build/
+
+# Real API histories (npm run history:fetch); pinned in vendor/openapi-history/manifest.json
+vendor/openapi-history/specs/
