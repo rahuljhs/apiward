@@ -50,7 +50,8 @@ Prove the architecture end to end on real data before building the remaining par
 
 ## Phase 5: v1.2, reviewers and the web (playground moved ahead of Phase 4, 2026-12-18)
 - [x] Static web playground on GitHub Pages: drop a folder, paste or open by URL; config, custom rules, waivers, baselines, share links, SARIF; browser-tested in CI (D2) ✔
-- [ ] Grow the playground into the web reviewer app (breaking-change diff view, review flow)
+- [x] Playground: compare an old and a new version, and Fix buttons
+- [ ] Grow the playground into the web reviewer app (review flow)
 - [ ] Waivers with expiry and approval
 - [x] OpenAPI 3.2
 - [ ] Swagger 2.0

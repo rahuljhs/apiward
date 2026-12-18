@@ -1,14 +1,14 @@
 import { basename, dirname } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { at, check, decodePointer, editFor, fixesFor, get, getEntry, HostError, isString, positionAt, type ApiConfig, type ApiGraph, type ApiSpec, type Change, type CheckOptions, type Document, type FormatPack, type Host, type Issue, type Node, type Position, type ProjectConfig, type RuleMeta, type Target } from "@apiward/engine";
+import { at, check, decodePointer, editFor, fixesFor, get, getEntry, HostError, isString, positionAt, type ApiConfig, type ApiGraph, type ApiSpec, type Change, type CheckOptions, type Document, type FormatPack, type Host, type Issue, type Node, type Place, type Position, type ProjectConfig, type RuleMeta, type Target } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 import { ConfigProblem, findConfig, readConfig, type ProjectRun } from "../project.ts";
 import { builtInRules, host as disk, packs, prepare, today, VERSION, withProjectRules } from "../runner.ts";
 import { sandboxUnsupported } from "../sandbox/index.ts";
 import { findBase } from "../base.ts";
 import { accepting } from "./accept.ts";
-import { Baseline, type Place } from "./breaking.ts";
+import { Baseline } from "./breaking.ts";
 import { readMessages, writeMessage, type Message } from "./rpc.ts";
 
 /**

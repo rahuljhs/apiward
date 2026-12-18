@@ -206,6 +206,53 @@ try {
   p = await page();
   expect(p.files.join() === "api.yaml" && (await evaluate<string>("document.getElementById('ruleset').value")) === "compliance", "share links restore files and settings", p.files.join());
 
+  // Breaking changes: the sample, an edit, and a share link with both versions.
+  const cards = "[...document.querySelectorAll('.issue .rid')].map(e => e.textContent)";
+  const tab = "document.getElementById('tab-changes').textContent";
+  await s("Page.navigate", { url: `${origin}/?b` });
+  await waitFor(checked, "the start page");
+  await evaluate("document.querySelector('[data-sample=changes]').click()");
+  await waitFor(`${tab} === 'Breaking changes (4)' && ${cards}.length === 5`, "the breaking changes sample");
+  expect((await evaluate<string[]>(cards)).includes("operation-removed"), "shows the breaking changes of the sample");
+  expect((await evaluate<number>("document.querySelectorAll('.ln.brk').length")) > 0, "marks them in the editor");
+  await evaluate("[...document.querySelectorAll('.issue')].find(e => e.textContent.includes('type-changed')).click()");
+  expect((await evaluate<string>("(() => { const t = document.getElementById('text'); return t.value.slice(t.selectionStart).split('\\n')[0]; })()")).startsWith("price:"), "clicking one goes to it");
+  await shot("6-changes");
+  await evaluate("(() => { const b = document.querySelector('[data-cls=safe]'); b.click(); })()");
+  expect((await evaluate<string[]>(cards)).length === 6, "safe changes can be shown");
+  await evaluate("(() => { navigator.clipboard.writeText = async (t) => { window.copied = t; }; document.getElementById('share').click(); })()");
+  await waitFor("window.copied", "the share link");
+  const shared = await evaluate<string>("window.copied");
+  await evaluate("document.getElementById('tab-problems').click()");
+  expect((await evaluate<string[]>(cards)).every((c) => c.includes("/")), "the other tab has the problems");
+  await evaluate("document.getElementById('old-clear').click()");
+  expect(await evaluate<boolean>("document.getElementById('tabs').hidden"), "comparing can be stopped");
+  await s("Page.navigate", { url: "about:blank" });
+  await s("Page.navigate", { url: shared });
+  await waitFor(`${tab} === 'Breaking changes (4)'`, "the shared comparison");
+  expect(true, "a share link has both versions");
+
+  // Keep the loaded files, then edit them. Fix buttons, and undo.
+  await evaluate("document.querySelector('[data-sample=petstore]').click()");
+  await waitFor(`document.getElementById('tabs').hidden && ${checked} && document.querySelector('.fixes button')`, "a Fix button");
+  await evaluate("document.getElementById('old-keep').click()");
+  await waitFor(`document.getElementById('issues').textContent.includes('Nothing changed')`, "no changes yet");
+  const original = await evaluate<string>("document.getElementById('text').value");
+  await evaluate("(() => { const t = document.getElementById('text'); t.value = t.value.replace(/operationId: listPets/, 'deprecated: true\\n      operationId: listPets').replace(\"'200'\", \"'203'\").replace('\"200\"', '\"203\"'); t.dispatchEvent(new Event('input')); })()");
+  await waitFor(`/\\([1-9]/.test(${tab})`, "an edit that breaks clients");
+  expect(true, "an edit to the kept files shows what it breaks");
+  await evaluate(`(() => { const t = document.getElementById('text'); t.value = ${JSON.stringify(original)}; t.dispatchEvent(new Event('input')); document.getElementById('old-clear').click(); })()`);
+  const fixes = "document.querySelectorAll('.fixes button').length";
+  await waitFor(`${checked} && ${fixes} > 0 && document.getElementById('tabs').hidden`, "the Fix buttons again");
+  await new Promise((r) => setTimeout(r, 600));
+  const count = await evaluate<number>(fixes);
+  await shot("7-fixes");
+  await evaluate("document.querySelector('.fixes button').click()");
+  await waitFor(`document.getElementById('text').value !== ${JSON.stringify(original)} && ${checked} && ${fixes} < ${count}`, "the fix");
+  expect(true, "a Fix button fixes the problem");
+  await evaluate("document.execCommand('undo')");
+  expect((await evaluate<string>("document.getElementById('text').value")) === original, "undo takes the fix back");
+
   // 8. Optional: a real spec by URL (needs the network, so not in CI).
   if (process.argv.includes("--online")) {
     const url = "https://raw.githubusercontent.com/OAI/learn.openapis.org/main/examples/v3.0/petstore-expanded.yaml";

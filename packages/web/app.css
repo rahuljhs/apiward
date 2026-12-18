@@ -105,7 +105,13 @@ button.link:hover { text-decoration: underline; }
 .b-warn { background: var(--warn-soft); color: var(--warn); }
 .b-info { background: var(--info-soft); color: var(--info); }
 .b-ok { background: var(--ok-soft); color: var(--ok); }
+.b-break { background: var(--break-soft); color: var(--break); }
 .b-mute { background: var(--panel-2); color: var(--muted); }
+.old { margin-top: 12px; }
+.tabs { display: flex; gap: 4px; padding: 6px 12px 0; border-bottom: 1px solid var(--border); }
+.tabs button { font: inherit; font-size: 12px; background: none; border: 0; border-bottom: 2px solid transparent; padding: 4px 8px; color: var(--muted); cursor: pointer; }
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+[hidden] { display: none !important; }
 .notes .note { font-size: 12px; background: var(--warn-soft); border-radius: var(--radius); padding: 6px 8px; margin-bottom: 6px; }
 
 /* Editor: textarea with a virtualized line-number gutter. */
@@ -114,9 +120,10 @@ button.link:hover { text-decoration: underline; }
 .gutter { width: 56px; overflow: hidden; position: relative; border-right: 1px solid var(--border); flex: none; }
 #gutter-lines { position: relative; padding-top: 8px; }
 .ln { position: absolute; right: 8px; left: 0; height: var(--line); line-height: var(--line); text-align: right; font: 12px var(--mono); color: var(--line-no); padding-right: 6px; margin-top: 8px; }
-.ln.err, .ln.warn, .ln.info { cursor: pointer; font-weight: 700; }
+.ln.err, .ln.warn, .ln.info, .ln.brk { cursor: pointer; font-weight: 700; }
 .ln.err { color: var(--err); border-right: 3px solid var(--err); }
 .ln.warn { color: var(--warn); border-right: 3px solid var(--warn); }
+.ln.brk { color: var(--break); border-right: 3px solid var(--break); }
 .ln.info { color: var(--info); border-right: 3px solid var(--info); }
 .code { flex: 1; position: relative; min-width: 0; }
 #text { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: 0; resize: none; padding: 8px 12px; margin: 0; background: transparent; color: var(--text); font: 12px/var(--line) var(--mono); line-height: var(--line); tab-size: 2; white-space: pre; overflow: auto; z-index: 1; }
@@ -146,6 +153,9 @@ button.link:hover { text-decoration: underline; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .dot.err { background: var(--err); }
 .dot.warn { background: var(--warn); }
+.dot.brk { background: var(--break); }
+.dot.ok { background: var(--ok); }
+.fixes { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 .dot.info { background: var(--info); }
 .empty { padding: 24px 12px; color: var(--muted); text-align: center; }
 

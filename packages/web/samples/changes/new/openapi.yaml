@@ -1,0 +1,73 @@
+# The next version: what would break the clients of the old one?
+openapi: 3.1.0
+info:
+  title: Bookshop
+  version: 1.5.0
+  description: Search the catalogue and order books.
+  contact: { name: Books team, email: books@example.com }
+  license: { name: Apache-2.0, identifier: Apache-2.0 }
+servers:
+  - url: https://api.example.com/v1
+security:
+  - token: []
+tags:
+  - name: books
+  - name: orders
+paths:
+  /books:
+    get:
+      operationId: listBooks
+      summary: Search the catalogue
+      tags: [books]
+      parameters:
+        - name: query
+          in: query
+          description: Words in the title
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: The most books to return
+          schema: { type: integer, maximum: 50 }
+      responses:
+        "200":
+          description: The books found
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Book" }
+        "400": { description: The query is not valid }
+  /orders:
+    post:
+      operationId: createOrder
+      summary: Order books
+      tags: [orders]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewOrder" }
+      responses:
+        "201": { description: Ordered }
+        "400": { description: The order is not valid }
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer }
+  schemas:
+    Book:
+      type: object
+      required: [id, title, price]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        price: { type: string }
+        format:
+          type: string
+          enum: [hardcover, paperback, ebook]
+    NewOrder:
+      type: object
+      required: [bookId, quantity]
+      properties:
+        bookId: { type: string }
+        quantity: { type: integer }
+        giftNote: { type: string }

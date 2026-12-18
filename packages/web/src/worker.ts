@@ -1,25 +1,53 @@
-/** Runs the engine off the main thread. Messages: { id, input } → { id, ok, output | error }. */
+/** Runs the engine off the main thread. Messages: { id, input, old? } → { id, ok, output | oldError | error }, and { id, fix } → { id, ok, edit? }. A fix is one of the latest output. */
 import { RULE_FUNCTIONS } from "@apiward/engine";
 import { graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
-import { run, type RunInput } from "./run.ts";
+import { fixEdit, prepareOld, run, type OldVersion, type PreparedOld, type RunInput, type RunOutput } from "./run.ts";
 
 interface Request {
   readonly id: number;
   readonly input: RunInput;
   readonly version: string;
+  /** Which old version to compare with. Its files come with the first request that names it. */
+  readonly oldId?: number;
+  readonly old?: OldVersion;
+}
+
+interface FixRequest {
+  readonly id: number;
+  readonly fix: { readonly issue: number; readonly fix: number };
 }
 
 const scope = self as unknown as {
   postMessage(message: unknown): void;
-  onmessage: ((event: MessageEvent<Request>) => void) | null;
+  onmessage: ((event: MessageEvent<Request | FixRequest>) => void) | null;
 };
 
+const packs = [openapiPack, graphqlPack];
+let kept: { readonly id: number; readonly old: Promise<PreparedOld> } | undefined;
+
+let latest: RunOutput | undefined;
+
 scope.onmessage = async (event) => {
-  const { id, input, version } = event.data;
+  if ("fix" in event.data) {
+    const { id, fix } = event.data;
+    const edit = latest && fixEdit(latest, fix.issue, fix.fix);
+    return scope.postMessage({ id, ok: true, edit });
+  }
+  const { id, input, version, oldId, old } = event.data;
+  if (oldId !== undefined && old !== undefined) kept = { id: oldId, old: prepareOld(old, packs) };
+  const comparing = oldId !== undefined && kept?.id === oldId ? kept.old : undefined;
+  let prepared: PreparedOld | undefined;
+  let oldError: string | undefined;
   try {
-    const output = await run(input, [openapiPack, graphqlPack], version);
-    scope.postMessage({ id, ok: true, output });
+    prepared = await comparing;
+  } catch (err) {
+    oldError = err instanceof Error ? err.message : String(err);
+  }
+  try {
+    const output = await run(input, packs, version, prepared);
+    latest = output;
+    scope.postMessage({ id, ok: true, output, oldError });
   } catch (err) {
     scope.postMessage({ id, ok: false, error: err instanceof Error ? (err.stack ?? err.message) : String(err) });
   }
