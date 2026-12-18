@@ -478,8 +478,14 @@ export class SchemaDiffer {
     const ad = json(scalar(av, "default"));
     if (bd !== ad) add("default-changed", `default changed from ${bd ?? "none"} to ${ad ?? "none"}`);
     if (scalar(bv, "deprecated") !== true && scalar(av, "deprecated") === true) add("schema-deprecated", "was marked deprecated");
-    const bdisc = json(scalar(bv, "discriminator"));
-    const adisc = json(scalar(av, "discriminator"));
+    // `defaultMapping` (3.2) on one side only documents what was undefined before
+    const discriminator = (v: View, other: View) => {
+      const { defaultMapping, ...rest } = (scalar(v, "discriminator") ?? {}) as Record<string, unknown>;
+      const both = defaultMapping !== undefined && get(first(other, "discriminator")?.node, "defaultMapping") !== undefined;
+      return first(v, "discriminator") === undefined ? undefined : json(both ? { ...rest, defaultMapping } : rest);
+    };
+    const bdisc = discriminator(bv, av);
+    const adisc = discriminator(av, bv);
     if (bdisc !== adisc && bdisc !== undefined && adisc !== undefined) add("discriminator-changed", "discriminator changed");
 
     // Properties

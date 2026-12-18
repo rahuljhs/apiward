@@ -183,6 +183,9 @@ export const tagUnused: Rule = {
         const entry = ctx.graph.entry;
         const tags = get(entry?.root, "tags");
         if (entry === undefined || !isArray(tags)) return;
+        // 3.2: a tag that groups used tags is used too
+        const parents = new Map(tags.items.flatMap((t) => { const n = get(t, "name"); const p = get(t, "parent"); return isString(n) && isString(p) ? [[n.value, p.value]] : []; }));
+        for (const name of [...used]) for (let p = parents.get(name); p !== undefined && !used.has(p); p = parents.get(p)) used.add(p);
         tags.items.forEach((t, i) => {
           const name = get(t, "name");
           if (isString(name) && !used.has(name.value)) {

@@ -57,7 +57,7 @@ const RULES: readonly Rule[] = [
   deprecatedOperationExplained,
 ];
 
-/** The `apiward:recommended` rules for OpenAPI (FR-CP-1). Same rules for 3.0 and 3.1. */
+/** The `apiward:recommended` rules for OpenAPI (FR-CP-1). Same rules for every 3.x version. */
 export function recommendedRules(_family: Family): readonly Rule[] {
   return RULES;
 }

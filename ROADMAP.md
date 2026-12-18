@@ -50,7 +50,8 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] Static web playground on GitHub Pages: drop a folder, paste or open by URL; config, custom rules, waivers, baselines, share links, SARIF; browser-tested in CI (D2) ✔
 - [ ] Grow the playground into the web reviewer app (breaking-change diff view, review flow)
 - [ ] Waivers with expiry and approval
-- [ ] OpenAPI 3.2 and Swagger 2.0
+- [x] OpenAPI 3.2
+- [ ] Swagger 2.0
 - [ ] Cross-API and lifecycle rules
 
 ## Phase 6: v1.3, more API formats

@@ -38,6 +38,12 @@ async function issuesOf(uri: string) {
 const PASS_EXPECTED_ERRORS: Readonly<Record<string, readonly string[]>> = {
   // Links to operationIds / an operationRef path that the excerpt doesn't define ("existing, resolvable").
   "v3.1/pass/link-object-examples.yaml": ["oas3.1/link-target-valid", "oas3.1/link-target-valid", "oas3.1/link-target-valid"],
+  "v3.2/pass/link-object-examples.yaml": ["oas3.2/link-target-valid", "oas3.2/link-target-valid", "oas3.2/link-target-valid"],
+  "v3.2/pass/path_item_servers_parameters.yaml": ["oas3.2/link-target-valid"],
+  // defaultMapping "Bar": the document has no such schema.
+  "v3.2/pass/mega.yaml": ["oas3.2/discriminator-mapping-valid"],
+  // Names a security scheme in a file "otherapi" that isn't part of the excerpt.
+  "v3.2/pass/operation-object-example.yaml": ["oas3.2/security-schemes-defined"],
   // components.links.ThingLink → operationId "getThing", which no operation defines.
   "v3.1/pass/path_item_servers_parameters.yaml": ["oas3.1/link-target-valid"],
 };
@@ -50,7 +56,7 @@ function listYaml(dir: string): string[] {
 }
 
 describe("conformance: OAI schema tests", () => {
-  for (const file of [...listYaml("v3.0/pass/"), ...listYaml("v3.1/pass/")]) {
+  for (const file of [...listYaml("v3.0/pass/"), ...listYaml("v3.1/pass/"), ...listYaml("v3.2/pass/")]) {
     it(`${file} passes`, async () => {
       const issues = await issuesOf(new URL(file, OAI).href);
       const errors = issues.filter((i) => i.severity === "error");
@@ -62,7 +68,7 @@ describe("conformance: OAI schema tests", () => {
       assert.ok(!issues.some((i) => i.ruleId === "apiward/rule-crashed"));
     });
   }
-  for (const file of listYaml("v3.1/fail/")) {
+  for (const file of [...listYaml("v3.1/fail/"), ...listYaml("v3.2/fail/")]) {
     it(`${file} fails`, async () => {
       const issues = await issuesOf(new URL(file, OAI).href);
       assert.ok(issues.some((i) => i.severity === "error"), "expected at least one error");
@@ -173,14 +179,15 @@ describe("conformance: spec rules beyond the official schema", () => {
 describe("conformance: citations", () => {
   const anchors = {
     "v3.0.4": new Set(readFileSync(new URL("anchors/v3.0.4.ids", OAI), "utf8").split("\n")),
+    "v3.2.1": new Set(readFileSync(new URL("anchors/v3.2.1.ids", OAI), "utf8").split("\n")),
     "v3.1.1": new Set(readFileSync(new URL("anchors/v3.1.1.ids", OAI), "utf8").split("\n")),
   };
-  for (const version of ["3.0.4", "3.1.1"] as const) {
+  for (const version of ["3.0.4", "3.1.1", "3.2.1"] as const) {
     it(`every rule's docs link points to an existing section of OpenAPI ${version}`, () => {
       const rules = openapiPack.compliance(version).filter((r) => r.meta.id.startsWith("oas"));
       assert.ok(rules.length >= 20);
       for (const r of rules) {
-        const m = /^https:\/\/spec\.openapis\.org\/oas\/(v3\.[01]\.\d)#(.+)$/.exec(r.meta.docs);
+        const m = /^https:\/\/spec\.openapis\.org\/oas\/(v3\.[012]\.\d)#(.+)$/.exec(r.meta.docs);
         assert.ok(m, `${r.meta.id}: ${r.meta.docs}`);
         assert.equal(m[1], `v${version}`, r.meta.id);
         assert.ok(anchors[`v${version}`].has(m[2] as string), `${r.meta.id}: #${m[2]} is not an anchor in ${m[1]}`);

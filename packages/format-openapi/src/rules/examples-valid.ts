@@ -12,8 +12,10 @@ import {
   type Visit,
 } from "@apiward/engine";
 import type { Family } from "../types.ts";
+import { isOpenApiGraph } from "../assemble.ts";
 import { complianceMeta } from "./meta.ts";
 import { readablePath } from "./schema-valid.ts";
+import { mediaTypeName } from "./util.ts";
 
 type Direction = "input" | "output" | undefined;
 
@@ -40,7 +42,7 @@ export function examplesValid(family: Family): Rule {
 
       const retrieve = (uri: string): unknown => {
         if (!docValues.has(uri)) {
-          const doc = ctx.graph.documents.get(uri);
+          const doc = ctx.graph.documents.get(uri) ?? (isOpenApiGraph(ctx.graph) ? ctx.graph.bySelf.get(uri) : undefined);
           docValues.set(uri, doc === undefined ? undefined : toValue(doc.root));
         }
         return docValues.get(uri);
@@ -58,12 +60,12 @@ export function examplesValid(family: Family): Rule {
       };
 
       /** Where the schema of a MediaType/Parameter/Header lives (following a $ref). */
-      const schemaLocation = (visit: Visit, owner: Node): { doc: Document; pointer: readonly PointerSegment[] } | undefined => {
-        const schema = get(owner, "schema");
+      const schemaLocation = (visit: Visit, owner: Node, key: "schema" | "itemSchema"): { doc: Document; pointer: readonly PointerSegment[] } | undefined => {
+        const schema = get(owner, key);
         if (schema === undefined) return undefined;
         const target = ctx.resolve(visit.doc, schema);
         if (target !== undefined) return { doc: target.doc, pointer: target.pointer };
-        return { doc: visit.doc, pointer: [...visit.pointer, "schema"] };
+        return { doc: visit.doc, pointer: [...visit.pointer, key] };
       };
 
       const check = (
@@ -86,17 +88,23 @@ export function examplesValid(family: Family): Rule {
         }
       };
 
-      /** Check `example` and every `examples.*.value` on a MediaType, Parameter or Header. */
+      /** Check `example`, and `value` or `dataValue` of every entry in `examples`, on a MediaType, Parameter or Header. */
       const checkOwner = (owner: Node, visit: Visit) => {
-        const schemaAt = schemaLocation(visit, owner);
-        if (schemaAt === undefined) return;
+        const schemaAt = schemaLocation(visit, owner, "schema");
+        // 3.2: itemSchema describes each item of a stream, given in an example as an array
+        const itemAt = family === "3.2" && visit.type === "MediaType" ? schemaLocation(visit, owner, "itemSchema") : undefined;
+        if (schemaAt === undefined && itemAt === undefined) return;
         const direction = directionOf(visit);
+        const checkValue = (doc: Document, pointer: readonly PointerSegment[], value: Node, label: string) => {
+          if (schemaAt !== undefined) check(schemaAt, doc, pointer, value, direction, label);
+          if (itemAt !== undefined && value.kind === "array") value.items.forEach((item, i) => check(itemAt, doc, [...pointer, i], item, direction, `${label}, item ${i + 1},`));
+        };
         // Non-JSON media types (forms, text, XML) may give examples as the serialized string.
-        const mediaType = visit.type === "MediaType" ? visit.pointer[visit.pointer.length - 1] : undefined;
-        const serialized = typeof mediaType === "string" && !/(^|[/+])json(;|$)|^\*\/\*$/i.test(mediaType.trim());
+        const mediaType = visit.type === "MediaType" ? (mediaTypeName(visit) ?? "") : undefined; // "": a shared one, its media type isn't known here
+        const serialized = mediaType !== undefined && !/(^|[/+])json(;|$)|^\*\/\*$/i.test(mediaType.trim());
         const skip = (n: Node) => serialized && n.kind === "scalar" && typeof n.value === "string";
         const example = get(owner, "example");
-        if (example !== undefined && !skip(example)) check(schemaAt, visit.doc, [...visit.pointer, "example"], example, direction, "Example");
+        if (example !== undefined && !skip(example)) checkValue(visit.doc, [...visit.pointer, "example"], example, "Example");
         const examples = get(owner, "examples");
         if (!isObject(examples)) return;
         for (const { key, value } of examples.entries) {
@@ -110,7 +118,9 @@ export function examplesValid(family: Family): Rule {
             exampleObject = target.node;
           }
           const v = get(exampleObject, "value");
-          if (v !== undefined && !skip(v)) check(schemaAt, doc, [...pointer, "value"], v, direction, `Example "${key}"`);
+          if (v !== undefined && !skip(v)) checkValue(doc, [...pointer, "value"], v, `Example "${key}"`);
+          const data = family === "3.2" ? get(exampleObject, "dataValue") : undefined;
+          if (data !== undefined) checkValue(doc, [...pointer, "dataValue"], data, `Example "${key}"`);
         }
       };
 
@@ -124,7 +134,7 @@ export function examplesValid(family: Family): Rule {
             const example = get(schema, "example");
             if (example !== undefined) check(here, visit.doc, [...visit.pointer, "example"], example, undefined, "Schema example");
             const examples = get(schema, "examples");
-            if (family === "3.1" && examples?.kind === "array") {
+            if (family !== "3.0" && examples?.kind === "array") {
               examples.items.forEach((item, i) =>
                 check(here, visit.doc, [...visit.pointer, "examples", i], item, undefined, `Schema example ${i + 1}`),
               );

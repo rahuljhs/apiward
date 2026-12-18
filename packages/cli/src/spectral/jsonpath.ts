@@ -364,7 +364,7 @@ function logical(e: Expr): Logical {
 
 /** Members that are never false, 0, "" or null in a valid description: existence is enough. */
 const PLAIN = new Set(
-  "$ref allOf anyOf oneOf not items properties patternProperties enum type schema content parameters responses requestBody headers examples in name get put post delete options head patch trace servers security tags discriminator callbacks links components paths".split(" "),
+  "$ref allOf anyOf oneOf not items properties patternProperties enum type schema content parameters responses requestBody headers examples in name get put post delete options head patch trace query additionalOperations servers security tags discriminator callbacks links components paths".split(" "),
 );
 
 const FLAGS = new Set(["deprecated", "nullable", "readOnly", "writeOnly", "uniqueItems", "explode", "allowReserved", "allowEmptyValue"]);

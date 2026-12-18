@@ -1,14 +1,14 @@
-import { get, isArray, isObject, isString, type Document, type Node, type Rule, type RuleContext } from "@apiward/engine";
+import { get, isArray, isObject, isString, type Document, type Node, type Rule, type RuleContext, type Visit } from "@apiward/engine";
 import type { Family } from "../types.ts";
 import { complianceMeta } from "./meta.ts";
-import { str } from "./util.ts";
+import { mediaTypeName, str } from "./util.ts";
 
 /**
  * Server URL variables: every `{name}` in the URL is defined; enum is not empty
- * and contains the default. 3.1 says MUST; 3.0 says SHOULD for the enum parts.
+ * and contains the default. 3.1 and later say MUST; 3.0 says SHOULD for the enum parts.
  */
 export function serverVariablesValid(family: Family): Rule {
-  const strict = family === "3.1";
+  const strict = family !== "3.0";
   return {
     meta: complianceMeta(
       family,
@@ -56,7 +56,7 @@ export function serverVariablesValid(family: Family): Rule {
 }
 
 const COMPONENT_KEY = /^[a-zA-Z0-9.\-_]+$/;
-const COMPONENT_MAPS = ["schemas", "responses", "parameters", "examples", "requestBodies", "headers", "securitySchemes", "links", "callbacks", "pathItems"];
+const COMPONENT_MAPS = ["schemas", "responses", "parameters", "examples", "requestBodies", "headers", "securitySchemes", "links", "callbacks", "pathItems", "mediaTypes"];
 
 /** Components keys MUST match ^[a-zA-Z0-9\.\-_]+$. */
 export function componentNamesValid(family: Family): Rule {
@@ -102,10 +102,15 @@ export function discriminatorValid(family: Family): Rule {
     create: (ctx) => ({
       visit: {
         Schema: (schema, visit) => {
-          const mapping = get(get(schema, "discriminator"), "mapping");
-          if (!isObject(mapping)) return;
+          const disc = get(schema, "discriminator");
+          const mapping = get(disc, "mapping");
+          const fallback = family === "3.2" ? get(disc, "defaultMapping") : undefined;
+          const targets = [
+            ...(isObject(mapping) ? mapping.entries.map((e) => ({ label: `mapping "${e.key}"`, path: ["mapping", e.key], value: e.value })) : []),
+            ...(fallback === undefined ? [] : [{ label: "defaultMapping", path: ["defaultMapping"], value: fallback }]),
+          ];
           const schemas = get(get(ctx.graph.entry?.root, "components"), "schemas");
-          for (const e of mapping.entries) {
+          for (const e of targets) {
             if (!isString(e.value)) continue;
             const target = e.value.value;
             // Schema name first (names may contain "."), then a URI reference; remote URIs aren't checked.
@@ -114,9 +119,9 @@ export function discriminatorValid(family: Family): Rule {
             if ((target.includes("#") || target.includes("/") || target.includes(".")) && ctx.graph.resolve(visit.doc, target) !== undefined) continue;
             ctx.reportAt(
               visit.doc,
-              [...visit.pointer, "discriminator", "mapping", e.key],
+              [...visit.pointer, "discriminator", ...e.path],
               e.value,
-              `Discriminator mapping "${e.key}" points to "${target}", which is neither a schema in components.schemas nor a resolvable reference`,
+              `Discriminator ${e.label} points to "${target}", which is neither a schema in components.schemas nor a resolvable reference`,
             );
           }
         },
@@ -171,6 +176,8 @@ export function discriminatorPropertyRequired(family: Family): Rule {
         Schema: (schema, visit) => {
           const name = str(get(schema, "discriminator"), "propertyName");
           if (name === undefined) return;
+          // 3.2 allows an optional property with a defaultMapping; discriminator-default-mapping reports a missing one.
+          if (family === "3.2" && (get(get(schema, "discriminator"), "defaultMapping") !== undefined || definesOptional(ctx, visit.doc, schema, name))) return;
           if (requiresProperty(ctx, visit.doc, schema, name, 0)) return;
           // With oneOf/anyOf, every branch must require it.
           for (const k of ["oneOf", "anyOf"]) {
@@ -186,6 +193,25 @@ export function discriminatorPropertyRequired(family: Family): Rule {
       },
     }),
   };
+}
+
+/** Whether the schema, or a oneOf/anyOf branch, clearly defines the property without requiring it. */
+export function definesOptional(ctx: RuleContext, doc: Document, schema: Node, name: string): boolean {
+  if (requiresProperty(ctx, doc, schema, name, 0)) return false;
+  if (definesProperty(ctx, doc, schema, name, 0)) return true;
+  return ["oneOf", "anyOf"].some((k) => {
+    const list = get(schema, k);
+    return isArray(list) && list.items.some((b) => definesProperty(ctx, doc, b, name, 0) && !requiresProperty(ctx, doc, b, name, 0));
+  });
+}
+
+function definesProperty(ctx: RuleContext, doc: Document, schema: Node, name: string, depth: number): boolean {
+  if (depth > 16) return false;
+  const t = isString(get(schema, "$ref")) ? ctx.resolve(doc, schema) : undefined;
+  if (t !== undefined && definesProperty(ctx, t.doc, t.node, name, depth + 1)) return true;
+  if (get(get(schema, "properties"), name) !== undefined) return true;
+  const allOf = get(schema, "allOf");
+  return isArray(allOf) && allOf.items.some((s) => definesProperty(ctx, doc, s, name, depth + 1));
 }
 
 function requiresProperty(
@@ -208,6 +234,11 @@ function requiresProperty(
 
 const MULTIPART_OR_FORM = /^(multipart\/[^;]+|application\/x-www-form-urlencoded)\s*(;.*)?$/i;
 
+/** Before 3.2 encoding is only for request bodies. */
+function encodingApplies(family: Family, visit: Visit): boolean {
+  return family === "3.2" || visit.ancestors.some((a) => a.type === "RequestBody");
+}
+
 /** Encoding keys MUST be schema properties; encoding SHALL only apply to request bodies with multipart / form media types. */
 export function encodingValid(family: Family): Rule {
   return {
@@ -223,8 +254,8 @@ export function encodingValid(family: Family): Rule {
           const encoding = get(media, "encoding");
           if (!isObject(encoding) || encoding.entries.length === 0) return;
           // Where encoding doesn't apply, encoding-ignored says so; checking its keys would be noise.
-          const mediaType = visit.pointer[visit.pointer.length - 1];
-          if (!visit.ancestors.some((a) => a.type === "RequestBody") || typeof mediaType !== "string" || !MULTIPART_OR_FORM.test(mediaType)) return;
+          const mediaType = mediaTypeName(visit);
+          if (!encodingApplies(family, visit) || mediaType === undefined || !MULTIPART_OR_FORM.test(mediaType)) return;
           let schema = get(media, "schema");
           let doc = visit.doc;
           for (let i = 0; schema !== undefined && isString(get(schema, "$ref")) && i < 16; i++) {
@@ -277,15 +308,29 @@ export function encodingIgnored(family: Family): Rule {
       family,
       "encoding-ignored",
       "media-type-encoding",
-      "The spec says `encoding` only applies to request bodies sent as multipart or application/x-www-form-urlencoded; anywhere else tools ignore it.",
+      family === "3.2"
+        ? "The spec says `encoding` only applies to multipart and application/x-www-form-urlencoded content, and `prefixEncoding` and `itemEncoding` only to multipart; anywhere else tools ignore them."
+        : "The spec says `encoding` only applies to request bodies sent as multipart or application/x-www-form-urlencoded; anywhere else tools ignore it.",
       { severity: "warn" },
     ),
     create: (ctx) => ({
       visit: {
         MediaType: (media, visit) => {
+          if (family === "3.2") {
+            const mediaType = mediaTypeName(visit);
+            for (const key of ["prefixEncoding", "itemEncoding"]) {
+              if (get(media, key) === undefined || mediaType === undefined || /^multipart\//i.test(mediaType)) continue;
+              ctx.report(visit, { message: `"${key}" is ignored for media type "${mediaType}"; it only applies to multipart`, onKey: key });
+            }
+          }
           const encoding = get(media, "encoding");
           if (!isObject(encoding) || encoding.entries.length === 0) return;
-          const mediaType = visit.pointer[visit.pointer.length - 1];
+          const mediaType = mediaTypeName(visit);
+          if (family === "3.2") {
+            if (mediaType === undefined || MULTIPART_OR_FORM.test(mediaType)) return;
+            ctx.report(visit, { message: `"encoding" is ignored for media type "${mediaType}"; it only applies to multipart and application/x-www-form-urlencoded`, onKey: "encoding" });
+            return;
+          }
           const inRequestBody = visit.ancestors.some((a) => a.type === "RequestBody");
           if (inRequestBody && typeof mediaType === "string" && MULTIPART_OR_FORM.test(mediaType)) return;
           const why = inRequestBody ? `for media type "${String(mediaType)}"` : "outside a request body";

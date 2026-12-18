@@ -11,6 +11,7 @@ import { yamlAmbiguousScalar } from "./yaml-ambiguous-scalar.ts";
 import { securitySchemesDefined } from "./security-schemes-defined.ts";
 import { exampleXorExamples, ignoredHeaders, parameterStyleValid, parametersUnique, pathTemplatesUnique, schemaOrContent } from "./parameters.ts";
 import { linkTargetValid, runtimeExpressionsValid } from "./links.ts";
+import { discriminatorDefaultMapping, querystringParameterValid, tagParentValid } from "./v32.ts";
 import { schemaDialectSupported } from "./schema-dialect.ts";
 import {
   componentNamesValid,
@@ -54,7 +55,8 @@ export function complianceRules(family: Family): readonly Rule[] {
       encodingIgnored(family),
       linkTargetValid(family),
       runtimeExpressionsValid(family),
-      ...(family === "3.1" ? [schemaDialectSupported] : []),
+      ...(family === "3.0" ? [] : [schemaDialectSupported(family)]),
+      ...(family === "3.2" ? [querystringParameterValid, tagParentValid, discriminatorDefaultMapping] : []),
     ];
     cache.set(family, rules);
   }

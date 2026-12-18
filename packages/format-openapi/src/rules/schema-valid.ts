@@ -3,6 +3,9 @@ import oas30 from "../schemas/oas-3.0.json" with { type: "json" };
 import oas31dialect from "../schemas/oas-3.1-dialect.json" with { type: "json" };
 import oas31 from "../schemas/oas-3.1.json" with { type: "json" };
 import oas31meta from "../schemas/oas-3.1-meta.json" with { type: "json" };
+import oas32dialect from "../schemas/oas-3.2-dialect.json" with { type: "json" };
+import oas32 from "../schemas/oas-3.2.json" with { type: "json" };
+import oas32meta from "../schemas/oas-3.2-meta.json" with { type: "json" };
 import js2020applicator from "../schemas/json-schema-2020-12/meta-applicator.json" with { type: "json" };
 import js2020content from "../schemas/json-schema-2020-12/meta-content.json" with { type: "json" };
 import js2020core from "../schemas/json-schema-2020-12/meta-core.json" with { type: "json" };
@@ -11,19 +14,38 @@ import js2020metadata from "../schemas/json-schema-2020-12/meta-meta-data.json" 
 import js2020unevaluated from "../schemas/json-schema-2020-12/meta-unevaluated.json" with { type: "json" };
 import js2020validation from "../schemas/json-schema-2020-12/meta-validation.json" with { type: "json" };
 import js2020 from "../schemas/json-schema-2020-12/schema.json" with { type: "json" };
-import type { Family } from "../types.ts";
+import { isOperationKey, type Family } from "../types.ts";
 import { complianceMeta } from "./meta.ts";
 
 /** Every bundled schema document, by `$id`, for `$ref` retrieval. */
 const BUNDLED = new Map<string, unknown>(
-  [oas31, oas31dialect, oas31meta, js2020, js2020core, js2020applicator, js2020unevaluated, js2020validation, js2020metadata, js2020format, js2020content].map(
+  [oas31, oas31dialect, oas31meta, oas32, oas32dialect, oas32meta, js2020, js2020core, js2020applicator, js2020unevaluated, js2020validation, js2020metadata, js2020format, js2020content].map(
     (s) => [(s as { $id: string }).$id, s],
   ),
 );
 BUNDLED.set(oas30.id, oas30);
 
-/** Dialects whose Schema Objects Apiward validates strictly in 3.1 (others are only checked loosely). */
-export const OAS31_DIALECTS = new Set([oas31dialect.$id, "https://spec.openapis.org/oas/3.1/dialect/base", js2020.$id]);
+/** Whether Apiward validates Schema Objects in this dialect strictly (others are only checked loosely). */
+export function supportsDialect(family: Family, uri: string): boolean {
+  return uri === js2020.$id || uri.startsWith(`https://spec.openapis.org/oas/${family}/dialect/`);
+}
+
+/** Definition names, the same in the 3.1 and 3.2 schemas. */
+const MODERN_DEFS = {
+  PathItem: "path-item",
+  Operation: "operation",
+  Parameter: "parameter",
+  RequestBody: "request-body",
+  MediaType: "media-type",
+  Responses: "responses",
+  Response: "response",
+  Header: "header",
+  Example: "example",
+  Link: "link",
+  Callback: "callbacks",
+  SecurityScheme: "security-scheme",
+  Schema: "schema",
+};
 
 /** Semantic type → definition in the official schema, for files reached through $ref (FR-IN-6). */
 const FRAGMENT_DEFS: Record<Family, Readonly<Record<string, string>>> = {
@@ -42,28 +64,15 @@ const FRAGMENT_DEFS: Record<Family, Readonly<Record<string, string>>> = {
     SecurityScheme: "SecurityScheme",
     Schema: "Schema",
   },
-  "3.1": {
-    PathItem: "path-item",
-    Operation: "operation",
-    Parameter: "parameter",
-    RequestBody: "request-body",
-    MediaType: "media-type",
-    Responses: "responses",
-    Response: "response",
-    Header: "header",
-    Example: "example",
-    Link: "link",
-    Callback: "callbacks",
-    SecurityScheme: "security-scheme",
-    Schema: "schema",
-  },
+  "3.1": MODERN_DEFS,
+  "3.2": MODERN_DEFS,
 };
 
 const compiled = new Map<string, CompiledSchema>();
 
 /**
- * 3.0: the official schema. 3.1 strict: like OAI's schema-base, Schema Objects are
- * validated against the OAS 3.1 dialect (via `$dynamicRef: "#meta"`); loose: as
+ * 3.0: the official schema. 3.1 and later, strict: like OAI's schema-base, Schema Objects are
+ * validated against the OAS dialect (via `$dynamicRef: "#meta"`); loose: as
  * published, Schema Objects only need to be objects or booleans.
  */
 function validatorFor(family: Family, def: string | undefined, strict: boolean): CompiledSchema {
@@ -77,10 +86,12 @@ function validatorFor(family: Family, def: string | undefined, strict: boolean):
       retrieve: (uri) => BUNDLED.get(uri),
     });
   } else {
-    const target = def === undefined ? oas31.$id : `${oas31.$id}#/$defs/${def}`;
-    const wrapper: Record<string, unknown> = { $schema: js2020.$id, $id: "apiward:oas-3.1-base", $ref: target };
-    if (strict) wrapper["$defs"] = { schema: { $dynamicAnchor: "meta", $ref: oas31dialect.$id } };
-    c = compileSchema(wrapper, { dialect: "2020-12", baseUri: "apiward:oas-3.1-base", retrieve: (uri) => BUNDLED.get(uri) });
+    const [schema, dialect] = family === "3.1" ? [oas31, oas31dialect] : [oas32, oas32dialect];
+    const baseUri = `apiward:oas-${family}-base`;
+    const target = def === undefined ? schema.$id : `${schema.$id}#/$defs/${def}`;
+    const wrapper: Record<string, unknown> = { $schema: js2020.$id, $id: baseUri, $ref: target };
+    if (strict) wrapper["$defs"] = { schema: { $dynamicAnchor: "meta", $ref: dialect.$id } };
+    c = compileSchema(wrapper, { dialect: "2020-12", baseUri, retrieve: (uri) => BUNDLED.get(uri) });
   }
   compiled.set(key, c);
   return c;
@@ -100,14 +111,14 @@ export function schemaValid(family: Family): Rule {
     ),
     create: (ctx) => {
       const entry = ctx.graph.entry;
-      const dialect = family === "3.1" && entry ? get(entry.root, "jsonSchemaDialect") : undefined;
-      const strict = family === "3.0" || !isString(dialect) || OAS31_DIALECTS.has(dialect.value);
+      const dialect = family !== "3.0" && entry ? get(entry.root, "jsonSchemaDialect") : undefined;
+      const strict = family === "3.0" || !isString(dialect) || supportsDialect(family, dialect.value);
       const checked = new Set<string>();
       const report = (doc: Document, base: readonly PointerSegment[], errors: SchemaError[], fragment: string | undefined) => {
         for (const err of errors) {
           const path = [...base, ...err.instancePointer];
           if (coveredElsewhere(err, family, fragment === undefined ? err.instancePointer : [fragment, ...err.instancePointer])) continue;
-          ctx.reportAt(doc, path, err.instance, describe(path, err.message));
+          ctx.reportAt(doc, path, err.instance, describe(path, plainMessage(err) ?? err.message));
         }
       };
       return {
@@ -154,6 +165,11 @@ function coveredElsewhere(err: SchemaError, family: Family, p: readonly PointerS
     if (/styles-for-(path|header|query|cookie)\/then\/properties\/style\//.test(at)) return true;
     if (/^\/\$defs\/header\/dependentSchemas\/schema\/properties\/style\//.test(at)) return true;
     if (/^\/\$defs\/link\/oneOf(\/|$)/.test(at)) return true;
+    // response-codes-valid: no valid code at all
+    if (/^\/\$defs\/responses\/then\/required$/.test(at)) return true;
+    // querystring-parameter-valid (3.2)
+    if (/^\/\$defs\/parameters\/(not|contains|maxContains)$/.test(at)) return true;
+    if (/^\/\$defs\/parameter\/allOf\/\d+\/then\/required$/.test(at)) return true;
     // server-variables-valid, component-names-valid
     if (/^\/\$defs\/server-variable\/properties\/enum\/minItems$/.test(at)) return true;
     if (/^\/\$defs\/components\/patternProperties\//.test(at) && err.keyword === "pattern") return true;
@@ -162,28 +178,36 @@ function coveredElsewhere(err: SchemaError, family: Family, p: readonly PointerS
   if (err.keyword === "required" && (p.length === 0 || (p.length === 1 && p[0] === "info"))) return true;
   if (err.keyword === "anyOf" && p.length === 0) return true;
   // response-codes-valid: invalid keys in a Responses object
-  if (isResponsesKey(p) && (err.keyword === "additionalProperties" || err.keyword === "unevaluatedProperties")) return true;
-  if (isResponses(p) && err.keyword === "minProperties") return true;
+  if (isResponsesKey(p, family) && (err.keyword === "additionalProperties" || err.keyword === "unevaluatedProperties")) return true;
+  if (isResponses(p, family) && err.keyword === "minProperties") return true;
   if (err.keyword === "required") {
     const missing = /missing required property "([^"]+)"/.exec(err.message)?.[1];
     const last = p[p.length - 1];
     // path-params-declared: path parameters must be required
     if (missing === "required" && typeof last === "number" && p[p.length - 2] === "parameters") return true;
     // response-codes-valid: 3.0 operations must have responses
-    if (missing === "responses" && METHODS.has(String(last))) return true;
+    if (missing === "responses" && isOperationKey(p, family)) return true;
   }
   return false;
 }
 
-const METHODS = new Set(["get", "put", "post", "delete", "options", "head", "patch", "trace"]);
-
-function isResponses(p: readonly PointerSegment[]): boolean {
+function isResponses(p: readonly PointerSegment[], family: Family): boolean {
   const n = p.length;
-  return n >= 2 && p[n - 1] === "responses" && METHODS.has(String(p[n - 2]));
+  return n >= 2 && p[n - 1] === "responses" && isOperationKey(p.slice(0, -1), family);
 }
 
-function isResponsesKey(p: readonly PointerSegment[]): boolean {
-  return isResponses(p.slice(0, -1));
+function isResponsesKey(p: readonly PointerSegment[], family: Family): boolean {
+  return isResponses(p.slice(0, -1), family);
+}
+
+/** Clearer words for constraints that the 3.2 schema writes as `not` or `false`. */
+function plainMessage(err: SchemaError): string | undefined {
+  const at = err.schemaPointer.slice(err.schemaPointer.indexOf("#") + 1);
+  if (/^\/\$defs\/example\/allOf\/\d+\/not$/.test(at)) return 'use "value" on its own, or "dataValue" with either "serializedValue" or "externalValue"';
+  if (/^\/\$defs\/path-item\/properties\/additionalOperations\/propertyNames\/not$/.test(at)) return "methods with a field of their own, such as get or query, don't belong in additionalOperations";
+  if (/\/dependentSchemas\/encoding\/properties\/(prefix|item)Encoding$/.test(at)) return 'can\'t be combined with "encoding"';
+  if (/\/xml\/dependentSchemas\/nodeType\/properties\//.test(at)) return 'can\'t be combined with "nodeType", which replaces it';
+  return undefined;
 }
 
 function describe(path: readonly PointerSegment[], message: string): string {

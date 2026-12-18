@@ -30,7 +30,7 @@ Each one is listed with the reason, in the output and at the top of the pack. Th
 
 - A problem in a shared component is reported once, at the component, not at every place that uses it.
 - A rule that checks a field skips plain values that can't have one. In Spectral, `$.paths[*][*]` with `field: operationId` also reports a path's `summary`.
-- Checks of the specification itself (`oas3.0/…`, `oas3.1/…`) always run, even if your ruleset had `oas3-schema: off`.
+- Checks of the specification itself (`oas3.0/…`, `oas3.1/…`, `oas3.2/…`) always run, even if your ruleset had `oas3-schema: off`.
 - Apiward's own recommended rules that Spectral lacks are listed as `off` in the pack. Delete a line to turn one on.
 
 Spectral only lints. To catch breaking changes as well, add [`apiward diff`](breaking-changes.md).

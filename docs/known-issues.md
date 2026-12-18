@@ -9,7 +9,20 @@ the fix probably goes.
 
 ## Open
 
-_None._
+**OpenAPI 3.2: a file referred to only by its published address isn't loaded.**
+With `$self: https://example.com/apis/main`, `$ref: https://example.com/apis/shared#/…`
+finds a local file whose `$self` is that address only if another, relative `$ref` (by
+file path) loads it. Otherwise the reference is listed as not checked
+(`apiward/remote-ref-unchecked`, info). Found while writing the `$self` support. The fix
+probably goes in `packages/format-openapi/src/assemble.ts`: map addresses next to `$self`
+to files next to the document.
+
+**OpenAPI 3.2: replacing `query` parameters with an equivalent `querystring` parameter is
+reported as breaking.** The same URLs can stay valid, but `apiward diff` sees the query
+parameters removed and, if it is required, a new parameter. Waive it if the query string
+didn't change. Found while adding `querystring`. The fix probably goes in `params()` in
+`packages/format-openapi/src/diff/catalog.ts`: compare the parameters with the properties
+of the querystring schema.
 
 ## Fixed
 

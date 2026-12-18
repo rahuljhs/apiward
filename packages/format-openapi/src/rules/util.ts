@@ -52,6 +52,12 @@ export function keys(node: Node | undefined): string[] {
   return isObject(node) ? node.entries.map((e) => e.key) : [];
 }
 
+/** The media type a Media Type Object describes; undefined for one under components.mediaTypes, where the key is just a name. */
+export function mediaTypeName(visit: Visit): string | undefined {
+  const last = visit.pointer[visit.pointer.length - 1];
+  return typeof last === "string" && (last.includes("/") || visit.pointer[visit.pointer.length - 2] === "content") ? last : undefined;
+}
+
 /** "GET /pets" for an Operation visit under Paths; the pointer otherwise. */
 export function operationLabel(pathKey: string, method: string): string {
   return `${method.toUpperCase()} ${pathKey}`;

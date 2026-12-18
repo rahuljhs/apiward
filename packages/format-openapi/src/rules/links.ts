@@ -1,6 +1,6 @@
 import { get, isObject, isString, type Node, type Rule, type Visit } from "@apiward/engine";
-import { isRemote, refDocumentUri, splitRef } from "../assemble.ts";
-import { HTTP_METHODS, type Family } from "../types.ts";
+import { isUnchecked, splitRef } from "../assemble.ts";
+import { isOperationKey, type Family } from "../types.ts";
 import { complianceMeta } from "./meta.ts";
 import { str } from "./util.ts";
 
@@ -104,13 +104,11 @@ export function linkTargetValid(family: Family): Rule {
             }
             if (isString(ref)) {
               const { uriPart, fragment } = splitRef(ref.value);
-              const docUri = refDocumentUri(visit.doc.uri, uriPart);
-              if (docUri !== undefined && isRemote(docUri, ctx.graph.entry?.uri)) continue;
               const target = ctx.graph.resolve(visit.doc, ref.value);
-              const last = fragment.split("/").pop() ?? "";
+              if (target === undefined && isUnchecked(ctx.graph, visit.doc, uriPart)) continue;
               if (target === undefined) {
                 ctx.report(visit, { node: ref, path: ["operationRef"], message: `operationRef "${ref.value}" can't be resolved` });
-              } else if (!isObject(target.node) || !(HTTP_METHODS as readonly string[]).includes(last.toLowerCase())) {
+              } else if (!isObject(target.node) || !isOperationKey(fragment.split("/"), family)) {
                 ctx.report(visit, { node: ref, path: ["operationRef"], message: `operationRef "${ref.value}" must point to an Operation Object (…/paths/<path>/<method>)` });
               }
             }

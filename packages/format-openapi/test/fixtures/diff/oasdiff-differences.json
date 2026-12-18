@@ -101,11 +101,6 @@
       "apiward": "breaking",
       "reason": "Apiward does not yet relax type changes for text-serialized values (non-JSON media types, parameters, headers)"
     },
-    "item-schema/item-schema-does-not-report-the-body-schema": {
-      "oasdiff": "breaking",
-      "apiward": "not breaking",
-      "reason": "OAS 3.2 itemSchema is not compared yet"
-    },
     "level-adjustment/additional-properties-false-pattern-admits-the-name": {
       "oasdiff": "breaking",
       "apiward": "not breaking",

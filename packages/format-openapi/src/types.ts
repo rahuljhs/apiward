@@ -1,16 +1,44 @@
-import type { SemanticTypeTree, TypeDef } from "@apiward/engine";
+import { get, isObject, type Node, type SemanticTypeTree, type TypeDef } from "@apiward/engine";
 
-export type Family = "3.0" | "3.1";
+export type Family = "3.0" | "3.1" | "3.2";
 
 export const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"] as const;
+
+/** An operation of a Path Item. `path` leads to it from the Path Item; `method` is as sent, e.g. "GET". */
+export interface PathItemOperation {
+  readonly method: string;
+  readonly path: readonly string[];
+  readonly node: Node;
+}
+
+/** Every operation of a Path Item: the fixed methods and, from OAS 3.2, `query` and `additionalOperations`. */
+export function operationsOf(item: Node | undefined, family: Family = "3.2"): PathItemOperation[] {
+  const out: PathItemOperation[] = [];
+  for (const m of family === "3.2" ? [...HTTP_METHODS, "query"] : HTTP_METHODS) {
+    const node = get(item, m);
+    if (node !== undefined) out.push({ method: m.toUpperCase(), path: [m], node });
+  }
+  const more = family === "3.2" ? get(item, "additionalOperations") : undefined;
+  if (isObject(more)) for (const e of more.entries) out.push({ method: e.key, path: ["additionalOperations", e.key], node: e.value });
+  return out;
+}
+
+/** Whether a pointer's last segments name an operation: `…/get`, or `…/additionalOperations/COPY` in 3.2. */
+export function isOperationKey(pointer: readonly (string | number)[], family: Family): boolean {
+  const last = String(pointer[pointer.length - 1]);
+  if ((HTTP_METHODS as readonly string[]).includes(last)) return true;
+  return family === "3.2" && (last === "query" || pointer[pointer.length - 2] === "additionalOperations");
+}
 
 /** Keys of maps that hold Responses, Callbacks etc. skip `x-` extensions. */
 const NOT_EXTENSION = /^(?!x-)/;
 
 function build(family: Family): SemanticTypeTree {
-  const is31 = family === "3.1";
+  const is31 = family !== "3.0"; // and later
+  const is32 = family === "3.2";
   const operations: Record<string, string> = {};
   for (const m of HTTP_METHODS) operations[m] = "Operation";
+  if (is32) Object.assign(operations, { query: "Operation", additionalOperations: "OperationMap" });
 
   const types: Record<string, TypeDef> = {
     Root: {
@@ -39,6 +67,7 @@ function build(family: Family): SemanticTypeTree {
     Webhooks: { additionalProperties: "PathItem", keyPattern: NOT_EXTENSION },
     PathItem: { properties: { ...operations, parameters: "ParameterList", servers: "ServerList" } },
     PathItemMap: { additionalProperties: "PathItem" },
+    OperationMap: { additionalProperties: "Operation" },
 
     Operation: {
       concepts: ["Operation"],
@@ -61,9 +90,10 @@ function build(family: Family): SemanticTypeTree {
     RequestBodyMap: { additionalProperties: "RequestBody" },
 
     MediaTypeMap: { additionalProperties: "MediaType" },
-    MediaType: { properties: { schema: "Schema", examples: "ExampleMap", encoding: "EncodingMap" } },
+    MediaType: { properties: { schema: "Schema", examples: "ExampleMap", encoding: "EncodingMap", ...(is32 && { itemSchema: "Schema", prefixEncoding: "EncodingList", itemEncoding: "Encoding" }) } },
     EncodingMap: { additionalProperties: "Encoding" },
-    Encoding: { properties: { headers: "HeaderMap" } },
+    EncodingList: { items: "Encoding" },
+    Encoding: { properties: { headers: "HeaderMap", ...(is32 && { encoding: "EncodingMap", prefixEncoding: "EncodingList", itemEncoding: "Encoding" }) } },
 
     Responses: { additionalProperties: "Response", keyPattern: NOT_EXTENSION },
     Response: { properties: { headers: "HeaderMap", content: "MediaTypeMap", links: "LinkMap" } },
@@ -101,6 +131,7 @@ function build(family: Family): SemanticTypeTree {
         links: "LinkMap",
         callbacks: "CallbackMap",
         ...(is31 && { pathItems: "PathItemMap" }),
+        ...(is32 && { mediaTypes: "MediaTypeMap" }),
       },
     },
 
@@ -144,7 +175,7 @@ function build(family: Family): SemanticTypeTree {
   };
   // Shared concepts on common fields (FR-FMT-4): descriptions and deprecation flags.
   const withDescription = ["Info", "Server", "ServerVariable", "PathItem", "Operation", "Parameter", "RequestBody", "MediaType", "Response", "Header", "Example", "Link", "SecurityScheme", "Tag", "ExternalDocs", "Schema"];
-  const withDeprecated = ["Operation", "Parameter", "Header", "Schema"];
+  const withDeprecated = ["Operation", "Parameter", "Header", "Schema", ...(is32 ? ["SecurityScheme"] : [])];
   for (const name of withDescription) addProperty(types, name, "description", "Description");
   for (const name of withDeprecated) addProperty(types, name, "deprecated", "DeprecatedFlag");
   return { root: "Root", types };
@@ -156,11 +187,12 @@ function addProperty(types: Record<string, TypeDef>, name: string, key: string, 
   types[name] = { ...def, properties: { ...def.properties, [key]: type } };
 }
 
-const trees: Record<Family, SemanticTypeTree> = { "3.0": build("3.0"), "3.1": build("3.1") };
+const trees: Record<Family, SemanticTypeTree> = { "3.0": build("3.0"), "3.1": build("3.1"), "3.2": build("3.2") };
 
 export function familyOf(version: string): Family | undefined {
   if (/^3\.0\.\d+$/.test(version)) return "3.0";
   if (/^3\.1\.\d+$/.test(version)) return "3.1";
+  if (/^3\.2\.\d+$/.test(version)) return "3.2";
   return undefined;
 }
 

@@ -20,7 +20,7 @@ export type { Rule };
 export interface OperationInfo {
   readonly method: string;
   readonly path: string;
-  /** "Paths", "Webhooks", "Callback" or "PathItemMap" (3.1 components.pathItems). */
+  /** "Paths", "Webhooks", "Callback" or "PathItemMap" (3.1+ components.pathItems). */
   readonly container: string;
   /** The Path Item object holding the operation. */
   readonly pathItem: Node | undefined;
@@ -29,14 +29,17 @@ export interface OperationInfo {
 }
 
 export function operationInfo(visit: Visit): OperationInfo {
-  const a = visit.ancestors;
-  const method = String(a[a.length - 1]?.key ?? "");
+  const all = visit.ancestors;
+  const last = all[all.length - 1];
+  const additional = last?.type === "OperationMap"; // 3.2 additionalOperations: one level deeper, keys are the method as sent
+  const a = additional ? all.slice(0, -1) : all;
+  const method = additional ? String(last.key) : String(last?.key ?? "").toUpperCase();
   const parent = a[a.length - 2];
   const path = String(parent?.key ?? "");
   const container = parent?.type ?? "";
   const pathItem = a[a.length - 1]?.node;
   const prefix = container === "Webhooks" ? "webhook " : container === "Callback" ? "callback " : container === "PathItemMap" ? "path item " : "";
-  return { method, path, container, pathItem, label: `${method.toUpperCase()} ${prefix}${path}` };
+  return { method, path, container, pathItem, label: `${method} ${prefix}${path}` };
 }
 
 /** Non-empty string value. */

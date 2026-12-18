@@ -1,7 +1,9 @@
 import {
   at,
   decodePointer,
+  get,
   HostError,
+  isString,
   resolveUri,
   type ApiGraph,
   type Diagnostic,
@@ -18,6 +20,10 @@ export interface OpenApiGraph extends ApiGraph {
   readonly missing: ReadonlySet<string>;
   /** Referenced files that exist but could not be read or parsed. */
   readonly failed: ReadonlySet<string>;
+  /** Documents by the URI they give themselves with `$self` (OAS 3.2). */
+  readonly bySelf: ReadonlyMap<string, Document>;
+  /** The loaded document that a reference's URI part names, if any. */
+  documentFor(from: Document, uriPart: string): Document | undefined;
 }
 
 export function isOpenApiGraph(graph: ApiGraph): graph is OpenApiGraph {
@@ -59,6 +65,13 @@ export function isRemote(uri: string, entryUri?: string): boolean {
   return origin(uri) !== origin(entryUri);
 }
 
+/** Whether a reference points outside the loaded API, at a remote document that isn't checked. */
+export function isUnchecked(graph: ApiGraph, from: Document, uriPart: string): boolean {
+  if (isOpenApiGraph(graph) && graph.documentFor(from, uriPart) !== undefined) return false;
+  const uri = refDocumentUri(from.uri, uriPart);
+  return uri !== undefined && isRemote(uri, graph.entry?.uri);
+}
+
 /** Decode a URI fragment into JSON pointer segments (RFC 6901 §6). */
 export function fragmentToPointer(fragment: string): string[] | undefined {
   let decoded: string;
@@ -70,7 +83,7 @@ export function fragmentToPointer(fragment: string): string[] | undefined {
   return decodePointer(decoded);
 }
 
-/** Every `$ref` string anywhere in a tree (generic scan, no type knowledge). */
+/** Every `$ref` string anywhere in a tree (generic scan, no type knowledge), and security schemes named by URI (OAS 3.2). */
 function collectRefs(root: Node): string[] {
   const refs: string[] = [];
   const stack: Node[] = [root];
@@ -80,6 +93,9 @@ function collectRefs(root: Node): string[] {
       for (const e of node.entries) {
         if (e.key === "$ref" && e.value.kind === "scalar" && typeof e.value.value === "string") refs.push(e.value.value);
         else stack.push(e.value);
+        if (e.key === "security" && e.value.kind === "array") {
+          for (const r of e.value.items) if (r.kind === "object") refs.push(...r.entries.map((x) => x.key).filter((k) => k.includes("/")));
+        }
       }
     } else if (node.kind === "array") {
       for (const item of node.items) stack.push(item);
@@ -101,6 +117,8 @@ export async function assemble(
   const diagnostics: Diagnostic[] = [];
   const missing = new Set<string>();
   const failed = new Set<string>();
+  const bySelf = new Map<string, Document>();
+  const selfOf = new Map<Document, string>();
   const queue = [entryUri];
   const queued = new Set(queue);
 
@@ -124,6 +142,12 @@ export async function assemble(
       continue;
     }
     documents.set(uri, parsed.doc);
+    const $self = get(parsed.doc.root, "$self");
+    const self = isString($self) ? refDocumentUri(uri, $self.value) : undefined;
+    if (self !== undefined) {
+      selfOf.set(parsed.doc, self);
+      if (!bySelf.has(self)) bySelf.set(self, parsed.doc);
+    }
     for (const ref of collectRefs(parsed.doc.root)) {
       const { uriPart } = splitRef(ref);
       if (uriPart === "") continue;
@@ -134,6 +158,14 @@ export async function assemble(
     }
   }
 
+  const documentFor = (from: Document, uriPart: string): Document | undefined => {
+    if (uriPart === "") return from;
+    // A document's own URI first ($self is the base of its references), then where the file is.
+    const named = bySelf.size === 0 ? undefined : bySelf.get(refDocumentUri(selfOf.get(from) ?? from.uri, uriPart) ?? "");
+    if (named !== undefined) return named;
+    const docUri = refDocumentUri(from.uri, uriPart);
+    return docUri === undefined || isRemote(docUri, entryUri) ? undefined : documents.get(docUri);
+  };
   const entry = documents.get(entryUri);
   return {
     ...(entry && { entry }),
@@ -141,11 +173,11 @@ export async function assemble(
     diagnostics,
     missing,
     failed,
+    bySelf,
+    documentFor,
     resolve(from: Document, ref: string): Target | undefined {
       const { uriPart, fragment } = splitRef(ref);
-      const docUri = refDocumentUri(from.uri, uriPart);
-      if (docUri === undefined || isRemote(docUri, entryUri)) return undefined;
-      const doc = documents.get(docUri);
+      const doc = documentFor(from, uriPart);
       if (doc === undefined) return undefined;
       const pointer = fragmentToPointer(fragment);
       if (pointer === undefined) return undefined;

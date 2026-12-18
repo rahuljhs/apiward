@@ -1,5 +1,5 @@
 import { get, type Rule } from "@apiward/engine";
-import { isOpenApiGraph, isRemote, refDocumentUri, splitRef } from "../assemble.ts";
+import { isOpenApiGraph, isUnchecked, refDocumentUri, splitRef } from "../assemble.ts";
 import type { Family } from "../types.ts";
 import { complianceMeta } from "./meta.ts";
 
@@ -20,7 +20,7 @@ export function refResolvable(family: Family): Rule {
         const graph = ctx.graph;
         let reason: string;
         if (docUri === undefined) reason = "it is not a valid URI reference";
-        else if (isRemote(docUri, graph.entry?.uri)) return; // not an error: reported as info by apiward/remote-ref-unchecked
+        else if (isUnchecked(graph, visit.doc, uriPart)) return; // not an error: reported as info by apiward/remote-ref-unchecked
         else if (isOpenApiGraph(graph) && graph.missing.has(docUri)) reason = `file "${uriPart}" not found`;
         else if (isOpenApiGraph(graph) && graph.failed.has(docUri)) reason = `file "${uriPart}" could not be read or parsed`;
         else reason = `"#${fragment}" does not exist in ${uriPart === "" ? "this document" : `"${uriPart}"`}`;
@@ -45,8 +45,7 @@ export const remoteRefUnchecked: Rule = {
     visit: {},
     reference: (node, ref, visit, target) => {
       if (target !== undefined) return;
-      const docUri = refDocumentUri(visit.doc.uri, splitRef(ref).uriPart);
-      if (docUri === undefined || !isRemote(docUri, ctx.graph.entry?.uri)) return;
+      if (!isUnchecked(ctx.graph, visit.doc, splitRef(ref).uriPart)) return;
       const value = get(node, "$ref");
       ctx.report(visit, { message: `Remote $ref "${ref}" was not checked (remote references are disabled)`, ...(value && { node: value, path: ["$ref"] }) });
     },
