@@ -9,6 +9,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  security-events: write
 
 jobs:
   example:
@@ -29,6 +30,7 @@ jobs:
         with:
           version: ${{ steps.pack.outputs.tgz }}
           working-directory: action/example
+          sarif: true
 
   published:
     name: Same, with the default published version

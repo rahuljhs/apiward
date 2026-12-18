@@ -23,6 +23,8 @@ paths:
   /lists/{id}:
     get:
       summary: Get a list
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
       responses:
         "200": { description: The list }
 components:

@@ -1,0 +1,8 @@
+- change: constraint-tightened
+  api: "tasks"
+  subject: "GET /tasks query limit"
+  reason: "live test"
+- change: operation-removed
+  api: "tasks"
+  subject: "GET /tasks/{}"
+  reason: "live test"
