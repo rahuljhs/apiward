@@ -155,6 +155,29 @@ describe("OpenAPI 3.2: check", () => {
     ]);
   });
 
+  it("finds files next to the document by their published address", async () => {
+    const main = (refs: string[], self = "https://example.com/apis/v1/main") =>
+      `openapi: 3.2.0\n$self: ${self}\ninfo: { title: T, version: 1.0.0 }\ncomponents:\n  schemas:\n${refs.map((r, i) => `    S${i}: { $ref: "${r}" }\n`).join("")}`;
+    const part = (self = "") => `openapi: 3.2.0\n${self}info: { title: S, version: 1.0.0 }\ncomponents: { schemas: { S: { type: string } } }\n`;
+    const S = "#/components/schemas/S";
+    // With and without extension, with and without its own $self, up a folder, relative, and through another published file
+    assert.deepEqual(
+      await issues({
+        "api.yaml": main([`https://example.com/apis/v1/a${S}`, `https://example.com/apis/v1/sub/b.yaml${S}`, `a${S}`, `https://example.com/apis/v1/chain${S}0`]),
+        "a.yaml": part("$self: https://example.com/apis/v1/a\n"),
+        "sub/b.yaml": part(),
+        "chain.json": JSON.stringify({ openapi: "3.2.0", $self: "https://example.com/apis/v1/chain", info: { title: "C", version: "1" }, components: { schemas: { S0: { $ref: `sub/c${S}` } } } }),
+        "sub/c.yaml": part(),
+      }),
+      [],
+    );
+    // Mistakes in a file found this way are reported, and so is a missing part of it
+    assert.deepEqual(pairs(await issues({ "api.yaml": main([`https://example.com/apis/v1/a${S}`, "https://example.com/apis/v1/a#/nope"]), "a.yaml": part().replace("string", "strin") })).map(([r]) => r).sort(), ["oas3.2/ref-resolvable", "oas3.2/schema-valid"]);
+    // Another host, no such file, and a file that says it is something else: not checked
+    const unchecked = await issues({ "api.yaml": main([`https://other.example/apis/v1/a${S}`, `https://example.com/apis/v1/none${S}`, `https://example.com/apis/v1/a${S}`]), "a.yaml": part("$self: https://example.com/other\n") });
+    assert.deepEqual(pairs(unchecked), [0, 1, 2].map((i) => ["apiward/remote-ref-unchecked", `/components/schemas/S${i}/$ref`]));
+  });
+
   it("finds security schemes by URI, also in another file", async () => {
     const found = await issues({
       "api.yaml": `${HEAD}paths: {}\nsecurity: [{ "auth.yaml#/components/securitySchemes/k": [] }, { "auth.yaml#/nope": [] }, { "https://elsewhere.example/x#/k": [] }]\n`,
@@ -222,6 +245,51 @@ describe("OpenAPI 3.2: diff", () => {
     const qs = (name: string, type: string) => api(`  /a: { get: { parameters: [{ name: ${name}, in: querystring, content: { application/json: { schema: { type: ${type} } } } }], ${ok} } }\n`);
     assert.deepEqual(await changes(qs("a", "object"), qs("b", "object")), []);
     assert.deepEqual(await changes(qs("a", "object"), qs("a", "array")), ["breaking type-changed GET /a querystring a"]);
+  });
+
+  describe("query parameters and an equivalent querystring form", () => {
+    const op = (params: string) => api(`  /a: { get: { parameters: [${params}], ${ok} } }\n`);
+    const query = (name: string, type: string, more = "") => `{ name: ${name}, in: query, schema: ${type}${more} }`;
+    const form = (props: string, o: { required?: string; given?: boolean; encoding?: string; more?: string } = {}) =>
+      `{ name: q, in: querystring, required: ${o.given ?? false}, content: { application/x-www-form-urlencoded: { schema: { type: object, required: [${o.required ?? ""}], properties: { ${props} }${o.more ?? ""} }${o.encoding ? `, encoding: ${o.encoding}` : ""} } } }`;
+    const int = "{ type: integer }";
+    const list = "{ type: array, items: { type: string } }";
+    const both = async (a: string, b: string) => [await changes(op(a), op(b)), await changes(op(b), op(a))];
+
+    it("are the same", async () => {
+      assert.deepEqual(await both(`${query("a", int)}, ${query("b", list)}`, form(`a: ${int}, b: ${list}`)), [[], []]);
+      assert.deepEqual(await both(query("a", int, ", required: true"), form(`a: ${int}`, { required: "a", given: true })), [[], []]);
+      assert.deepEqual(await both(query("b", list, ", explode: false"), form(`b: ${list}`, { encoding: "{ b: { explode: false } }" })), [[], []]);
+    });
+
+    it("show real differences one by one", async () => {
+      assert.deepEqual(await changes(op(`${query("a", int)}, ${query("gone", int)}`), op(form(`a: { type: string }, c: ${int}`, { required: "c" }))), [
+        "breaking type-changed GET /a query a",
+        "breaking request-parameter-required-added GET /a query c",
+        "risky request-parameter-removed GET /a query gone",
+      ]);
+    });
+
+    it("a property required only within an optional form", async () => {
+      assert.deepEqual(await changes(op(`${query("a", int)}, ${query("b", int)}`), op(form(`a: ${int}, b: ${int}`, { required: "a" }))), ["breaking request-parameter-became-required GET /a query a"]);
+      assert.deepEqual(await changes(op(query("a", int)), op(form(`a: ${int}`, { required: "a" }))), []);
+      assert.deepEqual(await changes(op(form(`a: ${int}, b: ${int}`, { required: "a" })), op(`${query("a", int, ", required: true")}, ${query("b", int)}`)), ["breaking request-parameter-became-required GET /a query a"]);
+    });
+
+    it("stay a removal when the URL may look different", async () => {
+      const object = "{ type: object, properties: { x: { type: string } } }";
+      for (const [before, after] of [
+        [query("b", list), form(`b: ${list}`, { encoding: "{ b: { explode: false } }" })],
+        [query("o", object), form(`o: ${object}`)],
+        [query("a", "{}"), form("a: {}")],
+        [query("a", int), form(`a: ${int}`, { encoding: "{ a: { contentType: application/json } }" })],
+        [query("a", int), form(`a: ${int}`, { more: ", minProperties: 1" })],
+        [query("a", int), form(`a: ${int}`, { given: true })],
+        [query("a", int), `{ name: q, in: querystring, content: { application/json: { schema: { type: object, properties: { a: ${int} } } } } }`],
+      ] as const) {
+        assert.ok((await changes(op(before), op(after))).some((c) => c.includes("request-parameter-removed")), after);
+      }
+    });
   });
 
   it("a security scheme by name or by URI is the same; adding defaultMapping is not a change", async () => {

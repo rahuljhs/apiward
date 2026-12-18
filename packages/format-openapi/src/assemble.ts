@@ -20,7 +20,7 @@ export interface OpenApiGraph extends ApiGraph {
   readonly missing: ReadonlySet<string>;
   /** Referenced files that exist but could not be read or parsed. */
   readonly failed: ReadonlySet<string>;
-  /** Documents by the URI they give themselves with `$self` (OAS 3.2). */
+  /** Documents by published address (OAS 3.2): their own `$self`, or a place next to another document's `$self`. */
   readonly bySelf: ReadonlyMap<string, Document>;
   /** The loaded document that a reference's URI part names, if any. */
   documentFor(from: Document, uriPart: string): Document | undefined;
@@ -65,6 +65,25 @@ export function isRemote(uri: string, entryUri?: string): boolean {
   return origin(uri) !== origin(entryUri);
 }
 
+/**
+ * Where the document published at `target` would be on disk, given a document published at
+ * `self` and stored at `uri`: the same relative path. Published addresses often leave out
+ * the file extension, so those are tried too.
+ */
+function filesNextTo(uri: string, self: string, target: string): string[] {
+  const parts = (u: string) => /^(https?:\/\/[^/?#]+)\/([^?#]*)$/i.exec(u);
+  const s = parts(self);
+  const t = parts(target);
+  if (s === null || t === null || s[1] !== t[1] || /^https?:/i.test(uri)) return [];
+  const from = (s[2] as string).split("/").slice(0, -1);
+  const to = (t[2] as string).split("/");
+  let same = 0;
+  while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
+  const path = [...from.slice(same).map(() => ".."), ...to.slice(same)].join("/");
+  if (path === "" || path.endsWith("/")) return [];
+  return ["", ".yaml", ".yml", ".json"].flatMap((ext) => refDocumentUri(uri, `./${path}${ext}`) ?? []);
+}
+
 /** Whether a reference points outside the loaded API, at a remote document that isn't checked. */
 export function isUnchecked(graph: ApiGraph, from: Document, uriPart: string): boolean {
   if (isOpenApiGraph(graph) && graph.documentFor(from, uriPart) !== undefined) return false;
@@ -81,6 +100,12 @@ export function fragmentToPointer(fragment: string): string[] | undefined {
     return undefined;
   }
   return decodePointer(decoded);
+}
+
+/** The address a document gives itself with `$self`, resolved. */
+function selfUri(doc: Document): string | undefined {
+  const $self = get(doc.root, "$self");
+  return isString($self) ? refDocumentUri(doc.uri, $self.value) : undefined;
 }
 
 /** Every `$ref` string anywhere in a tree (generic scan, no type knowledge), and security schemes named by URI (OAS 3.2). */
@@ -121,9 +146,76 @@ export async function assemble(
   const selfOf = new Map<Document, string>();
   const queue = [entryUri];
   const queued = new Set(queue);
+  /** References from documents that have a published address, to look up once all files are loaded. */
+  const published: { readonly from: Document; readonly uriPart: string }[] = [];
 
-  while (queue.length > 0) {
-    const uri = queue.shift() as string;
+  const documentFor = (from: Document, uriPart: string): Document | undefined => {
+    if (uriPart === "") return from;
+    // A document's own URI first ($self is the base of its references), then where the file is.
+    const named = bySelf.size === 0 ? undefined : bySelf.get(refDocumentUri(selfOf.get(from) ?? from.uri, uriPart) ?? "");
+    if (named !== undefined) return named;
+    const docUri = refDocumentUri(from.uri, uriPart);
+    return docUri === undefined || isRemote(docUri, entryUri) ? undefined : documents.get(docUri);
+  };
+
+  const add = (uri: string, doc: Document): void => {
+    documents.set(uri, doc);
+    const self = selfUri(doc);
+    if (self !== undefined) {
+      selfOf.set(doc, self);
+      if (!bySelf.has(self)) bySelf.set(self, doc);
+    }
+    for (const ref of collectRefs(doc.root)) {
+      const { uriPart } = splitRef(ref);
+      if (uriPart === "") continue;
+      if (self !== undefined) published.push({ from: doc, uriPart });
+      const target = refDocumentUri(uri, uriPart);
+      if (target === undefined || isRemote(target, entryUri) || queued.has(target)) continue;
+      queued.add(target);
+      queue.push(target);
+    }
+  };
+
+  /** Find the file for a published address that no loaded document has. Never reads from the network. */
+  const findPublished = async (from: Document, uriPart: string): Promise<void> => {
+    const self = selfOf.get(from) as string;
+    const target = refDocumentUri(self, uriPart);
+    if (target === undefined || documentFor(from, uriPart) !== undefined) return;
+    for (const uri of filesNextTo(from.uri, self, target)) {
+      let doc = documents.get(uri);
+      if (doc === undefined) {
+        if (missing.has(uri) || failed.has(uri)) continue;
+        let text: string;
+        try {
+          text = await host.readText(uri);
+        } catch {
+          continue; // only a guess: ref-resolvable or remote-ref-unchecked reports the reference
+        }
+        const parsed = parse(text, uri);
+        doc = parsed.doc;
+        if (doc === undefined) {
+          failed.add(uri);
+          diagnostics.push(...parsed.diagnostics);
+          return;
+        }
+        // A file with another address of its own is a different document
+        if ((selfUri(doc) ?? target) !== target) continue;
+        diagnostics.push(...parsed.diagnostics);
+        queued.add(uri);
+        add(uri, doc);
+      } else if ((selfOf.get(doc) ?? target) !== target) continue;
+      bySelf.set(target, doc);
+      return;
+    }
+  };
+
+  while (queue.length > 0 || published.length > 0) {
+    const uri = queue.shift();
+    if (uri === undefined) {
+      const next = published.shift() as (typeof published)[number];
+      await findPublished(next.from, next.uriPart);
+      continue;
+    }
     let text: string;
     try {
       text = await host.readText(uri);
@@ -141,31 +233,9 @@ export async function assemble(
       failed.add(uri);
       continue;
     }
-    documents.set(uri, parsed.doc);
-    const $self = get(parsed.doc.root, "$self");
-    const self = isString($self) ? refDocumentUri(uri, $self.value) : undefined;
-    if (self !== undefined) {
-      selfOf.set(parsed.doc, self);
-      if (!bySelf.has(self)) bySelf.set(self, parsed.doc);
-    }
-    for (const ref of collectRefs(parsed.doc.root)) {
-      const { uriPart } = splitRef(ref);
-      if (uriPart === "") continue;
-      const target = refDocumentUri(uri, uriPart);
-      if (target === undefined || isRemote(target, entryUri) || queued.has(target)) continue;
-      queued.add(target);
-      queue.push(target);
-    }
+    add(uri, parsed.doc);
   }
 
-  const documentFor = (from: Document, uriPart: string): Document | undefined => {
-    if (uriPart === "") return from;
-    // A document's own URI first ($self is the base of its references), then where the file is.
-    const named = bySelf.size === 0 ? undefined : bySelf.get(refDocumentUri(selfOf.get(from) ?? from.uri, uriPart) ?? "");
-    if (named !== undefined) return named;
-    const docUri = refDocumentUri(from.uri, uriPart);
-    return docUri === undefined || isRemote(docUri, entryUri) ? undefined : documents.get(docUri);
-  };
   const entry = documents.get(entryUri);
   return {
     ...(entry && { entry }),

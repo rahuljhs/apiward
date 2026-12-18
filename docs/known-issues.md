@@ -9,25 +9,15 @@ the fix probably goes.
 
 ## Open
 
-**OpenAPI 3.2: a file referred to only by its published address isn't loaded.**
-With `$self: https://example.com/apis/main`, `$ref: https://example.com/apis/shared#/…`
-finds a local file whose `$self` is that address only if another, relative `$ref` (by
-file path) loads it. Otherwise the reference is listed as not checked
-(`apiward/remote-ref-unchecked`, info). Found while writing the `$self` support. The fix
-probably goes in `packages/format-openapi/src/assemble.ts`: map addresses next to `$self`
-to files next to the document.
-
-**OpenAPI 3.2: replacing `query` parameters with an equivalent `querystring` parameter is
-reported as breaking.** The same URLs can stay valid, but `apiward diff` sees the query
-parameters removed and, if it is required, a new parameter. Waive it if the query string
-didn't change. Found while adding `querystring`. The fix probably goes in `params()` in
-`packages/format-openapi/src/diff/catalog.ts`: compare the parameters with the properties
-of the querystring schema.
+_None._
 
 ## Fixed
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.4.1 | OpenAPI 3.1 and 3.2: mistakes inside a schema in another file (`type: strin`) weren't reported | Writing a test for `$self` |
+| 0.4.1 | OpenAPI 3.2: a file that was only referred to by its published address (`$self`) wasn't loaded | Writing the `$self` support |
+| 0.4.1 | OpenAPI 3.2: replacing `query` parameters with an equivalent `querystring` form was reported as breaking | Adding `querystring` |
 | 0.3.0 | JSONPath in custom rules didn't look through `$ref`, so in a spec split into files a rule like `$.paths[*].get` silently checked nothing; `schema` checks didn't look into nested `$ref`s either | Comparing imported rules with Spectral |
 | 0.2.2 | `oneOf`/`anyOf` variants sharing a title were matched wrongly, so an unchanged spec could report breaking changes (OpenAI's did on every revision); inserting an inline variant reported type changes in the others | Replaying real API histories |
 | 0.2.2 | Changes were missed behind a `$ref` inside `prefixItems`, `patternProperties`, `contains`, `propertyNames`, `unevaluated*`, `not`, `if`/`then`/`else` and `dependentSchemas`, and in a property's second definition when two `allOf` members define it | Checking oasdiff's findings on Plaid's history |
