@@ -89,7 +89,7 @@ acme/paginated-lists:
 
 ### Tier 3: JavaScript / TypeScript
 
-For anything else. Runs sandboxed in a separate process under Node's permission model: no files (except the rule file), network, processes or workers. **Needs Node 25 or later**: Node 24's permission model can't block network access, so Apiward refuses to run Tier 3 rules there (exit 3) instead of running them unsandboxed.
+For anything else. Runs sandboxed in a separate process under Node's permission model: no files (except the rule file), network, processes or workers. **Needs Node 26 or later**: Node 24's permission model can't block network access (that arrived in Node 25, which is no longer supported), so Apiward refuses to run Tier 3 rules there (exit 3) instead of running them unsandboxed.
 
 ```ts
 // rules/id-readonly.ts
