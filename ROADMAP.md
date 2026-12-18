@@ -29,15 +29,15 @@ Prove the architecture end to end on real data before building the remaining par
 10. [x] GraphQL spike to validate the `FormatPack` interface (NFR-EXT-3): grew into a working pack (SDL parser, 12 compliance rules, 28 change kinds; GitHub schema in 75 ms). Interface changes before v1.0 freeze: ADR 0009 (items 1 and 5 done)
 
 ## Phase 3: v1.0, "the Optic replacement" (OpenAPI)
-- [ ] Project model: config, APIs, entry resolution, shared fragments, `init` (FR-IN)
-- [ ] Full spec compliance for 3.0 + 3.1 with citations; conformance corpus (FR-SC)
-- [ ] Custom rules: Tier 1 YAML + Tier 3 TS, sandboxed; rule tests; packs from local paths and npm (FR-RU, D5)
-- [ ] `apiward:recommended` completeness rules (FR-CP-1)
-- [ ] Baselines (FR-BL)
-- [ ] Breaking-change diff with version lineage (FR-BC-1–3)
-- [ ] CLI: `init`, `check`, `explain`, `baseline`, `rules test`, `diff`; text/JSON/SARIF
-- [ ] Ship `schema/config-v1.json` and `problems/*.md` in the npm package; register the config schema in SchemaStore (D9)
-- [ ] Performance budgets met (NFR-PERF-1/2)
+- [x] Project model: config (validated by its own JSON Schema), APIs, entry and file-set resolution, lineage, `init` discovery (FR-IN)
+- [x] Full spec compliance for 3.0 + 3.1 with verified citations; OAI test documents; 154-spec real-world corpus (FR-SC)
+- [ ] Custom rules: Tier 1 YAML + Tier 3 TS, sandboxed; rule tests ✔ · rule packs from local paths and npm (`extends`) still to do (FR-RU, D5)
+- [x] `apiward:recommended` completeness rules (FR-CP-1): 23 rules, tuned on 29 real specs
+- [x] Baselines (FR-BL) and waivers (FR-WV)
+- [x] Breaking-change diff with version lineage (FR-BC-1–3, 5); checked against oasdiff's 648 cases · acknowledgements in config (FR-BC-4) still to do
+- [x] CLI: `init`, `check`, `explain`, `baseline`, `rules test`, `diff`; text/JSON/SARIF/Markdown
+- [ ] npm package build (compiled JS, one package, CI install test) and `schema/config-v1.json` ✔ · `problems/*.md`, first real publish and SchemaStore registration still to do (D9)
+- [x] Performance budgets met (NFR-PERF-1/2): GitHub 14.7 MB in 0.38 s / 353 MB; 154-spec corpus in 3.7 s
 
 ## Phase 4: v1.1, developer loop and CI polish
 - [ ] LSP server + VS Code extension
