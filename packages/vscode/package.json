@@ -1,0 +1,39 @@
+{
+  "name": "apiward-vscode",
+  "displayName": "Apiward: OpenAPI and GraphQL checks",
+  "version": "0.4.1",
+  "private": true,
+  "publisher": "rahuljhs",
+  "description": "Checks OpenAPI and GraphQL contracts as you type, with the same rules, baselines and waivers as your CI",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./vscode/src/extension.js",
+  "icon": "media/icon.png",
+  "repository": { "type": "git", "url": "https://github.com/rahuljhs/apiward.git" },
+  "homepage": "https://github.com/rahuljhs/apiward/blob/main/docs/editors.md",
+  "bugs": { "url": "https://github.com/rahuljhs/apiward/issues" },
+  "categories": ["Linters", "Programming Languages"],
+  "keywords": ["openapi", "swagger", "graphql", "api", "contract", "lint"],
+  "engines": { "vscode": "^1.101.0" },
+  "extensionKind": ["workspace"],
+  "activationEvents": ["onLanguage:yaml", "onLanguage:json", "onLanguage:jsonc", "onLanguage:graphql", "workspaceContains:.apiward.yaml", "workspaceContains:.apiward.yml", "workspaceContains:.apiward.json"],
+  "capabilities": {
+    "virtualWorkspaces": { "supported": false, "description": "Apiward reads the files that a contract refers to from disk." },
+    "untrustedWorkspaces": { "supported": "limited", "description": "Rules written in TypeScript or JavaScript don't run until you trust the folder.", "restrictedConfigurations": ["apiward.nodePath"] }
+  },
+  "contributes": {
+    "commands": [
+      { "command": "apiward.restart", "title": "Restart Language Server", "category": "Apiward" },
+      { "command": "apiward.showOutput", "title": "Show Output", "category": "Apiward" }
+    ],
+    "configuration": {
+      "title": "Apiward",
+      "properties": {
+        "apiward.enable": { "type": "boolean", "default": true, "scope": "resource", "description": "Check OpenAPI and GraphQL files in this folder." },
+        "apiward.nodePath": { "type": "string", "default": "", "scope": "machine-overridable", "markdownDescription": "Node.js to run Apiward with, for example `/usr/local/bin/node`. Empty uses the one in VS Code. Rules written in TypeScript or JavaScript need Node 26 or later." }
+      }
+    },
+    "jsonValidation": [{ "fileMatch": ".apiward.json", "url": "./engine/src/project/config-v1.json" }],
+    "yamlValidation": [{ "fileMatch": [".apiward.yaml", ".apiward.yml"], "url": "./engine/src/project/config-v1.json" }]
+  }
+}

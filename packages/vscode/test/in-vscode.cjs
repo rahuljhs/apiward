@@ -1,0 +1,44 @@
+// Runs inside VS Code (scripts/vscode-smoke.ts).
+const assert = require("node:assert/strict");
+const vscode = require("vscode");
+
+const ours = (uri) => vscode.languages.getDiagnostics(uri).filter((d) => d.source === "apiward");
+async function until(what, label) {
+  const limit = Date.now() + 30_000;
+  for (;;) {
+    const v = what();
+    if (v) return v;
+    if (Date.now() > limit) throw new Error(`timed out: ${label}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+async function replace(doc, from, to) {
+  const at = doc.getText().indexOf(from);
+  assert.notEqual(at, -1);
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(doc.uri, new vscode.Range(doc.positionAt(at), doc.positionAt(at + from.length)), to);
+  assert.ok(await vscode.workspace.applyEdit(edit));
+}
+
+exports.run = async () => {
+  const root = vscode.workspace.workspaceFolders[0].uri;
+  const uri = vscode.Uri.joinPath(root, "openapi.yaml");
+  const doc = await vscode.workspace.openTextDocument(uri);
+  await vscode.window.showTextDocument(doc);
+  await until(() => vscode.extensions.getExtension("rahuljhs.apiward-vscode")?.isActive, "activated");
+
+  await replace(doc, "description: OK", "descriptio: OK");
+  const [found] = await until(() => ours(uri).length > 0 && ours(uri), "a mistake is shown");
+  assert.equal(found.severity, vscode.DiagnosticSeverity.Error);
+  assert.match(String(found.code?.value ?? found.code), /^oas3/);
+  await replace(doc, "descriptio: OK", "description: OK");
+  await until(() => ours(uri).length === 0, "the fix clears it");
+
+  const [target] = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", uri, doc.positionAt(doc.getText().indexOf("schemas.yaml") + 2));
+  assert.equal(target.uri.toString(), vscode.Uri.joinPath(root, "schemas.yaml").toString());
+  assert.equal(target.range.start.line, 1);
+
+  await vscode.commands.executeCommand("apiward.restart");
+  await replace(doc, "description: OK", "descriptio: OK");
+  await until(() => ours(uri).length > 0, "works after a restart");
+};

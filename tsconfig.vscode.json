@@ -1,0 +1,6 @@
+{
+  "//": "VS Code extension (packages/vscode): the client; the server is in packages/cli.",
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "lib": ["es2024"], "types": ["node"] },
+  "include": ["packages/vscode/src"]
+}
