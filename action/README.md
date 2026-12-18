@@ -2,6 +2,8 @@
 
 Checks your OpenAPI and GraphQL contracts on pull requests: rule violations, and breaking changes against the base branch. Results go into one pull request comment that is updated on every push, inline annotations, and the job summary.
 
+See it at work on an [example pull request](https://github.com/rahuljhs/apiward-demo/pull/1) that breaks two APIs.
+
 ## Setup
 
 Your repository needs an `.apiward.yaml`; `npx apiward init` writes one. Then add `.github/workflows/apiward.yml`:

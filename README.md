@@ -41,7 +41,7 @@ npx apiward explain oas3.1/path-params-declared   # why a rule exists
 npx apiward rules test                    # run your custom rules' tests
 ```
 
-On GitHub, the [Apiward Action](action/README.md) runs both checks on pull requests and reports them in one comment.
+On GitHub, the [Apiward Action](action/README.md) runs both checks on pull requests and reports them in one comment. See it on an [example pull request](https://github.com/rahuljhs/apiward-demo/pull/1).
 
 ```yaml
 # .apiward.yaml
