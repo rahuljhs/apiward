@@ -39,3 +39,31 @@ jobs:
       - run: npm ci
       - run: npm run bench:fetch
       - run: npm run bench
+
+  package:
+    name: Build and install the npm package (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 26]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build:pack
+      - name: Install the tarball in a fresh project and run it
+        run: |
+          dir="$(mktemp -d)"
+          cp packages/format-openapi/test/fixtures/clean-3.1.json "$dir/openapi.json"
+          cd "$dir"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "$GITHUB_WORKSPACE"/build/apiward-*.tgz
+          npx apiward --version
+          npx apiward check openapi.json
+          npx apiward init
+          npx apiward check
+          node -e 'import("apiward").then((m) => { if (typeof m.check !== "function") process.exit(1); })'

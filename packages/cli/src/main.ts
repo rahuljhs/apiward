@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// NOTE: Node runs this TypeScript file directly (type stripping). Node refuses to
-// strip types for files under node_modules, so publishing the CLI to npm needs a
-// build step (bundle to JS or a single binary) — planned before the first release.
+// In a checkout Node runs this TypeScript directly (type stripping). Node won't
+// strip types under node_modules, so the npm package is compiled JavaScript:
+// `npm run build` (scripts/build.ts) produces build/apiward/.
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";

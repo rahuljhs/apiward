@@ -18,7 +18,9 @@
     "apiward": "node packages/cli/src/main.ts",
     "diff:corpus": "node scripts/diff-corpus.ts",
     "corpus:fetch": "node scripts/corpus.ts fetch",
-    "corpus": "node scripts/corpus.ts"
+    "corpus": "node scripts/corpus.ts",
+    "build": "node scripts/build.ts",
+    "build:pack": "node scripts/build.ts --pack"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

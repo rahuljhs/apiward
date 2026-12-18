@@ -12,3 +12,6 @@ local/
 
 # Downloaded real-world specs (npm run corpus:fetch); pinned in vendor/openapi-corpus/manifest.json
 vendor/openapi-corpus/specs/
+
+# npm package build output (npm run build)
+build/
