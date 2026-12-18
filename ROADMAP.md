@@ -44,7 +44,7 @@ Prove the architecture end to end on real data before building the remaining par
 - [ ] Watch mode, incremental checks
 - [x] GitHub Action ([action/](action/README.md)): rules and breaking changes on PRs, one updating comment, annotations, SARIF upload
 - [ ] GitLab template, Docker image, JUnit
-- [ ] Spectral ruleset import
+- [x] Spectral ruleset import (`apiward import spectral`)
 
 ## Phase 5: v1.2, reviewers and the web (playground moved ahead of Phase 4, 2026-12-18)
 - [x] Static web playground on GitHub Pages: drop a folder, paste or open by URL; config, custom rules, waivers, baselines, share links, SARIF; browser-tested in CI (D2) ✔

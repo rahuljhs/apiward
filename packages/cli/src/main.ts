@@ -16,6 +16,7 @@ import {
   satisfies,
   tier3Rules,
   exitCode,
+  PACK_FILE,
   formatJson,
   formatSarif,
   formatText,
@@ -32,6 +33,7 @@ import {
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
+import { convertRuleset, displaySource, findRuleset, renderPack, RulesetError } from "./spectral/convert.ts";
 import { createSandbox, sandboxUnsupported } from "./sandbox/index.ts";
 import { checkLock, LOCK_FILE, resolvePacks } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
@@ -48,6 +50,7 @@ Usage:
   apiward check [files...] [options]   Validate the project's APIs (or the given files)
   apiward baseline [--api <id>]        Accept current issues; later runs fail only on new ones
   apiward rules test                   Run the tests declared on the project's custom rules
+  apiward import spectral [ruleset]    Convert a Spectral ruleset into an Apiward rule pack
   apiward lock                         Re-pin npm rule packs in apiward.lock after an update
   apiward diff --base <git-ref>        Breaking changes in the project's APIs since a git revision
   apiward diff <old> <new>             Breaking changes between two files
@@ -71,6 +74,11 @@ Options for diff:
   --format <text|json|markdown>  Output format (markdown: a changelog)
   --show-safe                  Also list safe changes in text output
 
+Options for import spectral:
+  --output <folder>            Where to write the pack (default: spectral-rules)
+  --namespace <name>           Prefix for the rule IDs (default: spectral)
+  --force                      Overwrite an earlier import
+
 Exit codes: 0 no errors · 1 rule violations · 2 breaking changes · 3 tool, input or config error
 `;
 
@@ -91,6 +99,7 @@ async function main(argv: string[]): Promise<number> {
         recommended: { type: "boolean" },
         "show-suppressed": { type: "boolean" },
         force: { type: "boolean" },
+        namespace: { type: "string" },
         base: { type: "string" },
         successor: { type: "boolean" },
         "show-safe": { type: "boolean" },
@@ -124,6 +133,9 @@ async function main(argv: string[]): Promise<number> {
       return runInit(values);
     case "diff":
       return runDiff(rest, values);
+    case "import":
+      if (rest[0] !== "spectral" || rest.length > 2) throw new UsageError('usage: apiward import spectral [ruleset file]');
+      return runImport(rest[1], values);
     case "lock":
       return runLock(values);
     case "rules":
@@ -146,6 +158,7 @@ interface CheckFlags {
   "show-suppressed"?: boolean;
   "no-color"?: boolean;
   force?: boolean;
+  namespace?: string;
   base?: string;
   successor?: boolean;
   "show-safe"?: boolean;
@@ -428,6 +441,55 @@ async function runInit(opts: CheckFlags): Promise<number> {
           .map((f) => `  ${f.id.padEnd(24)} ${f.entry}${f.version ? `  (${f.format} ${f.version})` : ""}`)
           .join("\n")}\nNext: apiward check\n`,
   );
+  return 0;
+}
+
+/** Convert a Spectral ruleset into a local rule pack. An existing .apiward.yaml is never edited. */
+async function runImport(file: string | undefined, opts: CheckFlags): Promise<number> {
+  const cwd = process.cwd();
+  const namespace = opts.namespace ?? "spectral";
+  if (!/^[a-z][a-z0-9-]*$/.test(namespace) || /^(?:oas\d*|swagger2|asyncapi\d*|graphql|arazzo\d*|proto|apiward|json|yaml|diff)$/.test(namespace)) {
+    throw new UsageError(`"${namespace}" can't be used as a namespace; use lower-case letters, e.g. --namespace acme`);
+  }
+  const source = file !== undefined ? resolve(cwd, file) : findRuleset(cwd);
+  if (source === undefined) throw new UsageError("no .spectral.yaml found here; name the ruleset: apiward import spectral path/to/ruleset.yaml");
+  const dir = resolve(cwd, opts.output ?? "spectral-rules");
+  const target = resolve(dir, PACK_FILE);
+  if (existsSync(target) && !opts.force) throw new UsageError(`${relative(cwd, target)} already exists (use --force to overwrite it)`);
+
+  let result;
+  try {
+    const recommendedRules = (openapiPack.recommended?.("3.1.0") ?? []).map((r) => r.meta.id);
+    result = convertRuleset(source, { namespace, recommendedRules });
+  } catch (err) {
+    if (err instanceof RulesetError) throw new UsageError(err.message);
+    throw err;
+  }
+  await mkdir(dir, { recursive: true });
+  await writeFile(target, renderPack(result, { source: displaySource(source, cwd), name: `${namespace}-rules` }));
+
+  const out: string[] = [`Wrote ${relative(cwd, target)}`];
+  const own = new Set(result.converted.values()).size;
+  out.push(`  ✔ ${own} rule${own === 1 ? "" : "s"} converted`);
+  if (result.builtIn.length > 0) out.push(`  ✔ ${result.builtIn.length} of Spectral's built-in rules covered`);
+  if (result.skipped.length > 0) {
+    out.push(`  ✖ ${result.skipped.length} not imported (also listed in the file):`);
+    for (const s of result.skipped) out.push(`      ${s.rule}: ${s.reason}`);
+  }
+  for (const n of result.notes) out.push(`  ! ${n}`);
+
+  const rel = relative(cwd, dir).split("\\").join("/");
+  const ref = rel.startsWith("..") ? rel : `./${rel}`;
+  const config = findConfig(cwd);
+  if (config === undefined) {
+    const found = await discover(cwd, packs, host);
+    await writeFile(resolve(cwd, ".apiward.yaml"), starterConfig(found, [ref]));
+    out.push(`Wrote .apiward.yaml with ${found.length} API${found.length === 1 ? "" : "s"}${found.length === 0 ? "; add them under apis:" : ""}`, "Next: apiward check");
+  } else {
+    const from = relative(dirname(config), dir).split("\\").join("/");
+    out.push(`Next: add the pack to extends: in ${displayPath(pathToFileURL(config).href, cwd)}, then run "apiward check"`, "  extends:", `    - ${from.startsWith("..") ? from : `./${from}`}`);
+  }
+  process.stdout.write(`${out.join("\n")}\n`);
   return 0;
 }
 
