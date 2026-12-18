@@ -10,6 +10,7 @@
 - [Breaking changes](breaking-changes.md): what counts as breaking, accepting an intended change, API versions
 - [Writing rules](rules.md): your own rules in YAML or TypeScript, testing them, and sharing them
 - [CI](ci.md): GitHub, GitLab and others
+- [Editors](editors.md): results as you type in VS Code and others
 
 ## Reference
 
