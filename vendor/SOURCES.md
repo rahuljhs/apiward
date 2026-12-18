@@ -9,6 +9,8 @@ The files under `vendor/` are **test data, not code**. They are never shipped or
 | `JSON-Schema-Test-Suite/` | https://github.com/json-schema-org/JSON-Schema-Test-Suite | `b529d5fbf5e200f4723c3a7f895ca1e8aeb07572` | MIT (`LICENSE`) | 2026-12-17 | `validation/tests/*.json` (required tests only) → `tests/` |
 | `oai-schemas/` | https://github.com/OAI/spec.openapis.org | `20c5433b4dbc51e5052207ab9b88565bfa96d81c` | Apache-2.0 (`LICENSE`) | 2026-12-17 | OAS 3.0 schema (2024-10-18), OAS 3.1 schema (2026-11-05), dialect and meta (2024-11-10); see `oai-schemas/SOURCE.md` |
 | `yaml-test-suite/` | https://github.com/yaml/yaml-test-suite (branch `data`) | `6ad3d2c62885d82fc349026c136ef560838fdf3d` | MIT (`LICENSE`) | 2026-12-17 | `tests/` (402 cases: in.yaml, in.json, error, === name) |
+| `graphql-js-kitchen-sink/` | https://github.com/graphql/graphql-js (tag `v16.15.0`) | `2b4f68feaed36fd3b221764a467c6fa78a0c9797` | MIT (`LICENSE`) | 2026-12-17 | `kitchenSinkSDL` as a `.graphql` file (parser test) |
+| `graphql-swapi/` | https://github.com/graphql/swapi-graphql | `a3bdd9417584833daa9238c6397bb33ded1428dc` | MIT (`LICENSE`, from `LICENSE-examples`) | 2026-12-17 | Star Wars API schema (valid-schema test) |
 
 ## Updating
 

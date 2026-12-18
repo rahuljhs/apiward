@@ -1,0 +1,26 @@
+{
+  "//": "Large public GraphQL schemas, pinned by commit and sha256. Fetch with: node packages/format-graphql/bench/fetch-schemas.ts",
+  "schemas": [
+    {
+      "id": "github-v15.26.1",
+      "url": "https://raw.githubusercontent.com/octokit/graphql-schema/5f014c99da1fe346ac8d69fd20d8ddb84277d65b/schema.graphql",
+      "license": "MIT (octokit/graphql-schema LICENSE.md)",
+      "sha256": "3c62d0526d133cee53221c89de9b455ade24db78b9e7ad56d642c4c15bce2654",
+      "expect": { "issues": ["graphql/unique-names", "graphql/unique-names"] }
+    },
+    {
+      "id": "github-v16.0.0",
+      "url": "https://raw.githubusercontent.com/octokit/graphql-schema/a1bab6af3293ad7109398909ac4e5492d97fcf55/schema.graphql",
+      "license": "MIT (octokit/graphql-schema LICENSE.md)",
+      "sha256": "50f341397d0141b476032a7d33f932a20f51cb65bdd3524e0f5b775a9d5b2bc7",
+      "expect": { "issues": [] }
+    },
+    {
+      "id": "saleor",
+      "url": "https://raw.githubusercontent.com/saleor/saleor/b53cd6818e1bfa31037f27285a248bd89aa1dd06/saleor/graphql/schema.graphql",
+      "license": "BSD-3-Clause (saleor/saleor LICENSE)",
+      "sha256": "9aef977253ab010b2132b292a2365226f812ae73f5918e1ecc4105e40565ec95",
+      "expect": { "issues": [] }
+    }
+  ]
+}

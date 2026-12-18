@@ -12,3 +12,4 @@ Each ADR records one decision, its context and its consequences. New ADRs use [t
 | [0006](0006-host-interface.md) | All I/O through a host interface | Accepted |
 | [0007](0007-format-packs.md) | Format packs: format-neutral core, OpenAPI first | Accepted |
 | [0008](0008-contract-aware-mocking.md) | Contract-aware mocking as a separate package | Accepted |
+| [0009](0009-graphql-spike.md) | GraphQL spike validates the format-pack interface | Proposed |
