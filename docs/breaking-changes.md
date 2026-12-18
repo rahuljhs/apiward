@@ -1,0 +1,66 @@
+# Breaking changes
+
+`apiward diff` compares two versions of an API and tells you which changes can break the clients that use it.
+
+```bash
+npx apiward diff --base origin/main      # your working copy against a branch, tag or commit
+npx apiward diff old.yaml new.yaml       # two files
+npx apiward diff --base v1.4.0 --format markdown   # a changelog
+```
+
+With `--base`, all the APIs in `.apiward.yaml` are compared. Nothing is checked out, so your files stay as they are.
+
+## What counts as breaking
+
+Every change gets one of three levels:
+
+| Level | Meaning | Fails the command? |
+|---|---|---|
+| **breaking** | Existing clients can fail | Yes, with exit code 2 |
+| **risky** | Clients can fail if they made assumptions, such as handling every enum value | No |
+| **safe** | Existing clients keep working. Listed with `--show-safe` | No |
+
+Direction matters. **Requests** may accept more than before, and **responses** may promise more than before, but not the other way around:
+
+| Change | In a request | In a response |
+|---|---|---|
+| New required property | breaking | safe |
+| Required property removed | risky | breaking |
+| New enum value | safe | risky |
+| Enum value removed | breaking | safe |
+
+The [reference](reference.md#openapi-breaking-change-kinds-73) lists every kind of change, for OpenAPI and GraphQL.
+
+## Accepting an intended change
+
+Each breaking change comes with a `to accept` line. Add it to `.apiward/waivers.yaml` with a reason, in the same pull request:
+
+```yaml
+- change: operation-removed
+  api: bookshop
+  subject: "GET /books/{}/legacy"
+  reason: Announced in October; no calls in the last 30 days
+  owner: "@books-team"
+  expires: 2027-03-31
+```
+
+`subject` is the exact text from the report, or its beginning followed by `*`. `owner` and `expires` are optional. After the expiry date the change fails again if it is still in the comparison.
+
+A change to a shared schema is reported once, with the places that use it. Accepting the schema's subject (`response schema Book title`) covers all of them. Accepting one operation's subject covers only that operation.
+
+## A new version of an API
+
+A new major version is allowed to break things. Say which API it replaces:
+
+```yaml
+# .apiward.yaml
+apis:
+  books-v1: { entry: v1/openapi.yaml, status: deprecated }
+  books-v2: { entry: v2/openapi.yaml, supersedes: books-v1 }
+```
+
+While `books-v2` is new, it is compared with `books-v1`: the differences are listed but don't fail. Once it is on the base branch, it is compared with itself like any other API, and breaking changes fail again. For two files, use `--successor`.
+
+## Removing an API
+
+Taking an API out of `.apiward.yaml` is a breaking change too. To retire one, first set `status: retired` and merge that; then remove it.

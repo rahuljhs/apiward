@@ -54,7 +54,7 @@ export function parseGiven(raw: unknown): Given | string {
   }
   if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
     const o = raw as Record<string, unknown>;
-    // { concept: Field } visits a shared concept in every format that maps it (docs/rules.md §3a).
+    // { concept: Field } visits a shared concept in every format that maps it (docs/design/rules.md §3a).
     if (o["concept"] !== undefined) {
       if (o["type"] !== undefined) return 'use either "concept" or "type" in a selector, not both';
       if (typeof o["concept"] !== "string" || !(CONCEPTS as readonly string[]).includes(o["concept"])) {

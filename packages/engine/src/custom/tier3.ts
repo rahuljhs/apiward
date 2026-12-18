@@ -5,7 +5,7 @@ import { parseGiven, passesFilters, resolveLocated, rootsOf, selectPath, type Gi
 import type { Located } from "./types.ts";
 
 /**
- * Tier 3 rules (docs/rules.md §3): JavaScript/TypeScript modules that run in a
+ * Tier 3 rules (docs/design/rules.md §3): JavaScript/TypeScript modules that run in a
  * sandbox the host provides (`Tier3Runner`); the engine never runs their code.
  *
  * A module's default export:

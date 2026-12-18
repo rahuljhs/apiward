@@ -80,6 +80,7 @@ Options for import spectral:
   --force                      Overwrite an earlier import
 
 Exit codes: 0 no errors · 1 rule violations · 2 breaking changes · 3 tool, input or config error
+Guide: https://github.com/rahuljhs/apiward/blob/main/docs/getting-started.md
 `;
 
 class UsageError extends Error {}

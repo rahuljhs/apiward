@@ -1,14 +1,16 @@
 # Apiward
 
-**Guards your API contracts.** Apiward is an open-source API contract validator for API developers and reviewers. It tells you whether a contract is spec-compliant, *what it is missing*, and whether a change breaks consumers. It runs the same way in your editor, in CI, in a desktop app and in a static web page.
+**Guards your API contracts.** Apiward is an open-source API contract validator for API developers and reviewers. It tells you whether a contract is spec-compliant, *what it is missing*, and whether a change breaks consumers. It runs on the command line, in CI and in the browser, with the same results.
 
-**OpenAPI first, not OpenAPI only.** The engine is format-neutral; OpenAPI ships first, and AsyncAPI and GraphQL follow as format packs ([ADR 0007](docs/adr/0007-format-packs.md)).
+**OpenAPI first, not OpenAPI only.** The engine is format-neutral; OpenAPI and GraphQL work today, and AsyncAPI is planned ([ADR 0007](docs/adr/0007-format-packs.md)).
 
 **[Try it in your browser →](https://rahuljhs.github.io/apiward/)** Drop a spec or a whole repo folder, paste one, or open one by URL. It runs entirely on the page; nothing is uploaded.
 
 ```bash
 npx apiward check openapi.yaml    # or: npm i -D apiward
 ```
+
+**New here? Follow [Getting started](docs/getting-started.md).**
 
 > **Status: 0.3.** OpenAPI 3.0/3.1 compliance, `apiward:recommended`, custom rules, rule packs, baselines, waivers and breaking-change detection work today, for OpenAPI and GraphQL SDL. Node 24 or later; TypeScript custom rules need Node 26. See [ROADMAP.md](ROADMAP.md).
 
@@ -19,8 +21,8 @@ Every feature below exists *somewhere*, but spread across separate tools: Spectr
 | Gap today | Apiward |
 |---|---|
 | Lint and breaking changes are separate tools with separate configs | **One engine, one config**: compliance, custom rules, breaking changes, baselines, waivers |
-| Each API format needs its own toolchain | **Format packs**: the same rules, baselines, waivers and reports for OpenAPI, AsyncAPI and GraphQL |
-| "Line 42: invalid" | Every issue explains **why it matters**, cites the **spec section** or rule doc, and offers a **quick fix** where possible |
+| Each API format needs its own toolchain | **Format packs**: the same rules, baselines, waivers and reports for OpenAPI and GraphQL; more planned |
+| "Line 42: invalid" | Every issue explains **why it matters** and cites the **spec section** or rule doc |
 | Split files linted standalone give false errors | **APIs are the unit**, not files: validation starts at each entry point and follows `$ref`s |
 | Legacy APIs drown in violations | **Baselines**: CI fails only on *new* violations |
 | `# disable` comments live forever | **Waivers** with reason, owner and expiry |
@@ -46,7 +48,7 @@ On GitHub, the [Apiward Action](action/README.md) runs both checks on pull reque
 
 ```yaml
 # .apiward.yaml
-extends: [apiward:recommended, npm:@acme/api-standards@^2]
+extends: [apiward:recommended, npm:@acme/api-standards@^1]
 apis:
   orders-v1: { entry: specs/orders/v1/openapi.yaml, status: deprecated }
   orders-v2: { entry: specs/orders/v2/openapi.yaml, supersedes: orders-v1 }
@@ -60,23 +62,13 @@ rules:
 
 Exit codes: `0` clean, `1` rule violations, `2` breaking changes, `3` tool or config error.
 
-The original design mockups are in [`docs/mockups/`](docs/mockups/index.html).
-
 ## Documentation
 
-| Document | Contents |
-|---|---|
-| [Landscape](docs/landscape.md) | Existing tools (OpenAPI, GraphQL, AsyncAPI, protobuf), feature matrix, positioning |
-| [Requirements](docs/requirements.md) | Users, functional and non-functional requirements, MVP scope |
-| [Architecture](docs/architecture.md) | Engine pipeline, components, host interface, performance and zero-dependency strategy |
-| [Rules](docs/rules.md) | Rule model, the three authoring tiers, rule packs, tests |
-| [Configuration](docs/configuration.md) | `.apiward.yaml` reference |
-| [GitHub Action](action/README.md) | Setup, inputs, outputs and permissions |
-| [Decision records](docs/adr/) | Why TypeScript, zero dependencies, Apache-2.0, format packs, mocking, and more |
-| [Rule and change reference](docs/reference.md) | Every built-in rule and breaking-change kind, generated from the code |
-| [Known issues](docs/known-issues.md) | Bugs found and not fixed yet, and recently fixed ones |
-| [Benchmarks](docs/benchmarks/2026-12-baseline.md) | Measurements of existing tools that set our targets |
-| [Mockups](docs/mockups/) | Desktop/web app, CLI, CI and playground mockups |
+- **[Getting started](docs/getting-started.md)**: your first check, existing APIs, CI
+- [Breaking changes](docs/breaking-changes.md) · [Writing rules](docs/rules.md) · [CI](docs/ci.md) · [Moving from Spectral](docs/from-spectral.md)
+- Reference: [configuration](docs/configuration.md), [built-in rules and change kinds](docs/reference.md), [GitHub Action](action/README.md)
+
+[All documentation](docs/README.md), including the design and decision records.
 
 ## License
 

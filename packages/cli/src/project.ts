@@ -113,7 +113,7 @@ export async function prepareProject(
     return result;
   };
 
-  // Layers (docs/rules.md §1): packs in dependency order, then the project's own rules; later definitions win.
+  // Layers (docs/design/rules.md §1): packs in dependency order, then the project's own rules; later definitions win.
   const byId = new Map<string, CustomRule>();
   const overrides = new Map<string, SeveritySetting>();
   const projectLayer: RuleLayer = { defs: config.rules, doc: config.doc, uri: config.uri, pointer: ["rules"], baseUri: config.uri };

@@ -1,235 +1,193 @@
-# Apiward rules
+# Writing rules
 
-Status: **Draft v0.1** · Requirements: FR-RU-1 … FR-RU-14
+Apiward comes with [built-in rules](reference.md). Add your own to check your team's API style guide. Most rules are a few lines of YAML.
 
----
+## Your first rule
 
-## 1. Layering
-
-Rules come from layers. Each layer can add rules or tighten severities. **Only waivers can relax spec-compliance rules**, and only one issue at a time.
-
-```
-1. Spec compliance        built-in, locked          oas3.1/*, oas3.0/*, swagger2/*
-2. Extended packs         extends: [...]            apiward:recommended, npm:@acme/api-standards@^2
-3. Project rules          .apiward.yaml rules:     acme/plural-collections
-4. Per-API overrides      apis.<id>.rules:          orders-v2 → acme/error-format: error
-5. Waivers                x-apiward-waive / file   one issue, reason + owner + expiry
-```
-
-Later layers win, except that layers 2–4 can never set a compliance rule to `off`.
-
-## 2. Rule anatomy
+This one requires lower-case paths with dashes:
 
 ```yaml
+# .apiward.yaml
+apis:
+  bookshop: { entry: openapi.yaml }
+
 rules:
-  acme/error-format:                # stable ID: <namespace>/<name>
-    category: design                # compliance|security|design|naming|docs|governance|lifecycle
-    formats: [openapi]              # optional; see §3a
-    severity: { dev: warn, ci: error }   # or a single value: error|warn|info|hint|off
-    message: "{{method}} {{path}} {{code}} must use application/problem+json"
-    why: >
-      Consumers parse one error shape for all endpoints. RFC 9457 is the standard.
-    docs: https://wiki.acme.example/api/errors
-    given: $.paths[*][*].responses[?key(@) >= '400']
-    then:
-      field: content
-      function: hasKey
-      args: { key: application/problem+json }
-    fix: add-problem-json-response  # optional; a built-in or pack-provided fix
-    examples:
-      good: fixtures/error-ok.yaml
-      bad:  fixtures/error-missing.yaml
-    tests:
-      pass: [fixtures/error-ok.yaml]
-      fail:
-        - file: fixtures/error-missing.yaml
-          expect: [{ pointer: "/paths/~1orders/post/responses/422" }]
+  shop/kebab-case-paths:
+    message: "{{property}} must be kebab-case"
+    why: One naming style makes URLs predictable for everyone who uses our APIs.
+    severity: error
+    given: "$.paths[*]~"
+    then: { function: pattern, match: "^(/([a-z0-9-]+|\\{[A-Za-z]+\\}))+$" }
 ```
 
-Required fields: `given`, one of `then` / `assert` / `function`, and `message`. Recommended: `why`, `docs`, `tests`. `apiward rules lint` warns when they are missing.
+- **The name** is `<your prefix>/<rule>`. Prefixes of built-in rules, such as `apiward/`, are reserved.
+- **`given`** selects what to look at.
+- **`then`** says what must be true of it.
+- **`message`** is what people see. **`why`** is printed below it.
 
-## 3. The three tiers
+You can try rules live in the [playground](https://rahuljhs.github.io/apiward/).
 
-### Tier 1: declarative (no code)
+## Selecting: `given`
 
-`given` (an RFC 9535 JSONPath, or a semantic selector) plus `then` (built-in functions):
+**By kind.** This is the easiest, and works however your files are split up:
 
-| Function | Purpose |
+```yaml
+# .apiward.yaml
+rules:
+  shop/get-has-summary:
+    message: Every GET needs a summary
+    given: { type: Operation, method: get }
+    then: { field: summary, function: truthy }
+  shop/query-parameters-snake-case:
+    message: "{{value}} must be snake_case"
+    given: { type: Parameter, in: query }
+    then: { field: name, function: casing, type: snake }
+```
+
+`type` is the OpenAPI object: `Operation`, `PathItem`, `Parameter`, `RequestBody`, `Response`, `MediaType`, `Schema` and so on. Narrow it down with:
+
+| Filter | Example |
 |---|---|
-| `truthy` / `falsy` / `defined` / `undefined` | Presence checks |
-| `pattern` | Regex `match` / `notMatch` |
-| `casing` | `camel`, `pascal`, `kebab`, `snake`, `macro`, `flat` |
-| `enumeration` | Value in a fixed list |
-| `length` | Min/max length of strings, arrays, objects |
-| `hasKey` / `keys` | Required or allowed keys |
-| `schema` | Validate the node against an inline JSON Schema |
-| `unique` | No duplicates across the selection (e.g. `operationId`) |
-| `xor` / `or` | Exactly one / at least one of several fields |
-| `refTarget` | `$ref` points into an allowed location |
+| `method` | `{ type: Operation, method: [post, put] }` |
+| `key`: the name it sits under | `{ type: Response, key: { match: "^[45]" } }` |
+| `where` | `{ type: Schema, where: request }` |
+| `parent` | `{ type: Schema, parent: Parameter }` |
+| Any property | `{ type: Parameter, in: header, required: true }` |
 
-JSONPath sees through `$ref`s, also into other files, and returns each place once. Set `resolved: false` to query the entry document as written. Two functions extend the standard ones in filters: `key(@)` is the name a value sits under, and `type(@)` its JSON type (`$.paths[?search(key(@), 'admin')]`, `$..[?type(@) == 'array']`).
+**By concept**, for rules that apply to both OpenAPI and GraphQL: `{ concept: Field }` selects schema properties and GraphQL fields. The concepts are `Operation`, `Type`, `Field`, `Argument`, `EnumValue`, `Deprecation` and `Description`.
 
-**Semantic selectors** are shortcuts that follow OpenAPI structure through `$ref`s and work across versions:
+**By path**, with [JSONPath](https://www.rfc-editor.org/rfc/rfc9535):
 
-```yaml
-given: { type: Operation }              # every operation, any version
-given: { type: Schema, where: request } # schemas used in request bodies
-given: { type: Parameter, in: query }
-```
+| Path | Selects |
+|---|---|
+| `$.paths[*]['get', 'post']` | All GET and POST operations |
+| `$.paths[*]~` | The names of the paths: `~` at the end selects names |
+| `$..[?@.type == 'array']` | Everything with `type: array` |
+| `$.paths[*][*].responses[?key(@) >= '400']` | Error responses. `key(@)` is the name a value sits under |
+| `$..[?type(@.enum) == 'array']` | Everything with a list of enum values |
 
-### Tier 2: expressions
+Paths see through `$ref`, also into other files, and return each place once. To look at the file as written, set `resolved: false`.
 
-For small logic without writing a file. Expressions use a safe JS-like subset parsed by Apiward (no `eval`, no I/O).
+## Checking: `then`
 
-```yaml
-acme/paginated-lists:
-  given: { type: Operation, method: get }
-  when:   "responses['200'].content['application/json'].schema.type == 'array'"
-  assert: "parameters.some(p => p.name == 'cursor')"
-  message: "List endpoint {{path}} must support cursor pagination"
-```
+`field` picks a property of what was selected, such as `summary` or `info.contact`. `field: "@key"` is its name. Without `field`, the selected value itself is checked. `then` can be a list of checks.
 
-### Tier 3: JavaScript / TypeScript
-
-For anything else. Runs sandboxed in a separate process under Node's permission model: no files (except the rule file), network, processes or workers. **Needs Node 26 or later**: Node 24's permission model can't block network access (that arrived in Node 25, which is no longer supported), so Apiward refuses to run Tier 3 rules there (exit 3) instead of running them unsandboxed.
-
-```ts
-// rules/id-readonly.ts
-import { rule } from "@apiward/rule-api";   // types only, erased at runtime
-
-export default rule({
-  id: "acme/id-readonly",
-  category: "design",
-  given: { type: "Schema" },
-  check(schema, ctx) {
-    const id = schema.properties?.id;
-    if (id && !id.readOnly) {
-      ctx.report({
-        message: "`id` must be readOnly",
-        at: ctx.pointer("properties", "id"),
-        fix: { set: { readOnly: true } },
-      });
-    }
-  },
-});
-```
-
-`ctx` API: `report`, `pointer`, `resolve(ref)`, `api` (ID, status, version lineage), `version` (`3.0` / `3.1` / …), `context` (`dev` / `ci`), `options` (from config).
-
-## 3a. Rules across API formats
-
-Apiward is format-neutral ([ADR 0007](adr/0007-format-packs.md)). A rule reaches nodes in one of three ways:
-
-| Selector | Example | Runs on |
+| Function | Passes when the value | Options |
 |---|---|---|
-| **Shared concept** | `given: { concept: Field }` | Every format that maps the concept: OpenAPI properties, GraphQL fields, AsyncAPI payload properties, protobuf fields |
-| **Format type** | `given: { type: ObjectType }` with `formats: [graphql]` | That format only |
-| **JSONPath** | `given: $.paths[*]` | Formats whose tree has that shape; declare `formats:` to be explicit |
+| `truthy`, `falsy` | is present and not empty, or the opposite | |
+| `defined`, `undefined` | is present, or absent | |
+| `pattern` | matches a regular expression | `match`, `notMatch` |
+| `casing` | is written in a style | `type`: `camel`, `pascal`, `kebab`, `snake`, `macro`, `cobol`, `flat` |
+| `enumeration` | is in a list | `values` |
+| `length` | has a length (text, list, object) or size (number) within limits | `min`, `max` |
+| `hasKey` | has a property | `key` |
+| `keys` | has the right properties | `required`, `allowed`, `pattern` |
+| `or`, `xor` | has at least one, or exactly one, of some properties | `properties` |
+| `schema` | is valid against a JSON Schema | `schema` |
+| `alphabetical` | is sorted | `keyedBy` |
+| `unique` | appears only once among everything selected | |
+| `refTarget` | has a `$ref` that points to an allowed place | `allow`, `deny` |
 
-Concepts available: `Operation`, `Type`, `Field`, `Argument`, `EnumValue`, `Deprecation`, `Description` (ADR 0007, 0009). TypeScript rules (Tier 3) and built-in rules use the same names: a visitor keyed `"concept:Field"` runs for every field in every format that maps it.
+Most functions ignore a missing value. To require it, add a `truthy` or `defined` check.
 
-```yaml
-# One naming rule for REST and GraphQL
-acme/field-casing:
-  category: naming
-  given: { concept: Field }
-  then: { function: casing, type: camel }
-  message: "Field {{name}} should be camelCase"
+## All fields of a rule
 
-# One deprecation rule everywhere: OpenAPI `deprecated: true`, GraphQL @deprecated, proto `deprecated = true`
-acme/deprecation-has-reason:
-  given: { concept: Deprecation }
-  assert: "reason != null && reason.length > 10"
-  message: "Deprecations must say what to use instead"
+| Field | |
+|---|---|
+| `given`, `then`, `message` | Required |
+| `severity` | `error`, `warn` (default), `info`, `hint` or `off`, or one per context: `{ dev: info, ci: error }` |
+| `why`, `docs` | Why it matters, and a link to your style guide |
+| `category` | `compliance`, `security`, `design` (default), `naming`, `docs`, `governance` or `lifecycle` |
+| `formats` | `[openapi]` or `[graphql]`, if the rule is for one only |
+| `resolved` | `false` to ignore what `$ref` points to |
+| `tests` | See below |
 
-# GraphQL only
-acme/mutations-return-payload:
-  formats: [graphql]
-  given: { type: Field, parent: Mutation }
-  assert: "returnType.name.endsWith('Payload')"
-  message: "Mutation {{name}} should return a {{name}}Payload type"
-```
+In `message` you can use `{{property}}` (the name of the place), `{{value}}`, `{{path}}` (the full location), `{{error}}` (what the function found) and `{{description}}`.
 
-Tier 3 functions receive `ctx.format` and the node's `concept` and `type`, so one function can handle several formats or decline the ones it doesn't support.
+## Testing rules
 
-If no `formats:` is declared, the engine works out from the selector which formats a rule can run on and reports a hint when a rule silently matches nothing in a project (`apiward rules lint`).
-
-## 4. Cross-API and lifecycle rules (v1.x)
-
-Rules with `scope: project` receive every API in the project:
+Give a rule small example files: some that must pass, and some that must fail in a certain place.
 
 ```yaml
-acme/shared-money-identical:
-  scope: project
-  function: identicalSchemas
-  args: { pointer: "/components/schemas/Money" }
-
-apiward/removed-must-be-deprecated:      # built-in lifecycle rule
-  scope: lineage                          # runs on each (predecessor, successor) pair
+# .apiward.yaml
+rules:
+  shop/get-has-summary:
+    message: Every GET needs a summary
+    given: { type: Operation, method: get }
+    then: { field: summary, function: truthy }
+    tests:
+      pass: [fixtures/good.yaml]
+      fail:
+        - file: fixtures/bad.yaml
+          expect: [{ pointer: /paths/~1books/get }]
 ```
 
-## 5. Quick fixes
+```bash
+npx apiward rules test
+```
 
-A fix is a structured edit that applies to the original file at the issue's location, which is why ranges are kept per file (FR-OUT-2):
+## Rules in TypeScript
+
+When YAML isn't enough, write a function. This needs **Node 26 or later**.
 
 ```ts
-type Fix =
-  | { set: Record<string, unknown> }                 // add/replace keys on the node
-  | { remove: string[] }
-  | { insert: { pointer: string; value: unknown } }
-  | { rename: { from: string; to: string } }
-  | { named: string; args?: unknown };                // e.g. add-problem-json-response
+// rules/list-has-limit.ts
+export default {
+  id: "shop/list-has-limit",
+  severity: "warn",
+  why: "Lists without a limit get slow as data grows.",
+  given: { type: "Operation", method: "get" },
+  check(operation: any, ctx: any) {
+    const names = (operation.parameters ?? []).map((p: any) => (p.$ref ? ctx.resolve(p.$ref) : p)?.name);
+    if (!names.includes("limit")) ctx.report({ message: "This list needs a `limit` parameter" });
+  },
+};
 ```
-
-Fixes are applied by `apiward check --fix` and offered as LSP code actions. When editing YAML, comments and formatting are preserved, because the parser keeps exact source ranges.
-
-## 6. Rule packs
-
-A pack is a folder or package with a `apiward-pack.yaml`:
 
 ```yaml
-name: "@acme/api-standards"
-version: 2.3.0
-apiward: ">=1.0 <2"        # compatible engine range
-extends: [apiward:recommended]
-rules: { ... }              # or rules/*.yaml + rules/*.ts
-fixes: fixes/*.ts
-docs: docs/
+# .apiward.yaml
+rules:
+  shop/list-has-limit: { module: ./rules/list-has-limit.ts }
 ```
 
-Referenced as `npm:@acme/api-standards@^2` or a local path such as `./standards`; git refs (`github:acme/api-standards@v2.3.0`) come after v1.0 (D5). Resolved versions are pinned with content hashes in `apiward.lock`.
+`check` gets the selected value as plain data, and a context:
 
-## 7. Testing rules
-
-```bash
-apiward rules test               # runs tests: blocks of every project/local-pack rule
-apiward rules test acme/error-format --watch
-apiward rules lint               # missing why/docs/tests, slow selectors, ID collisions
-```
-
-## 8. Importing a Spectral ruleset
-
-```bash
-apiward import spectral                      # .spectral.yaml in this folder
-apiward import spectral rules.yaml --namespace acme --output ./acme-rules
-```
-
-This writes a rule pack (§6) that is yours to edit, and a starter `.apiward.yaml` if there is none. An existing config is never changed; the command prints the line to add.
-
-| In the ruleset | Becomes |
+| | |
 |---|---|
-| Rules using Spectral's core functions | Tier 1 rules with the same meaning. JavaScript filters, `@property`, `^` and aliases are rewritten as standard JSONPath |
-| `extends: spectral:oas`, and severities of its rules | The matching Apiward rules with the same severities. Rules Apiward lacks are written into the pack, and Apiward rules that Spectral lacks are listed as `off` |
-| Local rulesets in `extends` | Merged into the pack |
+| `ctx.report({ message, at })` | Report a problem. `at` is optional: `ctx.pointer("parameters", 0)` points inside the selected value |
+| `ctx.resolve(ref)` | What a `$ref` in the same file points to |
+| `ctx.options` | `options:` from the configuration |
+| `ctx.api`, `ctx.version`, `ctx.format`, `ctx.context` | The API's ID, its specification version, `openapi` or `graphql`, and `dev` or `ci` |
 
-**Not imported**, and listed with the reason in the output and in the pack: rules that call your own JavaScript functions (write those as Tier 3 rules), rules for Swagger 2.0 or AsyncAPI, `overrides`, rulesets from npm or a URL, and rulesets written in JavaScript. The importer never runs a ruleset's code.
+A rule must be a single file without imports. It runs in a sandbox: it can't read files, use the network or start programs, so a rule pack can't harm your machine.
 
-Results can differ from Spectral's in two ways: a problem in a shared component is reported once, at the component, and a rule that checks a field skips plain values that can't have one. Specification checks (`oas3.x/…`) always run, even if `oas3-schema` was off.
+## Sharing rules
 
-## 9. Naming conventions
+To use the same rules in several projects, put them in a **rule pack**: a folder with an `apiward-pack.yaml`.
 
-- `oas2/…`, `oas3.0/…`, `oas3.1/…`, `oas3.2/…`: built-in OpenAPI compliance rules (locked)
-- `asyncapi2/…`, `asyncapi3/…`, `graphql/…`, `arazzo1/…`, `proto/…`: built-in compliance rules of other format packs (locked)
-- `diff/<format>/…`: change-catalog entries (e.g. `diff/openapi/response-property-removed`, `diff/graphql/field-removed`)
-- `apiward/…`: built-in recommended rules
-- `<org>/…`: custom rules; the namespace should match the pack name
+```yaml
+# apiward-pack.yaml
+name: "@acme/api-standards"
+version: 1.0.0
+extends: [apiward:recommended]
+rules:
+  acme/operation-tags:
+    message: Every operation needs a tag
+    given: { type: Operation }
+    then: { field: tags, function: truthy }
+```
+
+Instead of listing rules, `rules:` can name files: `rules: [rules/*.yaml, rules/*.ts]`.
+
+Use it from a folder or from npm:
+
+```yaml
+# .apiward.yaml
+extends:
+  - ./standards                       # a folder in this repository
+  - npm:@acme/api-standards@^1        # after npm install --save-dev @acme/api-standards
+```
+
+npm packs are pinned in `apiward.lock`, which you commit. When you update a pack, `check` stops until you review the change and run `npx apiward lock`.
+
+Later entries win: packs in order, then your project's `rules:`, then the `rules:` of a single API.

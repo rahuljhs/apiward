@@ -13,7 +13,7 @@ export interface RuleDefinitionError {
   readonly node?: Node;
 }
 
-/** `tests:` block of a rule (docs/rules.md §2, §7). Paths are relative to `RuleCompileOptions.baseUri`. */
+/** `tests:` block of a rule (docs/design/rules.md §2, §7). Paths are relative to `RuleCompileOptions.baseUri`. */
 export interface RuleTests {
   readonly pass: readonly string[];
   readonly fail: readonly { readonly file: string; readonly expect: readonly { readonly pointer: string; readonly message?: string }[] }[];

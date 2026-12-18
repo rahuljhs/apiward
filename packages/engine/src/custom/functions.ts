@@ -3,7 +3,7 @@ import { compileSchema, type CompiledSchema, type Dialect } from "../schema/inde
 import type { FunctionResult, FunctionTarget } from "./types.ts";
 
 /**
- * Tier 1 built-in functions (docs/rules.md §3). Options are checked once when
+ * Tier 1 built-in functions (docs/design/rules.md §3). Options are checked once when
  * the rule is compiled (`prepare`); `run` is called per selected value.
  * Names and options follow Spectral's core functions where they overlap, so
  * existing rulesets translate directly.
