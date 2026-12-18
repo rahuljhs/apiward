@@ -127,7 +127,16 @@ export function toValue(node: Node): unknown {
       return node.items.map(toValue);
     case "object": {
       const out: Record<string, unknown> = {};
-      for (const e of node.entries) if (!(e.key in out)) out[e.key] = toValue(e.value);
+      for (const e of node.entries) {
+        // First occurrence wins. Own-property checks only: inherited names such as
+        // "constructor" are ordinary keys, and "__proto__" must not set the prototype.
+        if (Object.hasOwn(out, e.key)) continue;
+        if (e.key === "__proto__") {
+          Object.defineProperty(out, e.key, { value: toValue(e.value), enumerable: true, writable: true, configurable: true });
+        } else {
+          out[e.key] = toValue(e.value);
+        }
+      }
       return out;
     }
   }
