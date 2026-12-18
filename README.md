@@ -6,6 +6,13 @@
 
 **[Try it in your browser →](https://rahuljhs.github.io/apiward/)** Drop a spec or a whole repo folder, paste one, or open one by URL. It runs entirely on the page; nothing is uploaded.
 
+<a href="https://rahuljhs.github.io/apiward/?sample=changes"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/rahuljhs/apiward/main/docs/images/playground-dark.png">
+  <img src="https://raw.githubusercontent.com/rahuljhs/apiward/main/docs/images/playground-light.png" alt="The playground compares two versions of a bookshop API and lists four breaking changes, each linked to its line">
+</picture></a>
+
+*What would break your clients? [Open this example](https://rahuljhs.github.io/apiward/?sample=changes).*
+
 ```bash
 npx apiward check openapi.yaml    # or: npm i -D apiward
 ```
