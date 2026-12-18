@@ -31,7 +31,7 @@ import {
 const globAsync = promisify(glob) as (pattern: string | string[], options: { cwd: string; exclude?: (p: string) => boolean }) => Promise<string[]>;
 
 /** Directories never searched by `init` or file globs. */
-const IGNORED_DIRS = new Set(["node_modules", ".git", ".apiward", "dist", "build", "vendor", ".venv", "target", "local"]);
+export const IGNORED_DIRS = new Set(["node_modules", ".git", ".apiward", "dist", "build", "vendor", ".venv", "target", "local"]);
 
 export class ConfigProblem extends Error {
   readonly errors: readonly ConfigError[];
@@ -73,6 +73,8 @@ export interface ProjectRun {
   readonly overrides: Map<string, SeveritySetting>;
   /** Tier 3 rule modules (`id: { module: path, options }`, or a pack's rule files); run in the host sandbox. */
   readonly modules: { readonly id?: string; readonly module: string; readonly options?: Record<string, unknown> }[];
+  /** Files of the rule packs in use. */
+  readonly packFiles: readonly string[];
 }
 
 /** Turn a loaded config into engine inputs: compiled rules (packs, then project), overrides, baselines, waivers. */
@@ -155,6 +157,7 @@ export async function prepareProject(
     rules: [...byId.values()],
     overrides,
     modules,
+    packFiles: [...new Set((packSet?.layers ?? []).map((l) => l.uri))],
   };
 }
 

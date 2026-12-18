@@ -12,6 +12,7 @@ import {
   createBaseline,
   diffExitCode,
   parseWaivers,
+  resolveUri,
   runRuleTests,
   exitCode,
   PACK_FILE,
@@ -32,6 +33,7 @@ import { convertRuleset, displaySource, findRuleset, renderPack, RulesetError } 
 import { checkLock, LOCK_FILE, resolvePacks } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
 import { fixAll, writeFixed } from "./fix.ts";
+import { Inputs, nextChange } from "./watch.ts";
 import { ConfigProblem, discover, displayPath, findConfig, readConfig, starterConfig } from "./project.ts";
 
 const HELP = `apiward ${VERSION}: API contract validator (OpenAPI 3.0/3.1/3.2, GraphQL SDL)
@@ -56,6 +58,7 @@ Options for check:
   --context <name>             Severity context, e.g. dev or ci (default: from config, else dev)
   --config <file>              Use this config instead of searching for .apiward.yaml
   --recommended                Also run apiward:recommended rules when checking files directly
+  --watch, -w                  Check again whenever a file changes
   --fix                        Correct what has only one sensible answer, such as a misspelled field
   --dry-run                    With --fix: show the changes without writing them
   --show-suppressed            Also list baselined and waived issues
@@ -93,6 +96,7 @@ async function main(argv: string[]): Promise<number> {
         config: { type: "string" },
         recommended: { type: "boolean" },
         fix: { type: "boolean" },
+        watch: { type: "boolean", short: "w" },
         "dry-run": { type: "boolean" },
         "show-suppressed": { type: "boolean" },
         force: { type: "boolean" },
@@ -156,6 +160,7 @@ interface CheckFlags {
   config?: string;
   recommended?: boolean;
   fix?: boolean;
+  watch?: boolean;
   "dry-run"?: boolean;
   "show-suppressed"?: boolean;
   "no-color"?: boolean;
@@ -174,7 +179,7 @@ async function loadProject(opts: CheckFlags): Promise<ProjectConfig | undefined>
 }
 
 /** Run the project's APIs (from config) or ad-hoc files. */
-async function runProject(files: string[], opts: CheckFlags, from: Host = host): Promise<{ result: CheckResult; root: string; notes: string[] }> {
+async function runProject(files: string[], opts: CheckFlags, from: Host = host, inputs?: Inputs): Promise<{ result: CheckResult; root: string; notes: string[] }> {
   const cwd = process.cwd();
   if (files.length > 0) {
     if (opts.api !== undefined) throw new UsageError("--api selects APIs from .apiward.yaml; don't combine it with file arguments");
@@ -198,7 +203,11 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host):
   if (config === undefined) {
     throw new UsageError('no .apiward.yaml found here or in a parent folder; pass files to check, or run "apiward init"');
   }
+  for (const uri of [config.uri, config.waivers, `${config.root}${LOCK_FILE}`, ...config.apis.map((a) => a.baseline)]) inputs?.addFile(uri);
+  for (const ref of config.extends) if (/^\.\.?\//.test(ref)) inputs?.addFile(resolveUri(config.uri, `${ref.replace(/\/$/, "")}/${PACK_FILE}`));
+  for (const pattern of config.apis.flatMap((a) => a.files ?? [])) inputs?.addFolder(resolve(fileURLToPath(config.root), /^(?:[^*?[{]*\/)?/.exec(pattern)?.[0] ?? ""));
   const run = await prepare(config, opts.api ?? []);
+  for (const uri of [...run.packFiles, ...run.modules.map((m) => m.module)]) inputs?.addFile(uri);
   const result = await withProjectRules(run, (rules) =>
     check(run.apis, {
       host: from,
@@ -220,25 +229,80 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   if (!["text", "json", "sarif"].includes(format)) throw new UsageError(`unknown format: ${format}`);
   const cwd = process.cwd();
   if (opts["dry-run"] && !opts.fix) throw new UsageError("--dry-run shows what --fix would change; use them together");
+  if (opts.watch) {
+    if (opts.fix || opts.output !== undefined || format !== "text") throw new UsageError("--watch only shows results; it can't be combined with --fix, --output or --format");
+    return runWatch(files, opts);
+  }
   const { result, root, notes, failed } = opts.fix ? await runFix(files, opts) : { ...(await runProject(files, opts)), failed: false };
 
   const toFile = opts.output !== undefined;
-  const color = !toFile && !opts["no-color"] && process.env["NO_COLOR"] === undefined && process.stdout.isTTY === true;
   const report =
     format === "json"
       ? formatJson(result)
       : format === "sarif"
         ? formatSarif(result, { toolVersion: VERSION, root })
-        : formatText(result, {
-            color,
-            showSuppressed: opts["show-suppressed"] === true,
-            relativize: (uri) => displayPath(uri, cwd),
-          });
+        : textReport(result, opts);
 
   for (const n of notes) process.stderr.write(`apiward: ${n}\n`);
   if (toFile) await writeFile(resolve(cwd, opts.output as string), report);
   else process.stdout.write(report);
   return failed ? 3 : exitCode(result);
+}
+
+function textReport(result: CheckResult, opts: CheckFlags): string {
+  const cwd = process.cwd();
+  return formatText(result, {
+    color: opts.output === undefined && !opts["no-color"] && process.env["NO_COLOR"] === undefined && process.stdout.isTTY === true,
+    showSuppressed: opts["show-suppressed"] === true,
+    relativize: (uri) => displayPath(uri, cwd),
+  });
+}
+
+/** FR-SF-2: check, then check again each time a file it used changes. Runs until it is stopped. */
+async function runWatch(files: string[], opts: CheckFlags): Promise<never> {
+  const cwd = process.cwd();
+  const config = files.length > 0 ? undefined : opts.config !== undefined ? resolve(opts.config) : findConfig(cwd);
+  let before = new Inputs();
+  let known: Set<string> | undefined;
+  let changed: string[] = [];
+  for (;;) {
+    const inputs = new Inputs();
+    if (config !== undefined) inputs.addFile(pathToFileURL(config).href);
+    const same = before.now();
+    let report: string;
+    let summary = "";
+    try {
+      const { result, notes } = await runProject(files, opts, inputs.noting(host), inputs);
+      report = notes.map((n) => `apiward: ${n}\n`).join("") + textReport(result, opts);
+      const issues = new Set(result.issues.filter((i) => i.suppressed === undefined).map((i) => i.fingerprint));
+      if (known !== undefined) {
+        const added = [...issues].filter((f) => !(known as Set<string>).has(f)).length;
+        const gone = [...known].filter((f) => !issues.has(f)).length;
+        summary = added + gone === 0 ? ": same result" : `: ${[added > 0 ? `${added} new` : "", gone > 0 ? `${gone} fixed` : ""].filter(Boolean).join(", ")}`;
+      }
+      known = issues;
+    } catch (err) {
+      if (!(err instanceof ConfigProblem)) throw err;
+      report = configErrors(err);
+      inputs.include(same); // it stopped early: what it used last time still matters
+    }
+    // Keep only the latest result on the screen
+    if (process.stdout.isTTY === true) process.stdout.write("\x1b[2J\x1b[H");
+    const names = changed.map((p) => displayPath(pathToFileURL(p).href, cwd));
+    const what = names.length === 0 ? "" : `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""} changed${summary}. `;
+    process.stdout.write(`${report}\n[${new Date().toTimeString().slice(0, 8)}] ${what}Watching ${inputs.size} file${inputs.size === 1 ? "" : "s"}. Ctrl-C to stop\n`);
+    changed = await nextChange(inputs);
+    before = inputs;
+  }
+}
+
+function configErrors(problem: ConfigProblem): string {
+  return problem.errors
+    .map((e) => {
+      const path = displayPath(e.uri, process.cwd());
+      return `apiward: ${e.start ? `${path}:${e.start.line}:${e.start.column}` : path}: ${e.message}\n`;
+    })
+    .join("");
 }
 
 /** FR-RU-7: apply the fixes that need no decision. With `--dry-run` nothing is written and the result is that of the files as they are. */
@@ -505,10 +569,7 @@ main(process.argv.slice(2)).then(
   },
   (err: unknown) => {
     if (err instanceof ConfigProblem) {
-      for (const e of err.errors) {
-        const where = e.start ? `${displayPath(e.uri, process.cwd())}:${e.start.line}:${e.start.column}` : displayPath(e.uri, process.cwd());
-        process.stderr.write(`apiward: ${where}: ${e.message}\n`);
-      }
+      process.stderr.write(configErrors(err));
     } else if (err instanceof UsageError) {
       process.stderr.write(`apiward: ${err.message}\nRun "apiward --help" for usage.\n`);
     } else {
