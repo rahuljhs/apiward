@@ -61,6 +61,19 @@ jobs:
           path: build/apiward-vscode.vsix
           if-no-files-found: error
 
+  web:
+    name: Playground, in Chrome
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run build:web
+      - run: node scripts/web-smoke.ts --chrome "$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
+
   package:
     name: Build and install the npm package (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
