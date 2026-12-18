@@ -65,6 +65,7 @@ describe("action report", () => {
   it("says what to do instead, once per kind", () => {
     const md = renderReport(input([change({ instead: "Keep it." }), change({ subject: "GET /b", message: "GET /b was removed", instead: "Keep it." })], []));
     assert.equal(md.split("**Instead:** Keep it.").length - 1, 1);
+    assert.ok(renderReport(input([change({ instead: "Mark it `deprecated: true` and <b>wait</b>." })], [])).includes("**Instead:** Mark it `deprecated: true` and &lt;b&gt;wait&lt;/b&gt;."));
   });
 
   it("says where an edited shared schema is used", () => {
