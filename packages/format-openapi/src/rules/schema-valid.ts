@@ -1,4 +1,4 @@
-import { closest, compileSchema, at, get, isObject, isString, type CompiledSchema, type Document, type Fix, type PointerSegment, type Rule, type SchemaError } from "@apiward/engine";
+import { closest, isClearTypo, compileSchema, at, get, isObject, isString, type CompiledSchema, type Document, type Fix, type PointerSegment, type Rule, type SchemaError } from "@apiward/engine";
 import oas30 from "../schemas/oas-3.0.json" with { type: "json" };
 import oas31dialect from "../schemas/oas-3.1-dialect.json" with { type: "json" };
 import oas31 from "../schemas/oas-3.1.json" with { type: "json" };
@@ -154,18 +154,37 @@ function spellingFixes(err: SchemaError, doc: Document, path: readonly PointerSe
     const [uri, pointer] = splitOnce(err.schemaPointer);
     const root = uri === "" ? oas30 : BUNDLED.get(uri); // the 3.0 schema's own errors have no address
     if (root !== undefined) collectFields(root, root, pointer.split("/").slice(1, -1).map((s) => s.replaceAll("~1", "/").replaceAll("~0", "~")), known);
-    return closest(last, [...known].filter((k) => !taken.has(k))).map((k) => ({ title: `Rename to "${k}"`, doc, change: { rename: k, at: path } }));
+    return closest(last, [...known].filter((k) => !taken.has(k))).map((k, _, all) => ({ title: `Rename to "${k}"`, doc, change: { rename: k, at: path }, safe: all.length === 1 && isClearTypo(last, k, everyField()) }));
   }
   if (err.keyword === "enum" && isString(err.instance)) {
+    const word = err.instance.value;
     const listed = /^must be one of: (.+)$/.exec(err.message)?.[1];
     try {
       const values = (JSON.parse(`[${listed}]`) as unknown[]).filter((v) => typeof v === "string");
-      return closest(err.instance.value, values).map((v) => ({ title: `Change to "${v}"`, doc, change: { set: v, at: path } }));
+      return closest(word, values).map((v, _, all) => ({ title: `Change to "${v}"`, doc, change: { set: v, at: path }, safe: all.length === 1 && isClearTypo(word, v) }));
     } catch {
       return []; // a long list is shortened in the message
     }
   }
   return [];
+}
+
+let fields: Set<string> | undefined;
+/** Every field of every OpenAPI version: `examples` in a 3.0 schema is misplaced, not a typo of `example`. */
+function everyField(): Set<string> {
+  if (fields !== undefined) return fields;
+  const out = new Set<string>();
+  const visit = (s: unknown): void => {
+    if (typeof s !== "object" || s === null) return;
+    for (const [k, v] of Object.entries(s)) {
+      if (k === "properties" && typeof v === "object" && v !== null) for (const name of Object.keys(v)) out.add(name);
+      visit(v);
+    }
+  };
+  for (const s of BUNDLED.values()) visit(s);
+  // Swagger 2.0's, for documents that were converted by hand
+  for (const k of ["swagger", "host", "basePath", "schemes", "consumes", "produces", "definitions", "securityDefinitions", "collectionFormat"]) out.add(k);
+  return (fields = out);
 }
 
 function splitOnce(schemaPointer: string): [string, string] {

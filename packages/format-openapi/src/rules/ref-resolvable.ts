@@ -45,9 +45,9 @@ function similarTargets(target: Document | undefined, ref: string, doc: Document
   const siblings = at(target.root, path);
   if (!isObject(siblings)) return [];
   const prefix = path;
-  return closest(name, siblings.entries.map((e) => e.key)).map((k) => {
+  return closest(name, siblings.entries.map((e) => e.key)).map((k, _, all) => {
     const fixed = `${uriPart}#${encodePointer([...prefix, k]).split("/").map(encodeURIComponent).join("/")}`;
-    return { title: `Change to "${fixed}"`, doc, change: { set: fixed, at: at$ } };
+    return { title: `Change to "${fixed}"`, doc, change: { set: fixed, at: at$ }, safe: all.length === 1 && k.toLowerCase() === name.toLowerCase() };
   });
 }
 

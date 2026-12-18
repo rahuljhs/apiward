@@ -22,6 +22,7 @@ import {
   type CheckOptions,
   type ChangeWaiver,
   type CheckResult,
+  type Host,
   type ProjectConfig,
 } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
@@ -30,6 +31,7 @@ import { builtInRules, host, packs, prepare, today, VERSION, withProjectRules } 
 import { convertRuleset, displaySource, findRuleset, renderPack, RulesetError } from "./spectral/convert.ts";
 import { checkLock, LOCK_FILE, resolvePacks } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
+import { fixAll, writeFixed } from "./fix.ts";
 import { ConfigProblem, discover, displayPath, findConfig, readConfig, starterConfig } from "./project.ts";
 
 const HELP = `apiward ${VERSION}: API contract validator (OpenAPI 3.0/3.1/3.2, GraphQL SDL)
@@ -54,6 +56,8 @@ Options for check:
   --context <name>             Severity context, e.g. dev or ci (default: from config, else dev)
   --config <file>              Use this config instead of searching for .apiward.yaml
   --recommended                Also run apiward:recommended rules when checking files directly
+  --fix                        Correct what has only one sensible answer, such as a misspelled field
+  --dry-run                    With --fix: show the changes without writing them
   --show-suppressed            Also list baselined and waived issues
   --no-color                   Disable colors (also: NO_COLOR environment variable)
 
@@ -88,6 +92,8 @@ async function main(argv: string[]): Promise<number> {
         api: { type: "string", multiple: true },
         config: { type: "string" },
         recommended: { type: "boolean" },
+        fix: { type: "boolean" },
+        "dry-run": { type: "boolean" },
         "show-suppressed": { type: "boolean" },
         force: { type: "boolean" },
         namespace: { type: "string" },
@@ -149,6 +155,8 @@ interface CheckFlags {
   api?: string[];
   config?: string;
   recommended?: boolean;
+  fix?: boolean;
+  "dry-run"?: boolean;
   "show-suppressed"?: boolean;
   "no-color"?: boolean;
   force?: boolean;
@@ -166,7 +174,7 @@ async function loadProject(opts: CheckFlags): Promise<ProjectConfig | undefined>
 }
 
 /** Run the project's APIs (from config) or ad-hoc files. */
-async function runProject(files: string[], opts: CheckFlags): Promise<{ result: CheckResult; root: string; notes: string[] }> {
+async function runProject(files: string[], opts: CheckFlags, from: Host = host): Promise<{ result: CheckResult; root: string; notes: string[] }> {
   const cwd = process.cwd();
   if (files.length > 0) {
     if (opts.api !== undefined) throw new UsageError("--api selects APIs from .apiward.yaml; don't combine it with file arguments");
@@ -176,7 +184,7 @@ async function runProject(files: string[], opts: CheckFlags): Promise<{ result: 
       return { id: relative(cwd, abs) || f, entry: pathToFileURL(abs).href };
     });
     const options: CheckOptions = {
-      host,
+      host: from,
       packs,
       context: opts.context ?? "dev",
       root,
@@ -193,7 +201,7 @@ async function runProject(files: string[], opts: CheckFlags): Promise<{ result: 
   const run = await prepare(config, opts.api ?? []);
   const result = await withProjectRules(run, (rules) =>
     check(run.apis, {
-      host,
+      host: from,
       packs,
       context: opts.context ?? config.context,
       root: config.root,
@@ -211,7 +219,8 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   const format = opts.format ?? "text";
   if (!["text", "json", "sarif"].includes(format)) throw new UsageError(`unknown format: ${format}`);
   const cwd = process.cwd();
-  const { result, root, notes } = await runProject(files, opts);
+  if (opts["dry-run"] && !opts.fix) throw new UsageError("--dry-run shows what --fix would change; use them together");
+  const { result, root, notes, failed } = opts.fix ? await runFix(files, opts) : { ...(await runProject(files, opts)), failed: false };
 
   const toFile = opts.output !== undefined;
   const color = !toFile && !opts["no-color"] && process.env["NO_COLOR"] === undefined && process.stdout.isTTY === true;
@@ -229,7 +238,43 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   for (const n of notes) process.stderr.write(`apiward: ${n}\n`);
   if (toFile) await writeFile(resolve(cwd, opts.output as string), report);
   else process.stdout.write(report);
-  return exitCode(result);
+  return failed ? 3 : exitCode(result);
+}
+
+/** FR-RU-7: apply the fixes that need no decision. With `--dry-run` nothing is written and the result is that of the files as they are. */
+async function runFix(files: string[], opts: CheckFlags): Promise<{ result: CheckResult; root: string; notes: string[]; failed: boolean }> {
+  const cwd = process.cwd();
+  // Reports for programs stay clean
+  const say = (line: string) => void ((opts.format ?? "text") === "text" ? process.stdout : process.stderr).write(`${line}\n`);
+  const named = new Set(files.map((f) => pathToFileURL(resolve(cwd, f)).href));
+  let last: Awaited<ReturnType<typeof runProject>> | undefined;
+  let first: typeof last;
+  const { fixed, files: changed, skipped } = await fixAll(
+    host,
+    async (from) => {
+      last = await runProject(files, opts, from);
+      first ??= last;
+      return last.result;
+    },
+    // Only the project's own files: a $ref can lead anywhere
+    (uri) => named.has(uri) || (uri.startsWith((last as NonNullable<typeof last>).root) && !uri.includes("/node_modules/")),
+  );
+  const { root, notes } = last as NonNullable<typeof last>;
+  for (const uri of skipped) notes.push(`${displayPath(uri, cwd)} has problems that could be fixed, but it is outside the project, so it was not changed`);
+  let failed = false;
+  const written = new Set<string>();
+  for (const f of changed) {
+    if (opts["dry-run"] || (await writeFixed(f))) written.add(f.uri);
+    else {
+      failed = true;
+      notes.push(`${displayPath(f.uri, cwd)} changed while it was being checked, so it was not fixed; run the command again`);
+    }
+  }
+  const shown = fixed.filter((f) => written.has(f.uri));
+  for (const f of shown) say(`${opts["dry-run"] ? "would fix" : "fixed"}  ${displayPath(f.uri, cwd)}:${f.line}  ${f.title}  (${f.ruleId})`);
+  const count = `${shown.length} problem${shown.length === 1 ? "" : "s"} in ${written.size} file${written.size === 1 ? "" : "s"}`;
+  say(shown.length === 0 ? "Nothing to fix automatically\n" : opts["dry-run"] ? `Would fix ${count}; nothing was written\n` : `✔ Fixed ${count}\n`);
+  return { result: (opts["dry-run"] ? (first as NonNullable<typeof first>) : (last as NonNullable<typeof last>)).result, root, notes, failed };
 }
 
 /** D5: re-pin npm packs in apiward.lock after reviewing an update. */

@@ -58,7 +58,7 @@ export function pathParamsDeclared(family: Family): Rule {
         if ((required?.kind === "scalar" && required.value === true) || reported.has(p.node)) return;
         reported.add(p.node);
         ctx.reportAt(p.doc, p.pointer, p.node, `Path parameter "${p.name}" must be marked "required: true"`, undefined, () => [
-          { title: "Mark it as required", doc: p.doc, change: required === undefined ? { add: "required", value: true, at: p.pointer, after: ["in", "name"] } : { set: true, at: [...p.pointer, "required"] } },
+          { title: "Mark it as required", doc: p.doc, change: required === undefined ? { add: "required", value: true, at: p.pointer, after: ["in", "name"] } : { set: true, at: [...p.pointer, "required"] }, safe: true },
         ]);
       };
       return {

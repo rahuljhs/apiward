@@ -1,3 +1,4 @@
+import type { ParseResult } from "./format.ts";
 import type { Issue, Location } from "./issue.ts";
 import { get, getEntry, toValue, type ArrayNode, type Document, type Node, type ObjectNode, type PointerSegment } from "./model.ts";
 import { parseJson } from "./syntax/json.ts";
@@ -18,6 +19,11 @@ export interface Fix {
   readonly title: string;
   readonly doc: Document;
   readonly change: Change;
+  /**
+   * There is only one sensible answer and the API's meaning doesn't change, so it may be
+   * applied without asking (`check --fix`). Leave it out when in doubt.
+   */
+  readonly safe?: boolean;
 }
 
 export interface TextEdit {
@@ -46,16 +52,63 @@ export function fixesFor(issue: Issue): readonly Fix[] {
  * text is parsed again, and has to differ in exactly the way that was asked for.
  */
 export function editFor(doc: Document, change: Change): TextEdit | undefined {
-  const isYaml = /\.ya?ml$/i.test(doc.uri.replace(/[?#].*$/, ""));
+  const isYaml = isYamlUri(doc.uri);
   const wanted = JSON.stringify(applied(toValue(doc.root), change));
   if (wanted === undefined) return undefined;
   for (const edit of candidates(doc, change, isYaml)) {
     const text = doc.text.slice(0, edit.start) + edit.text + doc.text.slice(edit.end);
     const result = (isYaml ? parseYaml : parseJson)(text, doc.uri);
-    if (result.doc === undefined || result.diagnostics.some((d) => (d.severity ?? "error") === "error")) continue;
+    if (!isSound(result)) continue;
     if (sameValue(toValue(result.doc.root), JSON.parse(wanted))) return edit;
   }
   return undefined;
+}
+
+/**
+ * Make several changes to one document. Those that can't be made safely are left out;
+ * `made` has the others.
+ */
+export function applyChanges(doc: Document, changes: readonly Change[]): { text: string; made: readonly Change[] } {
+  const isYaml = isYamlUri(doc.uri);
+  const parse = isYaml ? parseYaml : parseJson;
+  // Renames last and innermost first, so that every path still holds when its turn comes
+  const ordered = [...changes].sort((a, b) => Number("rename" in a) - Number("rename" in b) || ("rename" in a ? b.at.length - a.at.length : 0));
+
+  // All at once, checked once: large files take a while to parse
+  const edits = ordered.map((c) => candidates(doc, c, isYaml).next().value as TextEdit | undefined);
+  const sorted = edits.filter((e) => e !== undefined).sort((a, b) => a.start - b.start || a.end - b.end);
+  if (sorted.length === ordered.length && sorted.every((e, i) => i === 0 || (sorted[i - 1] as TextEdit).end < e.start)) {
+    let text = "";
+    let from = 0;
+    for (const e of sorted) {
+      text += doc.text.slice(from, e.start) + e.text;
+      from = e.end;
+    }
+    text += doc.text.slice(from);
+    const wanted = ordered.reduce<unknown>((v, c) => (v === undefined ? undefined : applied(v, c)), toValue(doc.root));
+    const result = parse(text, doc.uri);
+    if (wanted !== undefined && isSound(result) && sameValue(toValue(result.doc.root), wanted)) return { text, made: ordered };
+  }
+
+  let current = doc;
+  const made: Change[] = [];
+  for (const change of ordered) {
+    const e = editFor(current, change);
+    if (e === undefined) continue;
+    const next = parse(current.text.slice(0, e.start) + e.text + current.text.slice(e.end), doc.uri).doc;
+    if (next === undefined) continue;
+    current = next;
+    made.push(change);
+  }
+  return { text: current.text, made };
+}
+
+function isYamlUri(uri: string): boolean {
+  return /\.ya?ml$/i.test(uri.replace(/[?#].*$/, ""));
+}
+
+function isSound(result: ParseResult): result is ParseResult & { readonly doc: Document } {
+  return result.doc !== undefined && !result.diagnostics.some((d) => (d.severity ?? "error") === "error");
 }
 
 /** The change made to plain values; undefined if it doesn't fit them. */
@@ -253,6 +306,17 @@ export function closest(word: string, known: Iterable<string>): string[] {
     out.push(k);
   }
   return out.length <= 3 ? out.sort() : [];
+}
+
+/**
+ * Whether `word` is clearly `meant` with a typo: other capitals, or one letter off (two in a
+ * longer word). `real` are words that mean something themselves, so they aren't typos.
+ */
+export function isClearTypo(word: string, meant: string, real: ReadonlySet<string> = new Set()): boolean {
+  if (real.has(word)) return false;
+  if (word.toLowerCase() === meant.toLowerCase()) return true;
+  const allowed = word.length >= 8 ? 2 : word.length >= 5 ? 1 : 0;
+  return typos(word, meant, allowed) <= allowed;
 }
 
 /** Letters added, removed, changed or swapped with the next one; anything over `max` is `max + 1`. */
