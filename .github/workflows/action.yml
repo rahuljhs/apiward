@@ -30,8 +30,25 @@ jobs:
           version: ${{ steps.pack.outputs.tgz }}
           working-directory: action/example
 
+  released:
+    name: Wait for the release
+    runs-on: ubuntu-latest
+    steps:
+      # A release commit names its tag a few minutes before the release workflow creates it
+      - uses: actions/checkout@v5
+      - run: |
+          TAG="$(sed -n 's|^ *- uses: rahuljhs/apiward/action@||p' .github/workflows/action.yml)"
+          echo "Waiting for the tag $TAG"
+          for _ in $(seq 1 60); do
+            if git ls-remote --exit-code --tags "https://github.com/$GITHUB_REPOSITORY" "refs/tags/$TAG" >/dev/null; then exit 0; fi
+            sleep 10
+          done
+          echo "::error::$TAG does not exist. Did the release workflow fail?"
+          exit 1
+
   published:
     name: Same, as users run it (latest release)
+    needs: released
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
