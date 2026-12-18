@@ -1,4 +1,4 @@
-import { closest, get, getEntry, isObject, type Node, type Rule, type Visit } from "@apiward/engine";
+import { closest, isClearTypo, get, getEntry, isObject, type Node, type Rule, type Visit } from "@apiward/engine";
 import type { Family } from "../types.ts";
 import { complianceMeta } from "./meta.ts";
 import { here, listItems, str, type Located } from "./util.ts";
@@ -110,7 +110,7 @@ export function parameterStyleValid(family: Family): Rule {
           const where = str(node, "in");
           if (family === "3.0" && where !== undefined && STYLES[where] === undefined) {
             // 3.1's official schema reports this itself; 3.0's buries it in a oneOf.
-            ctx.report(visit, { node: get(node, "in"), path: ["in"], message: `"in" must be one of: "query", "header", "path", "cookie" (got "${where}")`, fixes: () => closest(where, Object.keys(STYLES)).map((k) => ({ title: `Change to "${k}"`, doc: visit.doc, change: { set: k, at: [...visit.pointer, "in"] } })) });
+            ctx.report(visit, { node: get(node, "in"), path: ["in"], message: `"in" must be one of: "query", "header", "path", "cookie" (got "${where}")`, fixes: () => closest(where, Object.keys(STYLES)).map((k, _, all) => ({ title: `Change to "${k}"`, doc: visit.doc, change: { set: k, at: [...visit.pointer, "in"] }, safe: all.length === 1 && isClearTypo(where, k) })) });
             return;
           }
           const style = str(node, "style");
