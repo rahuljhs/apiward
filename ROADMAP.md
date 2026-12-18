@@ -40,7 +40,7 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] Performance budgets met (NFR-PERF-1/2): GitHub 14.7 MB in 0.38 s / 353 MB; 154-spec corpus in 3.7 s
 
 ## Phase 4: v1.1, developer loop and CI polish
-- [x] LSP server (`apiward lsp`) + VS Code extension ([docs/editors.md](docs/editors.md)); quick fixes and hover ✔
+- [x] LSP server (`apiward lsp`) + VS Code extension ([docs/editors.md](docs/editors.md)); quick fixes, hover and breaking changes ✔
 - [x] `apiward check --fix` for clear mistakes
 - [x] Watch mode (`apiward check --watch`)
 - [ ] Incremental checks: only the APIs a change affects (the editor does this already)
