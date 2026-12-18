@@ -1,7 +1,7 @@
 /** Running a project's rules, shared by the commands and the language server. */
 import { readFileSync } from "node:fs";
-import { satisfies, tier3Rules, type FormatPack, type ProjectConfig, type Rule, type Tier3Module } from "@apiward/engine";
-import { graphqlPack } from "@apiward/format-graphql";
+import { satisfies, tier3Rules, type FormatPack, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
+import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
 import { checkLock, LOCK_FILE, resolvePacks } from "./packs.ts";
@@ -69,4 +69,16 @@ export async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly 
   } finally {
     await sandbox.close();
   }
+}
+
+/** Every built-in rule, by ID. */
+export function builtInRules(): Map<string, RuleMeta> {
+  const metas = new Map<string, RuleMeta>();
+  for (const pack of packs) {
+    for (const version of ["3.0.0", "3.1.0", "3.2.0", GRAPHQL_EDITION]) {
+      if (!pack.supports(version)) continue;
+      for (const rule of [...pack.compliance(version), ...(pack.recommended?.(version) ?? [])]) metas.set(rule.meta.id, rule.meta);
+    }
+  }
+  return metas;
 }

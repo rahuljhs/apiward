@@ -241,3 +241,44 @@ test("closing a file while it is being checked leaves nothing behind", async () 
   }
   server.stop();
 });
+
+test("quick fixes: for the text in the editor, at the cursor", async () => {
+  const text = SPEC.replace("description: OK", "descriptio: OK");
+  const dir = folder({ ".apiward.yaml": CONFIG, "openapi.yaml": SPEC, "schemas.yaml": SCHEMAS });
+  const uri = url(dir, "openapi.yaml");
+  const e = new Editor();
+  await e.start();
+  e.open(uri, text);
+  const [found] = await e.until(() => (e.diagnostics.get(uri)?.length ? e.diagnostics.get(uri) : undefined), "checked");
+  const ask = (range: unknown, only?: string[]) => e.request("textDocument/codeAction", { textDocument: { uri }, range, context: { diagnostics: [], ...(only && { only }) } });
+  const [fix] = await ask(found!.range);
+  assert.equal(fix.title, 'Rename to "description"');
+  const line = text.split("\n").findIndex((l) => l.includes("descriptio:"));
+  assert.deepEqual(fix.edit, { changes: { [uri]: [{ range: { start: { line, character: 10 }, end: { line, character: 20 } }, newText: "description" }] } });
+  assert.deepEqual(await ask({ start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }), [], "elsewhere");
+  assert.deepEqual(await ask(found!.range, ["refactor"]), [], "another kind");
+  e.change(uri, `# new line\n${text}`);
+  const late = await ask(found!.range);
+  assert.ok(late.length === 0 || late[0].edit.changes[uri][0].range.start.line === line + 1, "never an edit for old text");
+  await e.stop();
+});
+
+test("hover: what a $ref points to, and what a rule is", async () => {
+  const config = `${CONFIG}rules:\n  apiward/operation-id: off\n`;
+  const dir = folder({ ".apiward.yaml": config, "openapi.yaml": SPEC, "schemas.yaml": `Box:\n  inner:\n    Pet: { type: string }\n${SCHEMAS}` });
+  const e = new Editor();
+  await e.start();
+  const uri = url(dir, "openapi.yaml");
+  e.open(uri, SPEC);
+  e.open(url(dir, ".apiward.yaml"), config);
+  const hover = (u: string, text: string, needle: string) => {
+    const line = text.split("\n").findIndex((l) => l.includes(needle));
+    return e.request("textDocument/hover", { textDocument: { uri: u }, position: { line, character: text.split("\n")[line]!.indexOf(needle) + 2 } });
+  };
+  const ref = await hover(uri, SPEC, "schemas.yaml#/Pet");
+  assert.equal(ref.contents.value, "**Pet** in schemas.yaml\n\n```yaml\ntype: object\nproperties:\n  name: { type: string }\n```");
+  const rule = await hover(url(dir, ".apiward.yaml"), config, "apiward/operation-id");
+  assert.match(rule.contents.value, /^\*\*apiward\/operation-id\*\* · design · warn by default\n\nSDK generators[^]*\[Documentation\]\(https:/);
+  assert.equal(await hover(uri, SPEC, "title: Shop"), null);
+  await e.stop();
+});

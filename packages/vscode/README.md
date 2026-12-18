@@ -4,7 +4,8 @@ Checks OpenAPI 3.0, 3.1 and 3.2 and GraphQL contracts as you type, with the same
 
 - **In a project** (a folder with `.apiward.yaml`), you see exactly what CI reports, across every file of the API, including unsaved edits.
 - **Without one**, an OpenAPI file is checked against the specification and the recommended rules. Other YAML and JSON files are left alone.
-- **Go to Definition** works on `$ref`, in the same file and across files.
+- **Quick fixes** for misspelled fields and references, undeclared path parameters, missing `operationId`s and more. Your comments and formatting stay as they are.
+- **`$ref`**: Go to Definition and a preview on hover, in the same file and across files.
 
 Nothing else to install, and nothing leaves your computer: Apiward makes no network requests.
 

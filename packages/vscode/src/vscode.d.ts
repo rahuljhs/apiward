@@ -27,10 +27,26 @@ declare module "vscode" {
   export interface FileSystemWatcher extends Disposable { readonly onDidCreate: Event<Uri>; readonly onDidChange: Event<Uri>; readonly onDidDelete: Event<Uri> }
   export type Event<T> = (listener: (e: T) => unknown) => Disposable;
   export interface ExtensionContext { readonly subscriptions: Disposable[]; readonly extensionPath: string }
+  export class MarkdownString { constructor(value: string) }
+  export class Hover { constructor(contents: MarkdownString, range?: Range) }
+  export class WorkspaceEdit { replace(uri: Uri, range: Range, newText: string): void }
+  export class CodeActionKind { static readonly QuickFix: CodeActionKind; readonly value: string; contains(other: CodeActionKind): boolean }
+  export class CodeAction {
+    constructor(title: string, kind: CodeActionKind);
+    edit?: WorkspaceEdit;
+    diagnostics?: Diagnostic[];
+    isPreferred?: boolean;
+  }
+  export interface HoverProvider { provideHover(document: TextDocument, position: Position): Promise<Hover | undefined> }
+  export interface CodeActionProvider {
+    provideCodeActions(document: TextDocument, range: Range, context: { readonly only?: CodeActionKind; readonly diagnostics: readonly Diagnostic[] }): Promise<CodeAction[]>;
+  }
   export interface DocumentFilter { readonly scheme?: string; readonly pattern?: string }
   export interface DefinitionProvider { provideDefinition(document: TextDocument, position: Position): Promise<Location | undefined> }
   export namespace languages {
     function createDiagnosticCollection(name: string): DiagnosticCollection;
+    function registerHoverProvider(selector: DocumentFilter, provider: HoverProvider): Disposable;
+    function registerCodeActionsProvider(selector: DocumentFilter, provider: CodeActionProvider, metadata: { readonly providedCodeActionKinds: readonly CodeActionKind[] }): Disposable;
     function registerDefinitionProvider(selector: DocumentFilter, provider: DefinitionProvider): Disposable;
   }
   export namespace commands { function registerCommand(id: string, run: () => unknown): Disposable }
