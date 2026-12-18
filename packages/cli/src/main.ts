@@ -10,6 +10,7 @@ import { parseArgs } from "node:util";
 import {
   check,
   createBaseline,
+  diffExitCode,
   runRuleTests,
   tier3Rules,
   exitCode,
@@ -29,6 +30,7 @@ import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
 import { createSandbox } from "./sandbox/index.ts";
+import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
 import { ConfigProblem, discover, displayPath, findConfig, prepareProject, readConfig, starterConfig, type ProjectRun } from "./project.ts";
 
 const packs: readonly FormatPack[] = [openapiPack, graphqlPack];
@@ -42,6 +44,8 @@ Usage:
   apiward check [files...] [options]   Validate the project's APIs (or the given files)
   apiward baseline [--api <id>]        Accept current issues; later runs fail only on new ones
   apiward rules test                   Run the tests declared on the project's custom rules
+  apiward diff --base <git-ref>        Breaking changes in the project's APIs since a git revision
+  apiward diff <old> <new>             Breaking changes between two files
   apiward explain <rule-id>            Show what a rule checks and why
   apiward --version | --help
 
@@ -55,7 +59,14 @@ Options for check:
   --show-suppressed            Also list baselined and waived issues
   --no-color                   Disable colors (also: NO_COLOR environment variable)
 
-Exit codes: 0 no errors · 1 rule violations · 3 tool, input or config error
+Options for diff:
+  --base <git-ref>             Compare with this revision (e.g. origin/main); needs .apiward.yaml
+  --api <id>                   Only this API (repeatable)
+  --successor                  Two files are different API versions: report breaks, don't fail
+  --format <text|json|markdown>  Output format (markdown: a changelog)
+  --show-safe                  Also list safe changes in text output
+
+Exit codes: 0 no errors · 1 rule violations · 2 breaking changes · 3 tool, input or config error
 `;
 
 class UsageError extends Error {}
@@ -75,6 +86,9 @@ async function main(argv: string[]): Promise<number> {
         recommended: { type: "boolean" },
         "show-suppressed": { type: "boolean" },
         force: { type: "boolean" },
+        base: { type: "string" },
+        successor: { type: "boolean" },
+        "show-safe": { type: "boolean" },
         color: { type: "boolean" },
         "no-color": { type: "boolean" },
         help: { type: "boolean", short: "h" },
@@ -103,6 +117,8 @@ async function main(argv: string[]): Promise<number> {
       return runBaseline(values);
     case "init":
       return runInit(values);
+    case "diff":
+      return runDiff(rest, values);
     case "rules":
       if (rest[0] !== "test") throw new UsageError('unknown rules command; did you mean "apiward rules test"?');
       return runRulesTest(values);
@@ -123,6 +139,9 @@ interface CheckFlags {
   "show-suppressed"?: boolean;
   "no-color"?: boolean;
   force?: boolean;
+  base?: string;
+  successor?: boolean;
+  "show-safe"?: boolean;
 }
 
 const host = new NodeHost();
@@ -232,6 +251,48 @@ async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly Rule[])
   } finally {
     await sandbox.close();
   }
+}
+
+/** FR-BC-1..3: semantic diff of each API against a git revision, or of two files. */
+async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
+  const format = opts.format ?? "text";
+  if (!["text", "json", "markdown"].includes(format)) throw new UsageError(`unknown format for diff: ${format}`);
+  const cwd = process.cwd();
+  let diffs: ApiDiff[];
+  if (files.length > 0) {
+    if (files.length !== 2) throw new UsageError("diff needs two files (old, new), or --base <git-ref>");
+    if (opts.base !== undefined) throw new UsageError("use either two files or --base, not both");
+    const [a, b] = files.map((f) => pathToFileURL(resolve(cwd, f)).href) as [string, string];
+    const root = pathToFileURL(cwd).href.replace(/\/?$/, "/");
+    diffs = [await diffFiles(packs, host, a, b, opts.successor ? "successor" : "same-version", today(), root)];
+  } else {
+    if (opts.base === undefined) throw new UsageError("diff needs --base <git-ref> (e.g. origin/main), or two files");
+    const config = await loadProject(opts);
+    if (config === undefined) throw new UsageError('diff --base needs a project: run "apiward init" first, or pass two files');
+    let base: GitRevisionHost;
+    try {
+      base = new GitRevisionHost(opts.base, cwd);
+    } catch (err) {
+      throw new UsageError((err as Error).message);
+    }
+    diffs = await diffProject(config, packs, host, base, opts.api ?? [], today());
+  }
+
+  const out =
+    format === "json"
+      ? JSON.stringify({ version: 1, apis: diffs }, null, 2) + "\n"
+      : format === "markdown"
+        ? formatDiffMarkdown(diffs)
+        : formatDiffText(diffs, { showSafe: opts["show-safe"] === true, ...(opts.base !== undefined ? { baseRev: opts.base } : {}) });
+  if (opts.output !== undefined) await writeFile(resolve(cwd, opts.output), out);
+  else process.stdout.write(out);
+
+  let code = 0;
+  for (const d of diffs) {
+    const c = d.result ? diffExitCode(d.result) : d.note?.startsWith("not a recognized") ? 3 : 0;
+    code = Math.max(code, c);
+  }
+  return code;
 }
 
 /** FR-RU-9: run each project rule's `tests:` (pass/fail fixtures). */
