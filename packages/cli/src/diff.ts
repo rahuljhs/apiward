@@ -246,7 +246,7 @@ export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: b
     const s = r.summary;
     lines.push(`  ${s.breaking} breaking, ${s.risky} risky, ${s.safe} safe${options.showSafe || s.safe === 0 ? "" : " (--show-safe to list)"}`, "");
   }
-  lines.push(failing > 0 ? `✖ ${failing} breaking change${failing === 1 ? "" : "s"} fail this check` : "✔ No breaking changes that fail this check");
+  lines.push(failing > 0 ? `✖ ${failing} breaking change${failing === 1 ? " fails" : "s fail"} this check` : "✔ No breaking changes that fail this check");
   return `${lines.join("\n")}\n`;
 }
 
