@@ -42,7 +42,8 @@ Prove the architecture end to end on real data before building the remaining par
 ## Phase 4: v1.1, developer loop and CI polish
 - [ ] LSP server + VS Code extension
 - [ ] Watch mode, incremental checks
-- [ ] Markdown PR comment, JUnit, GitHub Action, GitLab template, Docker image
+- [x] GitHub Action ([action/](action/README.md)): rules and breaking changes on PRs, one updating comment, annotations, SARIF upload
+- [ ] GitLab template, Docker image, JUnit
 - [ ] Spectral ruleset import
 
 ## Phase 5: v1.2, reviewers and the web (playground moved ahead of Phase 4, 2026-12-18)

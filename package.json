@@ -9,7 +9,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --test \"packages/*/test/**/*.test.ts\"",
+    "test": "node --test \"packages/*/test/**/*.test.ts\" \"action/test/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.core.json && tsc -p tsconfig.web.json",
     "check:deps": "node scripts/check-deps.ts",
     "bench:fetch": "node bench/fetch-specs.ts",

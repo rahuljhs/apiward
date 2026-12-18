@@ -64,7 +64,11 @@ function* sourceFiles(dir: string): Generator<string> {
 }
 
 function checkImports(pkg: string, allowed: (spec: string) => string | undefined): void {
-  for (const file of sourceFiles(join(packagesDir, pkg, "src"))) {
+  checkImportsIn(join(packagesDir, pkg, "src"), allowed);
+}
+
+function checkImportsIn(dir: string, allowed: (spec: string) => string | undefined): void {
+  for (const file of sourceFiles(dir)) {
     const text = readFileSync(file, "utf8");
     for (const match of text.matchAll(importPattern)) {
       const spec = match[1] ?? match[2];
@@ -95,6 +99,11 @@ for (const pkg of packages.filter((p) => p.startsWith("format-"))) {
     return runtimeReason(spec) ?? "format packs may only import @apiward/engine (ADR 0002, 0007)";
   });
 }
+
+// 4. The GitHub Action runs straight from a checkout, with nothing installed.
+checkImportsIn(join(repo, "action", "src"), (spec) =>
+  spec.startsWith("node:") ? undefined : "the Action runs without npm install; only node: modules and its own files are available",
+);
 
 if (problems.length > 0) {
   console.error(`✖ Dependency rules violated (${problems.length}):\n`);

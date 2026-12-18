@@ -1,0 +1,41 @@
+name: GitHub Action
+
+# Runs the Action itself on this repository's pull requests, with the CLI built
+# from the same commit. Its logic is covered by action/test in CI.
+on:
+  pull_request:
+    paths: ["action/**", "packages/**", ".github/workflows/action.yml"]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  example:
+    name: Check action/example
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - id: pack
+        run: |
+          npm run build:pack
+          echo "tgz=$(ls "$PWD"/build/apiward-*.tgz)" >> "$GITHUB_OUTPUT"
+      - uses: ./action
+        with:
+          version: ${{ steps.pack.outputs.tgz }}
+          working-directory: action/example
+
+  published:
+    name: Same, with the default published version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./action
+        with:
+          working-directory: action/example
+          comment: false

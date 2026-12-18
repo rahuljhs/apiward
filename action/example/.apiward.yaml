@@ -1,0 +1,4 @@
+# A small project for trying the Action on this repository's own pull requests
+# (.github/workflows/action.yml).
+apis:
+  tasks: { entry: openapi.yaml }

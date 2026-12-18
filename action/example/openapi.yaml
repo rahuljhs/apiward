@@ -1,0 +1,49 @@
+openapi: 3.1.0
+info:
+  title: Tasks
+  version: "1.0"
+paths:
+  /tasks:
+    get:
+      operationId: listTasks
+      summary: List tasks
+      parameters:
+        - name: limit
+          in: query
+          description: How many tasks to return
+          schema: { type: integer, maximum: 100 }
+      responses:
+        "200":
+          description: The tasks
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Task" }
+  /tasks/{id}:
+    get:
+      operationId: getTask
+      summary: Get one task
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The task's ID
+          schema: { type: string }
+      responses:
+        "200":
+          description: The task
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "404":
+          description: No such task
+components:
+  schemas:
+    Task:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        done: { type: boolean }

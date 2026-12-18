@@ -41,6 +41,8 @@ npx apiward explain oas3.1/path-params-declared   # why a rule exists
 npx apiward rules test                    # run your custom rules' tests
 ```
 
+On GitHub, the [Apiward Action](action/README.md) runs both checks on pull requests and reports them in one comment.
+
 ```yaml
 # .apiward.yaml
 extends: [apiward:recommended, npm:@acme/api-standards@^2]
@@ -68,6 +70,7 @@ The original design mockups are in [`docs/mockups/`](docs/mockups/index.html).
 | [Architecture](docs/architecture.md) | Engine pipeline, components, host interface, performance and zero-dependency strategy |
 | [Rules](docs/rules.md) | Rule model, the three authoring tiers, rule packs, tests |
 | [Configuration](docs/configuration.md) | `.apiward.yaml` reference |
+| [GitHub Action](action/README.md) | Setup, inputs, outputs and permissions |
 | [Decision records](docs/adr/) | Why TypeScript, zero dependencies, Apache-2.0, format packs, mocking, and more |
 | [Rule and change reference](docs/reference.md) | Every built-in rule and breaking-change kind, generated from the code |
 | [Known issues](docs/known-issues.md) | Bugs found and not fixed yet, and recently fixed ones |
