@@ -14,13 +14,15 @@
     "check:deps": "node scripts/check-deps.ts",
     "bench:fetch": "node bench/fetch-specs.ts",
     "bench": "node bench/run.ts",
-    "ci": "npm run typecheck && npm run check:deps && npm test",
+    "ci": "npm run typecheck && npm run check:deps && npm test && npm run check:docs",
     "apiward": "node packages/cli/src/main.ts",
     "diff:corpus": "node scripts/diff-corpus.ts",
     "corpus:fetch": "node scripts/corpus.ts fetch",
     "corpus": "node scripts/corpus.ts",
     "build": "node scripts/build.ts",
-    "build:pack": "node scripts/build.ts --pack"
+    "build:pack": "node scripts/build.ts --pack",
+    "docs:reference": "node scripts/gen-reference.ts",
+    "check:docs": "node scripts/gen-reference.ts --check"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

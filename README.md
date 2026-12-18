@@ -57,6 +57,7 @@ Open the visual mockups in [`docs/mockups/`](docs/mockups/index.html) in a brows
 | [Rules](docs/rules.md) | Rule model, the three authoring tiers, rule packs, tests |
 | [Configuration](docs/configuration.md) | `.apiward.yaml` reference (draft) |
 | [Decision records](docs/adr/) | Why TypeScript, zero dependencies, Apache-2.0, format packs, mocking, and more |
+| [Rule and change reference](docs/reference.md) | Every built-in rule and breaking-change kind, generated from the code |
 | [Benchmarks](docs/benchmarks/2026-12-baseline.md) | Measurements of existing tools that set our targets |
 | [Mockups](docs/mockups/) | Desktop/web app, CLI, CI and playground mockups |
 
