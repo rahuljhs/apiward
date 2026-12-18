@@ -141,6 +141,12 @@ try {
   expect(p.issues.some((i) => i.startsWith("oas3.0/path-params-declared")), "reports an undeclared path parameter");
   expect(p.issues.some((i) => i.startsWith("apiward/")), "runs apiward:recommended");
   await shot("1-petstore");
+  for (const value of ["dark", "light"]) {
+    await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+    const look = await evaluate<{ background: string; columns: number; editor: number }>("({ background: getComputedStyle(document.body).backgroundColor, columns: getComputedStyle(document.querySelector('.main')).gridTemplateColumns.split(' ').length, editor: document.getElementById('text').clientHeight })");
+    expect(look.columns === 3 && look.editor > 300 && look.background === (value === "dark" ? "rgb(20, 21, 24)" : "rgb(247, 247, 248)"), `looks right in ${value} mode`, JSON.stringify(look));
+    await shot(`1-${value}`);
+  }
 
   // 2. Spec compliance only.
   await evaluate("(() => { const s = document.getElementById('ruleset'); s.value = 'compliance'; s.dispatchEvent(new Event('change')); })()");
