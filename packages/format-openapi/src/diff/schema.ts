@@ -114,6 +114,37 @@ function viewOf(graph: ApiGraph, loc: Located): View {
   return { layers, properties, more, required };
 }
 
+export type Shape = "primitive" | "array" | "object";
+
+/** What kind of value a schema describes; undefined when it isn't clear, or for arrays of anything but primitives. */
+export function shapeOf(graph: ApiGraph, loc: Located): Shape | undefined {
+  const view = viewOf(graph, loc);
+  const { types } = typesOf(view);
+  if (types === undefined) return undefined;
+  if (types.size === 1 && types.has("object")) return "object";
+  if (types.size === 1 && types.has("array")) {
+    const items = first(view, "items");
+    return items !== undefined && shapeOf(graph, items.loc) === "primitive" ? "array" : undefined;
+  }
+  return types.has("object") || types.has("array") ? undefined : "primitive";
+}
+
+const PLAIN_OBJECT = new Set([...ANNOTATION_KEYS, "type", "properties", "required", "allOf", "additionalProperties", "deprecated", "xml", "$comment"]);
+
+/** Properties of a schema that says nothing else about its object; undefined if it has other constraints. */
+export function plainProperties(graph: ApiGraph, loc: Located): { properties: ReadonlyMap<string, Located>; required: ReadonlySet<string> } | undefined {
+  const view = viewOf(graph, loc);
+  for (const { node } of view.layers) {
+    if (node.kind !== "object" || node.entries.some((e) => !PLAIN_OBJECT.has(e.key) && !e.key.startsWith("x-"))) return undefined;
+    const more = get(node, "additionalProperties");
+    if (more !== undefined && more.kind !== "scalar") return undefined;
+  }
+  const { types } = typesOf(view);
+  // An `allOf` that defines a property twice can't be shown as one schema
+  if ((types !== undefined && !types.has("object")) || view.more.size > 0 || [...view.required].some((r) => !view.properties.has(r))) return undefined;
+  return view;
+}
+
 /** First layer that sets `key`. */
 function first(view: View, key: string): { node: Node; loc: Located } | undefined {
   for (const l of view.layers) {

@@ -68,7 +68,7 @@ cpSync(join(WEB, "app.css"), join(OUT, "app.css"));
 // Each sample is one JSON bundle { path: text }: one request, and GitHub Pages
 // won't serve dotfiles such as .apiward.yaml.
 mkdirSync(join(OUT, "samples"), { recursive: true });
-const sampleSets: Record<string, string> = { petstore: "petstore-3.0.yaml", orders: "orders", graphql: "graphql" };
+const sampleSets: Record<string, string> = { petstore: "petstore-3.0.yaml", orders: "orders", cinema: "cinema-3.2.yaml", graphql: "graphql" };
 for (const [name, source] of Object.entries(sampleSets)) {
   const p = join(WEB, "samples", source);
   const bundle: Record<string, string> = {};

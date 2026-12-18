@@ -11,7 +11,7 @@ import {
 } from "@apiward/engine";
 import { operationsOf } from "../types.ts";
 import { OPENAPI_CHANGE_KINDS } from "./kinds.ts";
-import { derefPure, SchemaDiffer, type Dir, type SchemaChange } from "./schema.ts";
+import { derefPure, plainProperties, SchemaDiffer, shapeOf, type Dir, type SchemaChange } from "./schema.ts";
 
 /** Media type without parameters, lower-cased: "application/json; charset=utf-8" → "application/json". */
 function essence(mediaType: string): string {
@@ -44,6 +44,8 @@ interface Param {
   readonly name: string;
   readonly in: string;
   readonly loc: Located;
+  /** For a property of a querystring form: whether it's required, and its schema. */
+  readonly property?: { readonly required: boolean; readonly schema: Located };
 }
 
 const loc = (parent: Located, segs: readonly (string | number)[], node: Node): Located => ({
@@ -182,9 +184,31 @@ class OpenApiDiff {
     return [...byKey.values()];
   }
 
+  /**
+   * OAS 3.2 can describe the whole query string as one form. When one revision does that and
+   * the other lists `query` parameters, compare them one by one, if the URLs look the same.
+   */
+  private alignQuery(b: Param[], a: Param[]): [Param[], Param[]] {
+    const bq = b.find((p) => p.in === "querystring");
+    const aq = a.find((p) => p.in === "querystring");
+    if ((bq === undefined) === (aq === undefined)) return [b, a];
+    const form = bq !== undefined ? formParams(this.before, bq, "before") : formParams(this.after, aq as Param, "after");
+    if (form === undefined) return [b, a];
+    const [graph, listed] = bq !== undefined ? [this.after, a] : [this.before, b];
+    for (const p of listed) {
+      const q = p.in === "query" ? form.find((f) => f.name === p.name) : undefined;
+      if (q === undefined) continue;
+      const format = queryFormat(graph, p.loc);
+      if (format === undefined || format !== q.format) return [b, a];
+    }
+    const others = (all: Param[]) => all.filter((p) => p.in !== "querystring");
+    return bq !== undefined ? [[...others(b), ...form], a] : [b, [...others(a), ...form]];
+  }
+
   private parameters(bo: Operation, ao: Operation, group: string, opSubject: string): void {
-    const m = matchBy(this.params(this.before, bo), this.params(this.after, ao), (p) => p.key);
-    const required = (p: Param) => p.in === "path" || isTrue(get(p.loc.node, "required"));
+    const [bps, aps] = this.alignQuery(this.params(this.before, bo), this.params(this.after, ao));
+    const m = matchBy(bps, aps, (p) => p.key);
+    const required = (p: Param) => p.property?.required ?? (p.in === "path" || isTrue(get(p.loc.node, "required")));
     const desc = (p: Param) => `${p.in} parameter "${p.name}"`;
     const subj = (p: Param) => `${opSubject} ${p.in} ${p.in === "path" ? p.key.slice(5) : p.name}`;
     for (const p of m.removed) {
@@ -214,8 +238,8 @@ class OpenApiDiff {
       if (!isTrue(get(bp.loc.node, "deprecated")) && isTrue(get(ap.loc.node, "deprecated"))) {
         this.push({ kind: "request-parameter-deprecated", direction: "input", message: `${cap(desc(ap))} was marked deprecated in ${group}`, ...sides });
       }
-      const bs = paramSchema(this.before, bp.loc);
-      const as = paramSchema(this.after, ap.loc);
+      const bs = bp.property?.schema ?? paramSchema(this.before, bp.loc);
+      const as = ap.property?.schema ?? paramSchema(this.after, ap.loc);
       if (bs !== undefined && as !== undefined) {
         this.schemaChanges(this.schemas.compare(bs, as, "input"), "input", desc(ap), "", group, subj(ap));
       }
@@ -514,6 +538,46 @@ class OpenApiDiff {
 
 function isTrue(n: Node | undefined): boolean {
   return n?.kind === "scalar" && n.value === true;
+}
+
+/** How a value looks in a query string, e.g. "a=1&a=2" for an exploded array. Undefined when it isn't clear. */
+function formatOf(graph: ApiGraph, schema: Located, style: string, explode: boolean | undefined): string | undefined {
+  const shape = shapeOf(graph, schema);
+  if (shape === undefined) return undefined;
+  return shape === "primitive" ? shape : `${shape} ${style} ${explode ?? style === "form"}`;
+}
+
+const flag = (n: Node | undefined) => (n?.kind === "scalar" && typeof n.value === "boolean" ? n.value : undefined);
+
+function queryFormat(graph: ApiGraph, param: Located): string | undefined {
+  const schema = get(param.node, "schema");
+  if (schema === undefined) return undefined;
+  return formatOf(graph, loc(param, ["schema"], schema), getString(param.node, "style") ?? "form", flag(get(param.node, "explode")));
+}
+
+/** The properties of a querystring form, as `query` parameters; undefined if it's more than a plain list of them. */
+function formParams(graph: ApiGraph, qs: Param, side: "before" | "after"): (Param & { readonly format: string | undefined })[] | undefined {
+  const content = get(qs.loc.node, "content");
+  const entry = content?.kind === "object" ? content.entries[0] : undefined;
+  if (entry === undefined || essence(entry.key) !== "application/x-www-form-urlencoded") return undefined;
+  const media = derefPure(graph, loc(qs.loc, ["content", entry.key], entry.value));
+  const schema = get(media.node, "schema");
+  const plain = schema === undefined ? undefined : plainProperties(graph, loc(media, ["schema"], schema));
+  if (plain === undefined) return undefined;
+  const given = isTrue(get(qs.loc.node, "required"));
+  // A query string that must be there although no property is required has no `query` equivalent
+  if (given && plain.required.size === 0) return undefined;
+  return [...plain.properties].map(([name, property]) => {
+    const encoding = get(get(media.node, "encoding"), name);
+    const styled = ["style", "explode", "allowReserved"].some((k) => get(encoding, k) !== undefined);
+    const format =
+      get(encoding, "contentType") !== undefined || (!styled && shapeOf(graph, property) === "object") // sent as JSON or another media type
+        ? undefined
+        : formatOf(graph, property, getString(encoding, "style") ?? "form", flag(get(encoding, "explode")));
+    // An optional query string may be left out. But once anything is sent, its required properties must be too.
+    const required = plain.required.has(name) && (given || (side === "after" && plain.properties.size > 1));
+    return { key: `query:${name}`, name, in: "query", loc: property, property: { required, schema: property }, format };
+  });
 }
 
 /**

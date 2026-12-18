@@ -166,7 +166,14 @@ try {
   expect((await evaluate<string>("document.getElementById('editor-title').textContent")) !== "", "clicking an issue opens its file");
   await shot("2-orders");
 
-  // 5. GraphQL.
+  // 5. OpenAPI 3.2 and GraphQL.
+  await evaluate("document.querySelector('[data-sample=cinema]').click()");
+  await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent.startsWith('oas3.2/'))`, "the 3.2 sample");
+  p = await page();
+  for (const rule of ["querystring-parameter-valid", "tag-parent-valid", "discriminator-default-mapping", "path-params-declared", "examples-valid"]) {
+    expect(p.issues.some((i) => i.startsWith(`oas3.2/${rule}`)), `the 3.2 sample shows ${rule}`, p.issues.join("\n    "));
+  }
+  await shot("3-cinema");
   await evaluate("document.querySelector('[data-sample=graphql]').click()");
   await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent.startsWith('graphql/'))`, "the GraphQL sample");
   p = await page();
