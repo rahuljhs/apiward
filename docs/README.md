@@ -1,0 +1,23 @@
+# Apiward documentation
+
+## Start here
+
+- **[Getting started](getting-started.md)**: check your first API, adopt it on an existing one, and add it to CI
+- [Moving from Spectral](from-spectral.md): convert your ruleset
+
+## Guides
+
+- [Breaking changes](breaking-changes.md): what counts as breaking, accepting an intended change, API versions
+- [Writing rules](rules.md): your own rules in YAML or TypeScript, testing them, and sharing them
+- [CI](ci.md): GitHub, GitLab and others
+
+## Reference
+
+- [Configuration](configuration.md): every field of `.apiward.yaml`, waivers and baselines
+- [Built-in rules and breaking-change kinds](reference.md), generated from the code
+- [GitHub Action inputs and outputs](../action/README.md)
+- [Known issues](known-issues.md)
+
+## How Apiward is designed
+
+These describe the plan, including things that don't exist yet: [requirements](requirements.md), [architecture](architecture.md), [rule system](design/rules.md), [decision records](adr/), [landscape of other tools](landscape.md), [benchmarks](benchmarks/2026-12-baseline.md), [mockups](mockups/) and the [roadmap](../ROADMAP.md).

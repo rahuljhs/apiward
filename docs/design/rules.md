@@ -1,4 +1,6 @@
-# Apiward rules
+# Rule system design
+
+> **This is the design, not the manual.** It includes features that don't exist yet. For what works today, see [Rules](../rules.md).
 
 Status: **Draft v0.1** · Requirements: FR-RU-1 … FR-RU-14
 
@@ -118,7 +120,7 @@ export default rule({
 
 ## 3a. Rules across API formats
 
-Apiward is format-neutral ([ADR 0007](adr/0007-format-packs.md)). A rule reaches nodes in one of three ways:
+Apiward is format-neutral ([ADR 0007](../adr/0007-format-packs.md)). A rule reaches nodes in one of three ways:
 
 | Selector | Example | Runs on |
 |---|---|---|
@@ -209,22 +211,7 @@ apiward rules lint               # missing why/docs/tests, slow selectors, ID co
 
 ## 8. Importing a Spectral ruleset
 
-```bash
-apiward import spectral                      # .spectral.yaml in this folder
-apiward import spectral rules.yaml --namespace acme --output ./acme-rules
-```
-
-This writes a rule pack (§6) that is yours to edit, and a starter `.apiward.yaml` if there is none. An existing config is never changed; the command prints the line to add.
-
-| In the ruleset | Becomes |
-|---|---|
-| Rules using Spectral's core functions | Tier 1 rules with the same meaning. JavaScript filters, `@property`, `^` and aliases are rewritten as standard JSONPath |
-| `extends: spectral:oas`, and severities of its rules | The matching Apiward rules with the same severities. Rules Apiward lacks are written into the pack, and Apiward rules that Spectral lacks are listed as `off` |
-| Local rulesets in `extends` | Merged into the pack |
-
-**Not imported**, and listed with the reason in the output and in the pack: rules that call your own JavaScript functions (write those as Tier 3 rules), rules for Swagger 2.0 or AsyncAPI, `overrides`, rulesets from npm or a URL, and rulesets written in JavaScript. The importer never runs a ruleset's code.
-
-Results can differ from Spectral's in two ways: a problem in a shared component is reported once, at the component, and a rule that checks a field skips plain values that can't have one. Specification checks (`oas3.x/…`) always run, even if `oas3-schema` was off.
+Done: see [Moving from Spectral](../from-spectral.md).
 
 ## 9. Naming conventions
 

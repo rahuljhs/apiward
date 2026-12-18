@@ -5,7 +5,7 @@ import { parseYaml } from "../syntax/yaml/index.ts";
 import type { ConfigError } from "./config.ts";
 import { parseRange, parseVersion } from "./semver.ts";
 
-/** File that marks a folder or npm package as an Apiward rule pack (docs/rules.md §6). */
+/** File that marks a folder or npm package as an Apiward rule pack (docs/design/rules.md §6). */
 export const PACK_FILE = "apiward-pack.yaml";
 
 export interface PackManifest {

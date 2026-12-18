@@ -7,7 +7,7 @@ import type { RuleCompileOptions, RuleCompileResult, RuleDefinitionError, Custom
 
 const CATEGORIES: readonly Category[] = ["compliance", "security", "design", "naming", "docs", "governance", "lifecycle"];
 const SEVERITIES = ["error", "warn", "info", "hint", "off"];
-/** Namespaces of built-in rules; custom rules must use their own (docs/rules.md §9). */
+/** Namespaces of built-in rules; custom rules must use their own (docs/design/rules.md §9). */
 const RESERVED = /^(?:oas\d(?:\.\d)?|swagger2|asyncapi\d|graphql|arazzo\d|proto|apiward|json|yaml|diff)\//;
 const LOCKED = /^(?:oas\d(?:\.\d)?|swagger2|asyncapi\d|graphql|arazzo\d|proto)\//;
 const ID = /^[a-z0-9][a-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -52,7 +52,7 @@ function checkSeverity(v: unknown): string | undefined {
 }
 
 /**
- * Compile the `rules:` map of a config file or rule pack (docs/rules.md §2).
+ * Compile the `rules:` map of a config file or rule pack (docs/design/rules.md §2).
  *
  * `defs` is either the plain parsed value or the parsed `Node` of the map; with a
  * Node, errors carry the node so callers can print file positions. Entries that

@@ -26,7 +26,7 @@ export interface RuleTestOptions {
 }
 
 /**
- * Run a rule's `tests:` block (docs/rules.md §7). Each `pass` fixture must give
+ * Run a rule's `tests:` block (docs/design/rules.md §7). Each `pass` fixture must give
  * no issue from the rule; each `fail` fixture must give exactly the expected
  * pointers (order doesn't matter), with `message` as a substring when given.
  * Other rules' issues (e.g. compliance) are ignored.

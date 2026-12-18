@@ -1,6 +1,6 @@
 # Contributing to Apiward
 
-Apiward is in the **design phase**. The most useful contributions right now are feedback on the [requirements](docs/requirements.md), [architecture](docs/architecture.md) and [mockups](docs/mockups/): open an issue or discussion.
+The most useful contributions right now are reports from real APIs: a false alarm, a problem or breaking change that was missed, or a step in the [docs](docs/README.md) that didn't work. Open an issue with a small example.
 
 ## Ground rules
 
