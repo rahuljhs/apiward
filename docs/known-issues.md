@@ -9,7 +9,14 @@ the fix probably goes.
 
 ## Open
 
-_None._
+### `apiward diff` misses an API that was removed from the config
+
+- **What's wrong:** `diff --base` only looks at the APIs in the current `.apiward.yaml`. Removing an API from the config (with or without deleting its spec) is not reported, and the exit code is 0.
+- **Found:** 2026-12-18, while building the GitHub Action.
+- **Repro:** commit a config with APIs `a` and `b`; remove `b` from the config and delete its spec; run `apiward diff --base HEAD`. It reports only `a` and exits 0.
+- **Related:** if the spec is deleted but the config still lists it, `diff` says "not a recognized API description" (exit 3) instead of saying the file is missing.
+- **Impact:** a PR that deletes a whole API passes the breaking-change check, including in the GitHub Action.
+- **Fix probably goes in:** `diffProject` in `packages/cli/src/diff.ts`: also read the config at the base revision and report APIs that are gone. `status: retired` should probably make the removal allowed; a rename of the API's ID should not count as a removal.
 
 ## Fixed
 

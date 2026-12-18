@@ -1,0 +1,88 @@
+name: Apiward
+description: Validate OpenAPI and GraphQL contracts, find breaking changes against the base branch, and report them on the pull request.
+author: rahuljhs
+
+inputs:
+  version:
+    description: Apiward version or npm range to run, or the path of a packed .tgz.
+    default: "0.2.0"
+  working-directory:
+    description: Folder to run in. Apiward looks for .apiward.yaml here and in parent folders.
+    default: "."
+  config:
+    description: Path of the config file, relative to working-directory. Default is to search for .apiward.yaml.
+    default: ""
+  context:
+    description: Severity context.
+    default: ci
+  base:
+    description: Git revision to compare with. Default is the base of the pull request or merge group; other events run the rules only.
+    default: ""
+  comment:
+    description: Post one pull request comment and keep it up to date. Needs pull-requests write permission.
+    default: "true"
+  annotations:
+    description: Show errors and breaking changes inline on the changed files.
+    default: "true"
+  sarif:
+    description: Upload results to GitHub code scanning. Needs security-events write permission.
+    default: "false"
+  node-version:
+    description: Node version to set up for this and later steps (24 or later; TypeScript custom rules need 26). Empty uses the Node already on the PATH.
+    default: "26"
+  github-token:
+    description: Token used to fetch the base commit and write the comment.
+    default: ${{ github.token }}
+
+outputs:
+  exit-code:
+    description: 0 clean, 1 rule violations, 2 breaking changes, 3 tool or config error.
+    value: ${{ steps.apiward.outputs.exit-code }}
+  errors:
+    description: Number of errors that are not in a baseline or waived.
+    value: ${{ steps.apiward.outputs.errors }}
+  warnings:
+    description: Number of warnings that are not in a baseline or waived.
+    value: ${{ steps.apiward.outputs.warnings }}
+  breaking:
+    description: Number of breaking changes that fail the check.
+    value: ${{ steps.apiward.outputs.breaking }}
+  report-file:
+    description: Path of the Markdown report.
+    value: ${{ steps.apiward.outputs.report-file }}
+  sarif-file:
+    description: Path of the SARIF file, when sarif is true.
+    value: ${{ steps.apiward.outputs.sarif-file }}
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.node-version != ''
+      uses: actions/setup-node@v7
+      with:
+        node-version: ${{ inputs.node-version }}
+        package-manager-cache: false
+    - id: apiward
+      shell: bash
+      # Inputs go through the environment, never into the script text.
+      run: node "$GITHUB_ACTION_PATH/src/main.ts"
+      env:
+        APIWARD_VERSION: ${{ inputs.version }}
+        APIWARD_DIRECTORY: ${{ inputs.working-directory }}
+        APIWARD_CONFIG: ${{ inputs.config }}
+        APIWARD_CONTEXT: ${{ inputs.context }}
+        APIWARD_BASE: ${{ inputs.base }}
+        APIWARD_COMMENT: ${{ inputs.comment }}
+        APIWARD_ANNOTATIONS: ${{ inputs.annotations }}
+        APIWARD_SARIF: ${{ inputs.sarif }}
+        APIWARD_TOKEN: ${{ inputs.github-token }}
+    - if: ${{ !cancelled() && steps.apiward.outputs.sarif-file != '' }}
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ steps.apiward.outputs.sarif-file }}
+        category: ${{ steps.apiward.outputs.sarif-category }}
+        token: ${{ inputs.github-token }}
+
+branding:
+  icon: shield
+  color: blue
