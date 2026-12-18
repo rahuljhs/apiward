@@ -24,7 +24,7 @@ const CHROME =
   process.env["CHROME_PATH"] ??
   ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"].find((p) => existsSync(p));
 const SHOTS = arg("--screenshot");
-if (!existsSync(join(SITE, "index.html"))) throw new Error("build/site is missing: run node scripts/build-web.ts");
+if (arg("--url") === undefined && !existsSync(join(SITE, "index.html"))) throw new Error("build/site is missing: run node scripts/build-web.ts");
 if (CHROME === undefined) throw new Error("no Chrome found: pass --chrome <path> or set CHROME_PATH");
 
 // ---- static server ----
@@ -41,7 +41,7 @@ const server = createServer((req, res) => {
 });
 await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 const port = (server.address() as { port: number }).port;
-const origin = `http://127.0.0.1:${port}`;
+const origin = (arg("--url") ?? `http://127.0.0.1:${port}`).replace(/\/$/, "");
 
 // ---- Chrome over CDP ----
 const profile = mkdtempSync(join(tmpdir(), "apiward-chrome-"));
@@ -133,6 +133,7 @@ const expect = (ok: boolean, label: string, detail = "") => {
 try {
   // 1. Start page: the pet store sample, checked in the worker.
   await s("Page.navigate", { url: `${origin}/` });
+  if (arg("--url")) process.stdout.write(`(testing ${origin})\n`);
   await waitFor(checked, "the first check");
   let p = await page();
   expect(p.files.join() === "petstore-3.0.yaml", "loads the pet store sample", p.files.join());
@@ -190,7 +191,7 @@ try {
     const bytes = new TextEncoder().encode(JSON.stringify({ v: 1, files, rules: "", ruleset: "compliance", selected: "api.yaml" }));
     const packed = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
     let bin = ''; for (const b of packed) bin += String.fromCharCode(b);
-    return location.origin + '/#s=' + btoa(bin).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+    return location.origin + location.pathname + '#s=' + btoa(bin).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
   })()`);
   await s("Page.navigate", { url: link });
   await waitFor(`document.getElementById('editor-title').textContent === 'api.yaml' && ${checked}`, "the shared link");

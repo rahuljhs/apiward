@@ -65,18 +65,17 @@ for (const json of jsonModules) {
 // 2. Page, styles, samples.
 writeFileSync(join(OUT, "index.html"), readFileSync(join(WEB, "index.html"), "utf8").replace('content="dev"', `content="${version}"`));
 cpSync(join(WEB, "app.css"), join(OUT, "app.css"));
-cpSync(join(WEB, "samples"), join(OUT, "samples"), { recursive: true });
-const samples: Record<string, string[]> = {};
-for (const entry of readdirSync(join(WEB, "samples"))) {
-  const p = join(WEB, "samples", entry);
-  if (statSync(p).isDirectory()) samples[entry] = walk(p).map((f) => relative(p, f).split(sep).join("/")).sort();
+// Each sample is one JSON bundle { path: text }: one request, and GitHub Pages
+// won't serve dotfiles such as .apiward.yaml.
+mkdirSync(join(OUT, "samples"), { recursive: true });
+const sampleSets: Record<string, string> = { petstore: "petstore-3.0.yaml", orders: "orders", graphql: "graphql" };
+for (const [name, source] of Object.entries(sampleSets)) {
+  const p = join(WEB, "samples", source);
+  const bundle: Record<string, string> = {};
+  if (statSync(p).isDirectory()) for (const f of walk(p).sort()) bundle[relative(p, f).split(sep).join("/")] = readFileSync(f, "utf8");
+  else bundle[source] = readFileSync(p, "utf8");
+  writeFileSync(join(OUT, "samples", `${name}.json`), `${JSON.stringify(bundle)}\n`);
 }
-// Single-file samples live in a folder of their own on the site, like the others.
-samples["petstore"] = ["petstore-3.0.yaml"];
-mkdirSync(join(OUT, "samples", "petstore"), { recursive: true });
-cpSync(join(WEB, "samples", "petstore-3.0.yaml"), join(OUT, "samples", "petstore", "petstore-3.0.yaml"));
-rmSync(join(OUT, "samples", "petstore-3.0.yaml"));
-writeFileSync(join(OUT, "samples", "index.json"), `${JSON.stringify(samples, null, 2)}\n`);
 writeFileSync(join(OUT, ".nojekyll"), "");
 cpSync(join(ROOT, "LICENSE"), join(OUT, "LICENSE.txt"));
 

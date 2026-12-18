@@ -224,11 +224,9 @@ async function entriesFromDrop(items: DataTransferItemList): Promise<Record<stri
 }
 
 async function loadSample(name: string) {
-  const index = (await (await fetch("samples/index.json")).json()) as Record<string, string[]>;
-  const list = index[name] ?? [];
-  const files: Record<string, string> = {};
-  await Promise.all(list.map(async (p) => (files[p] = await (await fetch(`samples/${name}/${p}`)).text())));
-  load(files);
+  const res = await fetch(`samples/${name}.json`);
+  if (!res.ok) return toast(`Couldn't load the ${name} sample (HTTP ${res.status})`);
+  load((await res.json()) as Record<string, string>);
 }
 
 async function loadUrl(url: string) {
