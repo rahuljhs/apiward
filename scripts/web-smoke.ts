@@ -171,6 +171,7 @@ try {
   await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent.startsWith('graphql/'))`, "the GraphQL sample");
   p = await page();
   expect(p.issues.some((i) => i.startsWith("graphql/known-types")), "checks a GraphQL schema", p.issues.join("\n    "));
+  expect(p.issues.some((i) => i.startsWith("graphql/default-values-valid")), "type-checks GraphQL default values", p.issues.join("\n    "));
 
   // 6. The rules box.
   await evaluate("document.querySelector('[data-sample=petstore]').click()");

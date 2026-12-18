@@ -1,0 +1,23 @@
+# Known issues
+
+Bugs found but not fixed yet, so they don't get lost. Add an entry when a bug
+is found and not fixed in the same change; remove it in the commit that fixes
+it (and say so in the commit message).
+
+Each entry: what's wrong, how it was found, a minimal repro, impact, and where
+the fix probably goes.
+
+## Open
+
+_None._
+
+## Fixed
+
+| Fixed in | Issue | Found by |
+|---|---|---|
+| 2026-12-18 | GraphQL default values weren't type-checked (`first: Int = "ten"`), nor were argument values of applied directives (`@deprecated(reason: 5)`) or default values that expand forever (spec `InputObjectDefaultValueHasCycle`) | Writing the playground's GraphQL sample |
+| 2026-12-18 | GitHub Pages doesn't serve dotfiles, so the playground's sample `.apiward.yaml` was a 404 and the 404 page was loaded as the config | `web-smoke.ts --url` against the live site |
+| 2026-12-18 | A playground share link pasted into an open tab didn't load (hash-only navigation) | Browser smoke test |
+| 2026-12-18 | A spec opened by URL in the playground didn't follow its own relative `$ref`s | Node tests of URL mode |
+| 2026-12-18 | `apiward init` wrote a `$schema` URL (`apiward@1`) that doesn't exist yet | Preparing the SchemaStore entry |
+| 2026-12-18 | Tier 3 rules could reach the network on Node 24 (no `--allow-net`); now refused there | CI on Node 24 |

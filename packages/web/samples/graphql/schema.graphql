@@ -1,7 +1,7 @@
 "The root query"
 type Query {
   order(id: ID!): Order
-  orders(first: Int = 10): [Order!]!
+  orders(first: Int = "ten"): [Order!]!
 }
 
 type Mutation {
