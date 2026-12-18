@@ -16,7 +16,9 @@
     "bench": "node bench/run.ts",
     "ci": "npm run typecheck && npm run check:deps && npm test",
     "apiward": "node packages/cli/src/main.ts",
-    "diff:corpus": "node scripts/diff-corpus.ts"
+    "diff:corpus": "node scripts/diff-corpus.ts",
+    "corpus:fetch": "node scripts/corpus.ts fetch",
+    "corpus": "node scripts/corpus.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

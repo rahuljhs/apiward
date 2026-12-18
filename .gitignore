@@ -9,3 +9,6 @@ bench/specs/*.yaml
 
 # Personal test specs and scratch files (never committed)
 local/
+
+# Downloaded real-world specs (npm run corpus:fetch); pinned in vendor/openapi-corpus/manifest.json
+vendor/openapi-corpus/specs/

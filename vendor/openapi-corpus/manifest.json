@@ -1,0 +1,1237 @@
+{
+  "//": "Real-world OpenAPI descriptions for conformance smoke tests (scripts/corpus.ts). Pinned by commit and sha256; downloaded into vendor/openapi-corpus/specs/ (gitignored), never committed.",
+  "specs": [
+    {
+      "name": "box",
+      "file": "box.json",
+      "url": "https://raw.githubusercontent.com/box/box-openapi/b84b43912b5991aaf38e0484535adf6dca1d8217/openapi.json",
+      "sha256": "f9e7e1735b2ceff48fc4ee7b92863ab1d164ad5cd1e3d440bc412243cbc14263",
+      "openapi": "3.0.2",
+      "bytes": 1822069
+    },
+    {
+      "name": "ghes-3.10-3.1-yaml",
+      "file": "ghes-3.10-3.1-yaml.yaml",
+      "url": "https://raw.githubusercontent.com/github/rest-api-description/d06585d69e4dc88fe93c08e62de58c594a2194d4/descriptions-next/ghes-3.10/ghes-3.10.yaml",
+      "sha256": "719874c440bb30316a2bc94f03eeccc4d633bf83592c8c825f2d5180ca65beb6",
+      "openapi": "3.1.0",
+      "bytes": 7716854
+    },
+    {
+      "name": "github-3.1",
+      "file": "github-3.1.json",
+      "url": "https://raw.githubusercontent.com/github/rest-api-description/d06585d69e4dc88fe93c08e62de58c594a2194d4/descriptions-next/api.github.com/api.github.com.json",
+      "sha256": "a29cdb387d7f6a837fae4a289ac11eef581696dc5b1f98b6b470ec2c79bc06cf",
+      "openapi": "3.1.0",
+      "bytes": 14812336
+    },
+    {
+      "name": "guru-1password.com-events-1.2.0",
+      "file": "guru-1password.com-events-1.2.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/1password.com/events/1.2.0/openapi.yaml",
+      "sha256": "567a912a79601940095aa6100f29b5cf9c9f12a10b94099b1a7952bb213914f4",
+      "openapi": "3.0.0",
+      "bytes": 17339
+    },
+    {
+      "name": "guru-adyen.com-BalancePlatformPaymentNotification-v1-1",
+      "file": "guru-adyen.com-BalancePlatformPaymentNotification-v1-1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/adyen.com/BalancePlatformPaymentNotification-v1/1/openapi.yaml",
+      "sha256": "7b51bdade297f58f51032bce03b3ae7557d093d3a62bbc35eeb28fcd2492ee9b",
+      "openapi": "3.1.0",
+      "bytes": 69217
+    },
+    {
+      "name": "guru-adyen.com-CheckoutService-46",
+      "file": "guru-adyen.com-CheckoutService-46.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/adyen.com/CheckoutService/46/openapi.yaml",
+      "sha256": "a1fe2f424f11b25753c0ee82dbd79cad3d23761221dd58a5ddec506a82f66c69",
+      "openapi": "3.1.0",
+      "bytes": 525067
+    },
+    {
+      "name": "guru-adyen.com-DataProtectionService-1",
+      "file": "guru-adyen.com-DataProtectionService-1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/adyen.com/DataProtectionService/1/openapi.yaml",
+      "sha256": "bf7332f7c6d64a6381b35f6f6f2aecac93b3fd82e0df3a46dfffc510af5fb421",
+      "openapi": "3.1.0",
+      "bytes": 5624
+    },
+    {
+      "name": "guru-adyen.com-ManagementService-1",
+      "file": "guru-adyen.com-ManagementService-1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/adyen.com/ManagementService/1/openapi.yaml",
+      "sha256": "134757985ce4bfd26ae5d88e44bffc118e5efaafea8482b6e37b461e7211009d",
+      "openapi": "3.1.0",
+      "bytes": 813187
+    },
+    {
+      "name": "guru-adyen.com-PaymentService-46",
+      "file": "guru-adyen.com-PaymentService-46.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/adyen.com/PaymentService/46/openapi.yaml",
+      "sha256": "c4a8702e20e827c714515026d7962f91387e7475e0637b89396a290262ac2a8e",
+      "openapi": "3.1.0",
+      "bytes": 253651
+    },
+    {
+      "name": "guru-adyen.com-PayoutService-52",
+      "file": "guru-adyen.com-PayoutService-52.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/adyen.com/PayoutService/52/openapi.yaml",
+      "sha256": "406d0c9a60d5e3beb892e97b3f015c61a7e5c7d0eb2934e921cc6d068f556e8e",
+      "openapi": "3.1.0",
+      "bytes": 87911
+    },
+    {
+      "name": "guru-adyen.com-TfmAPIService-1",
+      "file": "guru-adyen.com-TfmAPIService-1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/adyen.com/TfmAPIService/1/openapi.yaml",
+      "sha256": "df16d5381c3094b08040c99b6079f1f5923a4e42629488bacbb31f0d307a4218",
+      "openapi": "3.1.0",
+      "bytes": 40071
+    },
+    {
+      "name": "guru-amazonaws.com-accessanalyzer-2019-11-01",
+      "file": "guru-amazonaws.com-accessanalyzer-2019-11-01.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/accessanalyzer/2019-11-01/openapi.yaml",
+      "sha256": "150d2ab3fd0f12331a82a1cb7e4d62c03ff37d0e198ad289becf0dcd499048b1",
+      "openapi": "3.0.0",
+      "bytes": 186812
+    },
+    {
+      "name": "guru-amazonaws.com-appfabric-2023-05-19",
+      "file": "guru-amazonaws.com-appfabric-2023-05-19.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/appfabric/2023-05-19/openapi.yaml",
+      "sha256": "3a260e1efb8299ac81cc3ff78875378751d85e570b96e8efc5895ca8d122d37e",
+      "openapi": "3.0.0",
+      "bytes": 129842
+    },
+    {
+      "name": "guru-amazonaws.com-autoscaling-plans-2018-01-06",
+      "file": "guru-amazonaws.com-autoscaling-plans-2018-01-06.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/autoscaling-plans/2018-01-06/openapi.yaml",
+      "sha256": "816ddcd804ed9c179f2281444d908532051ee42c11ff7433d5af730287f143bc",
+      "openapi": "3.0.0",
+      "bytes": 66762
+    },
+    {
+      "name": "guru-amazonaws.com-chime-sdk-voice-2022-08-03",
+      "file": "guru-amazonaws.com-chime-sdk-voice-2022-08-03.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/chime-sdk-voice/2022-08-03/openapi.yaml",
+      "sha256": "de2252541f81fe34394e5118db435a7b046aca4a9ea0ab5e5419ad24c43ab845",
+      "openapi": "3.0.0",
+      "bytes": 386764
+    },
+    {
+      "name": "guru-amazonaws.com-cloudfront-2020-05-31",
+      "file": "guru-amazonaws.com-cloudfront-2020-05-31.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/cloudfront/2020-05-31/openapi.yaml",
+      "sha256": "5faba00e57ef0af89609f6e45e48fbf28a879d43920b1039c3035578d1d62f53",
+      "openapi": "3.0.0",
+      "bytes": 735067
+    },
+    {
+      "name": "guru-amazonaws.com-codeguru-security-2018-05-10",
+      "file": "guru-amazonaws.com-codeguru-security-2018-05-10.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/codeguru-security/2018-05-10/openapi.yaml",
+      "sha256": "86176a0b8c2dc3c1f946ff148da0407bff43705ca76a6cfcf89edb6b8d25e228",
+      "openapi": "3.0.0",
+      "bytes": 73640
+    },
+    {
+      "name": "guru-amazonaws.com-connect-2017-08-08",
+      "file": "guru-amazonaws.com-connect-2017-08-08.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/connect/2017-08-08/openapi.yaml",
+      "sha256": "d1616965ec4d72e5f0ca243e2a3238845b33adaa9faeb518a5ec0ee4d4159fd7",
+      "openapi": "3.0.0",
+      "bytes": 1120817
+    },
+    {
+      "name": "guru-amazonaws.com-devops-guru-2020-12-01",
+      "file": "guru-amazonaws.com-devops-guru-2020-12-01.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/devops-guru/2020-12-01/openapi.yaml",
+      "sha256": "73914637ec77b9130aab5e39dbd030a94e9acd8349e33642f6d1132fe43fc2e1",
+      "openapi": "3.0.0",
+      "bytes": 284397
+    },
+    {
+      "name": "guru-amazonaws.com-ec2-2016-11-15",
+      "file": "guru-amazonaws.com-ec2-2016-11-15.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/ec2/2016-11-15/openapi.yaml",
+      "sha256": "4b4da0ce2b0c6ab3d0fe912f4472532c09749481ce4cb2dc03e60660fcefee77",
+      "openapi": "3.0.0",
+      "bytes": 5649231
+    },
+    {
+      "name": "guru-amazonaws.com-ecr-public-2020-10-30",
+      "file": "guru-amazonaws.com-ecr-public-2020-10-30.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/ecr-public/2020-10-30/openapi.yaml",
+      "sha256": "2472f6fe97862d3dc012b966b0b26d6f1bfc3e8e75246c77d96fc7d06219af32",
+      "openapi": "3.0.0",
+      "bytes": 122053
+    },
+    {
+      "name": "guru-amazonaws.com-emr-serverless-2021-07-13",
+      "file": "guru-amazonaws.com-emr-serverless-2021-07-13.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/emr-serverless/2021-07-13/openapi.yaml",
+      "sha256": "9bdb2c9a180d3e677632fd1bf37d0e007f17633395424736846944b584e8ef26",
+      "openapi": "3.0.0",
+      "bytes": 95158
+    },
+    {
+      "name": "guru-amazonaws.com-frauddetector-2019-11-15",
+      "file": "guru-amazonaws.com-frauddetector-2019-11-15.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/frauddetector/2019-11-15/openapi.yaml",
+      "sha256": "2c4db3adf7a07d786aea7eabf1f06f75277b3e9be4e9c4acbd9fc31111b0a785",
+      "openapi": "3.0.0",
+      "bytes": 337231
+    },
+    {
+      "name": "guru-amazonaws.com-honeycode-2020-03-01",
+      "file": "guru-amazonaws.com-honeycode-2020-03-01.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/honeycode/2020-03-01/openapi.yaml",
+      "sha256": "71c70e2f8d6714733c281673be61900bb579fe1b84bcba04c172bf58d0234929",
+      "openapi": "3.0.0",
+      "bytes": 125779
+    },
+    {
+      "name": "guru-amazonaws.com-iotanalytics-2017-11-27",
+      "file": "guru-amazonaws.com-iotanalytics-2017-11-27.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/iotanalytics/2017-11-27/openapi.yaml",
+      "sha256": "43a58c20b070eca8a400aad84ab3586d82732435b1a4e13678f20ae90e0ea54c",
+      "openapi": "3.0.0",
+      "bytes": 203922
+    },
+    {
+      "name": "guru-amazonaws.com-kafka-2018-11-14",
+      "file": "guru-amazonaws.com-kafka-2018-11-14.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/kafka/2018-11-14/openapi.yaml",
+      "sha256": "bf1908268775771dd7d7c2482849b1708738597cc61ab6d43ff84f70e068adc0",
+      "openapi": "3.0.0",
+      "bytes": 302877
+    },
+    {
+      "name": "guru-amazonaws.com-lakeformation-2017-03-31",
+      "file": "guru-amazonaws.com-lakeformation-2017-03-31.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/lakeformation/2017-03-31/openapi.yaml",
+      "sha256": "60c0f81317086eed7ea1fefc5d78e2e5c6184831437c67a985e912228493f1b5",
+      "openapi": "3.0.0",
+      "bytes": 286733
+    },
+    {
+      "name": "guru-amazonaws.com-machinelearning-2014-12-12",
+      "file": "guru-amazonaws.com-machinelearning-2014-12-12.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/machinelearning/2014-12-12/openapi.yaml",
+      "sha256": "1a4201fb3d763c2338336d6b0d36e5775a21910bb92d7c0379c17f4fe492b956",
+      "openapi": "3.0.0",
+      "bytes": 216959
+    },
+    {
+      "name": "guru-amazonaws.com-mediastore-2017-09-01",
+      "file": "guru-amazonaws.com-mediastore-2017-09-01.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/mediastore/2017-09-01/openapi.yaml",
+      "sha256": "bf4126747415abcb2b3406fa2afa88b8aa9e79d79147d55374288b5b24b78514",
+      "openapi": "3.0.0",
+      "bytes": 74826
+    },
+    {
+      "name": "guru-amazonaws.com-mq-2017-11-27",
+      "file": "guru-amazonaws.com-mq-2017-11-27.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/mq/2017-11-27/openapi.yaml",
+      "sha256": "f0e70a770fbc91dcffa485c01638bb5c03394530cd7034ca89ba2445dbec0423",
+      "openapi": "3.0.0",
+      "bytes": 164542
+    },
+    {
+      "name": "guru-amazonaws.com-osis-2022-01-01",
+      "file": "guru-amazonaws.com-osis-2022-01-01.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/osis/2022-01-01/openapi.yaml",
+      "sha256": "ad8befec664b4e5233aaf8e2e9daafbc88ed4b7fb72ccbfb161f545ba3d0d5ce",
+      "openapi": "3.0.0",
+      "bytes": 62779
+    },
+    {
+      "name": "guru-amazonaws.com-pricing-2017-10-15",
+      "file": "guru-amazonaws.com-pricing-2017-10-15.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/pricing/2017-10-15/openapi.yaml",
+      "sha256": "c6a7003d533ea045fe708d1f6031e646353fc0d8ffa974e43e78d111b294bad2",
+      "openapi": "3.0.0",
+      "bytes": 36112
+    },
+    {
+      "name": "guru-amazonaws.com-redshift-data-2019-12-20",
+      "file": "guru-amazonaws.com-redshift-data-2019-12-20.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/redshift-data/2019-12-20/openapi.yaml",
+      "sha256": "ae6b73d08f4106fe878b859f376a6d57b2b41c19bb4bf02407a312078b17eb74",
+      "openapi": "3.0.0",
+      "bytes": 86309
+    },
+    {
+      "name": "guru-amazonaws.com-route53domains-2014-05-15",
+      "file": "guru-amazonaws.com-route53domains-2014-05-15.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/route53domains/2014-05-15/openapi.yaml",
+      "sha256": "eed33a31e799256044001cbcadf9d259ae7da124cf2b675fb297b883030f5cb9",
+      "openapi": "3.0.0",
+      "bytes": 190776
+    },
+    {
+      "name": "guru-amazonaws.com-sagemaker-2017-07-24",
+      "file": "guru-amazonaws.com-sagemaker-2017-07-24.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/sagemaker/2017-07-24/openapi.yaml",
+      "sha256": "c59fe2efe51aba45841c617851c5f8ae03617bdf539e0980127eb59208e52d6c",
+      "openapi": "3.0.0",
+      "bytes": 2046495
+    },
+    {
+      "name": "guru-amazonaws.com-shield-2016-06-02",
+      "file": "guru-amazonaws.com-shield-2016-06-02.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/shield/2016-06-02/openapi.yaml",
+      "sha256": "a37810c3bbcc69c07b1e74b27d05dafe4ddd32d6e1d8d025388be3e9a3f2817e",
+      "openapi": "3.0.0",
+      "bytes": 163717
+    },
+    {
+      "name": "guru-amazonaws.com-sso-oidc-2019-06-10",
+      "file": "guru-amazonaws.com-sso-oidc-2019-06-10.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/sso-oidc/2019-06-10/openapi.yaml",
+      "sha256": "31eea4069e07f75cd7cded174056743541762eab8ff24137d9091afc1dfbe9a8",
+      "openapi": "3.0.0",
+      "bytes": 28832
+    },
+    {
+      "name": "guru-amazonaws.com-transcribe-2017-10-26",
+      "file": "guru-amazonaws.com-transcribe-2017-10-26.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/transcribe/2017-10-26/openapi.yaml",
+      "sha256": "fe76d9ad4cc84e2e1df470b3d14b6daf6db276817ede028697091c6d89db5e63",
+      "openapi": "3.0.0",
+      "bytes": 307608
+    },
+    {
+      "name": "guru-amazonaws.com-workmailmessageflow-2019-05-01",
+      "file": "guru-amazonaws.com-workmailmessageflow-2019-05-01.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amazonaws.com/workmailmessageflow/2019-05-01/openapi.yaml",
+      "sha256": "12d29a8d61e154462aac2d4b6fb0ceadbc514ad857c5e0431e89e548b083a32d",
+      "openapi": "3.0.0",
+      "bytes": 13882
+    },
+    {
+      "name": "guru-api.video-1",
+      "file": "guru-api.video-1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/api.video/1/openapi.yaml",
+      "sha256": "ddc3467ac848f06a5a44c36c91ed2ce702d51a420e3134f9570596c184316551",
+      "openapi": "3.0.0",
+      "bytes": 185058
+    },
+    {
+      "name": "guru-apideck.com-hris-10.0.0",
+      "file": "guru-apideck.com-hris-10.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/apideck.com/hris/10.0.0/openapi.yaml",
+      "sha256": "6971991ca68df7e18f0a6d97bf500860417549187ea0be17bee631ad772b1613",
+      "openapi": "3.0.0",
+      "bytes": 234950
+    },
+    {
+      "name": "guru-apisetu.gov.in-agtripura-3.0.0",
+      "file": "guru-apisetu.gov.in-agtripura-3.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/apisetu.gov.in/agtripura/3.0.0/openapi.yaml",
+      "sha256": "819ca3760219e4021ef5fb2b38814dd421a0d2ef7882e3cdb317edea90a87b40",
+      "openapi": "3.0.0",
+      "bytes": 28436
+    },
+    {
+      "name": "guru-apisetu.gov.in-biharboard-3.0.0",
+      "file": "guru-apisetu.gov.in-biharboard-3.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/apisetu.gov.in/biharboard/3.0.0/openapi.yaml",
+      "sha256": "ddd16cf68b7dad54fde84decf44bba278aa4f63458e9b11a566f62f8974077a9",
+      "openapi": "3.0.0",
+      "bytes": 29665
+    },
+    {
+      "name": "guru-apisetu.gov.in-dgft-3.0.0",
+      "file": "guru-apisetu.gov.in-dgft-3.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/apisetu.gov.in/dgft/3.0.0/openapi.yaml",
+      "sha256": "e0aa25a565dfb3564524a0446b060396602ed2e4b294fc2095b807172d22581a",
+      "openapi": "3.0.2",
+      "bytes": 9105
+    },
+    {
+      "name": "guru-apisetu.gov.in-enibandhanjh-3.0.0",
+      "file": "guru-apisetu.gov.in-enibandhanjh-3.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/apisetu.gov.in/enibandhanjh/3.0.0/openapi.yaml",
+      "sha256": "70d918e399184b4a570647081da185da25cb32ca9c2812d9c7d6cbc58d34fe95",
+      "openapi": "3.0.0",
+      "bytes": 31922
+    },
+    {
+      "name": "guru-apisetu.gov.in-hindustanpetroleum-3.0.0",
+      "file": "guru-apisetu.gov.in-hindustanpetroleum-3.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/apisetu.gov.in/hindustanpetroleum/3.0.0/openapi.yaml",
+      "sha256": "9a48acd22e27ef1ae33747afb8e5b81211f3d6c73e7f8def4937260d726db259",
+      "openapi": "3.0.0",
+      "bytes": 27036
+    },
+    {
+      "name": "guru-apisetu.gov.in-iocl-3.0.0",
+      "file": "guru-apisetu.gov.in-iocl-3.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/apisetu.gov.in/iocl/3.0.0/openapi.yaml",
+      "sha256": "89ccc231c73069e49067f4b8aa849abe25004dfb6d66d6596aa9f2bf74d539c9",
+      "openapi": "3.0.0",
+      "bytes": 28126
+    },
+    {
+      "name": "guru-apisetu.gov.in-landrecordskar-3.0.0",
+      "file": "guru-apisetu.gov.in-landrecordskar-3.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/apisetu.gov.in/landrecordskar/3.0.0/openapi.yaml",
+      "sha256": "dd12f1eba388c6103a382b46f0d0ca149ce36e71aabf7d60f435ac48b099075c",
+      "openapi": "3.0.0",
+      "bytes": 28431
+    },
+    {
+      "name": "guru-apisetu.gov.in-msde-3.0.0",
+      "file": "guru-apisetu.gov.in-msde-3.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/apisetu.gov.in/msde/3.0.0/openapi.yaml",
+      "sha256": "a08c65564e86208e02bbb0870a9a52d3a65ca347fa6737d5a7e386dc3dd56c8a",
+      "openapi": "3.0.0",
+      "bytes": 26472
+    },
+    {
+      "name": "guru-apisetu.gov.in-pan-3.0.0",
+      "file": "guru-apisetu.gov.in-pan-3.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/apisetu.gov.in/pan/3.0.0/openapi.yaml",
+      "sha256": "53bd40f4fa779998fd4ce29ebdc7928455d8173e91d9837132eef8aba929eea5",
+      "openapi": "3.0.0",
+      "bytes": 37359
+    },
+    {
+      "name": "guru-apisetu.gov.in-revenueodisha-3.0.0",
+      "file": "guru-apisetu.gov.in-revenueodisha-3.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/apisetu.gov.in/revenueodisha/3.0.0/openapi.yaml",
+      "sha256": "11c02bfd574c1feaf43f52b56134bde655eded20dfd28cc8cd65ac6e6e9ee1dd",
+      "openapi": "3.0.0",
+      "bytes": 29220
+    },
+    {
+      "name": "guru-apisetu.gov.in-transportar-3.0.0",
+      "file": "guru-apisetu.gov.in-transportar-3.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/apisetu.gov.in/transportar/3.0.0/openapi.yaml",
+      "sha256": "cc9ff22ee5bc379e4379f2226e4a764b4289730e4edcb0c74e90b6bb15e44bf6",
+      "openapi": "3.0.0",
+      "bytes": 54142
+    },
+    {
+      "name": "guru-apisetu.gov.in-transportkl-3.0.0",
+      "file": "guru-apisetu.gov.in-transportkl-3.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/apisetu.gov.in/transportkl/3.0.0/openapi.yaml",
+      "sha256": "6e85e87a0cbb345c70d707f21426a58fe822fc1a5233649a624a50e639157e06",
+      "openapi": "3.0.0",
+      "bytes": 54135
+    },
+    {
+      "name": "guru-apisetu.gov.in-transporttr-3.0.0",
+      "file": "guru-apisetu.gov.in-transporttr-3.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/apisetu.gov.in/transporttr/3.0.0/openapi.yaml",
+      "sha256": "c730b40f24996e9af905212c8195227fc476b75d6ffbfb478a296493654cbae9",
+      "openapi": "3.0.0",
+      "bytes": 54053
+    },
+    {
+      "name": "guru-appcenter.ms-v0.1",
+      "file": "guru-appcenter.ms-v0.1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/appcenter.ms/v0.1/openapi.yaml",
+      "sha256": "08e59f376720d0541d5a91d7ed9c9ce7313a0f7b37d2f657de5e9d0b7406eb27",
+      "openapi": "3.0.0",
+      "bytes": 2310787
+    },
+    {
+      "name": "guru-authentiq.io-1.0",
+      "file": "guru-authentiq.io-1.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/authentiq.io/1.0/openapi.yaml",
+      "sha256": "27df916f86d5777beb5917b745028f12a5b569aa673a17c8d1752252b510a6f3",
+      "openapi": "3.0.0",
+      "bytes": 23206
+    },
+    {
+      "name": "guru-bikewise.org-v2",
+      "file": "guru-bikewise.org-v2.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/bikewise.org/v2/openapi.yaml",
+      "sha256": "b9fec0f866fae217eaae01c484d113b1deb5de02251e26a733dbaa465a1bf112",
+      "openapi": "3.0.0",
+      "bytes": 9624
+    },
+    {
+      "name": "guru-brex.io-2021.12",
+      "file": "guru-brex.io-2021.12.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/brex.io/2021.12/openapi.yaml",
+      "sha256": "e891bd77b116f78c5c80013ff2083b3114bf47b9f7cd0da61939e9f8a444e28f",
+      "openapi": "3.0.0",
+      "bytes": 88376
+    },
+    {
+      "name": "guru-chaingateway.io-1.0",
+      "file": "guru-chaingateway.io-1.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/chaingateway.io/1.0/openapi.yaml",
+      "sha256": "17325f8c34bf99671c58ced0e819c5fbf419a0aa7b3f9d3fb080795610a5ead1",
+      "openapi": "3.0.0",
+      "bytes": 54974
+    },
+    {
+      "name": "guru-cloudrf.com-2.0.0",
+      "file": "guru-cloudrf.com-2.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/cloudrf.com/2.0.0/openapi.yaml",
+      "sha256": "081fd7aba8fc7bbdb6508d64f7dba51652dcc4e5b9172db4e4765cf05657e65e",
+      "openapi": "3.0.1",
+      "bytes": 23365
+    },
+    {
+      "name": "guru-conjur.local-5.3.0",
+      "file": "guru-conjur.local-5.3.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/conjur.local/5.3.0/openapi.yaml",
+      "sha256": "e6547afbb381896b28ad8ba4a2552804ae632bfe5e5f4b3fa83d34fa3eda2b19",
+      "openapi": "3.0.0",
+      "bytes": 105973
+    },
+    {
+      "name": "guru-dataflowkit.com-1.3",
+      "file": "guru-dataflowkit.com-1.3.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/dataflowkit.com/1.3/openapi.yaml",
+      "sha256": "07315342ad6929ec9adb6a7a4d930a004a50c825208b5737754a8bc0bf027bb7",
+      "openapi": "3.0.0",
+      "bytes": 69504
+    },
+    {
+      "name": "guru-docker.com-hub-beta",
+      "file": "guru-docker.com-hub-beta.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/docker.com/hub/beta/openapi.yaml",
+      "sha256": "1f3c7460f74d8567bb7b10057aa3804c5b88ee380b065a9bd14d726b348eccc6",
+      "openapi": "3.0.0",
+      "bytes": 79545
+    },
+    {
+      "name": "guru-ebay.com-commerce-translation-1",
+      "file": "guru-ebay.com-commerce-translation-1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/ebay.com/commerce-translation/1/openapi.yaml",
+      "sha256": "1f6f9a1c2a9dd57e7b19ac8ff1bb8c1e67d715497268e599862ecfe1ffcd086d",
+      "openapi": "3.0.0",
+      "bytes": 6286
+    },
+    {
+      "name": "guru-elevenlabs.io-1.0",
+      "file": "guru-elevenlabs.io-1.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/elevenlabs.io/1.0/openapi.yaml",
+      "sha256": "c6219fd5c477780a8ef5cf230b7db982a27a7d62bfb8647cea6467a35c57c768",
+      "openapi": "3.0.2",
+      "bytes": 48510
+    },
+    {
+      "name": "guru-extpose.com-1.0.0",
+      "file": "guru-extpose.com-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/extpose.com/1.0.0/openapi.yaml",
+      "sha256": "c9ffc8c8795345da92b93b0db97e41a535c2f1b34fdb0a3660839398e2953267",
+      "openapi": "3.0.1",
+      "bytes": 2548
+    },
+    {
+      "name": "guru-freetv-app.com-v1",
+      "file": "guru-freetv-app.com-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/freetv-app.com/v1/openapi.yaml",
+      "sha256": "64de62feacf9fe0ad6f4a44c6f06659f0d5e7f6e5c56f5a3a8fb6c063110528a",
+      "openapi": "3.0.1",
+      "bytes": 3091
+    },
+    {
+      "name": "guru-getthedata.com-bng2latlong-1.0",
+      "file": "guru-getthedata.com-bng2latlong-1.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/getthedata.com/bng2latlong/1.0/openapi.yaml",
+      "sha256": "76c35250efecc858bff7470b1d50a532dc09eca3224177a3a2ef0a83208186a0",
+      "openapi": "3.0.0",
+      "bytes": 3055
+    },
+    {
+      "name": "guru-github.com-ghes-3.1-1.1.4",
+      "file": "guru-github.com-ghes-3.1-1.1.4.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/github.com/ghes-3.1/1.1.4/openapi.yaml",
+      "sha256": "fb52ce8d7199488e93371179653f2ba1ac1286fa836e4650f0f7c170a0885243",
+      "openapi": "3.0.3",
+      "bytes": 2928969
+    },
+    {
+      "name": "guru-google.home-2.0",
+      "file": "guru-google.home-2.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/google.home/2.0/openapi.yaml",
+      "sha256": "f6c3bbcaf9cec8d5fb687559bdb00f394cc6fd6869bcbfa8d6b571747628957d",
+      "openapi": "3.0.0",
+      "bytes": 154078
+    },
+    {
+      "name": "guru-googleapis.com-admin-reports-v1",
+      "file": "guru-googleapis.com-admin-reports-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/admin/reports_v1/openapi.yaml",
+      "sha256": "e9ae37ed2c45dd5aa7759dc2e9f4e151a1d88b08a11ebc8cfafa85af4c33acf3",
+      "openapi": "3.0.0",
+      "bytes": 54528
+    },
+    {
+      "name": "guru-googleapis.com-analytics-v3",
+      "file": "guru-googleapis.com-analytics-v3.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/analytics/v3/openapi.yaml",
+      "sha256": "15ec2dc5a817524609f330b648375baabce17e6558790e76c6f2b9c0ae938fb3",
+      "openapi": "3.0.0",
+      "bytes": 256594
+    },
+    {
+      "name": "guru-googleapis.com-apigateway-v1",
+      "file": "guru-googleapis.com-apigateway-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/apigateway/v1/openapi.yaml",
+      "sha256": "8f96b57b075a7354f372d83cef45be6c4365df3cff6bc7ea37becf8249eedffb",
+      "openapi": "3.0.0",
+      "bytes": 63128
+    },
+    {
+      "name": "guru-googleapis.com-artifactregistry-v1beta1",
+      "file": "guru-googleapis.com-artifactregistry-v1beta1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/artifactregistry/v1beta1/openapi.yaml",
+      "sha256": "9bd98bfe34ae46290ee7d3d7e990207e2b9943c4f58d435530b730bac905f4a7",
+      "openapi": "3.0.0",
+      "bytes": 56920
+    },
+    {
+      "name": "guru-googleapis.com-bigquery-v2",
+      "file": "guru-googleapis.com-bigquery-v2.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/bigquery/v2/openapi.yaml",
+      "sha256": "c50dc2f7db929c2e64e812804fdd97f203a0a29b88fca340403a391c15926ac9",
+      "openapi": "3.0.0",
+      "bytes": 388418
+    },
+    {
+      "name": "guru-googleapis.com-blogger-v3",
+      "file": "guru-googleapis.com-blogger-v3.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/blogger/v3/openapi.yaml",
+      "sha256": "013d78919a7e418bebecb5ca2b7aadd3dbf5aa49e6db33ee4e330e42d8dea52a",
+      "openapi": "3.0.0",
+      "bytes": 74242
+    },
+    {
+      "name": "guru-googleapis.com-cloudasset-v1p1beta1",
+      "file": "guru-googleapis.com-cloudasset-v1p1beta1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/cloudasset/v1p1beta1/openapi.yaml",
+      "sha256": "757be8b188d96bb3eb47f5b4314279c0cbe1c922ca18585016b2b1ed7a88fbd7",
+      "openapi": "3.0.0",
+      "bytes": 83222
+    },
+    {
+      "name": "guru-googleapis.com-clouderrorreporting-v1beta1",
+      "file": "guru-googleapis.com-clouderrorreporting-v1beta1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/clouderrorreporting/v1beta1/openapi.yaml",
+      "sha256": "858fcd3daa68094cee1e174f1823f41339ef71ba054fdc1de9e312a835c0de88",
+      "openapi": "3.0.0",
+      "bytes": 35658
+    },
+    {
+      "name": "guru-googleapis.com-cloudresourcemanager-v2",
+      "file": "guru-googleapis.com-cloudresourcemanager-v2.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/cloudresourcemanager/v2/openapi.yaml",
+      "sha256": "4988b2bfcb88e015576e64a3120a771f79af53de89e3a5271a726c754606bcc0",
+      "openapi": "3.0.0",
+      "bytes": 60632
+    },
+    {
+      "name": "guru-googleapis.com-cloudtrace-v2beta1",
+      "file": "guru-googleapis.com-cloudtrace-v2beta1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/cloudtrace/v2beta1/openapi.yaml",
+      "sha256": "3edd5fa607e8ce505b5398b8f03e95b6c640afb920d53b700b78cade6c705a71",
+      "openapi": "3.0.0",
+      "bytes": 15343
+    },
+    {
+      "name": "guru-googleapis.com-containeranalysis-v1alpha1",
+      "file": "guru-googleapis.com-containeranalysis-v1alpha1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/containeranalysis/v1alpha1/openapi.yaml",
+      "sha256": "81b4dbb5c5c179cf4881aa9938778e7a49e4a9a69e74e7f99c168e548f339070",
+      "openapi": "3.0.0",
+      "bytes": 225269
+    },
+    {
+      "name": "guru-googleapis.com-datamigration-v1",
+      "file": "guru-googleapis.com-datamigration-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/datamigration/v1/openapi.yaml",
+      "sha256": "52eeba613c1fe92e9c0289ecb8c78bc7297b1ef85b6bf6ff2ab8bf453e710b42",
+      "openapi": "3.0.0",
+      "bytes": 206381
+    },
+    {
+      "name": "guru-googleapis.com-dfareporting-v3.3",
+      "file": "guru-googleapis.com-dfareporting-v3.3.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/dfareporting/v3.3/openapi.yaml",
+      "sha256": "d6847cf2cdae694343381c2557ebeb7ac5defd09743102fc0859ece375715b4d",
+      "openapi": "3.0.0",
+      "bytes": 666318
+    },
+    {
+      "name": "guru-googleapis.com-displayvideo-v2",
+      "file": "guru-googleapis.com-displayvideo-v2.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/displayvideo/v2/openapi.yaml",
+      "sha256": "60913ff3ead7f8c8520b936a8cb28f71eb7d5b5bcf408074abd88295062b45c4",
+      "openapi": "3.0.0",
+      "bytes": 791145
+    },
+    {
+      "name": "guru-googleapis.com-domainsrdap-v1",
+      "file": "guru-googleapis.com-domainsrdap-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/domainsrdap/v1/openapi.yaml",
+      "sha256": "63def59a88accfcc098fb00e971b214c0169ae57468ab7c551ede229c595d296",
+      "openapi": "3.0.0",
+      "bytes": 18725
+    },
+    {
+      "name": "guru-googleapis.com-fcmdata-v1beta1",
+      "file": "guru-googleapis.com-fcmdata-v1beta1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/fcmdata/v1beta1/openapi.yaml",
+      "sha256": "5d2d0c48a3f562b0e98c3323dd8300f50ca6e4253b1d37b2554f398419dce75e",
+      "openapi": "3.0.0",
+      "bytes": 14754
+    },
+    {
+      "name": "guru-googleapis.com-firebaserules-v1",
+      "file": "guru-googleapis.com-firebaserules-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/firebaserules/v1/openapi.yaml",
+      "sha256": "8ee164cab4f2c96745d717c98c9fc9ea58ecaf1dfde6e427c7ff3dbe70534010",
+      "openapi": "3.0.0",
+      "bytes": 40317
+    },
+    {
+      "name": "guru-googleapis.com-gkehub-v1",
+      "file": "guru-googleapis.com-gkehub-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/gkehub/v1/openapi.yaml",
+      "sha256": "b3021fc572900ae48be0794650ac809163463dd7915d20b149b8e21eb463f50b",
+      "openapi": "3.0.0",
+      "bytes": 176479
+    },
+    {
+      "name": "guru-googleapis.com-homegraph-v1",
+      "file": "guru-googleapis.com-homegraph-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/homegraph/v1/openapi.yaml",
+      "sha256": "92646ec176ed7744e26df5cc544ced1aa6eaa842176dd3b2ef6f3d2320fb7999",
+      "openapi": "3.0.0",
+      "bytes": 24712
+    },
+    {
+      "name": "guru-googleapis.com-integrations-v1alpha",
+      "file": "guru-googleapis.com-integrations-v1alpha.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/integrations/v1alpha/openapi.yaml",
+      "sha256": "8a31f921bb6deb8776ff64f0db04ad22ee481886070ad3eaecb2acc3066a38e5",
+      "openapi": "3.0.0",
+      "bytes": 293227
+    },
+    {
+      "name": "guru-googleapis.com-localservices-v1",
+      "file": "guru-googleapis.com-localservices-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/localservices/v1/openapi.yaml",
+      "sha256": "f1927f878c3b5eb32601371b40ca1967d12c9b3d858f528cd47d45ae9d33ac6f",
+      "openapi": "3.0.0",
+      "bytes": 21746
+    },
+    {
+      "name": "guru-googleapis.com-migrationcenter-v1alpha1",
+      "file": "guru-googleapis.com-migrationcenter-v1alpha1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/migrationcenter/v1alpha1/openapi.yaml",
+      "sha256": "1cd5f2ada3f75802d2fc8e8639f94af104097f60e125c85a61a3ac4719c9f52e",
+      "openapi": "3.0.0",
+      "bytes": 173943
+    },
+    {
+      "name": "guru-googleapis.com-networkconnectivity-v1",
+      "file": "guru-googleapis.com-networkconnectivity-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/networkconnectivity/v1/openapi.yaml",
+      "sha256": "99426177c90a917cafeca41cb53f1870165ef777bec82cecf25e2541ac4df2cc",
+      "openapi": "3.0.0",
+      "bytes": 147800
+    },
+    {
+      "name": "guru-googleapis.com-orgpolicy-v2",
+      "file": "guru-googleapis.com-orgpolicy-v2.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/orgpolicy/v2/openapi.yaml",
+      "sha256": "1ce9711dc02a145170f724d3056e3e7f27e307ae481f1fbf38f1043ca38cc333",
+      "openapi": "3.0.0",
+      "bytes": 36927
+    },
+    {
+      "name": "guru-googleapis.com-playablelocations-v3",
+      "file": "guru-googleapis.com-playablelocations-v3.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/playablelocations/v3/openapi.yaml",
+      "sha256": "d45cd141bdecb52d509e432091f85d006231f0275b68945e18bdd5cc2737734d",
+      "openapi": "3.0.0",
+      "bytes": 23268
+    },
+    {
+      "name": "guru-googleapis.com-policytroubleshooter-v1beta",
+      "file": "guru-googleapis.com-policytroubleshooter-v1beta.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/policytroubleshooter/v1beta/openapi.yaml",
+      "sha256": "e4b4e87ff058ed5c3a4aa1fc86ad4c235aaa17909a8c84ce7e129adabd85163a",
+      "openapi": "3.0.0",
+      "bytes": 29344
+    },
+    {
+      "name": "guru-googleapis.com-readerrevenuesubscriptionlinking-v1",
+      "file": "guru-googleapis.com-readerrevenuesubscriptionlinking-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/readerrevenuesubscriptionlinking/v1/openapi.yaml",
+      "sha256": "82ddf5d0be703f87f05cd8bffbc6a5ac8aba0f7eeda0f88ab24bc4b502fde8ba",
+      "openapi": "3.0.0",
+      "bytes": 9205
+    },
+    {
+      "name": "guru-googleapis.com-retail-v2alpha",
+      "file": "guru-googleapis.com-retail-v2alpha.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/retail/v2alpha/openapi.yaml",
+      "sha256": "b5825d75e383bce89a1a38b0b7097a09b3aa6c53331d550ef42f268477469c2c",
+      "openapi": "3.0.0",
+      "bytes": 370963
+    },
+    {
+      "name": "guru-googleapis.com-secretmanager-v1beta1",
+      "file": "guru-googleapis.com-secretmanager-v1beta1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/secretmanager/v1beta1/openapi.yaml",
+      "sha256": "cd9db65c412ea2340749625b3ab26fde1d47a6bfeeb54eac2833a3f93e4428b6",
+      "openapi": "3.0.0",
+      "bytes": 53109
+    },
+    {
+      "name": "guru-googleapis.com-servicemanagement-v1",
+      "file": "guru-googleapis.com-servicemanagement-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/servicemanagement/v1/openapi.yaml",
+      "sha256": "fffe215ca6e8d9783a7a5a84abdba700b79cfc6b65f25853947cc7138c4b8d74",
+      "openapi": "3.0.0",
+      "bytes": 186817
+    },
+    {
+      "name": "guru-googleapis.com-speech-v2beta1",
+      "file": "guru-googleapis.com-speech-v2beta1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/speech/v2beta1/openapi.yaml",
+      "sha256": "ab6abdff8892db497bfbf1e663427c383ad2ec3e92b557c82d6639bf15843ac1",
+      "openapi": "3.0.0",
+      "bytes": 17450
+    },
+    {
+      "name": "guru-googleapis.com-texttospeech-v1beta1",
+      "file": "guru-googleapis.com-texttospeech-v1beta1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/texttospeech/v1beta1/openapi.yaml",
+      "sha256": "16516a9c5fe637c84265abefa7da0897ea2625c30b5a56a1d55620ea81f73b55",
+      "openapi": "3.0.0",
+      "bytes": 26796
+    },
+    {
+      "name": "guru-googleapis.com-vault-v1",
+      "file": "guru-googleapis.com-vault-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/vault/v1/openapi.yaml",
+      "sha256": "efd68f34b918c8a7bfcae808021eff5c3545e0449e7aa0ebef3f095c8581f9bf",
+      "openapi": "3.0.0",
+      "bytes": 91852
+    },
+    {
+      "name": "guru-googleapis.com-vmmigration-v1alpha1",
+      "file": "guru-googleapis.com-vmmigration-v1alpha1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/vmmigration/v1alpha1/openapi.yaml",
+      "sha256": "a601c9525a2656b219d7531358dd98537d1fb499c844396fb30f18c4787bd91e",
+      "openapi": "3.0.0",
+      "bytes": 179835
+    },
+    {
+      "name": "guru-googleapis.com-workflows-v1beta",
+      "file": "guru-googleapis.com-workflows-v1beta.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/googleapis.com/workflows/v1beta/openapi.yaml",
+      "sha256": "83720f7c206af7b0b33bc5a30a2db0bf05682b36cee98f3b6eb6532263bc83ad",
+      "openapi": "3.0.0",
+      "bytes": 25316
+    },
+    {
+      "name": "guru-gov.bc.ca-jobposting-1.0.0",
+      "file": "guru-gov.bc.ca-jobposting-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/gov.bc.ca/jobposting/1.0.0/openapi.yaml",
+      "sha256": "685bb541a64a4c45d394f62034d64c687d83f9b4c92ce6d632dab13e324f1f16",
+      "openapi": "3.0.0",
+      "bytes": 11657
+    },
+    {
+      "name": "guru-highwaysengland.co.uk-v1",
+      "file": "guru-highwaysengland.co.uk-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/highwaysengland.co.uk/v1/openapi.yaml",
+      "sha256": "7491d14d1f50110ae31d6b84d645d27eaf969d4ad4c61283e49f8603e747ab3e",
+      "openapi": "3.0.0",
+      "bytes": 14280
+    },
+    {
+      "name": "guru-i-cue.solutions-v1",
+      "file": "guru-i-cue.solutions-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/i-cue.solutions/v1/openapi.yaml",
+      "sha256": "5472b626d5f260a8d1808b5eafd7c3009fe3feb4804d6fb5563c1d9ecfa7ec25",
+      "openapi": "3.0.1",
+      "bytes": 72878
+    },
+    {
+      "name": "guru-interzoid.com-getareacodefromnumber-1.0.0",
+      "file": "guru-interzoid.com-getareacodefromnumber-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/interzoid.com/getareacodefromnumber/1.0.0/openapi.yaml",
+      "sha256": "417e04b539a5ab5a93cba46e6b100c9c489245548379ef877005477567f861f2",
+      "openapi": "3.0.0",
+      "bytes": 2604
+    },
+    {
+      "name": "guru-interzoid.com-getweatherzip-1.0.0",
+      "file": "guru-interzoid.com-getweatherzip-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/interzoid.com/getweatherzip/1.0.0/openapi.yaml",
+      "sha256": "a71a5bc3578b035e7a2584e112816b2271bc61a3b2302456304c713174fd4ef7",
+      "openapi": "3.0.0",
+      "bytes": 2879
+    },
+    {
+      "name": "guru-izettle.com-products-1.0.0",
+      "file": "guru-izettle.com-products-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/izettle.com/products/1.0.0/openapi.yaml",
+      "sha256": "a1332c9e3c75032e3dfbf7c22ecd44447e42422f5844daacf23a062feb35600b",
+      "openapi": "3.0.1",
+      "bytes": 52273
+    },
+    {
+      "name": "guru-letmc.com-diary-v3-diary",
+      "file": "guru-letmc.com-diary-v3-diary.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/letmc.com/diary/v3-diary/openapi.yaml",
+      "sha256": "928dcc686ddd8735ac43dabea89a472bc6f59de0ecb82e7fcebbd89950753575",
+      "openapi": "3.0.0",
+      "bytes": 35576
+    },
+    {
+      "name": "guru-mailboxvalidator.com-checker-1.0.0",
+      "file": "guru-mailboxvalidator.com-checker-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/mailboxvalidator.com/checker/1.0.0/openapi.yaml",
+      "sha256": "55474b56178208234930529fd60904488a2a28cfc7bc005f872b33f3a790172c",
+      "openapi": "3.0.1",
+      "bytes": 1980
+    },
+    {
+      "name": "guru-mermade.org.uk-openapi-converter-1.0.0",
+      "file": "guru-mermade.org.uk-openapi-converter-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/mermade.org.uk/openapi-converter/1.0.0/openapi.yaml",
+      "sha256": "87891db33ec35c82ef526d1419a24eea3ea1157cb5075cbd295b2504758be2d1",
+      "openapi": "3.0.0",
+      "bytes": 5952
+    },
+    {
+      "name": "guru-microsoft.com-cognitiveservices-Training-2.1",
+      "file": "guru-microsoft.com-cognitiveservices-Training-2.1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/microsoft.com/cognitiveservices-Training/2.1/openapi.yaml",
+      "sha256": "b5fc996573ae0d39b723c81993b124800efc5bbfce2980ae7a34baf84cc780d3",
+      "openapi": "3.0.0",
+      "bytes": 134097
+    },
+    {
+      "name": "guru-microsoft.com-graph-1.0.1",
+      "file": "guru-microsoft.com-graph-1.0.1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/microsoft.com/graph/1.0.1/openapi.yaml",
+      "sha256": "34101260f8ba60159638996061b14f242ea11ff5099d87a7ff823b8e84b1dac8",
+      "openapi": "3.0.1",
+      "bytes": 25827033
+    },
+    {
+      "name": "guru-mux.com-v1",
+      "file": "guru-mux.com-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/mux.com/v1/openapi.yaml",
+      "sha256": "8edaf1192ac00288f59e73d908e5e1f65507789c5b271252f7faa14e1e0e3347",
+      "openapi": "3.0.3",
+      "bytes": 273471
+    },
+    {
+      "name": "guru-netboxdemo.com-2.4",
+      "file": "guru-netboxdemo.com-2.4.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/netboxdemo.com/2.4/openapi.yaml",
+      "sha256": "64dbba7a4afce8e7d1d2594a13b7e4a5837c31d8a220db8df359669d6bf5e54d",
+      "openapi": "3.0.0",
+      "bytes": 371879
+    },
+    {
+      "name": "guru-nexmo.com-messages-olympus-1.4.0",
+      "file": "guru-nexmo.com-messages-olympus-1.4.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/nexmo.com/messages-olympus/1.4.0/openapi.yaml",
+      "sha256": "cabb790bb6f9258273e2eb2ca11132181cbb68949d44ba98106c32471aa61fee",
+      "openapi": "3.0.1",
+      "bytes": 84371
+    },
+    {
+      "name": "guru-nordigen.com-2.0-v2",
+      "file": "guru-nordigen.com-2.0-v2.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/nordigen.com/2.0%20%28v2%29/openapi.yaml",
+      "sha256": "0b10434e9e52a7adcb1aeee0386fd7c1ec40a339a4d7e1b213f7cf1d236d3816",
+      "openapi": "3.0.3",
+      "bytes": 186767
+    },
+    {
+      "name": "guru-nytimes.com-times-tags-1.0.0",
+      "file": "guru-nytimes.com-times-tags-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/nytimes.com/times_tags/1.0.0/openapi.yaml",
+      "sha256": "ffc55919320c6486d12a7a52ff69f22dc1189774229ab06439a251ff3e65f473",
+      "openapi": "3.0.0",
+      "bytes": 2262
+    },
+    {
+      "name": "guru-openbanking.org.uk-event-notifications-openapi-3.1.7",
+      "file": "guru-openbanking.org.uk-event-notifications-openapi-3.1.7.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/openbanking.org.uk/event-notifications-openapi/3.1.7/openapi.yaml",
+      "sha256": "9fcf9ec50a187a50102b16f0929875daa50cd6e77e6d4cb3446fd4bfd799dc7c",
+      "openapi": "3.0.0",
+      "bytes": 5503
+    },
+    {
+      "name": "guru-optimade.local-1.1.0-develop",
+      "file": "guru-optimade.local-1.1.0-develop.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/optimade.local/1.1.0~develop/openapi.yaml",
+      "sha256": "4075c2601e27c4e14a0df2b37b061e7ed2f2dec3703c7c9be45b06c8d8af118e",
+      "openapi": "3.0.2",
+      "bytes": 186795
+    },
+    {
+      "name": "guru-pandascore.co-2.23.1",
+      "file": "guru-pandascore.co-2.23.1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/pandascore.co/2.23.1/openapi.yaml",
+      "sha256": "c897eef05f5948bf9329516408143580ab063b288c646b86fc5338a29b050d50",
+      "openapi": "3.0.0",
+      "bytes": 1039358
+    },
+    {
+      "name": "guru-pay1.de-link-v1",
+      "file": "guru-pay1.de-link-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/pay1.de/link/v1/openapi.yaml",
+      "sha256": "d15df3eca1a1a029cb5b7b44104f31e521e32a41986b31d390bddcc7c4df1ea6",
+      "openapi": "3.0.1",
+      "bytes": 25689
+    },
+    {
+      "name": "guru-plaid.com-2020-09-14-1.345.1",
+      "file": "guru-plaid.com-2020-09-14-1.345.1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/plaid.com/2020-09-14_1.345.1/openapi.yaml",
+      "sha256": "79291d99cc1de9909805841b30b2795b8c9327563d76b94d37a2df3733176bda",
+      "openapi": "3.0.0",
+      "bytes": 1534450
+    },
+    {
+      "name": "guru-randomlovecraft.com-1.0",
+      "file": "guru-randomlovecraft.com-1.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/randomlovecraft.com/1.0/openapi.yaml",
+      "sha256": "d837c1ee4708b52c693adbf68d45aba3ba29cc283cb8c43edda7aff38f83b83a",
+      "openapi": "3.0.0",
+      "bytes": 3585
+    },
+    {
+      "name": "guru-reloadly.com-1.0.0",
+      "file": "guru-reloadly.com-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/reloadly.com/1.0.0/openapi.yaml",
+      "sha256": "2bac0401f50a1f9f0043b196488d8fae2e32d15bf62abd6f2196803f61b60365",
+      "openapi": "3.0.0",
+      "bytes": 3003
+    },
+    {
+      "name": "guru-scideas.net-regression-1.0",
+      "file": "guru-scideas.net-regression-1.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/scideas.net/regression/1.0/openapi.yaml",
+      "sha256": "fcd4e3721326950fc8217377e13b0877b117f913e83354b89155432de85337d3",
+      "openapi": "3.0.0",
+      "bytes": 5753
+    },
+    {
+      "name": "guru-slack.com-1.7.0",
+      "file": "guru-slack.com-1.7.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/slack.com/1.7.0/openapi.yaml",
+      "sha256": "01c97099c4eb149567d42eb870cb2e0b89e68dabf8bc8ad46f02f448351a5387",
+      "openapi": "3.0.0",
+      "bytes": 728350
+    },
+    {
+      "name": "guru-sportsdata.io-csgo-v3-stats-1.0",
+      "file": "guru-sportsdata.io-csgo-v3-stats-1.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/sportsdata.io/csgo-v3-stats/1.0/openapi.yaml",
+      "sha256": "070b9dc97eba6a765db62fa1dca27f21561261af2d826e83b5f77cffa665394a",
+      "openapi": "3.0.0",
+      "bytes": 30794
+    },
+    {
+      "name": "guru-sportsdata.io-nba-v3-rotoballer-articles-1.0",
+      "file": "guru-sportsdata.io-nba-v3-rotoballer-articles-1.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/sportsdata.io/nba-v3-rotoballer-articles/1.0/openapi.yaml",
+      "sha256": "9942d623dab60157c38349be9de4b82cee77b1605bbdeb47229e3ee76f2890f0",
+      "openapi": "3.0.0",
+      "bytes": 4411
+    },
+    {
+      "name": "guru-sportsdata.io-soccer-v3-projections-1.0",
+      "file": "guru-sportsdata.io-soccer-v3-projections-1.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/sportsdata.io/soccer-v3-projections/1.0/openapi.yaml",
+      "sha256": "16addbc086ba6215dcec58924f3414202d2bab9e3096ee0ef5bb003732cfc607",
+      "openapi": "3.0.0",
+      "bytes": 22340
+    },
+    {
+      "name": "guru-stripe.com-2022-11-15",
+      "file": "guru-stripe.com-2022-11-15.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/stripe.com/2022-11-15/openapi.yaml",
+      "sha256": "fba83fd7ff9ce87eafa0fbbc15c382b176dac204ca21b72df1a8c361441d9ecf",
+      "openapi": "3.0.0",
+      "bytes": 3726556
+    },
+    {
+      "name": "guru-superset.apache.local-superset-v1",
+      "file": "guru-superset.apache.local-superset-v1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/superset.apache.local/superset/v1/openapi.yaml",
+      "sha256": "fe95d9f8dbf844e35e4013c9ca03a5d17404ced4708e597f387a5a879efb32c6",
+      "openapi": "3.0.2",
+      "bytes": 283241
+    },
+    {
+      "name": "guru-threatjammer.com-1.2.27",
+      "file": "guru-threatjammer.com-1.2.27.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/threatjammer.com/1.2.27/openapi.yaml",
+      "sha256": "7f0528b8c16528361aa8ecc2729be684a71cbe37b93da383a94b88ee1c34532a",
+      "openapi": "3.0.2",
+      "bytes": 337503
+    },
+    {
+      "name": "guru-trello.com-1.0",
+      "file": "guru-trello.com-1.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/trello.com/1.0/openapi.yaml",
+      "sha256": "d563070894491a9c2da6563cda530d3dd9ad11627ef477aed1dbe6d29997047e",
+      "openapi": "3.0.0",
+      "bytes": 550934
+    },
+    {
+      "name": "guru-twilio.com-twilio-conversations-v1-1.55.0",
+      "file": "guru-twilio.com-twilio-conversations-v1-1.55.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/twilio.com/twilio_conversations_v1/1.55.0/openapi.yaml",
+      "sha256": "aeb36be3eafb02ce9d9e9c59e8dd62a8efec6df1c4f32e7c5ed3f6624811e762",
+      "openapi": "3.0.1",
+      "bytes": 317558
+    },
+    {
+      "name": "guru-twilio.com-twilio-microvisor-v1-1.55.0",
+      "file": "guru-twilio.com-twilio-microvisor-v1-1.55.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/twilio.com/twilio_microvisor_v1/1.55.0/openapi.yaml",
+      "sha256": "4010fd7c46c31e41bc11e63cfb7713d5753a7134e087b7b6af66c4cbfb29aeab",
+      "openapi": "3.0.1",
+      "bytes": 42971
+    },
+    {
+      "name": "guru-twilio.com-twilio-supersim-v1-1.55.0",
+      "file": "guru-twilio.com-twilio-supersim-v1-1.55.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/twilio.com/twilio_supersim_v1/1.55.0/openapi.yaml",
+      "sha256": "8760bf2da3e531f754147dc9f0da4d95cee29d1306e902fd71bdeed7e08de9a4",
+      "openapi": "3.0.1",
+      "bytes": 98567
+    },
+    {
+      "name": "guru-useapi.net-1.0",
+      "file": "guru-useapi.net-1.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/useapi.net/1.0/openapi.yaml",
+      "sha256": "5c09cb78535b2a783bc69a0d3a22d936a46f855f0213ba5625410a5851f146cb",
+      "openapi": "3.0.2",
+      "bytes": 28651
+    },
+    {
+      "name": "guru-visualcrossing.com-weather-4.6",
+      "file": "guru-visualcrossing.com-weather-4.6.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/visualcrossing.com/weather/4.6/openapi.yaml",
+      "sha256": "e451fe1ad00104551b300fb39c4b86c145f5bca67079117a855940f3b2de06da",
+      "openapi": "3.0.1",
+      "bytes": 9947
+    },
+    {
+      "name": "guru-vtex.local-Giftcard-API-1.0",
+      "file": "guru-vtex.local-Giftcard-API-1.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/vtex.local/Giftcard-API/1.0/openapi.yaml",
+      "sha256": "a4b9dad9336b6387a06328fafe0152bde68bc7f282cc6d236d6684918b81f01a",
+      "openapi": "3.0.0",
+      "bytes": 43119
+    },
+    {
+      "name": "guru-vtex.local-Policies-System-API-1.0.0",
+      "file": "guru-vtex.local-Policies-System-API-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/vtex.local/Policies-System-API/1.0.0/openapi.yaml",
+      "sha256": "f60e220bde5cb78c2f1480eac9ef6f1c27e16a2d79b1042160088d92908c919c",
+      "openapi": "3.0.0",
+      "bytes": 21937
+    },
+    {
+      "name": "guru-vtex.local-VTEX-TEMPLATE-1.0.0",
+      "file": "guru-vtex.local-VTEX-TEMPLATE-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/vtex.local/VTEX_TEMPLATE/1.0.0/openapi.yaml",
+      "sha256": "d4c9dde72c7948893c52943389ea552daf414020e6cf81a014386ac1bda83bd4",
+      "openapi": "3.0.0",
+      "bytes": 3254
+    },
+    {
+      "name": "guru-windows.net-batch-BatchService-2016-02-01.3.0",
+      "file": "guru-windows.net-batch-BatchService-2016-02-01.3.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/windows.net/batch-BatchService/2016-02-01.3.0/openapi.yaml",
+      "sha256": "f3793e17fa897cf95c480b148e23278d22279c246619590e6e5a6100257874ae",
+      "openapi": "3.0.0",
+      "bytes": 396745
+    },
+    {
+      "name": "guru-xkcd.com-1.0.0",
+      "file": "guru-xkcd.com-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/xkcd.com/1.0.0/openapi.yaml",
+      "sha256": "4beddc7a8d7767d22edcb9e42956cd816fd80882f69a1aa6a3b9ec2a69431994",
+      "openapi": "3.0.0",
+      "bytes": 1721
+    },
+    {
+      "name": "museum",
+      "file": "museum.yaml",
+      "url": "https://raw.githubusercontent.com/Redocly/museum-openapi-example/2770b2b2e59832d245c7b0eb0badf6568d7efb53/openapi.yaml",
+      "sha256": "2d88e96a1860382fa86e15af892c50d95ae81d53324ac9b07aa9e6a72a8974aa",
+      "openapi": "3.1.0",
+      "bytes": 23137
+    },
+    {
+      "name": "plaid",
+      "file": "plaid.yaml",
+      "url": "https://raw.githubusercontent.com/plaid/plaid-openapi/e9124cdd880bfada39026287112f5faedf772058/2020-09-14.yml",
+      "sha256": "0d5e8abbd7313b46efcaded06f302c8fbac5fbad443c0ec11b07418d65da2801",
+      "openapi": "3.0.0",
+      "bytes": 3454385
+    },
+    {
+      "name": "stripe-json",
+      "file": "stripe-json.json",
+      "url": "https://raw.githubusercontent.com/stripe/openapi/5c8a12aa590678845b5c19de47378aa099ff78bf/openapi/spec3.json",
+      "sha256": "7cff4cc46d0654101a36a3302f7544640f5f73e4f3cad6f264f0e23c19fa1776",
+      "openapi": "3.0.0",
+      "bytes": 8317513
+    },
+    {
+      "name": "train-travel",
+      "file": "train-travel.yaml",
+      "url": "https://raw.githubusercontent.com/bump-sh-examples/train-travel-api/d0996aff3c4951a3c3618e2744e011ae6115f2f5/openapi.yaml",
+      "sha256": "16cd100b59ec32d7c9eecfde7de95e90f1ef8fbc5d61087bac56667556cde72b",
+      "openapi": "3.2.0",
+      "bytes": 56533
+    },
+    {
+      "name": "twilio-api-v2010",
+      "file": "twilio-api-v2010.json",
+      "url": "https://raw.githubusercontent.com/twilio/twilio-oai/a3e114330c3a24cf88118553ce9d4c69b7c0b67c/spec/json/twilio_api_v2010.json",
+      "sha256": "8f8e40c6f0e3c9bda98cacb0610316ac2f86ceb5ef4cb68486bb2f6c99e37f3b",
+      "openapi": "3.0.1",
+      "bytes": 1880125
+    },
+    {
+      "name": "twilio-conversations-v1",
+      "file": "twilio-conversations-v1.json",
+      "url": "https://raw.githubusercontent.com/twilio/twilio-oai/a3e114330c3a24cf88118553ce9d4c69b7c0b67c/spec/json/twilio_conversations_v1.json",
+      "sha256": "6a37056c7727c1c1ce4d892de95963ccbdc479b5d2c44e867c44fe42d8e0355b",
+      "openapi": "3.0.1",
+      "bytes": 852920
+    },
+    {
+      "name": "twilio-flex-v1",
+      "file": "twilio-flex-v1.json",
+      "url": "https://raw.githubusercontent.com/twilio/twilio-oai/a3e114330c3a24cf88118553ce9d4c69b7c0b67c/spec/json/twilio_flex_v1.json",
+      "sha256": "6470b92eeb35457745f653494a75d7c4fd09e1709f8e49cfd94bd68d1b72a739",
+      "openapi": "3.0.1",
+      "bytes": 515880
+    }
+  ]
+}
