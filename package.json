@@ -19,6 +19,8 @@
     "diff:corpus": "node scripts/diff-corpus.ts",
     "corpus:fetch": "node scripts/corpus.ts fetch",
     "corpus": "node scripts/corpus.ts",
+    "history:fetch": "node scripts/history.ts fetch",
+    "history": "node scripts/history.ts",
     "build": "node scripts/build.ts",
     "build:pack": "node scripts/build.ts --pack",
     "docs:reference": "node scripts/gen-reference.ts",

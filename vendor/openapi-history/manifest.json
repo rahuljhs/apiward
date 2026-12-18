@@ -1,0 +1,233 @@
+[
+  {
+    "name": "openai",
+    "repo": "openai/openai-openapi",
+    "path": "openapi.yaml",
+    "extension": "yaml",
+    "from": "2026-12-18",
+    "to": "2026-12-18",
+    "commits": [
+      "9c2abe7b9df52f5559aa2a658b1dfc29a60677c8",
+      "28678b71b8bacc500943e9d7488a42114271b356",
+      "ac4e3e7dbdb85c02876b6a661d2cce63a91862f8",
+      "e4640db28ac1c0895cc7030ecb60c165798ee20d",
+      "8f616242e97b72d6d5a327d75ae98929146112d2",
+      "6d9129af0fdc1b51d5bad4cd2c75669fd77e3875",
+      "1c2902a03821b09497e07aac5182d20ab7ea1546",
+      "845741f409a980d1ee1dd4d83bfd8b4eb0226130",
+      "856f7eb2312c79069f5bdbffeb124fac15c3dc9a",
+      "4fb4a8e9b4bbc4b201793b238698bde0064ba1fc",
+      "6cb34f093610f5c3885658754b398ff7a58eb730"
+    ]
+  },
+  {
+    "name": "discord",
+    "repo": "discord/discord-api-spec",
+    "path": "specs/openapi.json",
+    "extension": "json",
+    "from": "2026-10-14",
+    "to": "2026-12-17",
+    "commits": [
+      "ed014089afa986f2b532ae081c456a85de074d0c",
+      "86f61fc1befc4eb77b6cab498170c8c254cf3b04",
+      "bf93257f85d62054a0a6982d32f6bcb724abd015",
+      "42731431c931a5c342c9657d3b7e34498dd8da53",
+      "1f132453655c48ebbfe58b77c6e0ba1b2f3e987d",
+      "4e75626a4cedfbc397d66f5491c79a9a62a71fd5",
+      "3a21a01249a763cd47f1dfec3da91c5ba71bb974",
+      "654230017d4f5ee3e6a59a769ffc40cf61001e3f",
+      "a69cfd5c2ff10f1f686c3cb7d5c5150dbe62b35d",
+      "215cac9bcc01daa6e48f99cd1b1773c0275c74af",
+      "1d9e9cc2ed937baa4d584a1d0fdc885979ea78cf"
+    ]
+  },
+  {
+    "name": "box",
+    "repo": "box/box-openapi",
+    "path": "openapi.json",
+    "extension": "json",
+    "from": "2026-11-09",
+    "to": "2026-12-17",
+    "commits": [
+      "3c596af8c4c4bcf65e1e614c1fcbe794110e9e1e",
+      "1184dcc54b743c2b9cf50d75608f8ab774f5322a",
+      "33856a0a3ac2550847a17c2821adb3c61294868f",
+      "528aaa08fb2350e6af44b0d8a268d0d7053cd652",
+      "c9699f40439556955358ee23003eb55b87beda2f",
+      "6bacaf55a34eee0000635ae3f03b02248f3cec58",
+      "28d9f44125dac467ba5b46cba74653c725b5a5d2",
+      "cdd4cafcb673f813c4ba256478db218e16c20a05",
+      "db3fa1bbc4c38c00143b71926fa29064b78034dc",
+      "b04454c124b0042d966c54c0ef65f16f7709d315",
+      "b84b43912b5991aaf38e0484535adf6dca1d8217"
+    ]
+  },
+  {
+    "name": "twilio",
+    "repo": "twilio/twilio-oai",
+    "path": "spec/json/twilio_api_v2010.json",
+    "extension": "json",
+    "from": "2026-02-18",
+    "to": "2026-12-03",
+    "commits": [
+      "67e9f3aa2ef5e55640639f63574c86d93aad73cd",
+      "c8540465ecdf9a0a847d8f227e751b6b707221dd",
+      "5fc16b940196dee72ab20f8f4befa69b96acd5f9",
+      "d50069b44ea8cd23141385bdb6db48f16ff75bb5",
+      "bb6288e9f540d2d63540bbaadf6b73fd262c2df3",
+      "591755b562834daae097da2371e821f349c5f489",
+      "5aa7f31977ce5812f7b7bc1f46a38555ebaa2888",
+      "218b7821602a93ae63e83e20ab5e8637e870250f",
+      "157fb094bd08957183278242d7622c8560b7a4c4",
+      "6891362428239e2b29339718ffb7bd9fb86ff9cb",
+      "67eef840d6932e4cb5f6f43db59cda2bbfcd82bf"
+    ]
+  },
+  {
+    "name": "immich",
+    "repo": "immich-app/immich",
+    "path": "open-api/immich-openapi-specs.json",
+    "extension": "json",
+    "from": "2026-12-07",
+    "to": "2026-12-17",
+    "commits": [
+      "d168b8835f6d3ba20e1bfcba67a537744f7a106a",
+      "d437b0f730f74ba678a2a20249ef0c4bb607dd68",
+      "aa75c13dfa354b89c9fad39b176d324b60ad334e",
+      "578c5b9153e8ad8dcfd2db8078e13aca3e1dfcd9",
+      "031f6ede4eae2a5117dbdb9f796e164bbb2a62f6",
+      "6ab39f8567c5e72c7ac56f42c167ce9cb4cc94ed",
+      "fb7ba82ff6a0ca6d8ee0c573e9f983b9f622d2e0",
+      "4ffb74c5d41d7fa1929941229b255db7dee31960",
+      "a24ee80125fa0450527b52065fc80d4c57e82e19",
+      "b701b6fa06a7dd39a974f09ba10617e336378f07",
+      "b32fb811cb472f20a8f392138b36bd5f860b1acf"
+    ]
+  },
+  {
+    "name": "plaid",
+    "repo": "plaid/plaid-openapi",
+    "path": "2020-09-14.yml",
+    "extension": "yaml",
+    "from": "2026-07-24",
+    "to": "2026-12-11",
+    "commits": [
+      "bae08e213428e0260c3ac53d3f73b40b4d6ec113",
+      "82f90e96796e3b6ce2bad31d91ae1f9aede453f3",
+      "7d1446fa4c6f2902b85e70f0a289a3a2cd2763b3",
+      "6c2f0ff91cfbd89ed2b4b168214a542c2797b12e",
+      "496cde4222c0e6e9911796886b2b6fee45502ac9",
+      "09fe9d7026d935db59e59f3ed92dd65fd9d9d707",
+      "63187669ae77a56b862d03a85d2c4805d4e3b768",
+      "789c716f3325911e6e980eb96a4df1801770ad80",
+      "a40a661f74180ec2bfb948b9fa6aac22ce20251b",
+      "9afd694054b8eaad37040f3f668a6ecadb8da47f",
+      "2da9016c964c788e25c3ca8e0e5e5dbe9b7f5679"
+    ]
+  },
+  {
+    "name": "qdrant",
+    "repo": "qdrant/qdrant",
+    "path": "docs/redoc/master/openapi.json",
+    "extension": "json",
+    "from": "2026-11-12",
+    "to": "2026-12-01",
+    "commits": [
+      "0351f5d7ba2f4f4108dc282e24f4c355395a34bf",
+      "c2be2972d594cb6859beae85c9ece5c977f3fc6f",
+      "f9dd2e1b0fe8bc05d8e5cd77fc17b773d676f826",
+      "a7b0cf2cf6630e08737bdf6629b6d9b2663cc081",
+      "f8cdcfef2fbcaa3aa6587aff59851784e1c02fee",
+      "d72ce2419e3af88a00f82e3baa856ed99059ca30",
+      "977ece222e0befdfbfd7aaec4cea646dc16fdd08",
+      "a478c5d5f208faad25a343726ec2f9cee3b7c21b",
+      "84ad980ba2c5e5fcfe5d3f3780239eb10383e95f",
+      "ca8047208e0090a276fe6224017af8b0ee9097f2",
+      "d6365a8d2848a69a761d673172cdb339c7e19a0a"
+    ]
+  },
+  {
+    "name": "adyen",
+    "repo": "Adyen/adyen-openapi",
+    "path": "json/CheckoutService-v71.json",
+    "extension": "json",
+    "from": "2026-07-23",
+    "to": "2026-12-18",
+    "commits": [
+      "4aba78c2473f92230431e6b73c1370dec51a3327",
+      "425d65d12163ebd4fe6fa6d2f859075817c81cba",
+      "f0d0bd47b721d1b4e2c86e8b3aad706ecb88423a",
+      "0d81c1d42477ad06b34804fc179bd4368726f131",
+      "45520ee6246d7e3d8074c3c5c5e991e65c2c02d6",
+      "9969492dafa33a1c3e9792f01db01efa9606c959",
+      "aad1cc0bc1b27ad14146574de64a0f35eb9f3be9",
+      "614b01ed6aaa91aa15c15329986a2357cb8242fa",
+      "7280e1fdc07c5a2464fe0b268f893df8afaa410c",
+      "a9cc3748db7d9a540357730425bf584a45cf6019",
+      "5380e0502c4a66b22262ae3b6b16ce9ea9d19e67"
+    ]
+  },
+  {
+    "name": "k8s-core",
+    "repo": "kubernetes/kubernetes",
+    "path": "api/openapi-spec/v3/api__v1_openapi.json",
+    "extension": "json",
+    "from": "2026-11-12",
+    "to": "2026-12-11",
+    "commits": [
+      "3802b03551cabc89a8a70afb32bc28d55c1db342",
+      "46b50b96f0dcef6281d690885b3a85e729c8f9b4",
+      "0846e7c24ead7376d3125b48e9d799d3b587ca2f",
+      "363e2c38a3b814305ccb4e12d05c574c05a8b719",
+      "94dc211deadfc2cbd91528bee0d185689b4523d7",
+      "98acf3458fd6391574d63ba01b71d5d65fd8ceed",
+      "e90d105fe427c83fd577a00518878d7710f08417",
+      "8cd65c28abd4de26ea590bdc25e08a06511f363e",
+      "12977555a1ae6065fe1f14d75ab8c4d5d97cacf5",
+      "c87bd773e80a6786c0f666a3d13ab660eab0a40e",
+      "6f1bd06fbf20242f33296834ef24f058ecd8f64a"
+    ]
+  },
+  {
+    "name": "github-gql",
+    "repo": "octokit/graphql-schema",
+    "path": "schema.graphql",
+    "extension": "graphql",
+    "from": "2024-05-24",
+    "to": "2026-11-28",
+    "commits": [
+      "4eda35774ee2e005142fce6a2425dfa312d3f716",
+      "d4b7bc59bb154df588c4fa7300b740b060c8765e",
+      "8c83402dc3450207d70387f7e7e5e9f284edbe10",
+      "4b94ff47036a5663e162a1c8adfaa45c0d5404ea",
+      "48b05fbc99a7ce8061c2ad1d25bbfc58f99b0fa5",
+      "fc3abe026da3a9e4904ca084666f0fcb4078f595",
+      "d345d192b647f3f81ef85d09850b6fc6949de1e1",
+      "8d8d6f117a093161a3a47e9bcf469a483f7d2ada",
+      "503d8f18a265230ec224669241c2f1957811faf8",
+      "597478f99cfd3d425e9fcac757d97e851ed48720",
+      "a1bab6af3293ad7109398909ac4e5492d97fcf55"
+    ]
+  },
+  {
+    "name": "saleor-gql",
+    "repo": "saleor/saleor",
+    "path": "saleor/graphql/schema.graphql",
+    "extension": "graphql",
+    "from": "2026-10-14",
+    "to": "2026-12-18",
+    "commits": [
+      "925b69959a97c9deda7cdc85092494896d0aa1f4",
+      "23ee3fd5bd63c506cb0bcfbe28e1976047b2ed7d",
+      "52de41769a9497ddb97956378b6573f7b3bd34a5",
+      "3dd4bf79a46132ed2f8e6225a9863f5ef8dc243b",
+      "4974a295ddd33b1a34ebac1b1d6c0730d7edc8ee",
+      "fd3a4580036e980bb921ecdfe8b5e2c8746ae848",
+      "2e15a0cfd3d37dcdc23fdc9d6ebb886b5342ad26",
+      "da46ac5af72c1e3c46b9297ab0b5a485b600e866",
+      "7c0cb0c21e21a6e03eba8204ed1cbce126093a47",
+      "5af270941840bc0a857aff8bc22d0b785861d094",
+      "32422bc0e03eb6f099eaa327feba817a6a549190"
+    ]
+  }
+]
