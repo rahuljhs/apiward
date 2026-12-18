@@ -111,7 +111,8 @@ function changes(diff: DiffReport | undefined): Found[] {
   return [...out.values()];
 }
 
-function toolErrors(input: ReportInput): string[] {
+/** Why the run could not finish, if it could not. */
+export function toolErrors(input: ReportInput): string[] {
   const out = new Set(input.failures);
   for (const a of input.check?.apis ?? []) for (const e of a.toolErrors) out.add(`${a.api}: ${e}`);
   for (const a of input.diff?.apis ?? []) for (const e of a.result?.toolErrors ?? []) out.add(`${a.api}: ${e}`);

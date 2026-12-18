@@ -211,9 +211,10 @@ describe("GitHub Action", () => {
 
   it("an unknown base or invalid config fails with exit 3 and says why", async () => {
     const work = checkout("merge");
-    const badBase = await action(work, { APIWARD_BASE: "origin/nope" });
+    const badBase = await action(work, { APIWARD_BASE: "origin/nope", APIWARD_COMMENT: "false", APIWARD_ANNOTATIONS: "false" });
     assert.equal(badBase.code, 3);
     assert.match(badBase.summary, /could not fetch the base revision nope/);
+    assert.match(badBase.log, /^::error title=Apiward could not finish::could not fetch the base revision nope/m); // in the log too
     writeFileSync(join(work, "api/.apiward.yaml"), "apis: 3\n");
     const badConfig = await action(work);
     assert.equal(badConfig.code, 3);
