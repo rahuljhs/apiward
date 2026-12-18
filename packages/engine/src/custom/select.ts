@@ -28,6 +28,7 @@ export type Filter =
   | { readonly on: "where"; readonly value: "request" | "response" }
   | { readonly on: "parent"; readonly value: string }
   | { readonly on: "key"; readonly values: readonly string[] }
+  | { readonly on: "method"; readonly values: readonly string[] }
   | { readonly on: "keyMatch"; readonly re: RegExp }
   | { readonly on: "property"; readonly name: string; readonly values: readonly unknown[] };
 
@@ -83,7 +84,7 @@ export function parseGiven(raw: unknown): Given | string {
       } else if (k === "method" || k === "key") {
         const values = typeof v === "string" ? [v] : Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : undefined;
         if (values === undefined) return `"${k}" must be a string or a list of strings`;
-        filters.push({ on: "key", values: k === "method" ? values.map((x) => x.toLowerCase()) : values });
+        filters.push(k === "method" ? { on: "method", values: values.map((x) => x.toLowerCase()) } : { on: "key", values });
       } else {
         if (v !== null && typeof v === "object" && !Array.isArray(v)) return `"${k}" must be a value or a list of values`;
         filters.push({ on: "property", name: k, values: Array.isArray(v) ? v : [v] });
@@ -117,6 +118,12 @@ export function passesFilters(filters: readonly Filter[], node: Node, visit: Vis
       case "key": {
         const key = visit.ancestors.at(-1)?.key;
         if (typeof key !== "string" || !f.values.includes(key)) return false;
+        break;
+      }
+      case "method": {
+        // Any case: methods are lower-case keys, except under OpenAPI 3.2's additionalOperations
+        const key = visit.ancestors.at(-1)?.key;
+        if (typeof key !== "string" || !f.values.includes(key.toLowerCase())) return false;
         break;
       }
       case "keyMatch": {
