@@ -162,6 +162,10 @@ button.link:hover { text-decoration: underline; }
 .dot.warn { background: var(--warn); }
 .dot.brk { background: var(--break); }
 .dot.ok { background: var(--ok); }
+.fixed { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--ok-soft); font-size: 12px; }
+.fixed details { flex-basis: 100%; }
+.fixed ul { margin: 4px 0 0; padding-left: 18px; max-height: 160px; overflow: auto; }
+.issue .how { font-size: 12px; }
 .fixes { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 .dot.info { background: var(--info); }
 .empty { padding: 24px 12px; color: var(--muted); text-align: center; }
