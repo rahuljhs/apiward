@@ -13,7 +13,7 @@ const LOCKED = /^(?:oas\d(?:\.\d)?|swagger2|asyncapi\d|graphql|arazzo\d|proto)\/
 const ID = /^[a-z0-9][a-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 const RULE_KEYS = new Set([
-  "category", "formats", "severity", "message", "why", "description", "docs", "given", "then", "resolved", "fix", "examples", "tests", "recommended",
+  "category", "formats", "severity", "message", "why", "howToFix", "description", "docs", "given", "then", "resolved", "fix", "examples", "tests", "recommended",
 ]);
 const THEN_KEYS = new Set(["field", "function", "args", "functionOptions"]);
 
@@ -200,7 +200,7 @@ function compileOne(
       formats = f as string[];
     }
   }
-  for (const k of ["why", "description", "docs"] as const) {
+  for (const k of ["why", "howToFix", "description", "docs"] as const) {
     if (d[k] !== undefined && typeof d[k] !== "string") fail([k], `"${k}" must be a string`);
   }
   if (d["resolved"] !== undefined && typeof d["resolved"] !== "boolean") fail(["resolved"], '"resolved" must be true or false');
@@ -214,6 +214,7 @@ function compileOne(
     category: category as Category,
     severity: severity as SeveritySetting,
     why: typeof d["why"] === "string" ? d["why"] : description,
+    ...(typeof d["howToFix"] === "string" ? { howToFix: d["howToFix"] } : {}),
     docs: typeof d["docs"] === "string" ? d["docs"] : "",
     ...(formats ? { formats } : {}),
   };

@@ -61,7 +61,7 @@ export const operationId: Rule = {
 };
 
 /** GET /pets/{petId}/toys → getPetsByPetIdToys, with a number if that is taken. */
-function suggestOperationId(method: string, path: string, used: ReadonlySet<string>): string {
+export function suggestOperationId(method: string, path: string, used: ReadonlySet<string>): string {
   const words = path.split("/").flatMap((s) => s.split(/(?=\{)|(?<=\})/)).flatMap((s) => (/^\{.*\}$/.test(s) ? ["by", ...s.split(/[^A-Za-z0-9]+/)] : s.split(/[^A-Za-z0-9]+/))).filter((w) => w !== "");
   const base = method.toLowerCase().replace(/[^a-z0-9]/g, "") + words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join("");
   let id = base;
@@ -261,7 +261,7 @@ export const securityDefined: Rule = {
         }
         for (const u of unsecured) {
           reportOperation(ctx, u.visit, `${u.label} has no security requirement (add one, or \`security: []\` if it is meant to be public)`, () => [
-            { title: "Mark as public (security: [])", doc: u.visit.doc, change: { add: "security", value: [], at: u.visit.pointer, after: ["parameters", "description", "summary", "operationId"] } },
+            { title: "Mark as public (security: [])", doc: u.visit.doc, change: { add: "security", value: [], at: u.visit.pointer, after: ["parameters", "description", "summary", "operationId"] }, decision: true },
           ]);
         }
       },

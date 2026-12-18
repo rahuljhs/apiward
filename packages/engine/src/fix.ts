@@ -24,6 +24,8 @@ export interface Fix {
    * applied without asking (`check --fix`). Leave it out when in doubt.
    */
   readonly safe?: boolean;
+  /** It answers a question that only a person can, such as whether an operation is public. Never applied together with others. */
+  readonly decision?: boolean;
 }
 
 export interface TextEdit {

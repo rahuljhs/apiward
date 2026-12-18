@@ -27,6 +27,8 @@ export interface Issue {
   readonly message: string;
   /** Why it matters, in plain language. */
   readonly why: string;
+  /** What to do about it, in a sentence or two. */
+  readonly howToFix?: string;
   /** Spec section or rule documentation URL. */
   readonly docs: string;
   readonly api: string;

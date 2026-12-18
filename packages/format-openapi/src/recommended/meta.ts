@@ -1,4 +1,5 @@
 import type { Category, Node, Rule, RuleMeta, Severity, Visit } from "@apiward/engine";
+import { HOW_TO_FIX } from "../rules/advice.ts";
 
 const DOCS = "https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md";
 
@@ -10,6 +11,7 @@ export function recommendedMeta(name: string, category: Category, severity: Seve
     severity,
     formats: ["openapi"],
     why,
+    howToFix: HOW_TO_FIX[name] as string,
     docs: `${DOCS}#apiward${name}`,
   };
 }

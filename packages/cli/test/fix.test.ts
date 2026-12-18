@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { check, MemoryHost } from "@apiward/engine";
+import { check, fixAll, MemoryHost } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
-import { fixAll, writeFixed } from "../src/fix.ts";
+import { writeFixed } from "../src/fix.ts";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const temp = realpathSync(mkdtempSync(join(tmpdir(), "apiward-fix-")));

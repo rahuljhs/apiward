@@ -1,4 +1,5 @@
 import type { Rule, RuleContext, RuleMeta } from "@apiward/engine";
+import { HOW_TO_FIX } from "./advice.ts";
 import { schemaModel, type Loc, type SchemaModel } from "../model.ts";
 
 const SPEC = "https://spec.graphql.org/September2025/";
@@ -12,6 +13,7 @@ export function meta(name: string, anchor: string, why: string): RuleMeta {
     locked: true,
     formats: ["graphql"],
     why,
+    howToFix: HOW_TO_FIX[name] as string,
     docs: `${SPEC}#${anchor}`,
   };
 }

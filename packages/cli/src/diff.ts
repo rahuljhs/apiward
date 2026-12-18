@@ -235,6 +235,7 @@ const MARK = { breaking: "✖", risky: "⚠", safe: "·" } as const;
 export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: boolean; baseRev?: string }): string {
   const lines: string[] = [];
   let failing = 0;
+  const explained = new Set<string>(); // once per kind
   for (const d of diffs) {
     const title = d.against ? `${d.api} (compared with ${d.against}, its predecessor: breaking changes allowed)` : d.api;
     if (d.result === undefined) {
@@ -265,6 +266,8 @@ export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: b
       const times = (count > 1 ? ` (×${count} media types)` : "") + (c.usedBy ? ` (${describeUses(c.usedBy)})` : "");
       lines.push(`  ${MARK[c.class]} ${c.class.padEnd(8)} ${c.message}${times}${tag}  ${c.kind}${where}`);
       if (c.fails) {
+        if (c.instead !== undefined && !explained.has(c.kind)) lines.push(`      instead:   ${c.instead}`);
+        explained.add(c.kind);
         // What to add to the waivers file if the break is intentional (FR-BC-4).
         const subject = count > 1 ? `${c.subject.split(" ").slice(0, 2).join(" ")} *` : c.subject;
         lines.push(`      to accept: - { change: ${c.kind}, api: ${d.api}, subject: ${JSON.stringify(subject)}, reason: "…" }`);

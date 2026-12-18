@@ -46,6 +46,8 @@ export interface Change {
   readonly subject: string;
   readonly group?: string;
   readonly why: string;
+  /** How to reach the same goal without breaking clients; not on safe changes. */
+  readonly instead?: string;
   readonly before?: ChangeLocation;
   readonly after?: ChangeLocation;
   readonly acknowledged?: { readonly reason: string; readonly owner?: string; readonly expires?: string };
@@ -169,6 +171,7 @@ export const API_REMOVED: ChangeKind = {
   description: "An API was removed from the project",
   classify: "breaking",
   why: "Nothing checks or publishes this contract any more, so its clients can lose every operation at once.",
+  instead: "Set `status: retired` on the API and merge that first. Remove it later, when nobody uses it any more.",
 };
 
 /**
@@ -185,6 +188,7 @@ export function removedApi(api: string, uri: string, retired: boolean, options: 
     message: `API "${api}" was removed from the project`,
     subject: api,
     why: API_REMOVED.why,
+    ...(retired ? {} : { instead: API_REMOVED.instead as string }),
     before: { uri, pointer: "", start: { line: 1, column: 1 } },
     ...(ack ? { acknowledged: acknowledged(ack) } : {}),
     fails: !retired && ack === undefined,
@@ -211,6 +215,7 @@ function toChange(r: RawChange, kind: ChangeKind, lineage: Lineage, options: Dif
     subject: r.subject,
     ...(r.group !== undefined ? { group: r.group } : {}),
     why: kind.why,
+    ...(cls !== "safe" && kind.instead !== undefined ? { instead: kind.instead } : {}),
     ...(r.before ? { before: locate(r.before, options.root) } : {}),
     ...(r.after ? { after: locate(r.after, options.root) } : {}),
     ...(ack ? { acknowledged: acknowledged(ack) } : {}),

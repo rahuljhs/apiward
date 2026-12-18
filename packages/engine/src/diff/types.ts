@@ -28,6 +28,8 @@ export interface ChangeKind {
   readonly classify: ChangeClass | Readonly<Partial<Record<ChangeDirection, ChangeClass>>>;
   /** Why it is (or isn't) breaking, in plain language. */
   readonly why: string;
+  /** How to reach the same goal without breaking clients. For changes that can be breaking or risky. */
+  readonly instead?: string;
 }
 
 /** One side of a change: where the element is in that revision. */

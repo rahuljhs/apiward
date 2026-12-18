@@ -188,6 +188,11 @@ export function discriminatorPropertyRequired(family: Family): Rule {
             node: get(get(schema, "discriminator"), "propertyName"),
             path: ["discriminator", "propertyName"],
             message: `Discriminator property "${name}" should be listed in "required"`,
+            fixes: () => {
+              if (get(get(schema, "properties"), name) === undefined) return []; // in the schemas that it chooses from
+              const title = `Add "${name}" to "required"`;
+              return [{ title, doc: visit.doc, change: isArray(get(schema, "required")) ? { append: name, at: [...visit.pointer, "required"] } : { add: "required", value: [name], at: visit.pointer, after: ["type", "description"] } }];
+            },
           });
         },
       },

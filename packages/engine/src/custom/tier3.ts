@@ -34,6 +34,7 @@ export interface Tier3Definition {
   readonly category?: string;
   readonly severity?: SeveritySetting;
   readonly why?: string;
+  readonly howToFix?: string;
   readonly docs?: string;
   readonly formats?: readonly string[];
   readonly given: unknown;
@@ -143,6 +144,7 @@ export function tier3Rules(modules: readonly Tier3Module[], runner: Tier3Runner)
       category: (d.category ?? "design") as Category,
       severity: d.severity ?? "warn",
       why: d.why ?? "",
+      ...(typeof d.howToFix === "string" ? { howToFix: d.howToFix } : {}),
       docs: d.docs ?? m.module,
       ...(d.formats ? { formats: d.formats } : {}),
     };

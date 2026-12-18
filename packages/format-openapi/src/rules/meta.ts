@@ -1,5 +1,6 @@
 import type { RuleMeta, SeveritySetting } from "@apiward/engine";
 import type { Family } from "../types.ts";
+import { HOW_TO_FIX } from "./advice.ts";
 
 // Anchors are checked against the published spec HTML (spec.openapis.org) by
 // test/conformance-anchors.test.ts, using the id lists in vendor/oai-tests/anchors/.
@@ -26,6 +27,7 @@ export function complianceMeta(family: Family, name: string, anchor: string, why
     locked: options.locked ?? severity === "error",
     formats: ["openapi"],
     why,
+    howToFix: HOW_TO_FIX[name] as string,
     docs: `${SPEC_BASE[family]}#${anchor}`,
   };
 }

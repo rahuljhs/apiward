@@ -38,6 +38,7 @@ export function formatSarif(result: CheckResult, options: SarifOptions): string 
                 id,
                 ...(i.docs && { helpUri: i.docs }),
                 shortDescription: { text: i.why || id },
+                ...(i.howToFix !== undefined && { help: { text: `How to fix: ${i.howToFix}` } }),
                 defaultConfiguration: { level: level[i.severity] },
                 properties: { category: i.category },
               };

@@ -29,6 +29,8 @@ export interface Change {
   readonly message: string;
   readonly subject: string;
   readonly why: string;
+  /** Since 0.9. */
+  readonly instead?: string;
   readonly before?: ChangeLocation;
   readonly after?: ChangeLocation;
   readonly acknowledged?: { readonly reason: string };
@@ -144,9 +146,10 @@ export function renderReport(input: ReportInput): string {
     out.push("#### Could not finish", "", ...limit(failed.map((f) => `- ${escapeMarkdown(f)}`)), "");
   }
 
+  const explained = new Set<string>(); // what to do instead: once per kind
   const failing = all.filter((c) => c.change.fails);
   if (failing.length > 0) {
-    out.push(`#### Breaking changes (${failing.length})`, "", ...limit(failing.map((c) => changeLine(c, input, true))), "");
+    out.push(`#### Breaking changes (${failing.length})`, "", ...limit(failing.map((c) => changeLine(c, input, true, explained))), "");
     out.push(...acknowledgeHelp(failing));
   }
 
@@ -155,7 +158,7 @@ export function renderReport(input: ReportInput): string {
 
   const risky = all.filter((c) => c.change.class === "risky");
   if (risky.length > 0) {
-    out.push(`#### Changes that may affect clients (${risky.length})`, "", ...limit(risky.map((c) => changeLine(c, input, true))), "");
+    out.push(`#### Changes that may affect clients (${risky.length})`, "", ...limit(risky.map((c) => changeLine(c, input, true, explained))), "");
   }
 
   const allowed = all.filter((c) => c.change.class === "breaking" && !c.change.fails);
@@ -198,15 +201,17 @@ function headline(input: ReportInput, t: Totals): string {
   return `✅ Apiward: ${input.diff ? "no errors or unacknowledged breaking changes" : "no errors"}`;
 }
 
-function changeLine(f: Found, input: ReportInput, why: boolean): string {
+function changeLine(f: Found, input: ReportInput, why: boolean, explained = new Set<string>()): string {
   const c = f.change;
+  const instead = why && c.instead !== undefined && !explained.has(c.kind) ? ` **Instead:** ${escapeMarkdown(c.instead)}` : "";
+  explained.add(c.kind);
   const uses = c.usedBy ?? [];
   const used = uses.length > 0 ? ` (used by ${uses.slice(0, 5).map(escapeMarkdown).join(", ")}${uses.length > 5 ? ` and ${uses.length - 5} more` : ""})` : "";
   const times = (f.count > 1 ? ` (×${f.count} media types)` : "") + used;
   const at = c.after ?? c.before;
   const rev = c.after !== undefined ? input.head : input.base;
   const note = c.acknowledged ? ` _Acknowledged: ${escapeMarkdown(c.acknowledged.reason)}_` : f.against !== undefined ? ` _New version of ${escapeMarkdown(f.against)}_` : "";
-  return `- ${code(f.api)} ${escapeMarkdown(c.message)}${times}${why && c.why ? `: ${escapeMarkdown(c.why)}` : ""}${note} ${at ? `${link(at.uri, at.start.line, rev, input)} ` : ""}${code(c.kind)}`;
+  return `- ${code(f.api)} ${escapeMarkdown(c.message)}${times}${why && c.why ? `: ${escapeMarkdown(c.why)}` : ""}${instead}${note} ${at ? `${link(at.uri, at.start.line, rev, input)} ` : ""}${code(c.kind)}`;
 }
 
 function issueLine(i: Issue, input: ReportInput, why: boolean): string {

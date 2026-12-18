@@ -11,6 +11,7 @@ import {
   check,
   createBaseline,
   diffExitCode,
+  fixAll,
   parseWaivers,
   resolveUri,
   runRuleTests,
@@ -32,7 +33,7 @@ import { builtInRules, host, packs, prepare, today, VERSION, withProjectRules } 
 import { convertRuleset, displaySource, findRuleset, renderPack, RulesetError } from "./spectral/convert.ts";
 import { checkLock, LOCK_FILE, resolvePacks } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
-import { fixAll, writeFixed } from "./fix.ts";
+import { writeFixed } from "./fix.ts";
 import { Inputs, nextChange } from "./watch.ts";
 import { ConfigProblem, discover, displayPath, findConfig, readConfig, starterConfig } from "./project.ts";
 
@@ -556,6 +557,7 @@ function runExplain(args: string[]): number {
       ...(meta.formats ? [`  Formats:   ${meta.formats.join(", ")}`] : []),
       "",
       `  Why it matters: ${meta.why}`,
+      ...(meta.howToFix !== undefined ? ["", `  How to fix: ${meta.howToFix}`] : []),
       ...(meta.docs ? ["", `  Docs: ${meta.docs}`] : []),
       "",
     ].join("\n"),

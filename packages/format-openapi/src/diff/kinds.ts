@@ -1,4 +1,5 @@
 import type { ChangeKind } from "@apiward/engine";
+import { INSTEAD } from "./advice.ts";
 
 /**
  * The OpenAPI change catalog (FR-BC-2). Schema kinds are classified by
@@ -10,6 +11,7 @@ const k = (id: string, classify: ChangeKind["classify"], description: string, wh
   classify,
   description,
   why,
+  ...(INSTEAD[id] !== undefined ? { instead: INSTEAD[id] } : {}),
 });
 
 const IN_BREAKS = { input: "breaking", output: "safe", both: "breaking" } as const;

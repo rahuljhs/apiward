@@ -1,3 +1,4 @@
+import { HOW_TO_FIX } from "./advice.ts";
 import type { Document, Node, PointerSegment, Rule } from "@apiward/engine";
 
 const YAML11_BOOL = /^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$/;
@@ -15,6 +16,7 @@ export const yamlAmbiguousScalar: Rule = {
     category: "design",
     severity: "warn",
     why: "Different YAML tools read this unquoted value differently (YAML 1.1 vs 1.2), or read it as a number that loses digits; quoting it makes the contract mean the same thing everywhere.",
+    howToFix: HOW_TO_FIX["yaml-ambiguous-scalar"] as string,
     docs: "https://github.com/rahuljhs/apiward/blob/main/docs/requirements.md#additional-requirement-from-the-decisions-below",
   },
   create: (ctx) => ({
@@ -24,7 +26,7 @@ export const yamlAmbiguousScalar: Rule = {
           if (!/\.ya?ml$/i.test(doc.uri.replace(/[?#].*$/, ""))) continue;
           scan(doc, doc.root, [], (node, pointer, message) => {
             const source = doc.text.slice(node.range.start, node.range.end);
-            ctx.reportAt(doc, pointer, node, message, undefined, () => [{ title: `Quote it: "${source}"`, doc, change: { set: source, at: pointer }, safe: node.kind === "scalar" && node.value === source }]);
+            ctx.reportAt(doc, pointer, node, message, undefined, () => [{ title: `Quote it: "${source}"`, doc, change: { set: source, at: pointer }, ...(node.kind === "scalar" && node.value === source ? { safe: true } : { decision: true }) }]);
           });
         }
       },

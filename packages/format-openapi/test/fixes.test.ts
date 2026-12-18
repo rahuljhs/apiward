@@ -34,6 +34,10 @@ describe("rules offer fixes that solve the issue", () => {
     ["apiward/tags-defined", 'Change to "users"', spec("3.1.0", `${PARAM}\ntags: [user]`, "tags:\n  - name: users\n"), /tags: \[users\]/],
     ["apiward/server-https", "Use https", spec("3.1.0", PARAM, "servers:\n  - url: http://api.acme.io/v1\n"), /^ {2}- url: https:\/\/api\.acme\.io\/v1$/m],
     ["apiward/yaml-ambiguous-scalar", 'Quote it: "3.10"', spec("3.1.0", PARAM, "x-version: 3.10\n"), /x-version: "3\.10"/],
+    ["oas3.1/operation-id-unique", 'Rename to "getPetsByPetId"', spec("3.1.0", `${PARAM}\noperationId: a`).replace("paths:\n", "paths:\n  /a: { get: { operationId: a, responses: { default: { description: D } } } }\n"), /^ {6}operationId: getPetsByPetId$/m],
+    ["oas3.1/security-schemes-defined", 'Rename to "apiKey"', spec("3.1.0", `${PARAM}\nsecurity: [{ apiKye: [] }]`, "components: { securitySchemes: { apiKey: { type: http, scheme: bearer } } }\n"), /security: \[\{ apiKey: \[\] \}\]/],
+    ["oas3.1/discriminator-property-required", 'Add "kind" to "required"', spec("3.1.0", PARAM, "components:\n  schemas:\n    A:\n      type: object\n      properties: { kind: { type: string } }\n      discriminator: { propertyName: kind }\n"), /^ {6}type: object\n {6}required:\n {8}- kind$/m],
+    ["oas3.1/discriminator-property-required", 'Add "kind" to "required"', spec("3.1.0", PARAM, "components:\n  schemas:\n    A:\n      required: [id]\n      properties: { kind: { type: string } }\n      discriminator: { propertyName: kind }\n"), /required: \[id, kind\]/],
   ];
   for (const [rule, title, before, after] of cases) {
     it(`${rule}: ${title}`, async () => {
@@ -48,6 +52,12 @@ describe("rules offer fixes that solve the issue", () => {
       assert.deepEqual(left.map((i) => i.message), []);
     });
   }
+
+  it("the first of two equal operationIds keeps its name", async () => {
+    const text = spec("3.1.0", `${PARAM}\noperationId: a`, "  /b: { get: { operationId: a, responses: { default: { description: D } } } }\n");
+    const found = (await issues(text)).filter((i) => i.ruleId.endsWith("operation-id-unique"));
+    assert.deepEqual(found.map((i) => fixesFor(i).map((f) => f.title)), [[], ['Rename to "getB"']]);
+  });
 
   it("a suggested operationId is never one in use", async () => {
     const text = spec("3.1.0", PARAM, "  /pets/{pet-id}/:\n    get: { operationId: getPetsByPetId, responses: { default: { description: D } } }\n");
