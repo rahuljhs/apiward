@@ -75,6 +75,7 @@ export async function fixAll(disk: Host, run: (host: Host) => Promise<CheckResul
 }
 
 function lineOf({ doc, change }: Fix): number {
+  if ("edit" in change) return positionAt(doc, change.edit.start).line;
   const last = change.at.at(-1);
   const key = typeof last === "string" ? getEntry(at(doc.root, change.at.slice(0, -1)), last)?.keyRange : undefined;
   return positionAt(doc, key?.start ?? at(doc.root, change.at)?.range.start ?? 0).line;

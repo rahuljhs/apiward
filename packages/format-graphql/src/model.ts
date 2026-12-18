@@ -84,6 +84,8 @@ export interface MergeProblem {
   readonly rule: "unique-names" | "extension-targets";
   readonly loc: Loc;
   readonly message: string;
+  /** For an extension of a type that isn't defined. */
+  readonly unknown?: { readonly name: string; readonly kind: TypeKind };
 }
 
 export interface SchemaModel {
@@ -252,7 +254,7 @@ function build(graph: ApiGraph): SchemaModel {
     const nameNode = get(node, "name") as Node;
     const loc: Loc = { doc, pointer: [...pointer, "name"], node: nameNode };
     if (target === undefined) {
-      problems.push({ rule: "extension-targets", loc, message: `Can't extend ${KIND_WORD[kind]} "${name}": no type with that name is defined` });
+      problems.push({ rule: "extension-targets", loc, message: `Can't extend ${KIND_WORD[kind]} "${name}": no type with that name is defined`, unknown: { name, kind } });
       continue;
     }
     if (target.kind !== kind) {

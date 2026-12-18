@@ -30,6 +30,7 @@ Quick fixes are offered for:
 - a missing or duplicate `operationId`, a misspelled security scheme, or a tag that isn't in the top-level list
 - an operation without a security requirement that is meant to be public
 - a server that uses `http`, and YAML values that need quotes
+- in GraphQL: a misspelled type, directive, argument or enum value, a field or argument that an interface asks for, and default values with wrong quotes
 - a breaking change that is intended, in a project
 
 A fix changes only what it says: your comments and formatting stay. Every other problem says how to fix it.

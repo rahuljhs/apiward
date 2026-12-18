@@ -12,6 +12,7 @@ type Order {
   id: ID!
   total_cents: Int!
   status: OrderStatus
+  note: Strng
   customer: Customer
   status: String
 }

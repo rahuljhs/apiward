@@ -3,7 +3,7 @@ export * from "./issue.ts";
 export * from "./host.ts";
 export * from "./format.ts";
 export * from "./rules.ts";
-export { applyChanges, closest, editFor, fixesFor, isClearTypo, type FixChange, type Fix, type TextEdit } from "./fix.ts";
+export { applyChanges, closest, editFor, fixesFor, isClearTypo, type FixChange, type Fix, type TextChange, type TextEdit } from "./fix.ts";
 export { fixAll, likelyFix, safeFix, type Fixed, type FixedFile, type FixRun } from "./fix-all.ts";
 export * from "./engine.ts";
 export * from "./schema.ts";

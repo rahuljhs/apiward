@@ -13,10 +13,16 @@ export interface ValueProblem {
   /** Path below the checked value, e.g. ["items", 0]. */
   readonly path: readonly PointerSegment[];
   readonly message: string;
+  /** What to write instead. */
+  readonly instead?: string;
+  /** The names it can be. */
+  readonly known?: { readonly name: string; readonly names: Iterable<string> };
 }
 
 const INT_MIN = -2147483648;
 const INT_MAX = 2147483647;
+
+type Problem = (message: string, more?: Pick<ValueProblem, "instead" | "known">) => void;
 
 /** Problems coercing a constant value literal to `type`; empty when it's valid. */
 export function valueProblems(model: SchemaModel, type: string, value: Node, doc: Document): ValueProblem[] {
@@ -32,7 +38,7 @@ export function valueProblems(model: SchemaModel, type: string, value: Node, doc
   const isIntLiteral = (n: Node) => n.kind === "scalar" && typeof n.value === "number" && /^-?\d+$/.test(raw(n));
 
   const check = (t: TypeRef, n: Node, path: PointerSegment[]): void => {
-    const problem = (message: string, node: Node = n): void => void out.push({ node, path, message });
+    const problem = (message: string, more: Pick<ValueProblem, "instead" | "known"> = {}): void => void out.push({ node: n, path, message, ...more });
     if (t.kind === "nonnull") {
       if (isNull(n)) return problem(`null isn't allowed for ${printTypeRef(t)}`);
       return check(t.of, n, path);
@@ -51,8 +57,8 @@ export function valueProblems(model: SchemaModel, type: string, value: Node, doc
         return scalar(def, n, problem);
       case "ENUM": {
         if (isEnumLiteral(n) && def.values.has(n.value)) return;
-        if (isQuoted(n) && def.values.has(n.value)) return problem(`${show(n)} is a string; enum ${def.name} needs the bare value ${n.value} (no quotes)`);
-        if (isEnumLiteral(n)) return problem(`${n.value} isn't a value of enum ${def.name} (values: ${list([...def.values.keys()])})`);
+        if (isQuoted(n) && def.values.has(n.value)) return problem(`${show(n)} is a string; enum ${def.name} needs the bare value ${n.value} (no quotes)`, { instead: n.value });
+        if (isEnumLiteral(n)) return problem(`${n.value} isn't a value of enum ${def.name} (values: ${list([...def.values.keys()])})`, { known: { name: n.value, names: def.values.keys() } });
         return problem(`${show(n)} isn't a value of enum ${def.name}; expected one of ${list([...def.values.keys()])}`);
       }
       case "INPUT_OBJECT":
@@ -62,7 +68,7 @@ export function valueProblems(model: SchemaModel, type: string, value: Node, doc
     }
   };
 
-  const scalar = (def: TypeDef, n: Node, problem: (m: string) => void) => {
+  const scalar = (def: TypeDef, n: Node, problem: Problem) => {
     switch (def.name) {
       case "Int":
         if (!isIntLiteral(n)) return problem(`${show(n)} isn't an Int: expected a whole number${n.kind === "scalar" && typeof n.value === "number" ? " (Int doesn't accept decimals)" : ""}`);
@@ -73,7 +79,7 @@ export function valueProblems(model: SchemaModel, type: string, value: Node, doc
         return problem(`${show(n)} isn't a Float: expected a number`);
       case "String":
         if (isQuoted(n)) return;
-        return problem(`${show(n)} isn't a String: ${isEnumLiteral(n) ? `put it in quotes ("${n.value}")` : "expected a quoted string"}`);
+        return problem(`${show(n)} isn't a String: ${isEnumLiteral(n) ? `put it in quotes ("${n.value}")` : "expected a quoted string"}`, isEnumLiteral(n) ? { instead: `"${n.value}"` } : {});
       case "Boolean":
         if (n.kind === "scalar" && typeof n.value === "boolean") return;
         return problem(`${show(n)} isn't a Boolean: expected true or false`);
@@ -85,12 +91,12 @@ export function valueProblems(model: SchemaModel, type: string, value: Node, doc
     }
   };
 
-  const inputObject = (def: TypeDef, n: Node, path: PointerSegment[], problem: (m: string, node?: Node) => void) => {
+  const inputObject = (def: TypeDef, n: Node, path: PointerSegment[], problem: Problem) => {
     if (n.kind !== "object") return problem(`${show(n)} isn't an input object: expected { … } with fields of ${def.name}`);
     for (const e of n.entries) {
       const field = def.inputFields.get(e.key);
       if (field === undefined) {
-        out.push({ node: e.value, path: [...path, e.key], message: `input ${def.name} has no field "${e.key}" (fields: ${list([...def.inputFields.keys()])})` });
+        out.push({ node: e.value, path: [...path, e.key], message: `input ${def.name} has no field "${e.key}" (fields: ${list([...def.inputFields.keys()])})`, known: { name: e.key, names: def.inputFields.keys() } });
         continue;
       }
       check(parseTypeRef(field.type), e.value, [...path, e.key]);
