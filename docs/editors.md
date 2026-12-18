@@ -38,6 +38,8 @@ Breaking changes aren't shown in the editor; use [`apiward diff`](breaking-chang
 
 ## Other editors
 
+Without any setup, `npx apiward check --watch` in a terminal checks again each time you save.
+
 Any editor with a Language Server Protocol client can run the server in the npm package:
 
 ```sh
