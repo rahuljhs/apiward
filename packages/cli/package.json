@@ -4,6 +4,12 @@
   "description": "API contract validator: spec compliance, custom rules, baselines and breaking-change detection",
   "license": "Apache-2.0",
   "type": "module",
-  "bin": { "apiward": "./src/main.ts" },
-  "dependencies": { "@apiward/engine": "0.1.0", "@apiward/format-openapi": "0.1.0" }
+  "bin": {
+    "apiward": "./src/main.ts"
+  },
+  "dependencies": {
+    "@apiward/engine": "0.1.0",
+    "@apiward/format-openapi": "0.1.0",
+    "@apiward/format-graphql": "0.1.0"
+  }
 }

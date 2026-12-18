@@ -114,7 +114,8 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
   for (const d of graph.diagnostics) reporter.diagnostic(d, graph.documents.get(d.uri));
 
   const base = { api: api.id, format: pack.id, toolErrors: [] as string[] };
-  const entry = graph.entry;
+  // File-set formats have no meaningful entry; the first file anchors whole-API reports (ADR 0009).
+  const entry = graph.entry ?? graph.roots?.[0];
   if (entry === undefined) {
     return { ...base, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } };
   }
@@ -413,7 +414,7 @@ class Reporter {
   diagnostic(d: Diagnostic, doc: Document | undefined): void {
     this.add({
       ruleId: d.ruleId,
-      severity: "error",
+      severity: d.severity ?? "error",
       category: d.ruleId.endsWith("/syntax") ? "syntax" : "compliance",
       message: d.message,
       why: d.why ?? "Tools can't read the contract reliably until this is fixed.",

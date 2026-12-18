@@ -1,6 +1,6 @@
 import { existsSync, glob } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
@@ -124,7 +124,7 @@ function noteRuleDefinitions(rules: Readonly<Record<string, unknown>>, overrides
 export async function expandGlobs(rootUri: string, patterns: readonly string[]): Promise<string[]> {
   const cwd = fileURLToPath(rootUri);
   const files = await globAsync([...patterns], { cwd, exclude: (p) => p.split(sep).some((seg) => IGNORED_DIRS.has(seg)) });
-  return [...new Set(files)].sort().map((f) => pathToFileURL(join(cwd, f)).href);
+  return [...new Set(files.map((f) => resolve(cwd, f)))].sort().map((f) => pathToFileURL(f).href);
 }
 
 // ---------------------------------------------------------------------------

@@ -114,6 +114,24 @@ describe("apiward project workflow (init → check → baseline → waivers)", (
   });
 });
 
+describe("GraphQL file-set APIs", () => {
+  it("checks a schema split across files with extend type, at the right file and line", () => {
+    const g = mkdtempSync(join(tmpdir(), "apiward-gql-"));
+    try {
+      mkdirSync(join(g, "schema"));
+      writeFileSync(join(g, "schema/query.graphql"), "type Query {\n  order(id: ID!): Order\n}\n");
+      writeFileSync(join(g, "schema/order.graphql"), "type Order {\n  id: ID!\n  total: Money\n}\nextend type Query { me: Order }\n");
+      writeFileSync(join(g, ".apiward.yaml"), "apis:\n  orders-graph:\n    files: [schema/**/*.graphql]\n");
+      const r = spawnSync(process.execPath, [main, "check"], { cwd: g, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.match(r.stdout, /schema\/order\.graphql:3:\d+ +error +Unknown type "Money"/);
+      assert.match(r.stdout, /1 error in 1 API/);
+    } finally {
+      rmSync(g, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("init API IDs", () => {
   it("derives readable IDs from paths", () => {
     assert.equal(idFor("specs/orders/v2/openapi.yaml"), "orders-v2");

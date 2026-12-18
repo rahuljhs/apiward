@@ -1,4 +1,5 @@
 import type { Host } from "./host.ts";
+import type { Severity } from "./issue.ts";
 import type { Document, Node, PointerSegment } from "./model.ts";
 import type { ChangeCatalog } from "./diff/types.ts";
 import type { Rule } from "./rules.ts";
@@ -13,6 +14,8 @@ export interface Diagnostic {
   readonly end?: number;
   readonly why?: string;
   readonly docs?: string;
+  /** Default "error". Use "warn" for problems that don't stop the file being read (ADR 0009). */
+  readonly severity?: Severity;
 }
 
 export interface ParseResult {
