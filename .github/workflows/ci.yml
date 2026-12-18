@@ -72,7 +72,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:web
-      - run: node scripts/web-smoke.ts --chrome "$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
+      - run: node scripts/web-smoke.ts --chrome "$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)" --screenshot "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playground-screenshots
+          path: ${{ runner.temp }}/*.png
 
   package:
     name: Build and install the npm package (Node ${{ matrix.node }})

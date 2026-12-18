@@ -216,7 +216,7 @@ try {
   expect((await evaluate<string[]>(cards)).includes("operation-removed"), "shows the breaking changes of the sample");
   expect((await evaluate<number>("document.querySelectorAll('.ln.brk').length")) > 0, "marks them in the editor", await evaluate<string>(`(() => {
     const t = document.getElementById('text');
-    return JSON.stringify({ chrome: navigator.userAgent, window: [innerWidth, innerHeight], text: [t.clientHeight, t.scrollTop, t.value.length], lines: [...document.querySelectorAll('.ln')].map(e => e.textContent + e.className.slice(2)).join(), selected: document.querySelector('#tree .sel')?.title, editor: document.getElementById('editor-title').textContent, at: [...document.querySelectorAll('.issue .loc')].map(e => e.title + e.textContent) });
+    return JSON.stringify({ chrome: navigator.userAgent, window: [innerWidth, innerHeight], text: [t.clientHeight, t.scrollTop, t.value.length], boxes: [...document.querySelectorAll(".app, .topbar, .main, .pane, .editor, .code, .statusbar")].map(e => e.className + " " + [e.getBoundingClientRect().top, e.getBoundingClientRect().height].map(Math.round)), lines: [...document.querySelectorAll('.ln')].map(e => e.textContent + e.className.slice(2)).join(), selected: document.querySelector('#tree .sel')?.title, editor: document.getElementById('editor-title').textContent, at: [...document.querySelectorAll('.issue .loc')].map(e => e.title + e.textContent) });
   })()`));
   await evaluate("[...document.querySelectorAll('.issue')].find(e => e.textContent.includes('type-changed')).click()");
   expect((await evaluate<string>("(() => { const t = document.getElementById('text'); return t.value.slice(t.selectionStart).split('\\n')[0]; })()")).startsWith("price:"), "clicking one goes to it");
