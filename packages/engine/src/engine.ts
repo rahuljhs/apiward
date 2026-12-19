@@ -112,7 +112,11 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
       ? await pack.assembleFiles(api.files, options.host)
       : await pack.assemble(first, options.host);
   const reporter = new Reporter(api.id, pack.id, options.root);
-  for (const d of graph.diagnostics) reporter.diagnostic(d, graph.documents.get(d.uri));
+  for (const d of graph.diagnostics) {
+    // A file with a syntax error has no document, but its text is needed to say where the error is
+    const text = graph.documents.has(d.uri) ? undefined : await options.host.readText(d.uri).catch(() => "");
+    reporter.diagnostic(d, graph.documents.get(d.uri), text);
+  }
 
   const base = { api: api.id, format: pack.id, toolErrors: [] as string[] };
   // File-set formats have no meaningful entry; the first file anchors whole-API reports (ADR 0009).
@@ -488,7 +492,7 @@ class Reporter {
     });
   }
 
-  diagnostic(d: Diagnostic, doc: Document | undefined): void {
+  diagnostic(d: Diagnostic, doc: Document | undefined, text = ""): void {
     this.add({
       ruleId: d.ruleId,
       severity: d.severity ?? "error",
@@ -497,7 +501,7 @@ class Reporter {
       why: d.why ?? "Tools can't read the contract reliably until this is fixed.",
       ...(HOW_TO_READ[d.ruleId] !== undefined && { howToFix: HOW_TO_READ[d.ruleId] as string }),
       docs: d.docs ?? "",
-      doc: doc ?? { uri: d.uri, text: "", root: { kind: "scalar", value: null, range: { file: d.uri, start: 0, end: 0 } } },
+      doc: doc ?? { uri: d.uri, text, root: { kind: "scalar", value: null, range: { file: d.uri, start: 0, end: 0 } } },
       pointer: "",
       start: d.start ?? 0,
       end: d.end ?? d.start ?? 0,
