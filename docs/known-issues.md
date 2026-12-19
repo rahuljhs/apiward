@@ -9,12 +9,19 @@ the fix probably goes.
 
 ## Open
 
-None at the moment.
+### `kong/circular-schemas` misses a few circles that decK refuses
+
+- **Found by:** comparing it with decK 1.71.0 on 420 generated sets of schemas: 412 agree, 8 are missed, and there are no false alarms. All 154 real descriptions agree.
+- **Example:** `A` needs a property that is `allOf: [A]`, and `B` has an optional `B` and needs `A`.
+- **Impact:** small. decK then stops with a message that names the schemas, before anything is deployed.
+- **Fix:** `packages/format-openapi/src/kong/circular.ts`. decK's library skips schemas that it has seen in a way this doesn't copy yet.
 
 ## Fixed
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.25.0 | Spectral rules for OpenAPI 3 only (`formats: [oas3]`) also ran on Swagger 2.0, and those for 2.0 only were left out | Trial run of the service with the rulesets of Azure and Adidas |
+| 0.25.0 | `apiward:kong` passed descriptions that decK refuses: circular schemas (Stripe), a `$ref` in an extension, and an address that can't be read in the second server | Trial run: 154 real descriptions through decK and Kong |
 | 0.19.0 | `apiward init` took schema files in YAML for GraphQL APIs (652 "APIs" in medusa), listed test data and a copy of every old release, and didn't find GraphQL schemas | Running it in 12 open-source projects (`scripts/projects.ts`) |
 | 0.19.0 | YAML with a quoted string or a list in brackets that isn't indented strictly was refused, so `apiward diff` couldn't read old revisions of harbor and moby. Now a warning, `yaml/under-indented` | Same |
 | 0.19.0 | OpenAPI: `apiward diff` reported `format: int64`, int32 to int64 and the limits of a 64-bit integer in requests as breaking (6,000 times in netbox), and a changed type a second time as a changed format | Same |

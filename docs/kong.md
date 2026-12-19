@@ -28,9 +28,15 @@ OpenAPI 3.1 allows a description with only webhooks. decK stops at it.
 
 decK doesn't follow a `$ref` to another file. Bundle the files before you call it, such as with `npx @redocly/cli bundle`.
 
+It also looks at every `$ref` in an extension, an `example`, a `default` or an `enum`, where it is only data, and stops if there is nothing to find.
+
+### kong/circular-schemas
+
+decK stops when schemas need each other without an end, such as an `Order` that requires a `Customer` that requires a list of `Order`. JSON can express that, with an empty list, but decK refuses it. Take one of the properties out of `required`, at least in the copy for Kong.
+
 ### kong/server
 
-Kong sends requests to the first entry of `servers`. Without one, or with a relative address such as `/api`, it sends them to `localhost`, where there is no backend. The address must start with `http://` or `https://`. Alternatively set `host` in `x-kong-service-defaults`, or `targets` in `x-kong-upstream-defaults`.
+Kong sends requests to the first entry of `servers`. Without one, or with a relative address such as `/api`, it sends them to `localhost`, where there is no backend. The address must start with `http://` or `https://`, and have a host and port that can exist: not `https://<host>/v1`. Alternatively set `host` in `x-kong-service-defaults`, or `targets` in `x-kong-upstream-defaults`.
 
 ### kong/settings
 
@@ -83,4 +89,3 @@ A route from decK has the whole path, so `strip_path: true` removes all of it, a
 
 - **The settings inside `config`.** They depend on the plugin and on your version of Kong. `deck gateway validate` asks your Kong.
 - **Plugins that your Kong doesn't have.** `deck gateway validate` says so.
-- **Schemas that need themselves without an end.** decK stops at them and names the schema.

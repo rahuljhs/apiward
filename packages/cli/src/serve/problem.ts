@@ -19,7 +19,7 @@ const TITLES: Readonly<Record<number, string>> = {
   415: "Unsupported content type",
   422: "The API description can't be used",
   500: "Something went wrong in the service",
-  503: "The service is busy",
+  503: "Not possible at the moment",
   504: "It took too long",
 };
 

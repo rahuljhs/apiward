@@ -97,6 +97,7 @@ const schemas: Json = {
       pass: boolean("Whether the API can be deployed: no mandatory rule fails. Without a `gate` in the config, that is no errors and no breaking changes"),
       reasons: list({ type: "string" }, "Why it did not pass, in short"),
       advice: list({ type: "string" }, "What to do about it"),
+      report: string("The same as a text to print: what failed, where, and what to do"),
       notChecked: list({ type: "string" }, "What is mandatory but could not be checked: `breaking-changes` when there is no `base`"),
       gate: {
         description: "What decided, from `gate` in the config. Null without one",
@@ -178,8 +179,9 @@ const schemas: Json = {
             why: string("Why it exists"),
             docs: string("Where to read more"),
             formats: list({ type: "string" }, "Formats that it is for; all of them if missing"),
+            versions: list({ type: "string" }, "Versions of the format that it is for; all of them if missing"),
           },
-          ["formats"],
+          ["formats", "versions"],
         ),
         "The rules in use",
       ),
@@ -195,7 +197,7 @@ const body = (name: string) => ({ "application/json": { schema: ref(name) } });
 const PROBLEMS: Readonly<Record<string, string>> = {
   "400": "The request can't be read",
   "401": "The token is missing or wrong",
-  "403": "Without a token, the service only answers to localhost",
+  "403": "The token lacks a scope. Or no token is needed, and the service then only answers to localhost",
   "404": "There is no such rule set",
   "413": "The request is too large",
   "415": "Another content type is needed",
@@ -227,7 +229,19 @@ function operation(open: Json, id: string, summary: string, description: string,
   };
 }
 
-export function describeService(version: string, needsToken: boolean): Json {
+/** With OAuth 2, what a client needs to know. */
+export interface OAuthInfo {
+  readonly scopes: readonly string[];
+  readonly tokenUrl?: string;
+}
+
+export function describeService(version: string, auth: boolean | OAuthInfo): Json {
+  const needsToken = auth !== false;
+  const oauth2 = typeof auth === "object" ? auth : undefined;
+  const scheme: Json =
+    oauth2?.tokenUrl !== undefined
+      ? { type: "oauth2", description: "An access token from the identity provider", flows: { clientCredentials: { tokenUrl: oauth2.tokenUrl, scopes: Object.fromEntries(oauth2.scopes.map((s) => [s, "Needed for every request"])) } } }
+      : { type: "http", scheme: "bearer", ...(oauth2 !== undefined ? { bearerFormat: "JWT", description: "An access token from the identity provider" } : { description: "The value of APIWARD_TOKEN" }) };
   const open: Json = needsToken ? {} : { security: [] };
   const spec = { spec: ref("Source") };
   const base = { base: { ...ref("Source"), description: "An earlier version of the same description, such as the last release. Not the one of a gateway: POST /v1/compare is for that" } };
@@ -245,7 +259,7 @@ export function describeService(version: string, needsToken: boolean): Json {
       contact: { name: "Apiward", url: "https://github.com/rahuljhs/apiward" },
     },
     servers: [{ url: "/", description: "This service" }],
-    ...(needsToken ? { security: [{ token: [] }] } : {}),
+    ...(needsToken ? { security: [{ token: oauth2?.tokenUrl !== undefined ? [...oauth2.scopes] : [] }] } : {}),
     tags: [{ name: "API descriptions", description: "Work with the files in the request" }, { name: "Service", description: "About the service itself" }],
     paths: {
       "/v1/precheck": operation(open, "precheck", "Check before a deployment", "Runs the rules, and looks for breaking changes if there is a `base`. `pass` says whether to go on.", { ...spec, ...base, ...api, acceptBreaking: string("The reason for intended breaking changes. They then don't fail the check, unless the config has `acceptBreaking: false`", { minLength: 1 }) }, ["spec"], "PrecheckResult", { api: "orders", spec: SPEC, base: SPEC }, { parameters: [apiQuery, rulesetQuery] }),
@@ -285,7 +299,7 @@ export function describeService(version: string, needsToken: boolean): Json {
     components: {
       schemas,
       responses: Object.fromEntries(Object.entries(PROBLEMS).map(([status, description]) => [`Problem${status}`, { description, content: { "application/problem+json": { schema: ref("Problem") } } }])),
-      ...(needsToken ? { securitySchemes: { token: { type: "http", scheme: "bearer", description: "The value of APIWARD_TOKEN" } } } : {}),
+      ...(needsToken ? { securitySchemes: { token: scheme } } : {}),
     },
   };
 }

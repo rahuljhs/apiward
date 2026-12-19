@@ -11,7 +11,7 @@ DECK=${DECK:-deck}
 ask() {
   curl -sS --fail-with-body -H "Authorization: Bearer ${APIWARD_TOKEN:-}" -H 'Content-Type: application/json' -d @- "$APIWARD_URL/v1/$1" > "$2" ||
     { cat "$2"; echo "✖ $1: no answer, so it isn't deployed" >&2; exit 1; }
-  jq -e '.pass' "$2" > /dev/null || { jq '{reasons, advice, problems, withoutBackend, differences} | with_entries(select(.value))' "$2"; echo "✖ $1 did not pass" >&2; exit 1; }
+  jq -e '.pass' "$2" > /dev/null || { jq -r '.report // ({problems, withoutBackend, differences} | with_entries(select(.value)))' "$2"; echo "✖ $1 did not pass" >&2; exit 1; }
   echo "✔ $1"
 }
 

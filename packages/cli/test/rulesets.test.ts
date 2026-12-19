@@ -156,6 +156,15 @@ rules:
     assert.ok(!alone.includes("apiward/error-responses") && both.includes("apiward/error-responses"), `${alone} / ${both}`);
   });
 
+  it("runs a Spectral rule only on the versions it is for", () => {
+    const rule = (format: string) => `{ formats: [${format}], given: $, severity: error, then: { field: x-a, function: truthy } }`;
+    const files = { "rules/payments.spectral.yaml": `rules:\n  two: ${rule("oas2")}\n  three: ${rule("oas3")}\n  one: ${rule("oas3_1")}\n  any: ${rule("oas2, oas3")}\n` };
+    const of = (entry: string) => found(spectral("[./rules/payments.spectral.yaml]", { ...files, "gateway.yaml": entry })).gateway;
+    assert.deepEqual(of('swagger: "2.0"\ninfo: { title: A, version: "1" }\npaths: {}\n').sort(), ["payments/any", "payments/two"]);
+    assert.deepEqual(of('openapi: 3.0.3\ninfo: { title: A, version: "1" }\npaths: {}\n').sort(), ["payments/any", "payments/three"]);
+    assert.deepEqual(of('openapi: 3.1.0\ninfo: { title: A, version: "1" }\npaths: {}\n').sort(), ["payments/any", "payments/one", "payments/three"]);
+  });
+
   it("says what is wrong with a Spectral ruleset", () => {
     const err = (extend: string, files: Record<string, string> = {}) => run(spectral(extend, files), "check").err;
     assert.match(err("[./rules/none.yaml]"), /ruleset not found: rules\/none\.yaml/);

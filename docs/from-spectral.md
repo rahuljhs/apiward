@@ -23,7 +23,7 @@ rulesets:
 - The name of the file comes before the names of the rules: `must-have-owner` in `payments.spectral.yaml` is `payments/must-have-owner`. In a plain `.spectral.yaml` it is `spectral/must-have-owner`. Use these names in `gate`, `rules` and waivers.
 - Nothing is copied, so a change of the file counts at the next check. `serve` picks it up without a restart.
 - A rule that [can't be used](#what-happens-to-each-rule) is named at every check, and in the `notes` of `GET /v1/rules`. If it is mandatory, that is an error and not a gap.
-- The [playground](https://rahuljhs.github.io/apiward/) doesn't read Spectral files yet.
+- In the [playground](https://rahuljhs.github.io/apiward/), drop the ruleset next to your files, or paste it under "Try a rule".
 
 ## Convert it
 
@@ -39,6 +39,7 @@ The import writes your rules to `spectral-rules/apiward-pack.yaml`, which is you
 
 | In your ruleset | Becomes |
 |---|---|
+| `formats` such as `oas2` and `oas3_1` | The [`versions`](rules.md#all-fields-of-a-rule) of the rule |
 | Rules using Spectral's own functions (`truthy`, `pattern`, `casing`, `schema`, …) | [YAML rules](rules.md) with the same meaning |
 | `extends: spectral:oas`, and changes to those rules | The matching Apiward rules, with the same severities |
 | Built-in Spectral rules that Apiward doesn't have | Written out as rules in the pack, where possible |
@@ -47,7 +48,7 @@ The import writes your rules to `spectral-rules/apiward-pack.yaml`, which is you
 **Not imported:**
 
 - rules that call your own JavaScript functions: rewrite them as [TypeScript rules](rules.md#rules-in-typescript)
-- rules only for Swagger 2.0 (Apiward checks 2.0 itself, but an imported rule would run on OpenAPI 3 as well), and rules for AsyncAPI
+- rules for AsyncAPI
 - `overrides`: use `rules:` under an API, or [waivers](configuration.md#waivers)
 - rulesets from npm or a URL, and rulesets written in JavaScript
 

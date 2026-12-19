@@ -37,7 +37,7 @@
         <div id="check-panel">
         <div id="drop" class="drop" tabindex="0">
           <strong>Drop a folder or spec files</strong>
-          <span>YAML, JSON or GraphQL · multi-file specs with relative <code>$ref</code>s work · a dropped <code>.apiward.yaml</code> is used</span>
+          <span>YAML, JSON or GraphQL · multi-file specs with relative <code>$ref</code>s work · a dropped <code>.apiward.yaml</code> or <code>.spectral.yaml</code> is used</span>
           <span class="actions">
             <button type="button" class="link" id="pick-folder">Choose folder</button> ·
             <button type="button" class="link" id="pick-files">Files</button> ·
@@ -55,6 +55,7 @@
           <button type="button" class="chip" data-sample="swagger">Parcels (Swagger 2.0)</button>
           <button type="button" class="chip" data-sample="graphql">GraphQL schema</button>
           <button type="button" class="chip" data-sample="kong">Kong gateway (rule pack)</button>
+          <button type="button" class="chip" data-sample="spectral">Library (your Spectral ruleset)</button>
         </div>
         </div>
         <div id="compare-panel" hidden>
@@ -136,7 +137,7 @@
       </div>
       <div id="issues" class="issues"></div>
       <details class="card try" id="try">
-        <summary><h2>Try a rule</h2><span class="small muted">Tier 1 YAML, same syntax as <code>.apiward.yaml</code></span></summary>
+        <summary><h2>Try a rule</h2><span class="small muted">YAML as in <code>.apiward.yaml</code>, or a whole Spectral ruleset</span></summary>
         <div class="card-b">
           <textarea id="rules" class="rules" spellcheck="false" wrap="off" aria-label="Custom rules (YAML)"></textarea>
           <div id="rule-errors" class="rule-errors"></div>

@@ -6,7 +6,7 @@ import {
   formatSarif,
   MemoryHost,
   type ApiSpec,
-  type CheckResult,
+  type CheckResult, type Issue,
   type DiffResult,
   type FormatPack,
   type Host,
@@ -126,7 +126,8 @@ export async function perform(operation: Operation, request: unknown, service: S
       ];
       const pass = checked.pass && (compared?.pass ?? true);
       const decided = gate === undefined ? null : { mandatory: gate.mandatory, failed: [...(failed ?? []).map((f) => f.rule), ...(breaking > 0 ? [BREAKING_CHANGES] : [])] };
-      return { body: { version: 1, pass, reasons, advice, notChecked: given === undefined && comparesMandatory(gate) ? [BREAKING_CHANGES] : [], gate: decided, check: checked, diff: compared ?? null, rules: used }, pass };
+      const report = printable(name, pass, { blocking: checked.issues.filter((_, n) => (failed === undefined ? result.issues[n]?.severity === "error" && result.issues[n]?.suppressed === undefined : failed.some((f) => f.issues.includes(result.issues[n] as Issue)))), checked, compared, advice, problems: [...new Set([...checked.problems, ...(compared?.problems ?? [])])] });
+      return { body: { version: 1, pass, reasons, advice, report, notChecked: given === undefined && comparesMandatory(gate) ? [BREAKING_CHANGES] : [], gate: decided, check: checked, diff: compared ?? null, rules: used }, pass };
     }
     case "upgrade":
       return { body: await upgrade(spec, text("to")) };
@@ -253,6 +254,39 @@ function checkReport(result: CheckResult, config: ProjectConfig | undefined) {
       ...(i.suppressed !== undefined ? { accepted: { by: i.suppressed.kind, ...(i.suppressed.reason !== undefined ? { reason: i.suppressed.reason } : {}) } } : {}),
     })),
   };
+}
+
+/** At most this many places of each rule: a pipeline's log isn't the place for thousands. */
+const PLACES = 10;
+
+/** What a person needs to see in the log of a pipeline. Everything else is in the JSON. */
+function printable(
+  name: string | undefined,
+  pass: boolean,
+  found: { readonly blocking: ReturnType<typeof checkReport>["issues"]; readonly checked: ReturnType<typeof checkReport>; readonly compared: ReturnType<typeof diffReport> | undefined; readonly advice: readonly string[]; readonly problems: readonly string[] },
+): string {
+  const { blocking, checked, compared, advice, problems } = found;
+  const at = (p: { file: string; line: number; column: number } | undefined) => (p === undefined ? "" : `${p.file}:${p.line}:${p.column}  `);
+  const places = (list: readonly string[]) => [...list.slice(0, PLACES).map((l) => `  ${l}`), ...(list.length > PLACES ? [`  … and ${list.length - PLACES} more`] : [])];
+  const rules = new Map<string, typeof checked.issues>();
+  for (const i of blocking) rules.set(i.rule, [...(rules.get(i.rule) ?? []), i]);
+  const changes = (compared?.changes ?? []).filter((c) => c.fails);
+  const { errors, warnings, infos } = checked.summary;
+  const open = blocking.filter((i) => i.accepted === undefined);
+  const rest = [
+    [errors - open.filter((i) => i.severity === "error").length, "error"],
+    [warnings - open.filter((i) => i.severity === "warn").length, "warning"],
+    [infos - open.filter((i) => i.severity === "info" || i.severity === "hint").length, "info"],
+  ] as const;
+  const others = rest.filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}${n === 1 || what === "info" ? "" : "s"}`);
+  const blocksOfText = [
+    `${pass ? "✔" : "✖"} ${name ?? "The API"} ${pass ? "passed" : "did not pass"}`,
+    ...(problems.length > 0 ? [problems.join("\n")] : []),
+    ...[...rules].map(([rule, issues]) => [rule, ...places(issues.map((i) => `${at(i)}${i.message}`)), ...(issues[0]?.howToFix !== undefined ? [`  How to fix: ${issues[0].howToFix}`] : [])].join("\n")),
+    ...(changes.length > 0 ? [["Breaking changes", ...places(changes.map((c) => `${c.after === undefined && c.before !== undefined ? "base " : ""}${at(c.after ?? c.before)}${c.message}`)), ...advice.map((a) => `  ${a}`)].join("\n")] : []),
+    ...(others.length > 0 ? [`Also found, but not a reason to stop: ${others.join(", ")}`] : []),
+  ];
+  return `${blocksOfText.join("\n\n")}\n`;
 }
 
 async function diffSources(base: Source, spec: Source, name: string | undefined, rules: Rules): Promise<DiffResult> {

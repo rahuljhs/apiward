@@ -23,7 +23,7 @@ const LEFT_TO_OTHERS: Record<string, string> = {
   pluginNoLimit: "deck gateway validate",
   svcBadType: "deck file validate",
   serverVarNoDefault: "the specification's own rules",
-  circular: "decK, with a clear message",
+  secondServerNoUrl: "the specification's own rules",
 };
 /** Accepted by Kong, but it can't work: no address for the requests, or no tags. */
 const ACCEPTED_BUT_BROKEN = new Set(["noServers", "emptyServers", "relServer", "slashServer", "tagsString", "tagStr", "tagMap"]);
@@ -49,6 +49,7 @@ describe("apiward:kong", () => {
     const ignored = ["extension-ignored"];
     assert.deepEqual(warned, {
       multiProtocol: ["servers-balanced"],
+      ...Object.fromEntries(Object.keys(specs).filter((n) => n.startsWith("secondServer")).map((n) => [n, ["servers-balanced"]])),
       apiKey: ["security-enforced"],
       oidc: ["security-enforced"],
       tagsOnOp: ignored,

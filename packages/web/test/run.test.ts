@@ -82,6 +82,42 @@ apis: { gateway: { entry: g.yaml, ruleset: gw }, pets: { entry: p.yaml } }
     assert.ok(of("pets").has("acme") && !of("pets").has("kong"));
   });
 
+  const OWNER = "rules:\n  must-have-owner: { given: $.info, severity: error, then: { field: x-owner, function: truthy } }\n";
+
+  it("uses the Spectral ruleset next to the specs", async () => {
+    const out = await check(folder(join(SAMPLES, "spectral")), { recommended: false });
+    assert.deepEqual([out.configErrors, out.apis.map((a) => a.id)], [[], ["library"]]);
+    const found = rules(out);
+    assert.ok(found.includes("spectral/paths-kebab-case") && found.includes("spectral/must-have-owner"));
+    assert.ok(found.includes("apiward/operation-id"), "spectral:oas");
+    assert.ok(!found.includes("apiward/info-contact") && !found.includes("apiward/error-responses"), found.join());
+    assert.match(out.notes[0]!, /^The rules of \.spectral\.yaml are used\.$/);
+    assert.ok(rules(await check(folder(join(SAMPLES, "spectral")))).includes("apiward/error-responses"), "with the recommended rules");
+    const broken = await check({ "a.yaml": pets, ".spectral.yaml": "extends: ./gone.yaml\n" });
+    assert.deepEqual(broken.configErrors, [{ path: ".spectral.yaml", message: "ruleset not found: gone.yaml" }]);
+  });
+
+  it("uses Spectral rulesets as named rule sets", async () => {
+    const config = "extends: []\nrulesets: { pay: { extends: [./rules/pay.spectral.yaml] } }\napis: { a: { entry: p.yaml }, b: { entry: p.yaml, ruleset: pay } }\n";
+    const files = { ".apiward.yaml": config, "p.yaml": pets, "rules/pay.spectral.yaml": `extends: ./base.yaml\n${OWNER}`, "rules/base.yaml": "functions: [own]\nrules:\n  mine: { given: $, then: { function: own } }\n" };
+    const out = await check(files);
+    assert.deepEqual(out.configErrors, []);
+    assert.deepEqual(out.issues.filter((i) => i.ruleId.startsWith("pay/")).map((i) => `${i.api} ${i.ruleId}`), ["b pay/must-have-owner"]);
+    assert.ok(out.notes.some((n) => n.startsWith("rules/pay.spectral.yaml: mine is not checked")), out.notes.join());
+    const { "rules/base.yaml": _base, ...without } = files;
+    const [error] = (await check(without)).configErrors;
+    assert.deepEqual([error?.path, error?.line, error?.message], [".apiward.yaml", 2, "ruleset not found: rules/base.yaml"]);
+  });
+
+  it("takes a Spectral ruleset in the rules box", async () => {
+    const out = await check({ "a.yaml": pets }, { rules: OWNER });
+    assert.deepEqual(out.ruleErrors, []);
+    assert.ok(rules(out).includes("spectral/must-have-owner"));
+    const oas = await check({ "a.yaml": pets }, { rules: "extends: [[spectral:oas, all]]\n", recommended: false });
+    assert.ok(oas.ruleErrors.length === 0 && oas.issues.some((i) => i.ruleId.startsWith("apiward/")));
+    assert.match((await check({ "a.yaml": pets }, { rules: "extends: ./x.yaml\n" })).ruleErrors[0]!.message, /ruleset not found: x\.yaml/);
+  });
+
   it("finds API roots in loose files and groups GraphQL files into one API", async () => {
     const files = { ...folder(join(SAMPLES, "orders")), "schema.graphql": "type Query { a: Int }\n", "more.graphql": "extend type Query { b: Int }\n" };
     const out = await check(files, { useConfig: false });

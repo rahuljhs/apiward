@@ -99,6 +99,7 @@ Most functions ignore a missing value. To require it, add a `truthy` or `defined
 | `why`, `howToFix`, `docs` | Why it matters, what to do about it, and a link to your style guide |
 | `category` | `compliance`, `security`, `design` (default), `naming`, `docs`, `governance` or `lifecycle` |
 | `formats` | `[openapi]` or `[graphql]`, if the rule is for one only |
+| `versions` | `["2.0"]`, `["3.0", "3.1"]`, or `["3"]` for all 3.x, if the rule is for some versions only |
 | `resolved` | `false` to ignore what `$ref` points to |
 | `tests` | See below |
 

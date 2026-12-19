@@ -4,10 +4,7 @@
  * A rule is either converted with the same meaning or listed with the reason it
  * wasn't; every converted rule has been compiled, so the pack always loads.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-import { compileRules, parseYaml, positionAt, toValue } from "@apiward/engine";
+import { compileRules, parseYaml, positionAt, resolveUri, toValue, type Document } from "@apiward/engine";
 import { ALIASES, BUILT_IN, type Severity } from "./builtin.ts";
 import { translatePath, Unsupported } from "./jsonpath.ts";
 
@@ -46,6 +43,16 @@ export function namespaceOf(file: string): string {
   return isNamespace(name) ? name : "spectral";
 }
 
+/** Where rulesets come from: a disk, or the files in a browser. */
+export interface RulesetFiles {
+  /** The text of a file, or undefined if there is none. */
+  readonly read: (uri: string) => string | undefined;
+  /** How messages call a file. */
+  readonly name: (uri: string) => string;
+}
+
+const basename = (uri: string): string => uri.replace(/^.*[\\/]/, "");
+
 type Json = Record<string, unknown>;
 type Mode = "recommended" | "all" | "off";
 
@@ -66,6 +73,7 @@ interface State {
   readonly skipped: Map<string, string>;
   readonly notes: Set<string>;
   readonly files: Set<string>;
+  readonly from: RulesetFiles;
 }
 
 const SEVERITIES: readonly Severity[] = ["error", "warn", "info", "hint"];
@@ -85,9 +93,9 @@ function severityOf(x: unknown): Severity | undefined {
   return undefined;
 }
 
-export function convertRuleset(file: string, options: { readonly namespace: string; readonly recommendedRules: readonly string[] }): Conversion {
-  const state: State = { rules: new Map(), builtIn: new Map(), oas: false, skipped: new Map(), notes: new Set(), files: new Set() };
-  load(resolve(file), "recommended", state, [], {});
+export function convertRuleset(uri: string, from: RulesetFiles, options: { readonly namespace: string; readonly recommendedRules: readonly string[] }): Conversion {
+  const state: State = { rules: new Map(), builtIn: new Map(), oas: false, skipped: new Map(), notes: new Set(), files: new Set(), from };
+  load(uri, "recommended", state, [], {});
 
   const rules = new Map<string, unknown>();
   const converted = new Map<string, string>();
@@ -110,7 +118,7 @@ export function convertRuleset(file: string, options: { readonly namespace: stri
         if (severity !== "off") builtIn.push(name);
       } else if (severity !== "off") {
         if (b.definition !== undefined) {
-          rules.set(`${options.namespace}/${name}`, { ...b.definition, severity, formats: ["openapi"] });
+          rules.set(`${options.namespace}/${name}`, { ...b.definition, severity, formats: ["openapi"], ...(name.startsWith("oas3") ? { versions: ["3"] } : {}) });
           builtIn.push(name);
         } else skip(name, b.missing ?? "no equivalent");
       }
@@ -123,7 +131,7 @@ export function convertRuleset(file: string, options: { readonly namespace: stri
   // The ruleset's own rules
   for (const [name, rule] of state.rules) {
     try {
-      const made = convertRule(name, rule, options.namespace, pathToFileURL(resolve(file)).href, notes);
+      const made = convertRule(name, rule, options.namespace, uri, notes);
       for (const [id, def] of made) {
         let unique = id;
         for (let n = 2; rules.has(unique); n++) unique = `${id}-${n}`;
@@ -141,21 +149,21 @@ export function convertRuleset(file: string, options: { readonly namespace: stri
 // ---------------------------------------------------------------------------
 // Loading
 
-function load(path: string, mode: Mode, state: State, from: readonly string[], inherited: Json): Json {
-  if (from.includes(path)) throw new RulesetError(`rulesets extend each other in a cycle: ${[...from, path].map((p) => basename(p)).join(" → ")}`);
-  if (/\.(?:[cm]?[jt]s)$/.test(path)) throw new RulesetError(`${basename(path)} is a program, not data, and the importer never runs a ruleset's code; import a YAML or JSON version of it`);
-  if (!existsSync(path)) throw new RulesetError(`ruleset not found: ${path}`);
-  state.files.add(path);
-  const uri = pathToFileURL(path).href;
-  const text = readFileSync(path, "utf8");
+function load(uri: string, mode: Mode, state: State, from: readonly string[], inherited: Json): Json {
+  if (from.includes(uri)) throw new RulesetError(`rulesets extend each other in a cycle: ${[...from, uri].map(basename).join(" → ")}`);
+  if (/\.(?:[cm]?[jt]s)$/.test(uri)) throw new RulesetError(`${basename(uri)} is a program, not data, and the importer never runs a ruleset's code; import a YAML or JSON version of it`);
+  const name = state.from.name(uri);
+  const text = state.from.read(uri);
+  if (text === undefined) throw new RulesetError(`ruleset not found: ${name}`);
+  state.files.add(uri);
   const parsed = parseYaml(text, uri);
   const [problem] = parsed.diagnostics;
   if (parsed.doc === undefined || problem !== undefined) {
     const at = problem?.start !== undefined ? positionAt({ uri, text, root: { kind: "scalar", value: null, range: { file: uri, start: 0, end: 0 } } }, problem.start) : undefined;
-    throw new RulesetError(`${path}${at ? `:${at.line}:${at.column}` : ""}: ${problem?.message ?? "can't be read"}`);
+    throw new RulesetError(`${name}${at ? `:${at.line}:${at.column}` : ""}: ${problem?.message ?? "can't be read"}`);
   }
   const ruleset = toValue(parsed.doc.root);
-  if (!isMap(ruleset)) throw new RulesetError(`${path} is not a ruleset (a map with rules: or extends:)`);
+  if (!isMap(ruleset)) throw new RulesetError(`${name} is not a ruleset (a map with rules: or extends:)`);
 
   const aliases: Json = { ...inherited };
   const ext = ruleset["extends"];
@@ -172,8 +180,8 @@ function load(path: string, mode: Mode, state: State, from: readonly string[], i
       }
     } else if (ref.startsWith("spectral:")) {
       state.notes.add(`${ref} was left out: Apiward doesn't check that format yet`);
-    } else if (/^\.{0,2}\//.test(ref) || existsSync(resolve(dirname(path), ref))) {
-      Object.assign(aliases, load(resolve(dirname(path), ref), sub, state, [...from, path], {}));
+    } else if (/^\.{0,2}\//.test(ref) || state.from.read(resolveUri(uri, ref)) !== undefined) {
+      Object.assign(aliases, load(resolveUri(uri, ref), sub, state, [...from, uri], {}));
     } else {
       state.skipped.set(`extends: ${ref}`, "rulesets from npm or a URL are not downloaded; save it next to this one and extend the file");
     }
@@ -217,15 +225,15 @@ const CORE = new Set(["truthy", "falsy", "defined", "undefined", "pattern", "cas
 function convertRule(name: string, rule: Loaded, namespace: string, baseUri: string, notes: Set<string>): Map<string, unknown> {
   const d = rule.definition;
   const formats = list(d["formats"]).map((f) => String(f).replace(/[._-]/g, ""));
-  const oas3 = formats.filter((f) => /^oas3/.test(f));
-  if (formats.length > 0 && oas3.length === 0) {
-    throw new Unsupported(formats.every((f) => f === "oas2") ? "only for Swagger 2.0; an imported rule would run on every OpenAPI version" : `for ${formats.join(", ")}, which Apiward doesn't check yet`);
-  }
-  if (oas3.length > 0 && !oas3.includes("oas3")) notes.add(`${name} was written for ${oas3.join(", ")} only; here it runs on every OpenAPI 3 version`);
+  const openapi = formats.filter((f) => /^oas[23]/.test(f));
+  if (formats.length > 0 && openapi.length === 0) throw new Unsupported(`for ${formats.join(", ")}, which Apiward doesn't check yet`);
+  let versions = [...new Set(openapi.map((f) => ({ oas2: "2.0", oas3: "3" })[f] ?? f.slice(3).split("").join(".")))].sort();
+  if (versions.includes("2.0") && versions.includes("3")) versions = [];
+  const family = versions.length === 1 && versions[0] === "2.0" ? 2 : 3;
 
   const thens = list(d["then"]).filter(isMap);
   if (thens.length === 0) throw new Unsupported('no "then"');
-  const places = list(d["given"]).flatMap((g) => expand(String(g), rule.aliases, []));
+  const places = list(d["given"]).flatMap((g) => expand(String(g), rule.aliases, family, []));
   if (places.length === 0) throw new Unsupported('no "given"');
   const paths = places.map((p) => translatePath(p));
   for (const p of paths) for (const n of p.notes) notes.add(`${name}: ${n}`);
@@ -245,6 +253,7 @@ function convertRule(name: string, rule: Loaded, namespace: string, baseUri: str
     ...(description !== undefined ? { description } : {}),
     severity: rule.severity,
     formats: ["openapi"],
+    ...(versions.length > 0 ? { versions } : {}),
     ...(typeof d["documentationUrl"] === "string" ? { docs: d["documentationUrl"] } : {}),
     ...(d["resolved"] === false ? { resolved: false } : {}),
   };
@@ -266,7 +275,7 @@ function convertRule(name: string, rule: Loaded, namespace: string, baseUri: str
 }
 
 /** Replace a leading `#Alias` with its paths. */
-function expand(given: string, aliases: Json, inside: readonly string[]): string[] {
+function expand(given: string, aliases: Json, family: 2 | 3, inside: readonly string[]): string[] {
   const m = /^#([A-Za-z][\w-]*)(.*)$/s.exec(given.trim());
   if (m === null) return [given];
   const [, name, rest] = m as unknown as [string, string, string];
@@ -275,11 +284,11 @@ function expand(given: string, aliases: Json, inside: readonly string[]): string
   if (target === undefined) throw new Unsupported(`unknown alias #${name}`);
   if (isMap(target)) {
     const variants = list(target["targets"]).filter(isMap);
-    const pick = variants.filter((v) => list(v["formats"]).some((f) => /^oas3/.test(String(f))));
-    if (pick.length === 0) throw new Unsupported(`alias #${name} has no OpenAPI 3 variant`);
+    const pick = variants.filter((v) => list(v["formats"]).some((f) => String(f).startsWith(`oas${family}`)));
+    if (pick.length === 0) throw new Unsupported(`alias #${name} has no ${family === 2 ? "Swagger 2.0" : "OpenAPI 3"} variant`);
     target = pick.flatMap((v) => list(v["given"]));
   }
-  return list(target).flatMap((t) => expand(`${String(t)}${rest}`, aliases, [...inside, name]));
+  return list(target).flatMap((t) => expand(`${String(t)}${rest}`, aliases, family, [...inside, name]));
 }
 
 function convertThen(t: Json, custom: ReadonlySet<string>): Json {
@@ -364,19 +373,48 @@ export function renderPack(c: Conversion, options: { readonly source: string; re
     }
     lines.push("", `  ${JSON.stringify(id)}:`);
     for (const [k, v] of Object.entries(def)) {
-      if (Array.isArray(v) && k !== "formats") lines.push(`    ${k}:`, ...v.map((x) => `      - ${JSON.stringify(x)}`));
+      if (Array.isArray(v) && k !== "formats" && k !== "versions") lines.push(`    ${k}:`, ...v.map((x) => `      - ${JSON.stringify(x)}`));
       else lines.push(`    ${k}: ${typeof v === "string" && /^[a-z]+$/.test(v) ? v : JSON.stringify(v)}`);
     }
   }
   return `${lines.join("\n")}\n`;
 }
 
-/** The ruleset Spectral would pick up in a folder. */
-export function findRuleset(dir: string): string | undefined {
-  return [".spectral.yaml", ".spectral.yml", ".spectral.json", ".spectral.js", ".spectral.mjs", ".spectral.ts"].map((f) => resolve(dir, f)).find((f) => existsSync(f));
+// ---------------------------------------------------------------------------
+// Using a ruleset as it is
+
+export interface RulesetInUse {
+  /** Rules for `compileRules`, with the positions of `doc`. */
+  readonly defs: Readonly<Record<string, unknown>>;
+  readonly doc: Document;
+  /** Whether `apiward:recommended` is needed too. */
+  readonly recommended: boolean;
+  readonly notes: readonly string[];
+  readonly files: readonly string[];
 }
 
-export function displaySource(file: string, dir: string): string {
-  const rel = relative(dir, file);
-  return rel.startsWith("..") ? basename(file) : rel;
+/** Throws RulesetError. `recommended`: the recommended rules that Spectral doesn't have are wanted as well. */
+export function useRuleset(uri: string, from: RulesetFiles, options: { readonly namespace: string; readonly recommended: boolean; readonly recommendedRules: readonly string[] }): RulesetInUse {
+  const found = convertRuleset(uri, from, options);
+  const name = from.name(uri);
+  // Off for the same result as in Spectral, unless they are asked for
+  const off = new Set(options.recommended ? found.extra : []);
+  const theirs = found.skipped.filter((s) => Object.hasOwn(BUILT_IN, s.rule)).map((s) => s.rule);
+  return {
+    defs: Object.fromEntries([...found.rules].filter(([id]) => !off.has(id))),
+    doc: parseYaml(from.read(uri) as string, uri).doc as Document,
+    recommended: found.recommended,
+    files: found.files,
+    notes: [
+      ...(theirs.length > 0 ? [`${name}: Apiward has no equivalent for ${theirs.length} of Spectral's own rules: ${theirs.join(", ")}`] : []),
+      ...found.skipped.filter((s) => !theirs.includes(s.rule)).map((s) => `${name}: ${s.rule} is not checked: ${s.reason}`),
+      ...found.notes.map((n) => `${name}: ${n}`),
+    ],
+  };
+}
+
+/** Rules with a namespace are Apiward's, such as acme/summary. */
+export function hasApiwardRules(doc: Document | undefined): boolean {
+  const rules = doc?.root.kind === "object" ? doc.root.entries.find((e) => e.key === "rules")?.value : undefined;
+  return rules?.kind === "object" && rules.entries.length > 0 && rules.entries.every((e) => e.key.includes("/"));
 }

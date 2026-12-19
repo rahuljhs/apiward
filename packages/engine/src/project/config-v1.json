@@ -20,6 +20,7 @@
       "propertyNames": { "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
       "additionalProperties": { "$ref": "#/$defs/ruleset" }
     },
+    "service": { "$ref": "#/$defs/service" },
     "formats": { "type": "array", "items": { "type": "string" } },
     "shared": { "type": "array", "items": { "type": "string" } },
     "rules": { "type": "object" },
@@ -52,6 +53,24 @@
           "items": { "type": "string", "minLength": 1 }
         },
         "acceptBreaking": { "type": "boolean", "description": "Whether a request to the service may accept breaking changes with a reason (default: true)" }
+      }
+    },
+    "service": {
+      "type": "object",
+      "description": "Settings of apiward serve",
+      "additionalProperties": false,
+      "properties": {
+        "oauth2": {
+          "type": "object",
+          "description": "Requests need an access token of this identity provider",
+          "additionalProperties": false,
+          "required": ["issuer", "audience"],
+          "properties": {
+            "issuer": { "type": "string", "pattern": "^https?://[^?#\\s]+$", "description": "Address of the identity provider, exactly as in the iss field of its tokens" },
+            "audience": { "type": "string", "minLength": 1, "description": "What the aud field of a token must have, so that tokens for other services don't count" },
+            "scopes": { "type": "array", "description": "Scopes that a token must have, all of them", "items": { "type": "string", "pattern": "^[!#-\\[\\]-~]+$" } }
+          }
+        }
       }
     },
     "ruleset": {

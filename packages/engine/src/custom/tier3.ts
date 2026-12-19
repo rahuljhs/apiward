@@ -37,6 +37,7 @@ export interface Tier3Definition {
   readonly howToFix?: string;
   readonly docs?: string;
   readonly formats?: readonly string[];
+  readonly versions?: readonly string[];
   readonly given: unknown;
 }
 
@@ -147,6 +148,7 @@ export function tier3Rules(modules: readonly Tier3Module[], runner: Tier3Runner)
       ...(typeof d.howToFix === "string" ? { howToFix: d.howToFix } : {}),
       docs: d.docs ?? m.module,
       ...(d.formats ? { formats: d.formats } : {}),
+      ...(d.versions ? { versions: d.versions } : {}),
     };
     options[d.id] = m.options ?? {};
     rules.push({ meta, create: (ctx) => collector(ctx, d.id, given) });

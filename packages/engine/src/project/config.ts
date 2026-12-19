@@ -26,6 +26,13 @@ export interface RuleSet {
   readonly gate?: Gate;
 }
 
+/** Which access tokens `apiward serve` accepts. */
+export interface OAuth2Settings {
+  readonly issuer: string;
+  readonly audience: string;
+  readonly scopes: readonly string[];
+}
+
 export interface ApiConfig {
   readonly id: string;
   readonly format?: string;
@@ -61,6 +68,8 @@ export interface ProjectConfig {
   readonly rules: Readonly<Record<string, unknown>>;
   readonly gate?: Gate;
   readonly rulesets: Readonly<Record<string, RuleSet>>;
+  /** Settings of `apiward serve`. */
+  readonly service: { readonly oauth2?: OAuth2Settings };
   /** Set when this is the part of the config for one rule set (`viewsOf`). */
   readonly ruleset?: string;
   /** Absolute URI of the waivers file. */
@@ -160,6 +169,7 @@ export function loadConfig(text: string, uri: string, options: { readonly settin
       rulesets: Object.fromEntries(
         Object.entries(raw.rulesets ?? {}).map(([name, s]) => [name, { extends: s.extends ?? [], rules: s.rules ?? {}, ...(s.gate !== undefined ? { gate: gateFrom(s.gate) } : {}) }]),
       ),
+      service: raw.service?.oauth2 !== undefined ? { oauth2: { ...raw.service.oauth2, scopes: raw.service.oauth2.scopes ?? [] } } : {},
       waivers: resolveUri(root, raw.waivers ?? ".apiward/waivers.yaml"),
       remote: { allow: raw.remote?.allow ?? false, hosts: raw.remote?.hosts ?? [] },
       output: raw.output ?? {},
@@ -235,6 +245,7 @@ interface RawConfig {
   rules?: Record<string, unknown>;
   gate?: RawGate;
   rulesets?: Record<string, RawRuleSet>;
+  service?: { oauth2?: { issuer: string; audience: string; scopes?: string[] } };
   waivers?: string;
   remote?: { allow?: boolean; hosts?: string[] };
   output?: Record<string, string[]>;

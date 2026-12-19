@@ -17,6 +17,7 @@ const UNREADABLE = /^(?:(?:yaml|json|graphql)\/(?:syntax|alias-limit)|[a-z]+\/fi
 export interface Failed {
   readonly rule: string;
   readonly places: number;
+  readonly issues: readonly Issue[];
 }
 
 /** The gate for an API: its own, or else the one for all. */
@@ -39,13 +40,13 @@ const accepted = (i: Issue) => i.suppressed !== undefined && !/\/x-apiward-waive
 /** The mandatory rules that an API breaks, the most places first. */
 export function failedRules(issues: readonly Issue[], gate: Gate): Failed[] {
   const specification = complianceRules();
-  const places = new Map<string, number>();
+  const places = new Map<string, Issue[]>();
   for (const i of issues) {
     const unreadable = UNREADABLE.test(i.ruleId);
     if (!unreadable && accepted(i)) continue;
-    if (unreadable || gate.mandatory.some((m) => covers(m, i.ruleId) || (m === SPECIFICATION && i.severity === "error" && specification.has(i.ruleId)))) places.set(i.ruleId, (places.get(i.ruleId) ?? 0) + 1);
+    if (unreadable || gate.mandatory.some((m) => covers(m, i.ruleId) || (m === SPECIFICATION && i.severity === "error" && specification.has(i.ruleId)))) places.set(i.ruleId, [...(places.get(i.ruleId) ?? []), i]);
   }
-  return [...places].map(([rule, n]) => ({ rule, places: n })).sort((a, b) => b.places - a.places || (a.rule < b.rule ? -1 : 1));
+  return [...places].map(([rule, found]) => ({ rule, places: found.length, issues: found })).sort((a, b) => b.places - a.places || (a.rule < b.rule ? -1 : 1));
 }
 
 /** Like `exitCode`, by each API's gate. */

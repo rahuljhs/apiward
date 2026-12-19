@@ -3,6 +3,7 @@
  * No DOM and no Node APIs, so it runs in a Web Worker and in Node tests alike.
  */
 import {
+  resolveUri,
   at,
   check,
   compileRules,
@@ -44,11 +45,13 @@ import {
   type SeveritySetting,
   type Waiver,
 } from "@apiward/engine";
-import { openapiPack, planUpgrade, upgradesFrom } from "@apiward/format-openapi";
+import { hasApiwardRules, namespaceOf, openapiPack, planUpgrade, RulesetError, upgradesFrom, useRuleset, type RulesetFiles } from "@apiward/format-openapi";
 
 /** Files are addressed by these URIs; paths shown to people are relative to it. */
 export const ROOT = "mem:///project/";
 const CONFIG_NAMES = [".apiward.yaml", ".apiward.yml", ".apiward.json"];
+/** Such as .spectral.yaml and payments.spectral.yaml, next to the specs. */
+const SPECTRAL_FILE = /^(?:[^/]*[.-])?spectral\.(?:ya?ml|json)$/i;
 
 export interface RunInput {
   /** Relative path ("specs/orders.yaml") → text. */
@@ -290,6 +293,17 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
   let context = "dev";
   let configUsed = false;
 
+  // Spectral rulesets, used as they are
+  const files: RulesetFiles = { read: (uri) => memory.get(uri), name: pathOf };
+  const recommendedRules = (openapiPack.recommended?.("3.1.0") ?? []).map((r) => r.meta.id);
+  const spectral = (uri: string, recommended: boolean, from = files) => {
+    const { defs, doc, recommended: needed, notes: about } = useRuleset(uri, from, { namespace: namespaceOf(uri), recommended, recommendedRules });
+    for (const n of about) if (!notes.includes(n)) notes.push(n);
+    const r = compileRules(defs, { baseUri: uri, formats: packIds, pointer: ["rules"] });
+    return { ...r, needed, problems: (path: string) => r.errors.map((e) => problemAt(doc, path, e.pointer, e.message)) };
+  };
+  const isSpectral = (ref: string) => /^\.{1,2}\//.test(ref) && /\.(?:ya?ml|json)$/i.test(ref) && !/(?:^|\/)apiward-pack\.yaml$/.test(ref);
+
   const configPath = input.url === undefined && input.useConfig ? CONFIG_NAMES.find((n) => input.files[n] !== undefined) : undefined;
   if (input.url !== undefined) {
     apis = [{ id: idForUrl(input.url), entry: input.url }];
@@ -302,8 +316,8 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
       context = config.context;
       const builtIn = new Map(Object.keys(openapiPack.optional ?? {}).map((name) => [`apiward:${name}`, name]));
       const views = viewsOf(config);
-      for (const e of [...new Set(views.flatMap((v) => v.extends))].filter((x) => x !== "apiward:recommended" && !builtIn.has(x))) {
-        notes.push(`extends: ${e} is skipped: the playground only has ${["apiward:recommended", ...builtIn.keys()].join(" and ")} (rule packs work in the CLI)`);
+      for (const e of [...new Set(views.flatMap((v) => v.extends))].filter((x) => x !== "apiward:recommended" && !builtIn.has(x) && !isSpectral(x))) {
+        notes.push(`extends: ${e} is skipped: the playground only has ${["apiward:recommended", ...builtIn.keys()].join(" and ")}, and Spectral files that are loaded too (other rule packs work in the CLI)`);
       }
       const compileLayer = (defs: Readonly<Record<string, unknown>>, pointer: PointerSegment[]) => {
         const plain: Record<string, unknown> = {};
@@ -317,8 +331,36 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
         return r;
       };
       groups = views.map((v) => {
-        const top = compileLayer(v.rules, [...viewPointer(v), "rules"]);
-        return { rules: top.rules, overrides: new Map(top.overrides), recommended: v.extends.includes("apiward:recommended"), optional: v.extends.flatMap((x) => builtIn.get(x) ?? []), apis: [] };
+        let recommended = v.extends.includes("apiward:recommended");
+        const rules = new Map<string, Rule>();
+        const overrides = new Map<string, SeveritySetting>();
+        const names = new Map<string, string>();
+        const add = (r: { rules: readonly Rule[]; overrides: ReadonlyMap<string, SeveritySetting> }) => {
+          for (const x of r.rules) rules.set(x.meta.id, x);
+          for (const [id, s] of r.overrides) overrides.set(id, s);
+        };
+        v.extends.forEach((ref, i) => {
+          if (!isSpectral(ref)) return;
+          const fail = (message: string) => void configErrors.push(problemAt(config.doc, configPath, [...viewPointer(v), "extends", i], message));
+          const file = resolveUri(uri, ref);
+          const namespace = namespaceOf(file);
+          const other = names.get(namespace);
+          if (other === file) return;
+          if (other !== undefined) return fail(`the rules of ${pathOf(other)} and ${pathOf(file)} would both be called "${namespace}/…"; rename one of the files`);
+          names.set(namespace, file);
+          if (hasApiwardRules(parseYaml(memory.get(file) ?? "", file).doc)) return fail(`${pathOf(file)} has Apiward rules; put it in a folder with an apiward-pack.yaml, and extend the folder`);
+          try {
+            const r = spectral(file, v.extends.includes("apiward:recommended"));
+            add(r);
+            recommended ||= r.needed;
+            configErrors.push(...r.problems(pathOf(file)));
+          } catch (err) {
+            if (!(err instanceof RulesetError)) throw err;
+            fail(err.message);
+          }
+        });
+        add(compileLayer(v.rules, [...viewPointer(v), "rules"]));
+        return { rules: [...rules.values()], overrides, recommended, optional: v.extends.flatMap((x) => builtIn.get(x) ?? []), apis: [] };
       });
       for (const api of config.apis) {
         const r = compileLayer(api.rules ?? {}, ["apis", api.id, "rules"]);
@@ -354,6 +396,19 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
     if (apis.length === 0 && Object.keys(input.files).length > 0) {
       notes.push("No OpenAPI document or GraphQL schema found in the loaded files.");
     }
+    // Without a config, the ruleset that Spectral would use
+    const ruleset = Object.keys(input.files).filter((p) => SPECTRAL_FILE.test(p)).sort()[0];
+    if (ruleset !== undefined) {
+      try {
+        const r = spectral(uriOf(ruleset), input.recommended);
+        configErrors.push(...r.problems(ruleset));
+        groups = [{ rules: r.rules, overrides: new Map(r.overrides), recommended: input.recommended || r.needed, optional: [], apis: [] }];
+        notes.unshift(`The rules of ${ruleset} are used${input.recommended ? ", with Apiward's recommended ones" : ""}.`);
+      } catch (err) {
+        if (!(err instanceof RulesetError)) throw err;
+        configErrors.push({ path: ruleset, message: err.message });
+      }
+    }
   }
 
   // The playground's rules box: compiled last, so its definitions win.
@@ -364,10 +419,28 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
       ruleErrors.push({ path: "rules", message: d?.message ?? "not valid YAML", ...(d?.start !== undefined && parsed.doc ? lineOf(parsed.doc, d.start) : {}) });
     } else {
       const root = parsed.doc.root;
+      let r: Pick<ReturnType<typeof compileRules>, "rules" | "overrides"> = { rules: [], overrides: new Map() };
       const hasRulesKey = root.kind === "object" && at(root, ["rules"]) !== undefined;
       const node = hasRulesKey ? (at(root, ["rules"]) ?? root) : root;
-      const r = compileRules(node, { baseUri: "mem:///rules.yaml", formats: packIds, pointer: hasRulesKey ? ["rules"] : [] });
-      for (const e of r.errors) ruleErrors.push(problemAt(parsed.doc, "rules", e.pointer, e.message));
+      const names = node.kind === "object" ? node.entries.map((e) => e.key) : [];
+      const extended = root.kind === "object" && at(root, ["extends"]) !== undefined;
+      if (extended || (hasRulesKey && names.length > 0 && !names.some((n) => n.includes("/")))) {
+        // A Spectral ruleset, pasted as it is
+        const uri = uriOf("spectral.yaml");
+        try {
+          const found = spectral(uri, groups.some((g) => g.recommended), { read: (u) => (u === uri ? input.rules : memory.get(u)), name: (u) => (u === uri ? "Your rules" : pathOf(u)) });
+          ruleErrors.push(...found.problems("rules"));
+          if (found.needed) for (const g of groups) g.recommended = true;
+          r = found;
+        } catch (err) {
+          if (!(err instanceof RulesetError)) throw err;
+          ruleErrors.push({ path: "rules", message: err.message });
+        }
+      } else {
+        const own = compileRules(node, { baseUri: "mem:///rules.yaml", formats: packIds, pointer: hasRulesKey ? ["rules"] : [] });
+        for (const e of own.errors) ruleErrors.push(problemAt(parsed.doc, "rules", e.pointer, e.message));
+        r = own;
+      }
       const ids = new Set(r.rules.map((x) => x.meta.id));
       for (const g of groups) {
         g.rules = [...g.rules.filter((x) => !ids.has(x.meta.id)), ...r.rules];

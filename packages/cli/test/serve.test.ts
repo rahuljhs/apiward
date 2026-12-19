@@ -73,8 +73,8 @@ rules:
 `;
 
 describe("apiward serve: the service describes itself", () => {
-  for (const token of [false, true]) {
-    it(`in a description without problems (${token ? "with" : "without"} a token)`, async () => {
+  for (const token of [false, true, { scopes: ["apiward.check"], tokenUrl: "https://id.acme.io/token" }, { scopes: [] }]) {
+    it(`in a description without problems (token: ${JSON.stringify(token)})`, async () => {
       const text = JSON.stringify(describeService("1.0.0", token));
       const result = await check([{ id: "a", entry: "mem:///openapi.json" }], { host: new MemoryHost({ "mem:///openapi.json": text }), packs: [openapiPack], recommended: true });
       assert.deepEqual(result.apis[0]?.toolErrors, []);
@@ -340,5 +340,17 @@ describe("apiward serve: protection", () => {
     const r = await s.call("/v1/check", { spec: `{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"x-a":${"[".repeat(200_000)}${"]".repeat(200_000)}}` });
     assert.ok(r.status === 200 || r.status === 422, JSON.stringify(r.body).slice(0, 300));
     assert.equal((await s.call("/v1/check", spec())).status, 200);
+  });
+});
+
+describe("apiward serve: the report of a precheck", () => {
+  it("says what failed, where, and what to do", async () => {
+    const s = await start({ ".apiward.yaml": `${RULE}gate: { mandatory: [acme/summary, breaking-changes] }\n` });
+    const r = await s.call("/v1/precheck", { api: "orders", spec: spec("", 5), base: spec("", 10) });
+    assert.match(r.body.report, /^✖ orders did not pass\n\nacme\/summary\n  openapi\.yaml:\d+:\d+  Operations need a summary\n\nBreaking changes\n  openapi\.yaml:\d+:\d+  .*from 10 to 5\n  If it is intended, /);
+    const paths = Array.from({ length: 12 }, (_, i) => `  /x${i}: { get: { responses: { "200": { description: OK } } } }`).join("\n");
+    assert.match((await s.call("/v1/precheck", { spec: `${spec()}${paths}\n` })).body.report, /^✖ The API did not pass\n\nacme\/summary\n(?:  openapi.*\n){10}  … and 3 more\n/);
+    const fine = await s.call("/v1/precheck", { spec: spec().replace("operationId", "summary: List\n      operationId") });
+    assert.equal(fine.body.report, "✔ The API passed\n");
   });
 });

@@ -179,6 +179,11 @@ try {
   // 5. OpenAPI 3.2 and GraphQL.
   await evaluate("document.querySelector('[data-sample=kong]').click()");
   await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent === 'kong/security-enforced')`, "the Kong sample");
+  await evaluate("document.querySelector('[data-sample=spectral]').click()");
+  await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent === 'spectral/paths-kebab-case')`, "the Spectral sample");
+  p = await page();
+  expect(p.files.length === 2 && p.issues.some((i) => i.startsWith("spectral/must-have-owner")), "uses a Spectral ruleset as it is", p.issues.join("\n    "));
+  await shot("2-spectral");
   await evaluate("document.querySelector('[data-sample=cinema]').click()");
   await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent.startsWith('oas3.2/'))`, "the 3.2 sample");
   p = await page();
