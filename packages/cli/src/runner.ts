@@ -75,14 +75,28 @@ export async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly 
   }
 }
 
-/** Every built-in rule, by ID. */
-export function builtInRules(): Map<string, RuleMeta> {
+/** The rules of `choose` for every version, by ID. */
+function rulesOf(choose: (pack: FormatPack, version: string) => readonly Rule[]): Map<string, RuleMeta> {
   const metas = new Map<string, RuleMeta>();
   for (const pack of packs) {
     for (const version of ["2.0", "3.0.0", "3.1.0", "3.2.0", GRAPHQL_EDITION]) {
-      if (!pack.supports(version)) continue;
-      for (const rule of [...pack.compliance(version), ...(pack.recommended?.(version) ?? [])]) metas.set(rule.meta.id, rule.meta);
+      if (pack.supports(version)) for (const rule of choose(pack, version)) metas.set(rule.meta.id, rule.meta);
     }
   }
   return metas;
+}
+
+let compliance: ReadonlyMap<string, RuleMeta> | undefined;
+/** The rules that come from the specifications. */
+export function complianceRules(): ReadonlyMap<string, RuleMeta> {
+  return (compliance ??= rulesOf((pack, version) => pack.compliance(version)));
+}
+
+export function recommendedRules(): ReadonlyMap<string, RuleMeta> {
+  return rulesOf((pack, version) => pack.recommended?.(version) ?? []);
+}
+
+/** Every built-in rule, by ID. */
+export function builtInRules(): Map<string, RuleMeta> {
+  return new Map([...complianceRules(), ...recommendedRules()]);
 }

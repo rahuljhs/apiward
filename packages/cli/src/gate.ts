@@ -1,0 +1,94 @@
+/**
+ * What decides whether an API passes (`gate:` in the config). The owner of the rules lists the mandatory ones;
+ * everything else is reported and doesn't fail anything. Without a gate, errors and breaking changes do.
+ */
+import { severityFor, type CheckResult, type ConfigError, type DiffResult, type Gate, type Issue, type ProjectConfig, type Rule } from "@apiward/engine";
+import { ConfigProblem, type ProjectRun } from "./project.ts";
+import { complianceRules, recommendedRules } from "./runner.ts";
+
+/** Names for the list that aren't rules. */
+export const SPECIFICATION = "specification";
+export const BREAKING_CHANGES = "breaking-changes";
+
+/** Problems that keep a description from being read: then no rule could look at it, so it can't pass. */
+const UNREADABLE = /^(?:(?:yaml|json|graphql)\/(?:syntax|alias-limit)|[a-z]+\/file-unreadable|apiward\/(?:version-missing|unsupported-version))$/;
+
+export interface Failed {
+  readonly rule: string;
+  readonly places: number;
+}
+
+/** The gate for an API: its own, or else the one for all. */
+export function gateFor(config: ProjectConfig | undefined, api: string | undefined): Gate | undefined {
+  return config?.apis.find((a) => a.id === api)?.gate ?? config?.gate;
+}
+
+export function comparesMandatory(gate: Gate | undefined): boolean {
+  return gate === undefined || gate.mandatory.includes(BREAKING_CHANGES);
+}
+
+const covers = (entry: string, rule: string) => entry === rule || (entry.endsWith("/*") && rule.startsWith(entry.slice(0, -1)));
+
+/** Accepted by the owner of the rules. A description can't excuse itself from a mandatory rule with `x-apiward-waive`. */
+const accepted = (i: Issue) => i.suppressed !== undefined && !/\/x-apiward-waive \[\d+\]$/.test(i.suppressed.source ?? "");
+
+/** The mandatory rules that an API breaks, the most places first. */
+export function failedRules(issues: readonly Issue[], gate: Gate): Failed[] {
+  const specification = complianceRules();
+  const places = new Map<string, number>();
+  for (const i of issues) {
+    const unreadable = UNREADABLE.test(i.ruleId);
+    if (!unreadable && accepted(i)) continue;
+    if (unreadable || gate.mandatory.some((m) => covers(m, i.ruleId) || (m === SPECIFICATION && i.severity === "error" && specification.has(i.ruleId)))) places.set(i.ruleId, (places.get(i.ruleId) ?? 0) + 1);
+  }
+  return [...places].map(([rule, n]) => ({ rule, places: n })).sort((a, b) => b.places - a.places || (a.rule < b.rule ? -1 : 1));
+}
+
+/** Like `exitCode`, by each API's gate. */
+export function gatedExitCode(result: CheckResult, config: ProjectConfig | undefined): 0 | 1 | 3 {
+  if (result.apis.some((a) => a.toolErrors.length > 0)) return 3;
+  for (const a of result.apis) {
+    const gate = gateFor(config, a.api);
+    const fails = gate === undefined ? a.issues.some((i) => i.severity === "error" && i.suppressed === undefined) : failedRules(a.issues, gate).length > 0;
+    if (fails) return 1;
+  }
+  return 0;
+}
+
+/** The same changes, but none of them fails: the gate doesn't ask for that, or someone gave a reason. */
+export function allowBreaking(result: DiffResult, reason?: string): DiffResult {
+  const changes = result.changes.map((c) => (c.fails ? { ...c, fails: false, ...(reason !== undefined ? { acknowledged: { reason } } : {}) } : c));
+  const n = result.summary.failing;
+  return { ...result, changes, summary: { ...result.summary, failing: 0, ...(reason !== undefined ? { acknowledged: result.summary.acknowledged + n } : {}) } };
+}
+
+/** Throws if an entry names nothing that runs: a typo must not turn a mandatory rule into none. */
+export function verifyGates(config: ProjectConfig, run: ProjectRun, custom: readonly Rule[], options: { readonly context: string; readonly recommended: boolean }): void {
+  const errors: ConfigError[] = [];
+  const compliance = complianceRules();
+  const recommended = recommendedRules();
+  const settings = new Map([...compliance, ...(options.recommended ? recommended : []), ...custom.map((r) => [r.meta.id, r.meta] as const)].map(([id, meta]) => [id, meta.severity]));
+  const verify = (gate: Gate, at: readonly string[], api?: ProjectRun["apis"][number]) => {
+    const known = new Map(settings);
+    for (const r of api?.rules ?? []) known.set(r.meta.id, r.meta.severity);
+    gate.mandatory.forEach((entry, i) => {
+      if (entry === SPECIFICATION || entry === BREAKING_CHANGES) return;
+      const say = (message: string) => errors.push({ uri: config.uri, pointer: [...at, "mandatory", String(i)].map((s) => `/${s}`).join(""), message: `${[...at, "mandatory"].join(".")}: ${message}` });
+      const found = [...known.keys()].filter((id) => covers(entry, id));
+      if (found.length === 0) {
+        return void say(
+          [...recommended.keys()].some((id) => covers(entry, id)) ? `"${entry}" isn't in use; add apiward:recommended to extends` : `there is no rule "${entry}"; see apiward explain for the built-in ones, or use ${SPECIFICATION} or ${BREAKING_CHANGES}`,
+        );
+      }
+      const off = found.find((id) => !compliance.has(id) && severityFor(api?.overrides?.get(id) ?? run.overrides.get(id) ?? known.get(id) ?? "error", options.context) === "off");
+      if (off !== undefined) say(`"${off}" is turned off${api !== undefined ? ` for ${api.id}` : ""}, so it can't be mandatory`);
+    });
+  };
+  if (config.gate !== undefined) verify(config.gate, ["gate"]);
+  for (const api of run.apis) {
+    const own = config.apis.find((a) => a.id === api.id)?.gate;
+    if (own !== undefined) verify(own, ["apis", api.id, "gate"], api);
+    else if (config.gate !== undefined && api.overrides !== undefined) verify(config.gate, ["gate"], api);
+  }
+  if (errors.length > 0) throw new ConfigProblem(errors.filter((e, i) => errors.findIndex((x) => x.message === e.message) === i));
+}

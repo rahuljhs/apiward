@@ -16,7 +16,6 @@ import {
   parseWaivers,
   resolveUri,
   runRuleTests,
-  exitCode,
   PACK_FILE,
   CONFIG_FILES,
   formatJson,
@@ -31,6 +30,7 @@ import {
 } from "@apiward/engine";
 import { openapiPack, planUpgrade } from "@apiward/format-openapi";
 import { runServer } from "./lsp/server.ts";
+import { allowBreaking, comparesMandatory, failedRules, gatedExitCode, gateFor, verifyGates } from "./gate.ts";
 import { builtInRules, host, packs, prepare, today, VERSION, withProjectRules } from "./runner.ts";
 import { serve, ServeProblem } from "./serve/index.ts";
 import { convertRuleset, displaySource, findRuleset, renderPack, RulesetError } from "./spectral/convert.ts";
@@ -255,7 +255,7 @@ async function runServe(opts: CheckFlags): Promise<number> {
 }
 
 /** Run the project's APIs (from config) or ad-hoc files. */
-async function runProject(files: string[], opts: CheckFlags, from: Host = host, inputs?: Inputs): Promise<{ result: CheckResult; root: string; notes: string[] }> {
+async function runProject(files: string[], opts: CheckFlags, from: Host = host, inputs?: Inputs): Promise<{ result: CheckResult; root: string; notes: string[]; config?: ProjectConfig }> {
   const cwd = process.cwd();
   if (files.length > 0) {
     if (opts.api !== undefined) throw new UsageError("--api selects APIs from .apiward.yaml; don't combine it with file arguments");
@@ -284,20 +284,13 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
   for (const pattern of config.apis.flatMap((a) => a.files ?? [])) inputs?.addFolder(resolve(fileURLToPath(config.root), /^(?:[^*?[{]*\/)?/.exec(pattern)?.[0] ?? ""));
   const run = await prepare(config, opts.api ?? []);
   for (const uri of [...run.packFiles, ...run.modules.map((m) => m.module)]) inputs?.addFile(uri);
-  const result = await withProjectRules(run, (rules) =>
-    check(run.apis, {
-      host: from,
-      packs,
-      context: opts.context ?? config.context,
-      root: config.root,
-      rules,
-      overrides: run.overrides,
-      waivers: run.waivers,
-      today: today(),
-      recommended: run.recommended || opts.recommended === true,
-    }),
-  );
-  return { result, root: config.root, notes: run.notes };
+  const context = opts.context ?? config.context;
+  const recommended = run.recommended || opts.recommended === true;
+  const result = await withProjectRules(run, (rules) => {
+    verifyGates(config, run, rules, { context, recommended });
+    return check(run.apis, { host: from, packs, context, root: config.root, rules, overrides: run.overrides, waivers: run.waivers, today: today(), recommended });
+  });
+  return { result, root: config.root, notes: run.notes, config };
 }
 
 async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
@@ -309,7 +302,7 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
     if (opts.fix || opts.output !== undefined || format !== "text") throw new UsageError("--watch only shows results; it can't be combined with --fix, --output or --format");
     return runWatch(files, opts);
   }
-  const { result, root, notes, failed } = opts.fix ? await runFix(files, opts) : { ...(await runProject(files, opts)), failed: false };
+  const { result, root, notes, failed, config } = opts.fix ? await runFix(files, opts) : { ...(await runProject(files, opts)), failed: false };
 
   const toFile = opts.output !== undefined;
   const report =
@@ -317,12 +310,24 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
       ? formatJson(result)
       : format === "sarif"
         ? formatSarif(result, { toolVersion: VERSION, root })
-        : textReport(result, opts);
+        : textReport(result, opts) + gateReport(result, config);
 
   for (const n of notes) process.stderr.write(`apiward: ${n}\n`);
   if (toFile) await writeFile(resolve(cwd, opts.output as string), report);
   else process.stdout.write(report);
-  return failed ? 3 : exitCode(result);
+  return failed ? 3 : gatedExitCode(result, config);
+}
+
+/** Says what the gate makes of it: otherwise "2 errors" with exit code 0 is a riddle. */
+function gateReport(result: CheckResult, config: ProjectConfig | undefined): string {
+  return result.apis
+    .flatMap((a) => {
+      const gate = gateFor(config, a.api);
+      if (gate === undefined) return [];
+      const failed = failedRules(a.issues, gate);
+      return [failed.length === 0 ? `✔ ${a.api}: no mandatory rule fails\n` : `✖ ${a.api}: mandatory rules fail: ${failed.map((f) => `${f.rule} (${f.places})`).join(", ")}\n`];
+    })
+    .join("");
 }
 
 function textReport(result: CheckResult, opts: CheckFlags): string {
@@ -383,7 +388,7 @@ function configErrors(problem: ConfigProblem): string {
 }
 
 /** FR-RU-7: apply the fixes that need no decision. With `--dry-run` nothing is written and the result is that of the files as they are. */
-async function runFix(files: string[], opts: CheckFlags): Promise<{ result: CheckResult; root: string; notes: string[]; failed: boolean }> {
+async function runFix(files: string[], opts: CheckFlags): Promise<{ result: CheckResult; root: string; notes: string[]; failed: boolean; config?: ProjectConfig }> {
   const cwd = process.cwd();
   // Reports for programs stay clean
   const say = (line: string) => void ((opts.format ?? "text") === "text" ? process.stdout : process.stderr).write(`${line}\n`);
@@ -415,7 +420,7 @@ async function runFix(files: string[], opts: CheckFlags): Promise<{ result: Chec
   for (const f of shown) say(`${opts["dry-run"] ? "would fix" : "fixed"}  ${displayPath(f.uri, cwd)}:${f.line}  ${f.title}  (${f.ruleId})`);
   const count = `${shown.length} problem${shown.length === 1 ? "" : "s"} in ${written.size} file${written.size === 1 ? "" : "s"}`;
   say(shown.length === 0 ? "Nothing to fix automatically\n" : opts["dry-run"] ? `Would fix ${count}; nothing was written\n` : `✔ Fixed ${count}\n`);
-  return { result: (opts["dry-run"] ? (first as NonNullable<typeof first>) : (last as NonNullable<typeof last>)).result, root, notes, failed };
+  return { result: (opts["dry-run"] ? (first as NonNullable<typeof first>) : (last as NonNullable<typeof last>)).result, root, notes, failed, ...(last?.config !== undefined ? { config: last.config } : {}) };
 }
 
 /** Write APIs in a later version of OpenAPI. */
@@ -505,6 +510,7 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
   if (!["text", "json", "markdown"].includes(format)) throw new UsageError(`unknown format for diff: ${format}`);
   const cwd = process.cwd();
   let diffs: ApiDiff[];
+  let gates: ProjectConfig | undefined;
   if (files.length > 0) {
     if (files.length !== 2) throw new UsageError("diff needs two files (old, new), or --base <git-ref>");
     if (opts.base !== undefined) throw new UsageError("use either two files or --base, not both");
@@ -514,6 +520,7 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
   } else {
     if (opts.base === undefined) throw new UsageError("diff needs --base <git-ref> (e.g. origin/main), or two files");
     const config = await loadProject(opts);
+    gates = config;
     if (config === undefined) throw new UsageError('diff --base needs a project: run "apiward init" first, or pass two files');
     let base: GitRevisionHost;
     try {
@@ -532,6 +539,7 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
     diffs = await diffProject(config, packs, host, base, opts.api ?? [], today(), acknowledgements);
   }
 
+  diffs = diffs.map((d) => (d.result !== undefined && !comparesMandatory(gateFor(gates, d.api)) ? { ...d, result: allowBreaking(d.result) } : d));
   const out =
     format === "json"
       ? JSON.stringify({ version: 1, apis: diffs }, null, 2) + "\n"
