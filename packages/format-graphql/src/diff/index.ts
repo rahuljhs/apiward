@@ -60,6 +60,9 @@ export const GRAPHQL_CHANGE_KINDS: readonly ChangeKind[] = [
   k("directive-location-removed", { input: "breaking", none: "safe" }, "A directive can no longer be used at a location.", "Operations using it there stop validating."),
   k("directive-argument-added-required", { input: "breaking", none: "safe" }, "A directive got a required argument.", "Operations using the directive don't pass it."),
   k("directive-argument-removed", { input: "breaking", none: "safe" }, "A directive argument was removed.", "Operations passing it stop validating."),
+  k("directive-repeatable-removed", { input: "breaking", none: "safe" }, "A directive can no longer be repeated at one place.", "Operations that use it twice in one place stop validating."),
+  k("input-one-of-added", "breaking", "An input object became `@oneOf`.", "Clients that send several of its fields, or none, get validation errors."),
+  k("input-one-of-removed", "safe", "An input object is no longer `@oneOf`.", "Sending exactly one field is still accepted."),
   k("deprecation-added", "safe", "Something was marked @deprecated.", "Deprecation is a signal, not a change in behaviour."),
   k("deprecation-removed", "safe", "A @deprecated marker was removed.", "Deprecation is a signal, not a change in behaviour."),
 ];
@@ -129,6 +132,19 @@ function diff(input: DiffInput): RawChange[] {
     if (was !== undefined && now === undefined) add("deprecation-removed", "none", subject, `${subject} is no longer deprecated`, before.loc, after.loc);
   };
 
+  const compareInputValue = (subject: string, o: InputValue, n: InputValue) => {
+    compareRef(subject, "input", o.type, n.type, o.typeLoc, n.typeLoc);
+    const od = printValue(o.default);
+    const nd = printValue(n.default);
+    if (od === nd) return;
+    if (od !== undefined && nd !== undefined) add("default-value-changed", "input", subject, `Default of ${subject} changed from ${od} to ${nd}`, o.loc, n.loc);
+    else if (od !== undefined) {
+      if (n.type.endsWith("!")) add("reference-narrowed", "input", subject, `${subject} lost its default and is now required`, o.loc, n.loc);
+      else add("default-value-changed", "input", subject, `${subject} lost its default (${od})`, o.loc, n.loc);
+    } else if (o.type.endsWith("!")) add("reference-widened", "input", subject, `${subject} now has a default (${nd}) and is no longer required`, o.loc, n.loc);
+    else add("default-value-changed", "input", subject, `${subject} now has a default (${nd})`, o.loc, n.loc);
+  };
+
   const compareInputValues = (
     owner: string,
     olds: ReadonlyMap<string, InputValue>,
@@ -145,14 +161,7 @@ function diff(input: DiffInput): RawChange[] {
         add(`${what}-removed`, "input", label(name), `${noun} ${label(name)} was removed`, o.loc, ownerLocAfter);
         continue;
       }
-      compareRef(label(name), "input", o.type, n.type, o.typeLoc, n.typeLoc);
-      const od = printValue(o.default);
-      const nd = printValue(n.default);
-      if (od !== nd && od !== undefined && nd !== undefined) {
-        add("default-value-changed", "input", label(name), `Default of ${label(name)} changed from ${od} to ${nd}`, o.loc, n.loc);
-      } else if (od !== nd && od !== undefined && nd === undefined && n.type.endsWith("!")) {
-        add("reference-narrowed", "input", label(name), `${label(name)} lost its default and is now required`, o.loc, n.loc);
-      }
+      compareInputValue(label(name), o, n);
       compareDeprecation(label(name), o, n);
     }
     for (const [name, n] of news) {
@@ -197,6 +206,9 @@ function diff(input: DiffInput): RawChange[] {
       if (!o.fields.has(fname)) add("field-added", "output", `${name}.${fname}`, `Field ${name}.${fname}: ${nf.type} was added`, o.loc, nf.loc);
     }
     // Input fields
+    const oneOf = (t: TypeDef) => t.kind === "INPUT_OBJECT" && t.directives.some((d) => d.name === "oneOf");
+    if (!oneOf(o) && oneOf(n)) add("input-one-of-added", "input", name, `${name} became @oneOf: clients must now send exactly one of its fields`, o.loc, n.loc);
+    if (oneOf(o) && !oneOf(n)) add("input-one-of-removed", "input", name, `${name} is no longer @oneOf`, o.loc, n.loc);
     compareInputValues(name, o.inputFields, n.inputFields, "input-field", o.loc, n.loc);
     // Enum values
     const dir = enumDirsB.get(name) ?? enumDirsA.get(name) ?? "none";
@@ -248,8 +260,12 @@ function diff(input: DiffInput): RawChange[] {
     for (const l of o.locations) {
       if (!n.locations.has(l)) add("directive-location-removed", EXECUTABLE_LOCATIONS.has(l) ? "input" : "none", `@${name}:${l}`, `@${name} can no longer be used on ${l}`, o.loc, n.loc);
     }
+    if (o.repeatable && !n.repeatable) add("directive-repeatable-removed", dir, `@${name}`, `@${name} can no longer be repeated`, o.loc, n.loc);
     for (const [arg, oa] of o.args) {
-      if (!n.args.has(arg)) add("directive-argument-removed", dir, `@${name}(${arg})`, `Argument ${arg} of @${name} was removed`, oa.loc, n.loc);
+      const na = n.args.get(arg);
+      if (na !== undefined) {
+        if (dir === "input") compareInputValue(`@${name}(${arg})`, oa, na); // others are only used in the schema itself
+      } else add("directive-argument-removed", dir, `@${name}(${arg})`, `Argument ${arg} of @${name} was removed`, oa.loc, n.loc);
     }
     for (const [arg, na] of n.args) {
       if (!o.args.has(arg) && na.type.endsWith("!") && na.default === undefined) {

@@ -234,7 +234,7 @@ Directions: `input` is data clients send (requests), `output` is data clients re
 | `webhook-added` | safe | A webhook was added | Existing subscribers are unaffected. |  |
 | `webhook-removed` | breaking | A webhook was removed | Subscribers stop receiving events they rely on. | Keep sending it, mark it deprecated and tell subscribers when it stops. |
 
-## GraphQL breaking-change kinds (28)
+## GraphQL breaking-change kinds (31)
 
 | Change | Classification | Description | Why | What to do instead |
 |---|---|---|---|---|
@@ -248,6 +248,7 @@ Directions: `input` is data clients send (requests), `output` is data clients re
 | `directive-argument-removed` | input: breaking, none: safe | A directive argument was removed. | Operations passing it stop validating. | Keep the argument, and ignore its value. |
 | `directive-location-removed` | input: breaking, none: safe | A directive can no longer be used at a location. | Operations using it there stop validating. | Keep the location until no query uses the directive there. |
 | `directive-removed` | input: breaking, none: safe | A directive was removed. | Operations using an executable directive stop validating; type-system directives don't affect clients. | Keep the directive until no query uses it, even if it does nothing. |
+| `directive-repeatable-removed` | input: breaking, none: safe | A directive can no longer be repeated at one place. | Operations that use it twice in one place stop validating. | Keep it `repeatable`, and ignore the uses after the first. |
 | `enum-value-added` | output: risky, input: safe, both: risky, none: safe | An enum value was added. | Clients reading the enum may not handle the new value (exhaustive switches). | Tell clients before you return the new value, so that they can handle it. |
 | `enum-value-removed` | output: safe, input: breaking, both: breaking, none: safe | An enum value was removed. | Clients sending the value get validation errors; clients reading it just never see it. | Keep the value, and mark it `@deprecated` with the one that replaces it. |
 | `field-added` | safe | A field was added to an object or interface. | Clients only receive fields they select. |  |
@@ -255,6 +256,8 @@ Directions: `input` is data clients send (requests), `output` is data clients re
 | `input-field-added-optional` | safe | An optional input field was added. | Existing clients keep working. |  |
 | `input-field-added-required` | breaking | A required input field (non-null, no default) was added. | Existing clients don't send it and fail. | Make it optional, or give it a default value. |
 | `input-field-removed` | breaking | A field was removed from an input object. | Clients sending the field get validation errors. | Keep the field, mark it `@deprecated` and ignore its value. |
+| `input-one-of-added` | breaking | An input object became `@oneOf`. | Clients that send several of its fields, or none, get validation errors. | Add a new input type with `@oneOf`, and mark the old one's argument `@deprecated`. |
+| `input-one-of-removed` | safe | An input object is no longer `@oneOf`. | Sending exactly one field is still accepted. |  |
 | `interface-added` | safe | A type now implements another interface. | Existing operations are unaffected. |  |
 | `interface-removed` | breaking | A type no longer implements an interface. | Fragments spreading the interface on this type stop validating. | Keep implementing the interface until no query uses it for this type. |
 | `reference-changed` | breaking | A field, argument or input field changed to an incompatible type. | Both readers and senders see a different type. | Add a new field or argument with the new type, and mark the old one `@deprecated`. |
