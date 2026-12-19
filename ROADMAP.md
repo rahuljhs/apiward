@@ -49,7 +49,9 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] Spectral ruleset import (`apiward import spectral`)
 - [x] `apiward serve`: the checks over HTTP, for teams to run themselves ([docs/service.md](docs/service.md))
 - [ ] Service: named rule sets, `POST /v1/rules/test`, a Docker image, and a guide with a gateway example
-- [ ] New-user test: run `init`, `check` and `diff` on the real history of about 10 open-source projects that publish an API description (locally, nothing is posted to them), and fix what is confusing, noisy or wrong
+- [ ] `gate:` in the config, for `precheck` and `check`: the owner of the rules says what passes (limits for breaking changes and errors, and a minimum score with a cost per rule, taken off once per rule). Limits come first, so a good score can't hide a breaking change; a request can't change it; the reasons say what cost points, and how to accept an intended breaking change
+- [ ] A central service for many teams: the central team owns the policy, each API team its accepted changes. A request sends the description, the API's name and the team's own accepted changes (from its repository, with reasons), never rules; the result lists what was accepted, and a failure says what to add. Teams may accept breaking changes but no specification errors; the policy can restrict that, require deprecation before removal, and decide whether `x-apiward-waive` counts
+- [x] New-user test: run `init`, `check` and `diff` on the real history of about 10 open-source projects that publish an API description (locally, nothing is posted to them), and fix what is confusing, noisy or wrong
 
 ## Phase 5: v1.2, reviewers and the web (playground moved ahead of Phase 4, 2026-12-18)
 - [x] Static web playground on GitHub Pages: drop a folder, paste or open by URL; config, custom rules, waivers, baselines, share links, SARIF; browser-tested in CI (D2) ✔
