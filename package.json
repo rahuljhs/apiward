@@ -18,6 +18,7 @@
     "ci": "npm run typecheck && npm run check:deps && npm test && npm run check:docs",
     "apiward": "node packages/cli/src/main.ts",
     "diff:corpus": "node scripts/diff-corpus.ts",
+    "upgrade:corpus": "node scripts/upgrade-corpus.ts",
     "corpus:fetch": "node scripts/corpus.ts fetch",
     "corpus": "node scripts/corpus.ts",
     "history:fetch": "node scripts/history.ts fetch",

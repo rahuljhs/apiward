@@ -1,4 +1,4 @@
-import { at, get, PairGuard, PairMemo, toValue, type ApiGraph, type Located, type Node } from "@apiward/engine";
+import { at, get, PairGuard, PairMemo, toValue, type ApiGraph, type Located, type Node, type ObjectNode } from "@apiward/engine";
 
 import { isUnchecked, splitRef } from "../assemble.ts";
 
@@ -85,6 +85,7 @@ interface View {
   /** Further definitions of a property by other `allOf` members; they apply as well. */
   readonly more: Map<string, Located[]>;
   readonly required: Set<string>;
+  readonly nullable: boolean;
   /** The first of its references that can't be followed. */
   readonly lost: ReturnType<typeof lostRef>;
 }
@@ -113,12 +114,56 @@ function combine(parts: readonly Located[]): Located {
   return { ...first, node: at.node };
 }
 
+/** A schema that only allows null. */
+function isNull(node: Node): boolean {
+  if (node.kind !== "object" || node.entries.some((e) => e.key !== "type" && !ANNOTATION_KEYS.has(e.key))) return false;
+  const type = get(node, "type");
+  const only = type?.kind === "array" && type.items.length === 1 ? type.items[0] : type;
+  return only?.kind === "scalar" && only.value === "null";
+}
+
+const nullUnions = new WeakMap<Node, { readonly keyword: string; readonly rest: ObjectNode; readonly value: number | undefined } | null>();
+
+/**
+ * `anyOf: [X, { type: "null" }]` is how 3.1 says that X is nullable. `rest` is the schema with
+ * `nullable: true` instead of the null variant, and `value` is X if that is the only variant left.
+ */
+function withoutNull(loc: Located): { readonly rest: Located; readonly value: Located | undefined } | undefined {
+  const { node } = loc;
+  let known = nullUnions.get(node);
+  if (known === undefined) {
+    known = null;
+    for (const keyword of ["anyOf", "oneOf"]) {
+      const list = get(node, keyword);
+      if (node.kind !== "object" || list?.kind !== "array") continue;
+      const values = list.items.flatMap((x, i) => (isNull(x) ? [] : [i]));
+      // With several variants left, they need to keep their places
+      if (values.length === 0 || values.length === list.items.length || (values.length > 1 && values.at(-1) !== values.length - 1)) continue;
+      const nullable = list.items.find(isNull) as ObjectNode;
+      const entries = node.entries.flatMap((e) => (e.key !== keyword ? [e] : values.length === 1 ? [] : [{ ...e, value: { ...list, items: list.items.slice(0, values.length) } }]));
+      const rest: ObjectNode = { ...node, entries: [...entries, { key: "nullable", keyRange: nullable.range, value: { kind: "scalar", value: true, range: nullable.range } }] };
+      known = { keyword, rest, value: values.length === 1 ? values[0] : undefined };
+      break;
+    }
+    nullUnions.set(node, known);
+  }
+  if (known === null) return undefined;
+  const { keyword, rest, value } = known;
+  const list = get(node, keyword);
+  return { rest: { ...loc, node: rest }, value: value === undefined || list?.kind !== "array" ? undefined : child(loc, [keyword, value], list.items[value] as Node) };
+}
+
 function layersOf(graph: ApiGraph, loc: Located, out: Located[], seen: Set<Node>): void {
   if (out.length >= MAX_LAYERS || seen.has(loc.node) || loc.node.kind !== "object") return;
   seen.add(loc.node);
   const parts = combined.get(loc.node);
   if (parts !== undefined) return parts.forEach((p) => layersOf(graph, p, out, seen));
-  out.push(loc);
+  const orNull = withoutNull(loc);
+  if (orNull !== undefined) {
+    out.push(orNull.rest);
+    if (orNull.value !== undefined) layersOf(graph, orNull.value, out, seen);
+    loc = orNull.rest;
+  } else out.push(loc);
   const ref = refOf(loc.node);
   if (ref !== undefined) {
     const t = graph.resolve(loc.doc, ref);
@@ -154,7 +199,43 @@ function viewOf(graph: ApiGraph, loc: Located): View {
   }
   let lost: View["lost"];
   for (const l of layers) lost ??= lostRef(graph, l);
-  return { layers, properties, more, required, lost };
+  return { layers, properties, more, required, nullable: allowsNull(graph, loc) === true, lost };
+}
+
+const says = (node: Node, key: string) => {
+  const flag = get(node, key);
+  return flag?.kind === "scalar" && flag.value === true;
+};
+const saysNullable = (node: Node) => says(node, "nullable") || says(node, "x-nullable");
+
+/**
+ * Whether null is allowed; undefined if nothing is said about it. `nullable: true` counts for
+ * everything inside its schema, as tools read it, also when it is an `allOf` member of its own.
+ * Otherwise all parts have to allow null.
+ */
+function allowsNull(graph: ApiGraph, loc: Located, depth = 0): boolean | undefined {
+  const { node } = loc;
+  if (depth > MAX_LAYERS || node.kind !== "object") return undefined;
+  if (saysNullable(node)) return true;
+  const union = withoutNull(loc);
+  // Exactly one variant of a `oneOf` may match, so null is out when two allow it
+  if (union !== undefined) return !(get(node, "oneOf") !== undefined && union.value !== undefined && allowsNull(graph, union.value, depth + 1) === true);
+  let parts = combined.get(node);
+  let own: boolean | undefined;
+  if (parts === undefined) {
+    const type = get(node, "type");
+    const names = type?.kind === "array" ? type.items : type === undefined ? [] : [type];
+    if (names.length > 0) own = names.some((t) => t.kind === "scalar" && t.value === "null");
+    if (own === false) return false;
+    const ref = refOf(node);
+    const target = ref === undefined ? undefined : graph.resolve(loc.doc, ref);
+    const allOf = get(node, "allOf");
+    const members = allOf?.kind === "array" ? allOf.items.map((item, i) => child(loc, ["allOf", i], item)) : [];
+    if (members.some((m) => saysNullable(m.node) && ["type", "$ref", "allOf", "oneOf", "anyOf"].every((k) => get(m.node, k) === undefined))) return true;
+    parts = target === undefined ? members : [target, ...members];
+  }
+  const all = parts.map((p) => allowsNull(graph, p, depth + 1));
+  return all.includes(false) ? false : all.includes(true) ? true : own;
 }
 
 export type Shape = "primitive" | "array" | "object";
@@ -261,19 +342,29 @@ function firstValue(view: View, key: string): unknown {
   return f?.node.kind === "scalar" ? f.node.value : f === undefined ? undefined : toValue(f.node);
 }
 
+/** The lowest or highest number that is allowed, in whichever way it is written. */
+function limitOf(view: View, upper: boolean): { readonly value: number; readonly exclusive: boolean } | undefined {
+  const [inclusive, exclusive] = upper ? ["maximum", "exclusiveMaximum"] : ["minimum", "exclusiveMinimum"];
+  const limit = scalar(view, inclusive as string);
+  const other = scalar(view, exclusive as string);
+  const a = typeof limit === "number" ? { value: limit, exclusive: other === true } : undefined;
+  const b = typeof other === "number" ? { value: other, exclusive: true } : undefined;
+  if (a === undefined || b === undefined) return a ?? b;
+  return (upper ? b.value <= a.value : b.value >= a.value) ? b : a;
+}
+
 /** Declared types without "null"; undefined means any type, none that the layers contradict each other. */
 function typesOf(view: View): { types: Set<string> | undefined; nullable: boolean } {
   let types: Set<string> | undefined;
-  let nullType: boolean | undefined;
   for (const { node: t } of all(view, "type")) {
     const own = new Set(t.kind === "array" ? t.items.flatMap((i) => (i.kind === "scalar" && typeof i.value === "string" ? [i.value] : [])) : t.kind === "scalar" && typeof t.value === "string" ? [t.value] : []);
     if (own.size === 0) continue;
-    nullType = nullType !== false && own.delete("null");
+    own.delete("null");
     if (own.size === 0) continue; // only null
     const before = types;
     types = before === undefined ? own : new Set([...[...before].filter((x) => covered(x, own)), ...[...own].filter((x) => covered(x, before))]);
   }
-  return { types, nullable: scalar(view, "nullable") === true || scalar(view, "x-nullable") === true || nullType === true };
+  return { types, nullable: view.nullable };
 }
 
 function covered(type: string, by: Set<string>): boolean {
@@ -602,6 +693,10 @@ export class SchemaDiffer {
     };
     const be = enumOf(bv);
     const ae = enumOf(av);
+    // With `nullable: true`, null is meant even if the enum doesn't list it
+    for (const [own, view, other] of [[be, bv, ae], [ae, av, be]] as const) {
+      if (own !== undefined && other?.includes("null") === true && !own.includes("null") && (scalar(view, "nullable") === true || scalar(view, "x-nullable") === true)) own.push("null");
+    }
     if (be !== undefined && ae !== undefined) {
       const as = new Set(ae);
       const bs = new Set(be);
@@ -623,12 +718,14 @@ export class SchemaDiffer {
       const desc = y === undefined ? `${key} ${x} was removed` : x === undefined ? `${key} ${y} was added` : `${key} changed from ${x} to ${y}`;
       add(tighter ? "constraint-tightened" : "constraint-loosened", desc, key);
     };
-    for (const key of UPPER) bound(key, true);
-    for (const key of LOWER) bound(key, false);
+    const sameLimit = (upper: boolean) => json(limitOf(bv, upper)) === json(limitOf(av, upper));
+    const written = new Set([...(sameLimit(true) ? ["maximum", "exclusiveMaximum"] : []), ...(sameLimit(false) ? ["minimum", "exclusiveMinimum"] : [])]);
+    for (const key of UPPER) if (!written.has(key)) bound(key, true);
+    for (const key of LOWER) if (!written.has(key)) bound(key, false);
     for (const [key, upper] of [["exclusiveMaximum", true], ["exclusiveMinimum", false]] as const) {
       const x = scalar(bv, key);
       const y = scalar(av, key);
-      if (x === y) continue;
+      if (x === y || written.has(key)) continue;
       if (typeof x === "number" || typeof y === "number") bound(key, upper);
       else if (y === true) add("constraint-tightened", `${key} was set`);
       else if (x === true) add("constraint-loosened", `${key} was unset`);
