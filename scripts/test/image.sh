@@ -40,6 +40,16 @@ echo "— no rate limit"
 sed -i.bak '/rate-limiting/d' "$work/kong-tags.yaml"
 fails "$work/deploy.sh"
 grep -q '^acme/rate-limit' "$work/out"
+echo "— changed rules"
+cp -R "$work/rules" "$work/new-rules"
+mkdir "$work/specs"
+cp examples/kong/openapi.yaml "$work/specs/orders.yaml"
+"$work/test-rules.sh" "$work/new-rules" "$work/specs" > "$work/out"
+grep -q '^✔ None of the 1 API' "$work/out"
+sed 's#x-kong-plugin-rate-limiting, function#x-acme-owner, function#' "$work/rules/.apiward.yaml" > "$work/new-rules/.apiward.yaml"
+echo "x-kong-plugin-rate-limiting: { config: { minute: 60, policy: local } }" >> "$work/specs/orders.yaml"
+"$work/test-rules.sh" "$work/new-rules" "$work/specs" kong > "$work/out" || true
+grep -q 'acme/rate-limit failed in 1 place' "$work/out" || { cat "$work/out"; exit 1; }
 echo "— no token"
 APIWARD_TOKEN=wrong fails "$work/deploy.sh"
 

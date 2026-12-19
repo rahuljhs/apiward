@@ -132,6 +132,7 @@ Extensions such as `x-kong-…` or `x-amazon-apigateway-…`, and servers, don't
 | `POST /v1/diff` | Changes from `base` to `spec` |
 | `POST /v1/compare` | A backend, and what a gateway publishes of it |
 | `POST /v1/upgrade` | The description in a later OpenAPI version (`to`: 3.0, 3.1 or 3.2) |
+| `POST /v1/rules/test` | [What changed rules would mean](#try-changed-rules-first), before they are in use |
 | `GET /v1/rules` | The rules in use, yours included, and their revision. `?ruleset=kong` lists those of a rule set |
 | `GET /healthz` | For load balancers and containers |
 | `GET /openapi.json` | All of this in OpenAPI 3.1, to generate a client from |
@@ -169,7 +170,7 @@ rules:
     then: { field: summary, function: truthy }
 ```
 
-There is no endpoint to change rules: whoever can call the service could then turn off the rule that stops them.
+There is no endpoint to change rules: whoever can call the service could then turn off the rule that stops them. You can [try changed rules](#try-changed-rules-first) though.
 
 When a file in the folder changes, for example after `git pull`, the service loads the rules again without a restart. If there is a mistake in them, it logs it and goes on with the last good ones. `GET /v1/rules` then lists the `mistakes`, and `upToDate` in `GET /healthz` is false. Each result has the `revision` of the rules it was made with. The same files have the same revision on every machine.
 
@@ -178,6 +179,47 @@ When a file in the folder changes, for example after `git pull`, the service loa
 If your style guide is a Spectral ruleset, [use it as it is](from-spectral.md#use-it-as-it-is): `extends: [./payments.spectral.yaml]`.
 
 Rules in TypeScript need Node 26 or later, as they do elsewhere.
+
+## Try changed rules first
+
+A stricter rule can stop teams that did nothing wrong. `POST /v1/rules/test` says which APIs would start to fail, before the rule is in use:
+
+```json
+{
+  "rules": { "files": { ".apiward.yaml": "…", "payments.spectral.yaml": "…" } },
+  "specs": [
+    { "api": "orders", "spec": "…" },
+    { "api": "orders", "ruleset": "kong", "spec": "…" }
+  ]
+}
+```
+
+`rules` can also be just the text of `.apiward.yaml`. The service checks each description with its own rules and with the changed ones, and compares:
+
+```
+✖ 1 of 12 APIs would start to fail
+
+orders
+  acme/operation-summary failed in 3 places
+
+Rules
+  + acme/operation-summary
+    mandatory: acme/operation-summary
+```
+
+That is the `report`. `pass` is false if an API would start to fail, `apis` has the result of each one (`newly-fails`, `still-passes`, …) with its `newIssues`, and `rules` lists what was added or removed, became mandatory or got another severity.
+
+[`examples/kong/test-rules.sh`](../examples/kong/test-rules.sh) does it for a folder of rules and a folder of descriptions, such as in the pull request that changes the rules:
+
+```bash
+./test-rules.sh ./api-rules ./descriptions          # or with a rule set: … kong
+```
+
+- **Nothing changes in the service.** The rules in the request are used for that request and then forgotten.
+- **Send the descriptions along.** The service keeps none. Take them from the teams' repositories or your API catalog, and send several requests if there are many: each has to fit into `--timeout` and `--max-body`.
+- Waivers and baselines that you don't send are those of the service.
+- Breaking changes aren't looked for, because rules have no part in them.
+- Rules in TypeScript only run if the service has the same ones already, since a request can't bring code. For new ones, and for packs from npm, start a second service with the new rules and compare the results.
 
 ## Who can use it
 
