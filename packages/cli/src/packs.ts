@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { loadPackManifest, PACK_FILE, parseNpmRef, parseYaml, satisfies, toValue, viewPointer, type ConfigError, type Document, type PackManifest, type ProjectConfig } from "@apiward/engine";
 import { hasApiwardRules, namespaceOf, openapiPack, RulesetError, useRuleset, type RulesetInUse } from "@apiward/format-openapi";
-import { onDisk } from "./spectral.ts";
+import { readFile, rulesetFiles } from "./spectral.ts";
 
 const globAsync = promisify(glob) as (pattern: string | string[], options: { cwd: string }) => Promise<string[]>;
 
@@ -47,13 +47,27 @@ export interface PackSet {
   readonly errors: ConfigError[];
 }
 
+/** Where packs are read from: the disk, or the files of a request to the service. */
+export interface PackFiles {
+  readonly read: (path: string) => string | undefined;
+  readonly glob: (patterns: readonly string[], dir: string) => Promise<string[]>;
+  /** The folder of an installed npm package. Without it, there are none here. */
+  readonly installed?: (name: string, from: string) => string | undefined;
+}
+
+const DISK: PackFiles = {
+  read: readFile,
+  glob: (patterns, dir) => globAsync([...patterns], { cwd: dir }),
+  installed: findNodeModule,
+};
+
 /** The built-in packs besides apiward:recommended. */
 export const OPTIONAL_PACKS: readonly string[] = Object.keys(openapiPack.optional ?? {});
 
 export const LOCK_FILE = "apiward.lock";
 
 /** Resolve `extends` (FR-RU-8, D5): apiward:recommended, local folders, npm packages. */
-export async function resolvePacks(config: ProjectConfig, engineVersion: string): Promise<PackSet> {
+export async function resolvePacks(config: ProjectConfig, engineVersion: string, files: PackFiles = DISK): Promise<PackSet> {
   const set: { recommended: boolean; optional: string[]; packs: ResolvedPack[]; layers: RuleLayer[]; modules: string[]; notes: string[]; files: string[]; errors: ConfigError[] } = {
     recommended: false,
     optional: [],
@@ -89,9 +103,10 @@ export async function resolvePacks(config: ProjectConfig, engineVersion: string)
     let source: ResolvedPack["source"];
     const npm = parseNpmRef(ref);
     if (npm !== undefined) {
-      const found = findNodeModule(npm.name, fromDir);
+      if (files.installed === undefined) return void fail(`"${ref}": packs from npm can't be tried here; start a second service with the new rules for that`);
+      const found = files.installed(npm.name, fromDir);
       if (found === undefined) return void fail(`pack ${npm.name} is not installed; run: npm install --save-dev ${npm.name}`);
-      const installed = (JSON.parse(readFileSync(join(found, "package.json"), "utf8")) as { version?: string }).version ?? "0.0.0";
+      const installed = (JSON.parse(files.read(join(found, "package.json")) ?? "{}") as { version?: string }).version ?? "0.0.0";
       if (!satisfies(installed, npm.range)) return void fail(`${npm.name}@${installed} is installed, but the config asks for ${npm.range}`);
       dir = found;
       source = "npm";
@@ -105,9 +120,10 @@ export async function resolvePacks(config: ProjectConfig, engineVersion: string)
     if (done.has(dir)) return;
     if (visiting.includes(dir)) return void fail(`packs extend each other in a cycle: ${[...visiting, dir].map((d) => relative(configDir, d) || ".").join(" → ")}`);
     const manifestPath = join(dir, PACK_FILE);
-    if (!existsSync(manifestPath)) return void fail(`${ref}: no ${PACK_FILE} in ${relative(configDir, dir) || dir}`);
+    const manifestText = files.read(manifestPath);
+    if (manifestText === undefined) return void fail(`${ref}: no ${PACK_FILE} in ${relative(configDir, dir) || dir}`);
     const uri = pathToFileURL(manifestPath).href;
-    const { manifest, errors } = loadPackManifest(readFileSync(manifestPath, "utf8"), uri);
+    const { manifest, errors } = loadPackManifest(manifestText, uri);
     if (manifest === undefined) {
       set.errors.push(...errors);
       return;
@@ -126,12 +142,12 @@ export async function resolvePacks(config: ProjectConfig, engineVersion: string)
     if (Object.keys(manifest.rules).length > 0) {
       set.layers.push({ defs: manifest.rules, doc: manifest.doc, uri, pointer: ["rules"], baseUri: uri });
     }
-    for (const rel of (await globAsync([...manifest.ruleFiles], { cwd: dir })).sort()) {
+    for (const rel of (await files.glob(manifest.ruleFiles, dir)).sort()) {
       const file = resolve(dir, rel);
       hashed.push(file);
       if (/\.(ya?ml|json)$/i.test(file)) {
         const fileUri = pathToFileURL(file).href;
-        const parsed = parseYaml(readFileSync(file, "utf8"), fileUri);
+        const parsed = parseYaml(files.read(file) ?? "", fileUri);
         const value = parsed.doc ? toValue(parsed.doc.root) : undefined;
         const defs = isRecord(value) && isRecord(value["rules"]) ? value["rules"] : isRecord(value) ? value : undefined;
         if (parsed.doc === undefined || defs === undefined) {
@@ -144,7 +160,7 @@ export async function resolvePacks(config: ProjectConfig, engineVersion: string)
       }
     }
     done.add(dir);
-    set.packs.push({ ref, manifest, dir, source, integrity: integrity(dir, hashed) });
+    set.packs.push({ ref, manifest, dir, source, integrity: integrity(dir, hashed, files) });
   };
 
   /** A Spectral ruleset, used as it is. */
@@ -158,12 +174,12 @@ export async function resolvePacks(config: ProjectConfig, engineVersion: string)
     if (other !== undefined) return fail(`the rules of ${other} and ${name} would both be called "${namespace}/…"; rename one of the files`);
     namespaces.set(namespace, name);
     const uri = pathToFileURL(file).href;
-    const files = onDisk((path) => relative(configDir, path).split(sep).join("/"));
-    if (hasApiwardRules(parseYaml(files.read(uri) ?? "", uri).doc)) return fail(`${name} has Apiward rules; put it in a folder with an ${PACK_FILE}, and extend the folder`);
+    const from = rulesetFiles(files.read, (path) => relative(configDir, path).split(sep).join("/"));
+    if (hasApiwardRules(parseYaml(from.read(uri) ?? "", uri).doc)) return fail(`${name} has Apiward rules; put it in a folder with an ${PACK_FILE}, and extend the folder`);
     let found: RulesetInUse;
     try {
       const recommendedRules = (openapiPack.recommended?.("3.1.0") ?? []).map((r) => r.meta.id);
-      found = useRuleset(uri, files, { namespace, recommendedRules, recommended: config.extends.includes("apiward:recommended") });
+      found = useRuleset(uri, from, { namespace, recommendedRules, recommended: config.extends.includes("apiward:recommended") });
     } catch (err) {
       if (!(err instanceof RulesetError)) throw err;
       return fail(err.message);
@@ -192,12 +208,12 @@ function findNodeModule(name: string, dir: string): string | undefined {
   }
 }
 
-function integrity(dir: string, files: readonly string[]): string {
+function integrity(dir: string, files: readonly string[], from: PackFiles): string {
   const h = createHash("sha256");
   for (const f of [...files].sort()) {
     h.update(relative(dir, f).split(sep).join("/"));
     h.update("\0");
-    h.update(readFileSync(f));
+    h.update(from.read(f) ?? "");
     h.update("\0");
   }
   return `sha256-${h.digest("base64")}`;

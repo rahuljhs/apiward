@@ -143,7 +143,7 @@ export async function serve(options: ServeOptions): Promise<number> {
       const gate = (ruleset === null ? snapshot.config?.gate : snapshot.config?.rulesets[ruleset]?.gate) ?? null;
       return json(200, { version: 1, engine: VERSION, revision: snapshot.revision, loadedAt: snapshot.loadedAt, context: snapshot.context, mistakes, apis: ready.apis, notes: ready.notes, rulesets: names, ruleset, gate, rules: ready.rules[ruleset ?? ""] });
     }
-    const operation = /^\/v1\/([a-z]+)$/.exec(path)?.[1];
+    const operation = /^\/v1\/([a-z]+(?:\/test)?)$/.exec(path)?.[1];
     if (operation === undefined || !Object.hasOwn(OPERATIONS, operation)) throw new RequestProblem(404, `there is nothing at ${path}; /openapi.json describes this service`);
     allow("POST");
     const type = (req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
