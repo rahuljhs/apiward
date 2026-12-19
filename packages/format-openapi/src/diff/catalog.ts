@@ -44,6 +44,8 @@ interface Param {
   readonly name: string;
   readonly in: string;
   readonly loc: Located;
+  /** Its entry in the operation's or path's own list, which can be a `$ref`. */
+  readonly use: Located;
   /** For a property of a querystring form: whether it's required, and its schema. */
   readonly property?: { readonly required: boolean; readonly schema: Located };
 }
@@ -167,7 +169,8 @@ class OpenApiDiff {
       const list = get(owner, "parameters");
       if (list?.kind !== "array") continue;
       list.items.forEach((item, i) => {
-        const p = derefPure(graph, loc(ownerLoc, ["parameters", i], item));
+        const use = loc(ownerLoc, ["parameters", i], item);
+        const p = derefPure(graph, use);
         const name = getString(p.node, "name");
         const where = getString(p.node, "in");
         if (name === undefined || where === undefined) return;
@@ -178,7 +181,7 @@ class OpenApiDiff {
           if (idx >= 0) key = `path:#${idx}`;
         }
         if (where === "querystring") key = where; // at most one, and its name is never sent
-        byKey.set(key, { key, name, in: where, loc: p }); // operation level overrides path level
+        byKey.set(key, { key, name, in: where, loc: p, use }); // operation level overrides path level
       });
     }
     return [...byKey.values()];
@@ -212,7 +215,7 @@ class OpenApiDiff {
     const desc = (p: Param) => `${p.in} parameter "${p.name}"`;
     const subj = (p: Param) => `${opSubject} ${p.in} ${p.in === "path" ? p.key.slice(5) : p.name}`;
     for (const p of m.removed) {
-      this.push({ kind: "request-parameter-removed", direction: "input", message: `${cap(desc(p))} was removed from ${group}`, subject: subj(p), group, before: p.loc, after: ao.loc });
+      this.push({ kind: "request-parameter-removed", direction: "input", message: `${cap(desc(p))} was removed from ${group}`, subject: subj(p), group, before: p.use, after: ao.loc });
     }
     for (const p of m.added) {
       const req = required(p);
@@ -223,7 +226,7 @@ class OpenApiDiff {
         subject: subj(p),
         group,
         before: bo.loc,
-        after: p.loc,
+        after: p.use,
       });
     }
     for (const [bp, ap] of m.matched) {
@@ -256,11 +259,11 @@ class OpenApiDiff {
     if (bb === undefined && ab === undefined) return;
     if (bb === undefined && ab !== undefined) {
       const req = isTrue(get(ab.node, "required"));
-      this.push({ kind: req ? "request-body-required-added" : "request-body-added", direction: "input", message: `${req ? "A required" : "An optional"} request body was added to ${group}`, subject, group, before: bo.loc, after: ab });
+      this.push({ kind: req ? "request-body-required-added" : "request-body-added", direction: "input", message: `${req ? "A required" : "An optional"} request body was added to ${group}`, subject, group, before: bo.loc, after: loc(ao.loc, ["requestBody"], get(ao.loc.node, "requestBody") as Node) });
       return;
     }
     if (bb !== undefined && ab === undefined) {
-      this.push({ kind: "request-body-removed", direction: "input", message: `The request body was removed from ${group}`, subject, group, before: bb, after: ao.loc });
+      this.push({ kind: "request-body-removed", direction: "input", message: `The request body was removed from ${group}`, subject, group, before: loc(bo.loc, ["requestBody"], get(bo.loc.node, "requestBody") as Node), after: ao.loc });
       return;
     }
     if (bb === undefined || ab === undefined) return;
@@ -327,7 +330,7 @@ class OpenApiDiff {
     const list = (graph: ApiGraph, op: Located) => {
       const r = get(op.node, "responses");
       return r?.kind === "object"
-        ? r.entries.filter((e) => !e.key.startsWith("x-")).map((e) => ({ key: e.key.toUpperCase(), label: e.key, loc: derefPure(graph, loc(op, ["responses", e.key], e.value)) }))
+        ? r.entries.filter((e) => !e.key.startsWith("x-")).map((e) => ({ key: e.key.toUpperCase(), label: e.key, use: loc(op, ["responses", e.key], e.value), loc: derefPure(graph, loc(op, ["responses", e.key], e.value)) }))
         : [];
     };
     const m = matchBy(list(this.before, bo.loc), list(this.after, ao.loc), (x) => x.key);
@@ -339,12 +342,12 @@ class OpenApiDiff {
         message: `Response ${x.label} was removed from ${group}`,
         subject: `${opSubject} response ${x.key}`,
         group,
-        before: x.loc,
+        before: x.use,
         after: ao.loc,
       });
     }
     for (const x of m.added) {
-      this.push({ kind: "response-status-added", direction: "output", message: `Response ${x.label} was added to ${group}`, subject: `${opSubject} response ${x.key}`, group, before: bo.loc, after: x.loc });
+      this.push({ kind: "response-status-added", direction: "output", message: `Response ${x.label} was added to ${group}`, subject: `${opSubject} response ${x.key}`, group, before: bo.loc, after: x.use });
     }
     for (const [x, y] of m.matched) {
       const subject = `${opSubject} response ${y.key}`;
@@ -576,7 +579,7 @@ function formParams(graph: ApiGraph, qs: Param, side: "before" | "after"): (Para
         : formatOf(graph, property, getString(encoding, "style") ?? "form", flag(get(encoding, "explode")));
     // An optional query string may be left out. But once anything is sent, its required properties must be too.
     const required = plain.required.has(name) && (given || (side === "after" && plain.properties.size > 1));
-    return { key: `query:${name}`, name, in: "query", loc: property, property: { required, schema: property }, format };
+    return { key: `query:${name}`, name, in: "query", loc: property, use: property, property: { required, schema: property }, format };
   });
 }
 
