@@ -147,6 +147,7 @@ See [rules.md](rules.md) for the full model.
 | FR-SF-7 | **Desktop/web reviewer app:** validate view, review (diff) view, ruleset browser, waiver approval. | L |
 | FR-SF-8 | **Static web playground:** runs entirely in the browser; drop a folder; try custom rules; shareable reproduction links. | S |
 | FR-SF-9 | Pre-commit hook integration. | S |
+| FR-SF-11 | **Service** for teams to run themselves: the checks over HTTP with the team's rules from files. It has no endpoint that changes rules, stores nothing and makes no requests. | S |
 | FR-SF-10 | Impact analysis: when a shared fragment changes, report which APIs are affected. | S |
 
 ### 4.9 API formats (format packs)

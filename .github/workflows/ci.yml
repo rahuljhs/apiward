@@ -103,6 +103,9 @@ jobs:
           npm install --no-audit --no-fund "$GITHUB_WORKSPACE"/build/apiward-*.tgz
           npx apiward --version
           npx apiward check openapi.json
+          npx apiward serve --port 8123 &
+          curl -sS --retry 20 --retry-connrefused --retry-delay 1 --fail-with-body -H 'Content-Type: application/yaml' --data-binary @openapi.json http://localhost:8123/v1/precheck | grep '"pass": true'
+          kill %1
           npx apiward init
           npx apiward check
           node -e 'import("apiward").then((m) => { if (typeof m.check !== "function") process.exit(1); })'

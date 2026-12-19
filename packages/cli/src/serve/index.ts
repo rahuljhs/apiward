@@ -1,0 +1,215 @@
+/** `apiward serve`: the checks over HTTP, with a team's own rules. It stores nothing and makes no requests. */
+import { createHash, timingSafeEqual } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { ConfigProblem, displayPath } from "../project.ts";
+import { VERSION } from "../runner.ts";
+import { Inputs, nextChange } from "../watch.ts";
+import { describeService } from "./description.ts";
+import { OPERATIONS, type Operation } from "./operations.ts";
+import { Pool, type Ready } from "./pool.ts";
+import { problemBody, RequestProblem } from "./problem.ts";
+import { takeSnapshot, type Snapshot } from "./snapshot.ts";
+import type { Answer } from "./worker.ts";
+
+export interface ServeOptions {
+  readonly port: number;
+  readonly host: string;
+  readonly timeoutMs: number;
+  readonly maxBody: number;
+  readonly workers: number;
+  /** Path of the config file. Without one, the built-in rules apply. */
+  readonly config?: string;
+  readonly context?: string;
+  readonly token?: string;
+}
+
+/** The service can't start. */
+export class ServeProblem extends Error {}
+
+const MAX_WAITING = 200;
+const RAW = /^(?:application\/(?:x-)?yaml|text\/(?:x-)?yaml|text\/plain|application\/graphql|application\/vnd\.oai\.openapi(?:\+(?:json|yaml))?)$/;
+const LOOPBACK = /^(?:localhost|127(?:\.\d+){3}|\[?::1\]?)$/i;
+
+const json = (status: number, body: unknown): Answer => ({ status, type: "application/json", body: `${JSON.stringify(body, null, 2)}\n` });
+const say = (line: string) => void process.stdout.write(`${line}\n`);
+
+/** Runs until the process is told to stop. */
+export async function serve(options: ServeOptions): Promise<number> {
+  const temp = mkdtempSync(join(tmpdir(), "apiward-serve-"));
+  const stop = new AbortController();
+  const pool = new Pool(options.workers, options.timeoutMs);
+  const explain = (err: unknown) =>
+    err instanceof ConfigProblem
+      ? err.errors.map((e) => `${displayPath(e.uri, process.cwd())}${e.start ? `:${e.start.line}:${e.start.column}` : ""}: ${e.message}`)
+      : [err instanceof Error ? err.message : String(err)];
+
+  // -------------------------------------------------------------------------
+  // Rules
+
+  let current: { readonly snapshot: Snapshot; readonly ready: Ready };
+  let mistakes: string[] = [];
+  const load = async (inputs: Inputs) => {
+    const snapshot = await takeSnapshot({ ...options, temp }, inputs);
+    current = { snapshot, ready: await pool.use(snapshot) };
+    for (const n of current.ready.notes) process.stderr.write(`apiward: ${n}\n`);
+  };
+
+  const follow = async (inputs: Inputs) => {
+    for (;;) {
+      await nextChange(inputs, stop.signal);
+      const before = inputs.now();
+      inputs = new Inputs();
+      try {
+        await load(inputs);
+        mistakes = [];
+        say(`Rules loaded again: revision ${current.snapshot.revision}`);
+      } catch (err) {
+        if (stop.signal.aborted) return;
+        mistakes = explain(err);
+        process.stderr.write(`apiward: the new rules have a mistake, so revision ${current.snapshot.revision} stays in use:\n${mistakes.map((m) => `  ${m}\n`).join("")}`);
+        inputs.include(before); // it stopped early: what it used last time still matters
+      }
+    }
+  };
+
+  // -------------------------------------------------------------------------
+  // Requests
+
+  const secret = options.token === undefined ? undefined : digest(options.token);
+  const description = `${JSON.stringify(describeService(VERSION, options.token !== undefined), null, 2)}\n`;
+  let held = 0; // bytes of requests that aren't answered yet
+  let waiting = 0;
+
+  const readBody = async (req: IncomingMessage, count: (bytes: number) => void): Promise<Uint8Array> => {
+    const tooLarge = () => new RequestProblem(413, `a request can have ${options.maxBody / 1024 / 1024} MB; "apiward serve --max-body" sets the limit`, { connection: "close" });
+    if (Number(req.headers["content-length"] ?? 0) > options.maxBody) throw tooLarge();
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      count(chunk.length);
+      if (size > options.maxBody) throw tooLarge();
+      if (held > options.maxBody * 4) throw busy();
+      chunks.push(chunk);
+    }
+    const body = new Uint8Array(size); // its own memory, as it goes to another thread
+    let at = 0;
+    for (const c of chunks) (body.set(c, at), (at += c.length));
+    return body;
+  };
+  const busy = () => new RequestProblem(503, "there are too many requests at the moment; try again soon", { "retry-after": "2", connection: "close" });
+
+  const respond = async (req: IncomingMessage, signal: AbortSignal): Promise<Answer> => {
+    const url = new URL(req.url ?? "/", "http://service");
+    const path = url.pathname;
+    const allow = (method: string) => {
+      if (req.method !== method && !(method === "GET" && req.method === "HEAD")) throw new RequestProblem(405, `${path} takes ${method}`, { allow: method === "GET" ? "GET, HEAD" : method });
+    };
+    // Without a token, a web page could point its own name at this computer to get in
+    if (secret === undefined && LOOPBACK.test(options.host) && !LOOPBACK.test((req.headers.host ?? "").replace(/:\d+$/, ""))) {
+      throw new RequestProblem(403, "this service only answers to localhost; set APIWARD_TOKEN or --host to use another name");
+    }
+    if (path === "/healthz") {
+      allow("GET");
+      return json(200, { status: "ok", version: VERSION, rules: { revision: current.snapshot.revision, upToDate: mistakes.length === 0 } });
+    }
+    if (path === "/openapi.json") {
+      allow("GET");
+      return { status: 200, type: "application/json", body: description };
+    }
+    if (secret !== undefined) {
+      const given = /^Bearer +(\S+) *$/i.exec(req.headers.authorization ?? "")?.[1];
+      if (given === undefined || !timingSafeEqual(digest(given), secret)) throw new RequestProblem(401, 'send "Authorization: Bearer <token>" with the token of this service', { "www-authenticate": "Bearer", connection: "close" });
+    }
+    if (path === "/v1/rules") {
+      allow("GET");
+      const { snapshot, ready } = current;
+      return json(200, { version: 1, engine: VERSION, revision: snapshot.revision, loadedAt: snapshot.loadedAt, context: snapshot.context, mistakes, apis: ready.apis, notes: ready.notes, rules: ready.rules });
+    }
+    const operation = /^\/v1\/([a-z]+)$/.exec(path)?.[1];
+    if (operation === undefined || !Object.hasOwn(OPERATIONS, operation)) throw new RequestProblem(404, `there is nothing at ${path}; /openapi.json describes this service`);
+    allow("POST");
+    const type = (req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    const raw = RAW.test(type);
+    if (!raw && type !== "application/json") throw new RequestProblem(415, `use Content-Type: application/json, or application/yaml to send a description as it is${type === "" ? "" : `; this was ${type}`}`, { connection: "close" });
+    if ((req.headers["content-encoding"] ?? "identity") !== "identity") throw new RequestProblem(415, "compressed requests are not supported", { connection: "close" });
+    if (waiting >= MAX_WAITING) throw busy();
+    let mine = 0;
+    waiting++;
+    try {
+      const body = await readBody(req, (n) => ((held += n), (mine += n)));
+      return await pool.run({ operation: operation as Operation, body, raw, fields: Object.fromEntries(url.searchParams), sarif: operation === "check" && (req.headers.accept ?? "").includes("application/sarif+json") }, signal);
+    } finally {
+      waiting--;
+      held -= mine;
+    }
+  };
+
+  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    const start = performance.now();
+    const gone = new AbortController();
+    res.on("close", () => gone.abort());
+    let answer: Answer;
+    try {
+      answer = await respond(req, gone.signal);
+    } catch (err) {
+      const known = err instanceof RequestProblem ? err : undefined;
+      if (known === undefined && !gone.signal.aborted) process.stderr.write(`apiward: internal error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
+      const status = known?.status ?? 500;
+      answer = { status, type: "application/problem+json", body: problemBody(status, known?.message ?? "internal error; the log of the service has the details"), ...(known ? { headers: known.headers } : {}) };
+    }
+    if (!res.destroyed) {
+      res.writeHead(answer.status, { "content-type": answer.type, "content-length": Buffer.byteLength(answer.body), "cache-control": "no-store", "x-content-type-options": "nosniff", ...(stop.signal.aborted ? { connection: "close" } : {}), ...answer.headers });
+      res.end(req.method === "HEAD" ? undefined : answer.body);
+    }
+    const path = (req.url ?? "/").split("?")[0] as string;
+    if (path === "/healthz" && answer.status === 200) return; // asked every few seconds
+    say(`${new Date().toISOString()} ${req.method} ${JSON.stringify(path).slice(1, -1)} ${res.destroyed && !res.writableFinished ? "cancelled" : answer.status}${answer.pass === undefined ? "" : answer.pass ? " pass" : " fail"} ${Math.round(performance.now() - start)} ms`);
+  });
+
+  // -------------------------------------------------------------------------
+
+  try {
+    const inputs = new Inputs();
+    await load(inputs);
+    const stopped = new Promise<void>((resolve) => {
+      for (const name of ["SIGINT", "SIGTERM"] as const) process.once(name, () => resolve());
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", (err: NodeJS.ErrnoException) =>
+        reject(new ServeProblem(err.code === "EADDRINUSE" ? `port ${options.port} is in use; choose another one with --port` : `can't listen on ${options.host}:${options.port} (${err.code ?? err.message})`)),
+      );
+      server.listen(options.port, options.host, resolve);
+    });
+    const { address, port, family } = server.address() as AddressInfo;
+    say(`Apiward ${VERSION} is listening on http://${family === "IPv6" ? `[${address}]` : address}:${port}`);
+    say(options.config === undefined ? "Rules: built-in and recommended (no .apiward.yaml found; --config names one)" : `Rules: ${displayPath(pathToFileURL(options.config).href, process.cwd())}, revision ${current!.snapshot.revision}`);
+    if (secret === undefined && !LOOPBACK.test(options.host)) process.stderr.write("apiward: other computers may be able to use this service without a token; set APIWARD_TOKEN to ask for one\n");
+    if (options.config !== undefined) follow(inputs).catch((err: unknown) => void (stop.signal.aborted || process.stderr.write(`apiward: changes to the rules are no longer picked up: ${String(err)}\n`)));
+
+    await stopped;
+    say("Stopping");
+    stop.abort();
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    // Requests that are being answered get their answer. Clients keep their connections open for more.
+    const idle = setInterval(() => server.closeIdleConnections(), 50);
+    const limit = setTimeout(() => server.closeAllConnections(), options.timeoutMs + 1000);
+    await closed;
+    clearInterval(idle);
+    clearTimeout(limit);
+    return 0;
+  } finally {
+    stop.abort();
+    await pool.close();
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+function digest(text: string): Buffer {
+  return createHash("sha256").update(text).digest();
+}

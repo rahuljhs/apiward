@@ -2,8 +2,9 @@
 // In a checkout Node runs this TypeScript directly (type stripping). Node won't
 // strip types under node_modules, so the npm package is compiled JavaScript:
 // `npm run build` (scripts/build.ts) produces build/apiward/.
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -17,6 +18,7 @@ import {
   runRuleTests,
   exitCode,
   PACK_FILE,
+  CONFIG_FILES,
   formatJson,
   formatSarif,
   formatText,
@@ -30,6 +32,7 @@ import {
 import { openapiPack, planUpgrade } from "@apiward/format-openapi";
 import { runServer } from "./lsp/server.ts";
 import { builtInRules, host, packs, prepare, today, VERSION, withProjectRules } from "./runner.ts";
+import { serve, ServeProblem } from "./serve/index.ts";
 import { convertRuleset, displaySource, findRuleset, renderPack, RulesetError } from "./spectral/convert.ts";
 import { checkLock, LOCK_FILE, resolvePacks } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
@@ -51,6 +54,7 @@ Usage:
   apiward diff <old> <new>             Breaking changes between two files
   apiward upgrade [files...]           Write APIs in a later OpenAPI version, with their comments
   apiward explain <rule-id>            Show what a rule checks and why
+  apiward serve                        HTTP service: the checks for other systems, with your rules
   apiward lsp                          Language server for editors (LSP over stdin and stdout)
   apiward --version | --help
 
@@ -59,7 +63,7 @@ Options for check:
   --format <text|json|sarif>   Output format (default: text)
   --output <file>              Write the report to a file instead of stdout
   --context <name>             Severity context, e.g. dev or ci (default: from config, else dev)
-  --config <file>              Use this config instead of searching for .apiward.yaml
+  --config <file|folder>       Use this config instead of searching for .apiward.yaml
   --recommended                Also run apiward:recommended rules when checking files directly
   --watch, -w                  Check again whenever a file changes
   --fix                        Correct what has only one sensible answer, such as a misspelled field
@@ -79,6 +83,16 @@ Options for upgrade:
   --api <id>                   Only this API from .apiward.yaml (repeatable)
   --output <file>              Write the result to another file
   --dry-run                    Say what would happen without writing anything
+
+Options for serve:
+  --port <number>              Default: 8080
+  --host <address>             Default: 127.0.0.1, which only this computer can reach
+  --config <file|folder>       The rules to use; changes are picked up without a restart
+  --context <name>             Severity context (default: from config, else dev)
+  --timeout <seconds>          Stop a request that takes longer (default: 30)
+  --max-body <MB>              Largest request (default: 32)
+  --workers <number>           How many requests are checked at the same time
+  APIWARD_TOKEN                If this variable is set, requests need "Authorization: Bearer <token>"
 
 Options for import spectral:
   --output <folder>            Where to write the pack (default: spectral-rules)
@@ -112,6 +126,11 @@ async function main(argv: string[]): Promise<number> {
         namespace: { type: "string" },
         base: { type: "string" },
         to: { type: "string" },
+        port: { type: "string" },
+        host: { type: "string" },
+        timeout: { type: "string" },
+        "max-body": { type: "string" },
+        workers: { type: "string" },
         successor: { type: "boolean" },
         "show-safe": { type: "boolean" },
         color: { type: "boolean" },
@@ -157,6 +176,9 @@ async function main(argv: string[]): Promise<number> {
       return runRulesTest(values);
     case "explain":
       return runExplain(rest);
+    case "serve":
+      if (rest.length > 0) throw new UsageError("serve takes no files; they come with each request");
+      return runServe(values);
     case "lsp":
       return runServer(process.stdin, process.stdout);
     default:
@@ -180,15 +202,53 @@ interface CheckFlags {
   namespace?: string;
   base?: string;
   to?: string;
+  port?: string;
+  host?: string;
+  timeout?: string;
+  "max-body"?: string;
+  workers?: string;
   successor?: boolean;
   "show-safe"?: boolean;
 }
 
-async function loadProject(opts: CheckFlags): Promise<ProjectConfig | undefined> {
-  const path = opts.config !== undefined ? resolve(opts.config) : findConfig(process.cwd());
-  if (path === undefined) return undefined;
+/** The config that `--config` names (a file, or the folder it is in), or the closest one. */
+function configPath(opts: CheckFlags): string | undefined {
+  if (opts.config === undefined) return findConfig(process.cwd());
+  const path = resolve(opts.config);
   if (!existsSync(path)) throw new UsageError(`config file not found: ${opts.config}`);
-  return readConfig(path);
+  if (!statSync(path).isDirectory()) return path;
+  const name = CONFIG_FILES.find((n) => existsSync(resolve(path, n)));
+  if (name === undefined) throw new UsageError(`no .apiward.yaml in ${opts.config}`);
+  return resolve(path, name);
+}
+
+async function loadProject(opts: CheckFlags): Promise<ProjectConfig | undefined> {
+  const path = configPath(opts);
+  return path === undefined ? undefined : readConfig(path);
+}
+
+async function runServe(opts: CheckFlags): Promise<number> {
+  const number = (name: "port" | "timeout" | "max-body" | "workers", fallback: number, min: number, max: number) => {
+    const value = opts[name] === undefined ? fallback : Number(opts[name]);
+    if (!Number.isInteger(value) || value < min || value > max) throw new UsageError(`--${name} must be a whole number from ${min} to ${max}`);
+    return value;
+  };
+  const config = configPath(opts);
+  const token = process.env["APIWARD_TOKEN"];
+  if (token !== undefined && token.trim() === "") throw new UsageError("APIWARD_TOKEN is set but empty; give it a value, or unset it");
+  delete process.env["APIWARD_TOKEN"]; // nothing else needs it
+  return serve({
+    port: number("port", 8080, 0, 65535),
+    host: opts.host ?? "127.0.0.1",
+    timeoutMs: number("timeout", 30, 1, 3600) * 1000,
+    maxBody: number("max-body", 32, 1, 1024) * 1024 * 1024,
+    workers: number("workers", Math.max(1, Math.min(4, availableParallelism() - 1)), 1, 64),
+    ...(config !== undefined ? { config } : {}),
+    ...(opts.context !== undefined ? { context: opts.context } : {}),
+    ...(token !== undefined ? { token } : {}),
+  }).catch((err: unknown) => {
+    throw err instanceof ServeProblem ? new UsageError(err.message) : err;
+  });
 }
 
 /** Run the project's APIs (from config) or ad-hoc files. */
@@ -274,7 +334,7 @@ function textReport(result: CheckResult, opts: CheckFlags): string {
 /** FR-SF-2: check, then check again each time a file it used changes. Runs until it is stopped. */
 async function runWatch(files: string[], opts: CheckFlags): Promise<never> {
   const cwd = process.cwd();
-  const config = files.length > 0 ? undefined : opts.config !== undefined ? resolve(opts.config) : findConfig(cwd);
+  const config = files.length > 0 ? undefined : configPath(opts);
   let before = new Inputs();
   let known: Set<string> | undefined;
   let changed: string[] = [];

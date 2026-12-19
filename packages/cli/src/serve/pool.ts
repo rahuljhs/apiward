@@ -1,0 +1,148 @@
+import { Worker } from "node:worker_threads";
+import { ConfigProblem } from "../project.ts";
+import { RequestProblem } from "./problem.ts";
+import type { Snapshot } from "./snapshot.ts";
+import type { Answer, FromWorker, Job } from "./worker.ts";
+
+const WORKER = new URL(import.meta.url.endsWith(".ts") ? "./worker.ts" : "./worker.js", import.meta.url);
+const MEMORY_MB = 2048;
+
+export type Ready = Extract<FromWorker, { ready: unknown }>["ready"];
+
+interface Task {
+  readonly job: Job;
+  readonly resolve: (answer: Answer) => void;
+  readonly reject: (error: Error) => void;
+}
+
+interface Member {
+  readonly worker: Worker;
+  readonly snapshot: Snapshot;
+  task?: Task;
+  timer?: NodeJS.Timeout;
+}
+
+/** Worker threads that all have the same rules. */
+export class Pool {
+  private readonly size: number;
+  private readonly timeoutMs: number;
+  private snapshot: Snapshot | undefined;
+  private readonly members = new Set<Member>();
+  /** Also the ones that are still starting. */
+  private readonly workers = new Set<Worker>();
+  private starting = 0;
+  private readonly queue: Task[] = [];
+  private closed = false;
+
+  constructor(size: number, timeoutMs: number) {
+    this.size = size;
+    this.timeoutMs = timeoutMs;
+  }
+
+  /** Use these rules from now on. If they have a mistake, it throws and the old ones stay. */
+  async use(snapshot: Snapshot): Promise<Ready> {
+    const { member, ready } = await this.start(snapshot);
+    this.snapshot = snapshot;
+    for (const m of this.members) if (m !== member && m.task === undefined) this.drop(m);
+    this.next();
+    return ready;
+  }
+
+  run(job: Job, signal: AbortSignal): Promise<Answer> {
+    return new Promise((resolve, reject) => {
+      const task: Task = { job, resolve, reject };
+      this.queue.push(task);
+      // Nobody waits for the answer any more
+      signal.addEventListener("abort", () => {
+        const at = this.queue.indexOf(task);
+        if (at !== -1) this.queue.splice(at, 1);
+        reject(new RequestProblem(503, "the request was cancelled"));
+      }, { once: true });
+      this.next();
+    });
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    await Promise.all([...this.workers].map((w) => w.terminate()));
+  }
+
+  private start(snapshot: Snapshot): Promise<{ member: Member; ready: Ready }> {
+    this.starting++;
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(WORKER, { workerData: snapshot, resourceLimits: { maxOldGenerationSizeMb: MEMORY_MB } });
+      const member: Member = { worker, snapshot };
+      this.workers.add(worker);
+      worker.on("exit", () => {
+        this.workers.delete(worker);
+        if (!started) reject(new Error("the worker stopped while it was starting"));
+      });
+      let started = false;
+      const begun = () => {
+        if (!started) this.starting--;
+        started = true;
+      };
+      worker.on("message", (message: FromWorker) => {
+        if ("ready" in message) {
+          begun();
+          this.members.add(member);
+          resolve({ member, ready: message.ready });
+        } else if ("failed" in message) {
+          begun();
+          void worker.terminate();
+          reject(new ConfigProblem(message.failed));
+        } else this.finish(member, (task) => task.resolve(message.answer));
+      });
+      worker.on("error", (err: NodeJS.ErrnoException) => {
+        if (!started) {
+          begun();
+          return reject(err);
+        }
+        const memory = err.code === "ERR_WORKER_OUT_OF_MEMORY";
+        if (!memory) process.stderr.write(`apiward: internal error: ${err.stack ?? err.message}\n`);
+        this.drop(member);
+        this.finish(member, (task) => task.reject(new RequestProblem(memory ? 413 : 500, memory ? "there was not enough memory to check this description" : "internal error; the log of the service has the details")));
+      });
+    });
+  }
+
+  private drop(member: Member): void {
+    this.members.delete(member);
+    void member.worker.terminate();
+  }
+
+  private finish(member: Member, tell: (task: Task) => void): void {
+    const { task } = member;
+    clearTimeout(member.timer);
+    delete member.task;
+    if (task !== undefined) tell(task);
+    if (member.snapshot !== this.snapshot && this.members.has(member)) this.drop(member);
+    this.next();
+  }
+
+  private next(): void {
+    const { snapshot } = this;
+    if (this.closed || snapshot === undefined) return;
+    for (const member of this.members) {
+      if (member.task !== undefined || member.snapshot !== snapshot) continue;
+      const task = this.queue.shift();
+      if (task === undefined) return;
+      member.task = task;
+      member.timer = setTimeout(() => {
+        this.drop(member);
+        this.finish(member, (t) => t.reject(new RequestProblem(504, `the request took longer than ${this.timeoutMs / 1000} seconds and was stopped; "apiward serve --timeout" sets the limit`)));
+      }, this.timeoutMs);
+      member.worker.postMessage(task.job);
+    }
+    if (this.queue.length > this.starting && [...this.members].filter((m) => m.snapshot === snapshot).length + this.starting < this.size) {
+      this.start(snapshot).then(
+        () => this.next(),
+        (err: Error) => {
+          // These rules worked before, so this is about the computer
+          process.stderr.write(`apiward: a worker could not start: ${err.message}\n`);
+          if (this.members.size === 0) for (const task of this.queue.splice(0)) task.reject(new RequestProblem(500, "a worker could not start; the log of the service has the details"));
+        },
+      );
+    }
+  }
+}

@@ -4,7 +4,7 @@ import { satisfies, tier3Rules, type FormatPack, type ProjectConfig, type Rule, 
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
-import { checkLock, LOCK_FILE, resolvePacks } from "./packs.ts";
+import { checkLock, LOCK_FILE, resolvePacks, type PackSet } from "./packs.ts";
 import { ConfigProblem, prepareProject, type ProjectRun } from "./project.ts";
 import { createSandbox, sandboxUnsupported } from "./sandbox/index.ts";
 
@@ -21,6 +21,10 @@ export function today(): string {
 
 /** Packs (extends), the lock file, the engine pin, then rules, baselines and waivers. `readOnly` never writes a lock file. */
 export async function prepare(config: ProjectConfig, only: readonly string[], options: { readonly readOnly?: boolean } = {}): Promise<ProjectRun> {
+  return prepareProject(config, host, only, packs.map((p) => p.id), await loadPacks(config, options));
+}
+
+export async function loadPacks(config: ProjectConfig, options: { readonly readOnly?: boolean } = {}): Promise<PackSet> {
   if (config.engine !== undefined && !satisfies(VERSION, config.engine)) {
     throw new ConfigProblem([{ uri: config.uri, pointer: "/apiward", message: `this project needs Apiward ${config.engine}; this is Apiward ${VERSION}` }]);
   }
@@ -30,14 +34,14 @@ export async function prepare(config: ProjectConfig, only: readonly string[], op
     if (lock.errors.length > 0) throw new ConfigProblem(lock.errors);
     if (lock.wrote) process.stderr.write(`apiward: wrote ${LOCK_FILE} (pins ${packSet.packs.filter((p) => p.source === "npm").length} npm pack(s)); commit it\n`);
   }
-  return prepareProject(config, host, only, packs.map((p) => p.id), packSet);
+  return packSet;
 }
 
 /**
  * Project rules plus Tier 3 modules, which run in a sandboxed child process
  * (no file, network or process access) for the duration of `fn`.
  */
-export async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly Rule[]) => Promise<T>): Promise<T> {
+export async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly Rule[]) => Promise<T>, options: { readonly timeoutMs?: number } = {}): Promise<T> {
   if (run.modules.length === 0) return fn(run.rules);
   const unsupported = sandboxUnsupported();
   if (unsupported !== undefined) {
@@ -49,7 +53,7 @@ export async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly 
       })),
     );
   }
-  const sandbox = createSandbox({ modules: run.modules.map((m) => m.module) });
+  const sandbox = createSandbox({ ...options, modules: run.modules.map((m) => m.module) });
   try {
     const described = await sandbox.describe([]);
     const problems = described.errors.map((e) => ({ uri: e.module, pointer: "", message: e.message }));
