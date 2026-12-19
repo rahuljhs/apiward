@@ -242,6 +242,21 @@ describe("rule sets in the service", () => {
     assert.equal((await call("/v1/rules?ruleset=king")).status, 404);
   });
 
+  it("only gives a rule set to the APIs it is for", async () => {
+    const call = await serve({ ".apiward.yaml": `${CONFIG.replace("    gate:", '    onlyFor: ["*-gateway", "shop.v?"]\n    gate:')}apis:\n  listed: { ruleset: kong }\n` });
+    const ask = async (request: object) => {
+      const r = await call("/v1/precheck", { spec: SPEC(LIMIT), ...request });
+      return r.status === 200 ? r.body.report.split("\n")[0] : `${r.status} ${r.body.detail}`;
+    };
+    assert.equal(await ask({ api: "orders-gateway", ruleset: "kong" }), "✔ orders-gateway passed (rule set kong)");
+    assert.equal(await ask({ api: "listed" }), "✔ listed passed (rule set kong)");
+    assert.equal(await ask({ api: "shop.v?", ruleset: "kong" }), "✔ shop.v? passed (rule set kong)");
+    assert.equal(await ask({ api: "orders", ruleset: "kong" }), '400 the rule set "kong" is only for *-gateway, shop.v? here; "orders" uses the general rules, so leave "ruleset" out');
+    for (const api of ["orders-gateway-2", "shopxv1", "shop.v1"]) assert.match(await ask({ api, ruleset: "kong" }), /^400/);
+    assert.match(await ask({ ruleset: "kong" }), /^400 .*; name the API in "api"$/);
+    assert.match(await ask({ api: "orders", ruleset: "loose" }), /^✔/);
+  });
+
   it("takes a Spectral ruleset, and says what it leaves out", async () => {
     const call = await serve({
       ".apiward.yaml": "extends: []\nrulesets:\n  pay: { extends: [./pay.spectral.yaml] }\n",

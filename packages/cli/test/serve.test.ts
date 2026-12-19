@@ -351,6 +351,6 @@ describe("apiward serve: the report of a precheck", () => {
     const paths = Array.from({ length: 12 }, (_, i) => `  /x${i}: { get: { responses: { "200": { description: OK } } } }`).join("\n");
     assert.match((await s.call("/v1/precheck", { spec: `${spec()}${paths}\n` })).body.report, /^✖ The API did not pass\n\nacme\/summary\n(?:  openapi.*\n){10}  … and 3 more\n/);
     const fine = await s.call("/v1/precheck", { spec: spec().replace("operationId", "summary: List\n      operationId") });
-    assert.equal(fine.body.report, "✔ The API passed\n");
+    assert.equal(fine.body.report, '✔ The API passed\n\nBreaking changes were not checked: there was no previous version in "base"\n');
   });
 });

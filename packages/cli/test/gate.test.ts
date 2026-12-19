@@ -109,7 +109,7 @@ describe("gate: the service", () => {
     for (const r of [good, bad]) follows("PrecheckResult", r.body);
 
     const rules = await s.call("/v1/rules");
-    assert.deepEqual(rules.body.gate, { mandatory: ["acme/summary", "specification"], acceptBreaking: true });
+    assert.deepEqual(rules.body.gate, { mandatory: ["acme/summary", "specification"], acceptBreaking: false, requireBase: false });
     follows("RuleList", rules.body);
   });
 
@@ -136,7 +136,7 @@ describe("gate: the service", () => {
   });
 
   it("takes a reason for intended breaking changes, if the owner allows it", async () => {
-    const open = await serve(`${RULES}gate: { mandatory: [breaking-changes] }\n`);
+    const open = await serve(`${RULES}gate: { mandatory: [breaking-changes], acceptBreaking: true }\n`);
     const change = { spec: spec({ max: 5 }), base: spec() };
     const no = await open.call("/v1/precheck", change);
     assert.deepEqual([no.body.pass, no.body.reasons, no.body.gate.failed], [false, ["1 breaking change"], ["breaking-changes"]]);
@@ -151,11 +151,25 @@ describe("gate: the service", () => {
     assert.deepEqual([first.body.pass, first.body.advice, first.body.notChecked, no.body.notChecked], [true, [], ["breaking-changes"], []]);
     follows("PrecheckResult", first.body);
 
+    for (const gate of ["gate: { mandatory: [breaking-changes] }\n", ""]) {
+      const r = await (await serve(RULES.replace("severity: error", "severity: warn") + gate)).call("/v1/precheck", { ...change, acceptBreaking: "Please" });
+      assert.ok(r.body.reasons.includes("1 breaking change"), "off unless the owner allows it");
+    }
     const strict = await serve(`${RULES}gate: { mandatory: [breaking-changes], acceptBreaking: false }\n`);
     const refused = await strict.call("/v1/precheck", { ...change, acceptBreaking: "Please" });
     assert.deepEqual([refused.body.pass, refused.body.reasons], [false, ["1 breaking change"]]);
     assert.match(refused.body.advice.join(), /doesn't accept breaking changes on request/);
     assert.doesNotMatch(refused.body.advice.join(), /or send the reason/);
+  });
+
+  it("can insist on a previous version", async () => {
+    const s = await serve(`${RULES}gate: { mandatory: [breaking-changes], requireBase: true }\n`);
+    const without = await s.call("/v1/precheck", { api: "orders", spec: spec() });
+    assert.deepEqual([without.status, without.body.pass, without.body.reasons, without.body.gate.failed, without.body.notChecked], [200, false, ['"base" is missing, so breaking changes could not be checked'], ["breaking-changes"], ["breaking-changes"]]);
+    assert.match(without.body.report, /^✖ orders did not pass\n\nBreaking changes were not checked: .*"base"\n  Send the previous version as "base"\. For the first version/);
+    follows("PrecheckResult", without.body);
+    assert.equal((await s.call("/v1/precheck", { spec: spec(), base: spec() })).body.pass, true, "the first version");
+    assert.equal((await s.call("/v1/check", { spec: spec() })).body.pass, true);
   });
 
   it("gives an API a gate of its own, without naming files", async () => {
@@ -221,6 +235,7 @@ describe("gate: the commands", () => {
       ["gate: { mandatory: [apiward/operation-description] }", /isn't in use; add apiward:recommended to extends/],
       ["gate: { mandatory: [acme/summary], acceptbreaking: true }", /acceptbreaking/],
       ["gate: { acceptBreaking: true }", /mandatory/],
+      ["gate: { mandatory: [acme/summary], requireBase: true }", /gate\.requireBase: this needs breaking-changes in mandatory/],
     ];
     for (const [gate, message] of cases) {
       const r = run(project(gate), "check");

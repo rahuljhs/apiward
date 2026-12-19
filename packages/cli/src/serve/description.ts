@@ -210,7 +210,7 @@ const schemas: Json = {
       ruleset: { type: ["string", "null"], description: "The rule set that `gate` and `rules` are about. Null for the general rules" },
       gate: {
         description: "What an API must fulfil to pass. Null if the config has no gate. An API can have one of its own",
-        oneOf: [object({ mandatory: list({ type: "string" }, "The mandatory rules"), acceptBreaking: boolean("Whether a request may accept breaking changes with a reason") }, [], "The gate for all APIs"), { type: "null" }],
+        oneOf: [object({ mandatory: list({ type: "string" }, "The mandatory rules"), acceptBreaking: boolean("Whether a request may accept breaking changes with a reason"), requireBase: boolean("Whether a precheck without a `base` fails") }, [], "The gate for all APIs"), { type: "null" }],
       },
       rules: list(
         object(
@@ -305,7 +305,7 @@ export function describeService(version: string, auth: boolean | OAuthInfo): Jso
     ...(needsToken ? { security: [{ token: oauth2?.tokenUrl !== undefined ? [...oauth2.scopes] : [] }] } : {}),
     tags: [{ name: "API descriptions", description: "Work with the files in the request" }, { name: "Service", description: "About the service itself" }],
     paths: {
-      "/v1/precheck": operation(open, "precheck", "Check before a deployment", "Runs the rules, and looks for breaking changes if there is a `base`. `pass` says whether to go on.", { ...spec, ...base, ...api, acceptBreaking: string("The reason for intended breaking changes. They then don't fail the check, unless the config has `acceptBreaking: false`", { minLength: 1 }) }, ["spec"], "PrecheckResult", { api: "orders", spec: SPEC, base: SPEC }, { parameters: [apiQuery, rulesetQuery] }),
+      "/v1/precheck": operation(open, "precheck", "Check before a deployment", "Runs the rules, and looks for breaking changes if there is a `base`. `pass` says whether to go on.", { ...spec, ...base, ...api, acceptBreaking: string("The reason for intended breaking changes. They then don't fail the check, if the config has `acceptBreaking: true` in its gate", { minLength: 1 }) }, ["spec"], "PrecheckResult", { api: "orders", spec: SPEC, base: SPEC }, { parameters: [apiQuery, rulesetQuery] }),
       "/v1/check": operation(open, "check", "Check the rules", "Finds the places where a description breaks a rule. With `Accept: application/sarif+json` the result is SARIF.", { ...spec, ...api }, ["spec"], "CheckResult", { api: "orders", spec: SPEC }, {
         parameters: [apiQuery, rulesetQuery],
         content: { "application/sarif+json": { schema: { type: "object", description: "A SARIF 2.1.0 log" } } },
