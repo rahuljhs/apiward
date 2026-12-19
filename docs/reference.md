@@ -174,7 +174,7 @@ Found by comparing the project's config with the base revision's. Allowed when t
 |---|---|---|---|---|
 | `api-removed` | breaking | An API was removed from the project | Nothing checks or publishes this contract any more, so its clients can lose every operation at once. | Set `status: retired` on the API and merge that first. Remove it later, when nobody uses it any more. |
 
-## OpenAPI breaking-change kinds (76)
+## OpenAPI breaking-change kinds (79)
 
 Directions: `input` is data clients send (requests), `output` is data clients receive (responses). Inputs may widen but not narrow; outputs may grow but not shrink.
 
@@ -202,6 +202,9 @@ Directions: `input` is data clients send (requests), `output` is data clients re
 | `media-type-removed` | breaking | A media type was removed from a request or response | Clients sending or expecting that content type break. | Keep supporting it next to the new one until clients have moved. |
 | `nullable-added` | input: safe, output: breaking, both: breaking | A value can now be null | Clients may receive null where they didn't before. | Keep sending a value. If there is none, say so in a new property. |
 | `nullable-removed` | input: breaking, output: safe, both: breaking | A value can no longer be null | Requests sending null will be rejected. | Keep accepting null, and treat it as a value that is missing. |
+| `number-format-described` | safe | The largest number format was written down or left out (int64, double) | It allows the same numbers as no format does. |  |
+| `number-format-narrowed` | input: breaking, output: safe, both: breaking | A number format allows a smaller range (e.g. int64 to int32) | Requests with larger numbers will be rejected. | Keep accepting larger numbers. |
+| `number-format-widened` | input: safe, output: breaking, both: breaking | A number format allows a larger range (e.g. int32 to int64) | Clients that store the value in the smaller type overflow or fail to parse it. | Keep the smaller format, and add a new property for larger numbers. |
 | `operation-added` | safe | An operation was added | Existing clients are unaffected. |  |
 | `operation-deprecated` | safe | An operation was marked deprecated | Nothing breaks yet; clients are told to move away. |  |
 | `operation-id-changed` | risky | An operationId changed | Generated SDKs name methods after operationIds; regenerating renames them. | Keep the old operationId, unless you publish the clients generated from it as a new major version. |

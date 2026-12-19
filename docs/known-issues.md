@@ -15,6 +15,12 @@ None at the moment.
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.19.0 | `apiward init` took schema files in YAML for GraphQL APIs (652 "APIs" in medusa), listed test data and a copy of every old release, and didn't find GraphQL schemas | Running it in 12 open-source projects (`scripts/projects.ts`) |
+| 0.19.0 | YAML with a quoted string or a list in brackets that isn't indented strictly was refused, so `apiward diff` couldn't read old revisions of harbor and moby. Now a warning, `yaml/under-indented` | Same |
+| 0.19.0 | OpenAPI: `apiward diff` reported `format: int64`, int32 to int64 and the limits of a 64-bit integer in requests as breaking (6,000 times in netbox), and a changed type a second time as a changed format | Same |
+| 0.19.0 | `apiward diff --base` started a git process for each file: a minute for an API split into hundreds of files | Same |
+| 0.19.0 | `apiward check` printed 28,000 lines for a large API. Now the first few problems of each rule, and a count of the rest | Same |
+| 0.19.0 | Code samples that an `x-` extension includes with `$ref` were reported as syntax errors | Same |
 | 0.17.0 | OpenAPI: `apiward diff` didn't compare how a field of a form is written (`encoding` in OpenAPI 3, `collectionFormat` of an `in: formData` parameter in 2.0), such as a list that changes from `a,b` to `a=1&a=2` | Adding `request-parameter-style-changed` |
 | 0.17.0 | OpenAPI: `apiward diff` took `explode` on a `deepObject` parameter for a change, although it makes no difference | Comparing forms |
 | 0.17.0 | `apiward upgrade` wrote YAML into JSON that is in a `.yaml` file | Pasting JSON into the playground |

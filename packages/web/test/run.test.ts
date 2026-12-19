@@ -3,9 +3,10 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { apiIdFor } from "@apiward/engine";
 import { graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
-import { fixEdit, fixEverything, globRegex, idFor, prepareOld, run, upgradeEverything, type OldVersion, type RunInput } from "../src/run.ts";
+import { fixEdit, fixEverything, globRegex, prepareOld, run, upgradeEverything, type OldVersion, type RunInput } from "../src/run.ts";
 
 const SAMPLES = fileURLToPath(new URL("../samples/", import.meta.url));
 const packs = [openapiPack, graphqlPack];
@@ -143,9 +144,9 @@ describe("playground check (packages/web/src/run.ts)", () => {
   });
 
   it("names APIs like apiward init and matches globs", () => {
-    assert.equal(idFor("specs/orders/v2/openapi.yaml"), "orders-v2");
-    assert.equal(idFor("petstore-3.0.yaml"), "petstore-3.0");
-    assert.equal(idFor("schema.graphql"), "schema");
+    assert.equal(apiIdFor("specs/orders/v2/openapi.yaml"), "orders-v2");
+    assert.equal(apiIdFor("petstore-3.0.yaml"), "petstore-3.0");
+    assert.equal(apiIdFor("schema.graphql"), "schema");
     assert.ok(globRegex("schema/**/*.graphql").test("schema/a/b.graphql"));
     assert.ok(globRegex("schema/**/*.graphql").test("schema/b.graphql"));
     assert.ok(!globRegex("schema/*.graphql").test("schema/a/b.graphql"));

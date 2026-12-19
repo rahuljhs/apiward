@@ -109,21 +109,21 @@ function selfUri(doc: Document): string | undefined {
 }
 
 /** Every `$ref` string anywhere in a tree (generic scan, no type knowledge), and security schemes named by URI (OAS 3.2). */
-function collectRefs(root: Node): string[] {
-  const refs: string[] = [];
-  const stack: Node[] = [root];
+function collectRefs(root: Node): { readonly ref: string; readonly inExtension: boolean }[] {
+  const refs: { ref: string; inExtension: boolean }[] = [];
+  const stack: { node: Node; inExtension: boolean }[] = [{ node: root, inExtension: false }];
   while (stack.length > 0) {
-    const node = stack.pop() as Node;
+    const { node, inExtension } = stack.pop() as (typeof stack)[number];
     if (node.kind === "object") {
       for (const e of node.entries) {
-        if (e.key === "$ref" && e.value.kind === "scalar" && typeof e.value.value === "string") refs.push(e.value.value);
-        else stack.push(e.value);
+        if (e.key === "$ref" && e.value.kind === "scalar" && typeof e.value.value === "string") refs.push({ ref: e.value.value, inExtension });
+        else stack.push({ node: e.value, inExtension: inExtension || e.key.startsWith("x-") });
         if (e.key === "security" && e.value.kind === "array") {
-          for (const r of e.value.items) if (r.kind === "object") refs.push(...r.entries.map((x) => x.key).filter((k) => k.includes("/")));
+          for (const r of e.value.items) if (r.kind === "object") refs.push(...r.entries.map((x) => x.key).filter((k) => k.includes("/")).map((ref) => ({ ref, inExtension })));
         }
       }
     } else if (node.kind === "array") {
-      for (const item of node.items) stack.push(item);
+      for (const item of node.items) stack.push({ node: item, inExtension });
     }
   }
   return refs;
@@ -165,9 +165,11 @@ export async function assemble(
       selfOf.set(doc, self);
       if (!bySelf.has(self)) bySelf.set(self, doc);
     }
-    for (const ref of collectRefs(doc.root)) {
+    for (const { ref, inExtension } of collectRefs(doc.root)) {
       const { uriPart } = splitRef(ref);
       if (uriPart === "") continue;
+      // Code samples and the like, included by an extension: not part of the API
+      if (inExtension && !/\.(?:json|ya?ml)$/i.test(uriPart)) continue;
       if (self !== undefined) published.push({ from: doc, uriPart });
       const target = refDocumentUri(uri, uriPart);
       if (target === undefined || isRemote(target, entryUri) || queued.has(target)) continue;

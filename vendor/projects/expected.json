@@ -1,0 +1,284 @@
+{
+  "argocd": {
+    "init": [
+      "  argocd                   assets/swagger.json  (openapi 2.0)",
+      "Left out 6 test files: controller/testdata/schemas/application-openapi-v2.yaml, controller/testdata/schemas/httpproxy_openapi_v2.yaml, controller/testdata/schemas/rollout-schema.yaml and 3 more"
+    ],
+    "check": {
+      "error swagger2/path-templates-unique": 6,
+      "info apiward/info-contact": 1,
+      "info apiward/info-license": 1,
+      "info apiward/parameter-description": 223,
+      "info apiward/schema-example": 280,
+      "warn apiward/error-responses": 107,
+      "warn apiward/operation-description": 3,
+      "warn apiward/security-defined": 1,
+      "warn apiward/servers-defined": 1,
+      "warn apiward/tags-defined": 1,
+      "warn apiward/unused-components": 1
+    },
+    "linesOfText": 61,
+    "diff": [
+      "69afa575a24f: 0 breaking, 0 risky, 55 safe",
+      "0e800341bbb0: 1 breaking, 15 risky, 164 safe"
+    ]
+  },
+  "authentik": {
+    "init": [
+      "  authentik                schema.yml  (openapi 3.0.3)"
+    ],
+    "check": {
+      "info apiward/parameter-description": 858,
+      "info apiward/schema-example": 842,
+      "warn apiward/operation-description": 34,
+      "warn apiward/tags-defined": 1,
+      "warn oas3.0/discriminator-property-required": 4
+    },
+    "linesOfText": 39,
+    "diff": [
+      "363cea56f6f8: 4 breaking, 16 risky, 77 safe",
+      "9b0360ab9cd6: 95 breaking, 65 risky, 269 safe"
+    ]
+  },
+  "calcom": {
+    "init": [
+      "  calendso                 apps/web/calendso.yaml  (openapi 3.0.0)",
+      "  calcom-v2                docs/api-reference/v2/openapi.json  (openapi 3.0.0)"
+    ],
+    "check": {
+      "error oas3.0/operation-id-unique": 4,
+      "error oas3.0/path-params-declared": 1,
+      "error oas3.0/response-codes-valid": 21,
+      "error oas3.0/schema-valid": 1,
+      "info apiward/info-contact": 1,
+      "info apiward/info-description": 1,
+      "info apiward/info-license": 1,
+      "info apiward/parameter-description": 116,
+      "info apiward/schema-example": 284,
+      "warn apiward/error-responses": 127,
+      "warn apiward/operation-id": 32,
+      "warn apiward/security-defined": 2,
+      "warn apiward/servers-defined": 1,
+      "warn apiward/tags-defined": 121,
+      "warn apiward/unused-components": 3,
+      "warn oas3.0/examples-valid": 53,
+      "warn oas3.0/ignored-headers": 99
+    },
+    "linesOfText": 120,
+    "diff": [
+      "1f28504db12a: 244 breaking, 18 risky, 58 safe",
+      "adf50b241953: 246 breaking, 33 risky, 166 safe"
+    ]
+  },
+  "chatwoot": {
+    "init": [
+      "  chatwoot                 swagger/index.yml  (openapi 3.1.0)",
+      "  chatwoot-2               swagger/swagger.json  (openapi 3.1.0)",
+      "  tag_groups-application   swagger/tag_groups/application.yml  (openapi 3.1.0)",
+      "  tag_groups-application-2 swagger/tag_groups/application_swagger.json  (openapi 3.1.0)",
+      "  tag_groups-client        swagger/tag_groups/client.yml  (openapi 3.1.0)",
+      "  tag_groups-client-2      swagger/tag_groups/client_swagger.json  (openapi 3.1.0)",
+      "  tag_groups-other         swagger/tag_groups/other_swagger.json  (openapi 3.1.0)",
+      "  tag_groups-others        swagger/tag_groups/others.yml  (openapi 3.1.0)",
+      "  tag_groups-platform      swagger/tag_groups/platform.yml  (openapi 3.1.0)",
+      "  tag_groups-platform-2    swagger/tag_groups/platform_swagger.json  (openapi 3.1.0)"
+    ],
+    "check": {
+      "error oas3.1/component-names-valid": 10,
+      "error oas3.1/discriminator-mapping-valid": 35,
+      "error oas3.1/path-params-declared": 1115,
+      "error oas3.1/ref-resolvable": 3340,
+      "error oas3.1/schema-valid": 15,
+      "error oas3.1/security-schemes-defined": 561,
+      "info apiward/parameter-description": 105,
+      "info apiward/schema-example": 590,
+      "info apiward/tag-unused": 4,
+      "warn apiward/error-responses": 13,
+      "warn apiward/path-duplicate": 7,
+      "warn apiward/path-trailing-slash": 7,
+      "warn apiward/security-defined": 6,
+      "warn apiward/tags-defined": 539,
+      "warn apiward/unused-components": 481,
+      "warn oas3.1/discriminator-property-required": 10,
+      "warn oas3.1/examples-valid": 140,
+      "warn yaml/under-indented": 5
+    },
+    "linesOfText": 504,
+    "diff": [
+      "6efffc895e8d: 15 breaking, 6 risky, 423 safe",
+      "b6831d464e6b: 87 breaking, 355 risky, 762 safe"
+    ]
+  },
+  "harbor": {
+    "init": [
+      "  harbor-v2.0              api/v2.0/swagger.yaml  (openapi 2.0)"
+    ],
+    "check": {
+      "info apiward/info-contact": 1,
+      "info apiward/info-license": 1,
+      "info apiward/parameter-description": 19,
+      "info apiward/schema-example": 153,
+      "warn apiward/error-responses": 4,
+      "warn apiward/path-trailing-slash": 1,
+      "warn apiward/tags-defined": 1,
+      "warn apiward/unused-components": 4
+    },
+    "linesOfText": 46,
+    "diff": [
+      "221037378ad2: 2 breaking, 6 risky, 72 safe",
+      "90db04e92d82: 10 breaking, 12 risky, 120 safe"
+    ]
+  },
+  "immich": {
+    "init": [
+      "  immich                   open-api/immich-openapi-specs.json  (openapi 3.1.0)"
+    ],
+    "check": {
+      "info apiward/info-contact": 1,
+      "info apiward/info-license": 1,
+      "info apiward/parameter-description": 199,
+      "info apiward/schema-example": 403,
+      "info apiward/tag-unused": 1,
+      "warn apiward/error-responses": 300,
+      "warn apiward/security-defined": 21,
+      "warn apiward/unused-components": 53
+    },
+    "linesOfText": 55,
+    "diff": [
+      "1494802dc0d4: 38 breaking, 7 risky, 39 safe",
+      "8b3d6b320bf7: 64 breaking, 137 risky, 156 safe"
+    ]
+  },
+  "langfuse": {
+    "init": [
+      "  api-client               web/public/generated/api-client/openapi.yml  (openapi 3.0.1)",
+      "  langfuse                 web/public/generated/api/openapi.yml  (openapi 3.0.1)",
+      "  organizations-api        web/public/generated/organizations-api/openapi.yml  (openapi 3.0.1)"
+    ],
+    "check": {
+      "error oas3.0/schema-valid": 26,
+      "info apiward/info-contact": 3,
+      "info apiward/info-description": 1,
+      "info apiward/info-license": 3,
+      "info apiward/parameter-description": 77,
+      "info apiward/schema-example": 334,
+      "warn apiward/security-defined": 1,
+      "warn apiward/servers-defined": 2,
+      "warn apiward/tags-defined": 3,
+      "warn apiward/unused-components": 14
+    },
+    "linesOfText": 87,
+    "diff": [
+      "179b739115b1: 8 breaking, 8 risky, 97 safe",
+      "619dbe32b940: 10 breaking, 35 risky, 126 safe"
+    ]
+  },
+  "medusa": {
+    "init": [
+      "  oas-default.oas.base     packages/cli/oas/medusa-oas-cli/oas/default.oas.base.yaml  (openapi 3.0.0)",
+      "  admin                    www/apps/api-reference/specs/admin/openapi.full.yaml  (openapi 3.0.0)",
+      "  admin-2                  www/apps/api-reference/specs/admin/openapi.yaml  (openapi 3.0.0)",
+      "  store                    www/apps/api-reference/specs/store/openapi.full.yaml  (openapi 3.0.0)",
+      "  store-2                  www/apps/api-reference/specs/store/openapi.yaml  (openapi 3.0.0)",
+      "  admin-3                  www/apps/api-reference/specs/versions/2.24.3/admin/openapi.full.yaml  (openapi 3.0.0)",
+      "  store-3                  www/apps/api-reference/specs/versions/2.24.3/store/openapi.full.yaml  (openapi 3.0.0)",
+      "  base-admin.oas.base      www/utils/generated/oas-output/base/admin.oas.base.yaml  (openapi 3.0.0)",
+      "  base-store.oas.base      www/utils/generated/oas-output/base/store.oas.base.yaml  (openapi 3.0.0)",
+      "Left out 48 older versions: www/apps/api-reference/specs/versions/2.15.2/admin/openapi.full.yaml, www/apps/api-reference/specs/versions/2.15.2/store/openapi.full.yaml, www/apps/api-reference/specs/versions/2.15.5/admin/openapi.full.yaml and 45 more"
+    ],
+    "check": {
+      "info apiward/info-contact": 9,
+      "info apiward/info-description": 9,
+      "info apiward/info-license": 1,
+      "info apiward/parameter-description": 972,
+      "info apiward/schema-example": 2482,
+      "info apiward/tag-unused": 85,
+      "warn apiward/security-defined": 237,
+      "warn apiward/servers-defined": 1,
+      "warn apiward/tags-defined": 3,
+      "warn apiward/unused-components": 1210,
+      "warn oas3.0/examples-valid": 60
+    },
+    "linesOfText": 93,
+    "diff": [
+      "ad66e234b7a4: 32 breaking, 60 risky, 188 safe",
+      "3028425a8612: 809 breaking, 308 risky, 1798 safe"
+    ]
+  },
+  "moby": {
+    "init": [
+      "  moby-v1.57               api/docs/v1.57-swagger.yaml  (openapi 2.0)",
+      "  moby-v1.57-2             api/docs/v1.57.yaml  (openapi 3.2.0)",
+      "  moby                     api/openapi.yaml  (openapi 3.2.0)",
+      "  moby-2                   api/swagger.yaml  (openapi 2.0)",
+      "Left out 32 older versions: api/docs/v1.25.yaml, api/docs/v1.26.yaml, api/docs/v1.27.yaml and 29 more"
+    ],
+    "check": {
+      "info apiward/info-contact": 4,
+      "info apiward/info-license": 4,
+      "info apiward/parameter-description": 32,
+      "info apiward/schema-example": 540,
+      "info oas3.2/schema-dialect-supported": 2,
+      "warn apiward/error-responses": 120,
+      "warn apiward/likely-typo": 104,
+      "warn apiward/media-type-schema": 50,
+      "warn apiward/security-defined": 4,
+      "warn apiward/server-https": 2,
+      "warn apiward/servers-defined": 2,
+      "warn apiward/tags-defined": 8,
+      "warn apiward/unused-components": 40,
+      "warn oas3.2/examples-valid": 50,
+      "warn swagger2/examples-valid": 30
+    },
+    "linesOfText": 114,
+    "diff": [
+      "235d2876f80f: 41 breaking, 5 risky, 41 safe",
+      "bae45f766d30: 46 breaking, 19 risky, 72 safe"
+    ]
+  },
+  "netbox": {
+    "init": [
+      "  netbox                   contrib/openapi.json  (openapi 3.0.3)"
+    ],
+    "check": {
+      "info apiward/info-contact": 1,
+      "info apiward/info-description": 1,
+      "info apiward/parameter-description": 11989,
+      "info apiward/schema-example": 1109,
+      "warn apiward/error-responses": 725,
+      "warn apiward/tags-defined": 1,
+      "warn apiward/unused-components": 7
+    },
+    "linesOfText": 47,
+    "diff": [
+      "d2df19790ff1: 758 breaking, 407 risky, 8045 safe",
+      "f0ae0da1c74a: 1397 breaking, 783 risky, 11591 safe"
+    ]
+  },
+  "qdrant": {
+    "init": [
+      "  qdrant                   docs/redoc/master/openapi.json  (openapi 3.0.1)",
+      "Left out 1 template: openapi/openapi-main.ytt.yaml",
+      "Left out 54 older versions: docs/redoc/v0.10.0/openapi.json, docs/redoc/v0.10.1/openapi.json, docs/redoc/v0.10.2/openapi.json and 51 more"
+    ],
+    "check": {
+      "info apiward/schema-example": 305
+    },
+    "linesOfText": 14,
+    "diff": [
+      "5bc372099aa9: 16 breaking, 2 risky, 21 safe",
+      "9855abb19465: 18 breaking, 17 risky, 153 safe"
+    ]
+  },
+  "saleor": {
+    "init": [
+      "  saleor                   saleor/graphql/schema.graphql"
+    ],
+    "check": {},
+    "linesOfText": 2,
+    "diff": [
+      "6fcdad6e5fe5: 0 breaking, 4 risky, 155 safe",
+      "9f4f15846add: 76 breaking, 43 risky, 384 safe"
+    ]
+  }
+}

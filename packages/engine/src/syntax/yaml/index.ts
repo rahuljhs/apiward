@@ -131,6 +131,10 @@ class Composer {
     this.scanner = new Scanner(text);
   }
 
+  underIndented(): Scanner["underIndented"] {
+    return this.scanner.underIndented;
+  }
+
   // ---------------------------------------------------------------------------
   // Helpers
 
@@ -737,13 +741,35 @@ class MappingBuilder {
   }
 }
 
+const UNDER_INDENTED = {
+  string: "Continuation lines of a quoted string must be indented more than its parent",
+  collection: "Lines inside a flow collection must be indented more than the surrounding block",
+} as const;
+
 /** Parse a YAML 1.2 document into the shared node tree. */
 export function parseYaml(text: string, uri: string): ParseResult {
   const composer = new Composer(text, uri);
   try {
     const root = composer.parseStream();
-    return { doc: { uri, text, root }, diagnostics: composer.diagnostics };
-  } catch (e) {
+    const loose = composer.underIndented().map((u): Diagnostic => ({
+      ruleId: "yaml/under-indented",
+      uri,
+      message: UNDER_INDENTED[u.what],
+      start: u.pos,
+      end: Math.min(u.pos + 1, text.length),
+      why: "YAML requires it. Many parsers read the file anyway, but strict ones refuse it.",
+      docs: SPEC,
+      severity: "warn",
+    }));
+    return { doc: { uri, text, root }, diagnostics: [...composer.diagnostics, ...loose].sort((x, y) => (x.start ?? 0) - (y.start ?? 0)) };
+  } catch (err) {
+    let e = err;
+    if (e instanceof YamlError && e.ruleId === "yaml/syntax") {
+      // A forgotten quote or bracket: the text after it was read as its contents, so the cause is where that began
+      const { start } = e;
+      const cause = composer.underIndented().find((u) => start >= u.pos && (start <= u.end || !text.slice(u.end, start).includes("\n")));
+      if (cause !== undefined) e = new YamlError(UNDER_INDENTED[cause.what], cause.pos, cause.pos + 1);
+    }
     if (e instanceof YamlError) {
       return {
         diagnostics: [

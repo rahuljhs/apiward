@@ -4,6 +4,11 @@ import type { Issue, Severity } from "../issue.ts";
 export interface TextOptions {
   /** Also list baselined and waived issues (normally only counted). */
   readonly showSuppressed?: boolean;
+  /**
+   * How many issues of one rule to list; the rest are counted at the end. Without it, all are listed.
+   * Thousands of "no example" lines would hide the few errors.
+   */
+  readonly perRule?: { readonly error: number; readonly other: number };
   /** Emit ANSI colors. */
   readonly color?: boolean;
   /** Turn an issue URI into a display path (e.g. relative to the working directory). */
@@ -36,14 +41,22 @@ export function formatText(result: CheckResult, options: TextOptions = {}): stri
   if (lines.length > 0) lines.push("");
 
   const byFile = new Map<string, Issue[]>();
+  const hidden = new Map<string, number>();
   const shown = options.showSuppressed ? result.issues : result.issues.filter((i) => i.suppressed === undefined);
+  const listed = new Map<string, number>();
   for (const issue of shown) {
+    const n = (listed.get(issue.ruleId) ?? 0) + 1;
+    listed.set(issue.ruleId, n);
+    if (options.perRule !== undefined && n > options.perRule[issue.severity === "error" ? "error" : "other"]) {
+      hidden.set(issue.ruleId, (hidden.get(issue.ruleId) ?? 0) + 1);
+      continue;
+    }
     const list = byFile.get(issue.location.uri);
     if (list === undefined) byFile.set(issue.location.uri, [issue]);
     else list.push(issue);
   }
 
-  const explained = new Set<string>(); // once per rule: a hundred of the same would drown the rest
+  const explained = new Set<string>(); // why and how to fix once per rule: a hundred of the same would drown the rest
   for (const [uri, issues] of byFile) {
     const path = rel(uri);
     lines.push(s("underline", path));
@@ -52,10 +65,17 @@ export function formatText(result: CheckResult, options: TextOptions = {}): stri
       const sev = i.severity.padEnd(5);
       const tag = i.suppressed ? s("gray", ` (${i.suppressed.kind === "baseline" ? "baselined" : "waived"})`) : "";
       lines.push(`  ${s("gray", pos)}  ${s(severityStyle[i.severity], sev)}  ${i.message}${tag}  ${s("gray", i.ruleId)}`);
-      if (i.why) lines.push(`    ${s("dim", i.why)}`);
+      if (i.why && !explained.has(`${i.ruleId} ${i.why}`)) lines.push(`    ${s("dim", i.why)}`);
+      explained.add(`${i.ruleId} ${i.why}`);
       if (i.howToFix !== undefined && !explained.has(i.ruleId)) lines.push(`    ${s("dim", `How to fix: ${i.howToFix}`)}`);
       explained.add(i.ruleId);
     }
+    lines.push("");
+  }
+
+  if (hidden.size > 0) {
+    lines.push("Not listed (--all lists everything):");
+    for (const [rule, n] of [...hidden].sort((a, b) => b[1] - a[1])) lines.push(`  ${String(n).padStart(6)} more  ${s("gray", rule)}`);
     lines.push("");
   }
 

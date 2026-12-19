@@ -663,6 +663,10 @@ class OpenApiDiff {
       const what =
         path === ""
           ? `The ${whole} of ${group}`
+          : path === "[]"
+            ? prop === ""
+              ? `Each item of the ${whole} in ${group}`
+              : `Each ${prop.replace("property", "item")} of ${group}`
           : prop === ""
             ? `Property "${path}" of the ${whole} in ${group}`
             : `${cap(prop)} "${path}" of ${group}`;

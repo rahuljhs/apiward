@@ -21,7 +21,7 @@ Wrote .apiward.yaml with 1 API:
 Next: apiward check
 ```
 
-`init` finds the API descriptions and lists them in `.apiward.yaml`. Open it and give your APIs names you recognise:
+`init` finds the API descriptions, OpenAPI and GraphQL, and lists them in `.apiward.yaml`. It leaves out test data, templates and copies of older releases, and says so. Open the file and give your APIs names you recognise:
 
 ```yaml
 # .apiward.yaml
@@ -33,7 +33,7 @@ apis:
     entry: openapi.yaml
 ```
 
-List only the **entry** file of each API. Files it refers to with `$ref` are checked along with it. A GraphQL API lists its files instead: `catalog: { format: graphql, files: ["schema/**/*.graphql"] }`.
+List only the **entry** file of each API. Files it refers to with `$ref` are checked along with it. If you keep a bundled copy next to the source, list only one of them, or every problem is reported twice. A GraphQL API lists its files instead: `catalog: { format: graphql, files: ["schema/**/*.graphql"] }`.
 
 > To keep everyone on the same version, install it in the project with `npm install --save-dev apiward`. `npx apiward` then uses that version.
 
@@ -53,7 +53,7 @@ openapi.yaml
 ✖ 1 error, 1 warning in 1 API
 ```
 
-Each problem has its place, what is wrong, the rule's name, why it matters and how to fix it (once for each rule). For more about a rule, run `npx apiward explain oas3.1/path-params-declared`.
+Each problem has its place, what is wrong, the rule's name, why it matters and how to fix it (once for each rule). Only the first few problems of each rule are listed, with a count of the rest; `--all` lists everything. For more about a rule, run `npx apiward explain oas3.1/path-params-declared`.
 
 There are two kinds of rules:
 

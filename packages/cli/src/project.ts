@@ -1,6 +1,6 @@
 import { existsSync, glob } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import type { PackSet, RuleLayer } from "./packs.ts";
@@ -14,7 +14,10 @@ import {
   parseWaivers,
   positionAt,
   resolveUri,
+  discoverApis,
   type CustomRule,
+  type DiscoveredApi,
+  type Discovery,
   type Document,
   type Node,
   type PointerSegment,
@@ -203,77 +206,32 @@ export async function expandGlobs(rootUri: string, patterns: readonly string[]):
 // ---------------------------------------------------------------------------
 // init (FR-IN-10)
 
-export interface Discovered {
-  readonly id: string;
-  readonly entry: string;
-  readonly format: string;
-  readonly version?: string;
-}
-
-/**
- * Find root specs: files a pack recognizes with confidence > 0.5 that no other
- * recognized spec references (fragments reached via $ref are not roots).
- */
-export async function discover(dir: string, packs: readonly FormatPack[], host: Host): Promise<Discovered[]> {
-  const files = await globAsync(["**/*.json", "**/*.yaml", "**/*.yml"], {
+/** Find the APIs in a project: descriptions that no other description refers to, and GraphQL schemas. */
+export async function discover(dir: string, packs: readonly FormatPack[], host: Host): Promise<Discovery> {
+  const files = await globAsync(["**/*.json", "**/*.yaml", "**/*.yml", "**/*.graphql", "**/*.graphqls", "**/*.gql"], {
     cwd: dir,
     exclude: (p) => p.split(sep).some((seg) => IGNORED_DIRS.has(seg) || (seg.startsWith(".") && seg.length > 1)),
   });
-  const candidates: { uri: string; rel: string; pack: FormatPack }[] = [];
-  for (const rel of files.sort()) {
-    const uri = pathToFileURL(join(dir, rel)).href;
-    let text: string;
-    try {
-      text = await host.readText(uri);
-    } catch {
-      continue;
-    }
-    if (text.length > 64 * 1024 * 1024) continue;
-    const pack = packs.find((p) => p.detect(uri, text) > 0.5);
-    if (pack !== undefined) candidates.push({ uri, rel, pack });
-  }
-
-  const referenced = new Set<string>();
-  const versions = new Map<string, string | undefined>();
-  for (const c of candidates) {
-    const graph = await c.pack.assemble(c.uri, host);
-    versions.set(c.uri, c.pack.version(graph));
-    for (const uri of graph.documents.keys()) if (uri !== c.uri) referenced.add(uri);
-  }
-
-  const roots = candidates.filter((c) => !referenced.has(c.uri));
-  const ids = new Set<string>();
-  return roots.map((c) => {
-    const id = uniqueId(idFor(c.rel), ids);
-    const version = versions.get(c.uri);
-    return { id, entry: c.rel.split(sep).join("/"), format: c.pack.id, ...(version !== undefined ? { version } : {}) };
-  });
+  const paths = files.map((f) => f.split(sep).join("/"));
+  const found = await discoverApis(
+    paths,
+    { packs, host, uriOf: (path) => pathToFileURL(join(dir, path)).href, project: basename(dir) },
+  );
+  return { ...found, apis: found.apis.map((a) => (a.files === undefined ? a : { ...a, files: asGlob(a.files, paths) })) };
 }
 
-/** specs/orders/v2/openapi.yaml → orders-v2; api/petstore.json → petstore. */
-export function idFor(rel: string): string {
-  const parts = rel.split(/[\\/]/);
-  const file = (parts.pop() ?? "api").replace(/\.(json|ya?ml)$/i, "");
-  const generic = /^(openapi|swagger|api|spec|schema|index|main)([.-].*)?$/i.test(file);
-  const dirs = parts.filter((p) => !/^(specs?|apis?|openapi|docs?|contracts?|src|resources?)$/i.test(p));
-  const words = generic ? dirs.slice(-2) : [...dirs.slice(-1).filter((d) => /^v\d+/i.test(d) === false), file];
-  if (generic && words.length === 2 && !/^v\d+/i.test(words[1] ?? "")) words.shift();
-  const id = (words.length > 0 ? words : [file])
-    .join("-")
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return id || "api";
+/** `schema/**\/*.graphql` instead of a long list, if that is exactly the same files: new files are then found too. */
+function asGlob(files: readonly string[], all: readonly string[]): readonly string[] {
+  if (files.length < 4) return files;
+  const extension = /\.\w+$/.exec(files[0] ?? "")?.[0] ?? "";
+  let dir = files[0] ?? "";
+  do dir = dir.replace(/[^/]*\/?$/, "");
+  while (!files.every((f) => f.startsWith(dir)));
+  const matched = all.filter((f) => f.startsWith(dir) && f.endsWith(extension));
+  return matched.length === files.length && files.every((f) => f.endsWith(extension)) ? [`${dir}**/*${extension}`] : files;
 }
 
-function uniqueId(base: string, taken: Set<string>): string {
-  let id = base;
-  for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
-  taken.add(id);
-  return id;
-}
-
-export function starterConfig(found: readonly Discovered[], packs: readonly string[] = ["apiward:recommended"]): string {
+export function starterConfig(found: readonly DiscoveredApi[], packs: readonly string[] = ["apiward:recommended"]): string {
   const lines = [
     "# Apiward project configuration: https://github.com/rahuljhs/apiward/blob/main/docs/configuration.md",
     "# yaml-language-server: $schema=https://cdn.jsdelivr.net/npm/apiward/schema/config-v1.json",
@@ -284,7 +242,9 @@ export function starterConfig(found: readonly Discovered[], packs: readonly stri
   ];
   if (found.length === 0) lines.push("  {}  # no API descriptions found; add them as  my-api: { entry: path/to/openapi.yaml }");
   for (const f of found) {
-    lines.push(`  ${f.id}:`, `    entry: ${yamlString(f.entry)}${f.version ? `   # ${f.format} ${f.version}` : ""}`);
+    lines.push(`  ${f.id}:`);
+    if (f.entry !== undefined) lines.push(`    entry: ${yamlString(f.entry)}${f.version ? `   # ${f.format} ${f.version}` : ""}`);
+    else lines.push(`    format: ${f.format}`, "    files:", ...(f.files ?? []).map((p) => `      - ${yamlString(p)}`));
   }
   lines.push(
     "",

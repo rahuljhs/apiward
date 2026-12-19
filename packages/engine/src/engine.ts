@@ -572,6 +572,7 @@ const SYNTAX = "Correct the text here. The cause is often just before this place
 /** How to fix problems that are found while files are read, before any rule runs. */
 const HOW_TO_READ: Readonly<Record<string, string>> = {
   "yaml/syntax": SYNTAX,
+  "yaml/under-indented": "Indent the line more than the line where the string or the collection begins.",
   "json/syntax": SYNTAX,
   "graphql/syntax": SYNTAX,
   "yaml/duplicate-key": "Remove one of the two, or merge what is in them. Most tools use only the last one.",
