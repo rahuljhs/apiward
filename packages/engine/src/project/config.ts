@@ -11,6 +11,14 @@ export const CONFIG_FILES = [".apiward.yaml", ".apiward.yml", ".apiward.json"] a
 
 export type ApiStatus = "active" | "deprecated" | "retired";
 
+/** What an API must fulfil to pass; everything else is only reported. */
+export interface Gate {
+  /** Rule IDs, `acme/*`, `specification` or `breaking-changes`. */
+  readonly mandatory: readonly string[];
+  /** Whether a request to the service may accept breaking changes with a reason. */
+  readonly acceptBreaking: boolean;
+}
+
 export interface ApiConfig {
   readonly id: string;
   readonly format?: string;
@@ -25,6 +33,8 @@ export interface ApiConfig {
   readonly baseline: string;
   /** Raw per-API rule map (overrides or new rules). */
   readonly rules?: Readonly<Record<string, unknown>>;
+  /** Replaces the project's gate for this API. */
+  readonly gate?: Gate;
   readonly generated: boolean;
 }
 
@@ -40,6 +50,7 @@ export interface ProjectConfig {
   readonly shared: readonly string[];
   /** Raw `rules:` map, compiled by the custom-rules compiler. */
   readonly rules: Readonly<Record<string, unknown>>;
+  readonly gate?: Gate;
   /** Absolute URI of the waivers file. */
   readonly waivers: string;
   readonly remote: { readonly allow: boolean; readonly hosts: readonly string[] };
@@ -58,8 +69,11 @@ export interface ConfigError {
 
 let validator: CompiledSchema | undefined;
 
-/** Parse and validate `.apiward.yaml` / `.apiward.json` text (FR-IN-7, configuration.md). */
-export function loadConfig(text: string, uri: string): { config?: ProjectConfig; errors: ConfigError[] } {
+/**
+ * Parse and validate `.apiward.yaml` / `.apiward.json` text (FR-IN-7, configuration.md). With `settingsOnly`, an
+ * API needs no files: the service gets them with each request.
+ */
+export function loadConfig(text: string, uri: string, options: { readonly settingsOnly?: boolean } = {}): { config?: ProjectConfig; errors: ConfigError[] } {
   const parsed = /\.json$/i.test(uri) ? parseJson(text, uri) : parseYaml(text, uri);
   const doc = parsed.doc;
   const errors: ConfigError[] = parsed.diagnostics.map((d) => ({
@@ -91,6 +105,7 @@ export function loadConfig(text: string, uri: string): { config?: ProjectConfig;
   const apis: ApiConfig[] = [];
   const ids = new Set(Object.keys(raw.apis ?? {}));
   for (const [id, a] of Object.entries(raw.apis ?? {})) {
+    if (a.entry === undefined && a.files === undefined && options.settingsOnly !== true) errors.push(errorAt(doc, ["apis", id], `apis.${id}: needs entry (the main file) or files`));
     if (a.supersedes !== undefined && !ids.has(a.supersedes)) {
       errors.push(errorAt(doc, ["apis", id, "supersedes"], `apis.${id}.supersedes: unknown API "${a.supersedes}"`));
     }
@@ -105,6 +120,7 @@ export function loadConfig(text: string, uri: string): { config?: ProjectConfig;
       ...(a.supersedes !== undefined ? { supersedes: a.supersedes } : {}),
       baseline: resolveUri(root, a.baseline ?? `.apiward/baselines/${id}.json`),
       ...(a.rules !== undefined ? { rules: a.rules } : {}),
+      ...(a.gate !== undefined ? { gate: gateFrom(a.gate) } : {}),
       generated: a.generated ?? false,
     });
   }
@@ -123,6 +139,7 @@ export function loadConfig(text: string, uri: string): { config?: ProjectConfig;
       apis,
       shared: raw.shared ?? [],
       rules: raw.rules ?? {},
+      ...(raw.gate !== undefined ? { gate: gateFrom(raw.gate) } : {}),
       waivers: resolveUri(root, raw.waivers ?? ".apiward/waivers.yaml"),
       remote: { allow: raw.remote?.allow ?? false, hosts: raw.remote?.hosts ?? [] },
       output: raw.output ?? {},
@@ -143,6 +160,15 @@ export function severityOverrides(rules: Readonly<Record<string, unknown>>): Map
   return out;
 }
 
+interface RawGate {
+  mandatory: string[];
+  acceptBreaking?: boolean;
+}
+
+function gateFrom(raw: RawGate): Gate {
+  return { mandatory: raw.mandatory, acceptBreaking: raw.acceptBreaking ?? true };
+}
+
 interface RawApi {
   format?: string;
   entry?: string;
@@ -152,6 +178,7 @@ interface RawApi {
   supersedes?: string;
   baseline?: string;
   rules?: Record<string, unknown>;
+  gate?: RawGate;
   generated?: boolean;
 }
 
@@ -162,6 +189,7 @@ interface RawConfig {
   apis?: Record<string, RawApi>;
   shared?: string[];
   rules?: Record<string, unknown>;
+  gate?: RawGate;
   waivers?: string;
   remote?: { allow?: boolean; hosts?: string[] };
   output?: Record<string, string[]>;
