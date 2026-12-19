@@ -93,7 +93,7 @@ describe("check --watch", () => {
   });
 
   it("works on a single file, and refuses options that write", async () => {
-    const w = watching({ "api.yaml": SPEC, "shared.yaml": "Pet: {}\n" }, "api.yaml");
+    const w = watching({ "api.yaml": SPEC, "shared.yaml": "Pet: {}\n" }, "api.yaml", "--no-recommended");
     assert.match(await w.next(), /No problems/);
     const bad = watching({ "api.yaml": SPEC }, "api.yaml", "--fix");
     await new Promise((r) => bad.proc.on("exit", r));

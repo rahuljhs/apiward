@@ -52,7 +52,7 @@ describe("check --fix", () => {
 
   it("keeps a JSON report clean", () => {
     const p = project({ "api.yaml": spec(`sumary: Pets\n${OK}`) });
-    const r = p.run("check", "api.yaml", "--fix", "--format", "json");
+    const r = p.run("check", "api.yaml", "--fix", "--format", "json", "--no-recommended");
     assert.deepEqual(JSON.parse(r.stdout).issues, []);
     assert.match(r.stderr, /fixed {2}api\.yaml:6/);
   });

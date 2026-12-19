@@ -18,6 +18,7 @@ import {
   HostError,
   decodePointer,
   loadConfig,
+  unusedFields,
   mergeResults,
   viewPointer,
   viewsOf,
@@ -314,6 +315,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
     for (const e of errors) configErrors.push({ path: configPath, ...(e.start ? { line: e.start.line, column: e.start.column } : {}), message: e.message });
     if (config !== undefined) {
       context = config.context;
+      notes.push(...unusedFields(config));
       const builtIn = new Map(Object.keys(openapiPack.optional ?? {}).map((name) => [`apiward:${name}`, name]));
       const views = viewsOf(config);
       for (const e of [...new Set(views.flatMap((v) => v.extends))].filter((x) => x !== "apiward:recommended" && !builtIn.has(x) && !isSpectral(x))) {
@@ -589,7 +591,7 @@ export async function upgradeEverything(input: RunInput, apis: readonly ApiSumma
   const all = [...source.memory, ...Object.entries(source.fetched)];
   const files = Object.fromEntries(all.map(([uri, text]) => [nameIn(uri), changed.get(uri) ?? text]));
   for (const [path, text] of Object.entries(files)) {
-    if (!/^\.apiward/.test(path) && !/waivers|baseline/.test(path)) continue;
+    if (!CONFIG_NAMES.includes(path)) continue; // baselines and waivers know the rules in every version
     const at = text.search(/\b(?:swagger2|oas3\.[01])\//);
     if (at !== -1) note("Rule IDs start with the OpenAPI version. Change the ones in this file to the new version", [{ uri: uriOf(path), line: text.slice(0, at).split("\n").length }]);
   }

@@ -52,7 +52,8 @@
           "description": "IDs of rules, acme/* for all rules of a namespace, specification, or breaking-changes",
           "items": { "type": "string", "minLength": 1 }
         },
-        "acceptBreaking": { "type": "boolean", "description": "Whether a request to the service may accept breaking changes with a reason (default: true)" }
+        "acceptBreaking": { "type": "boolean", "description": "Whether a request to the service may accept breaking changes with a reason (default: false)" },
+        "requireBase": { "type": "boolean", "description": "Whether a precheck fails when there is no base to look for breaking changes with (default: false)" }
       }
     },
     "service": {
@@ -80,7 +81,8 @@
       "properties": {
         "extends": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "rules": { "type": "object" },
-        "gate": { "$ref": "#/$defs/gate" }
+        "gate": { "$ref": "#/$defs/gate" },
+        "onlyFor": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "The APIs that a request to the service may name this rule set for, such as *-gateway (default: all)" }
       }
     },
     "api": {

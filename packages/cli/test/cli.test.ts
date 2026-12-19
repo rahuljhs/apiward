@@ -37,9 +37,23 @@ describe("apiward CLI", () => {
   after(() => rmSync(dir, { recursive: true, force: true }));
 
   it("exits 0 on a clean spec", () => {
-    const r = run("check", "clean.json");
+    const r = run("check", "clean.json", "--no-recommended");
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /No problems in 1 API/);
+  });
+
+  it("says what a file is missing without a project, and that a project's rules aren't used", () => {
+    const r = run("check", "clean.json");
+    assert.deepEqual([r.status, r.stderr], [0, ""]);
+    assert.match(r.stdout, /apiward\/operation-description/);
+    assert.equal(run("check", "clean.json", "--recommended").stdout, r.stdout, "the old option still works");
+    writeFileSync(join(dir, ".apiward.yaml"), "extends: []\napis: { a: { entry: clean.json, sunset: 2027-01-31 } }\nmock: {}\n");
+    assert.match(run("check", "clean.json").stderr, /^apiward: \.apiward\.yaml isn't used when files are named/);
+    const project = run("check");
+    assert.equal(project.stderr, "apiward: mock in .apiward.yaml does nothing yet\napiward: apis.a.sunset in .apiward.yaml does nothing yet\n");
+    assert.match(project.stdout, /No problems in 1 API/);
+    assert.equal(run("check", "--no-recommended").status, 3);
+    rmSync(join(dir, ".apiward.yaml"));
   });
 
   it("exits 1 and names the rule for an undeclared path parameter", () => {
@@ -86,6 +100,20 @@ describe("apiward CLI", () => {
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /Upgraded a from 3\.0\.0 to 3\.1\.0 in 2 files[^]*Upgraded b from 3\.0\.0 to 3\.1\.0\n[^]*check the ones in \.apiward\.yaml/);
     assert.equal(readFileSync(join(project, "shared.yaml"), "utf8"), 'S: { type: [string, "null"] }\n');
+  });
+
+  it("says which accepted problems moved with an upgrade from Swagger 2.0, and only then", () => {
+    const upgraded = (text: string) => {
+      const project = mkdtempSync(join(dir, "project-"));
+      writeFileSync(join(project, ".apiward.yaml"), "extends: []\napis: { a: { entry: a.yaml } }\n");
+      writeFileSync(join(project, "a.yaml"), text);
+      const go = (...args: string[]) => spawnSync(process.execPath, [main, ...args], { cwd: project, encoding: "utf8" }).stdout;
+      go("baseline");
+      return go("upgrade");
+    };
+    const info = 'info: { title: T, version: "1" }\npaths: {}\n';
+    assert.match(upgraded(`swagger: "2.0"\n${info}definitions: { X: { type: strin } }\n`), /are below \/components now, so check \.apiward\/baselines\/a\.json/);
+    assert.doesNotMatch(upgraded(`openapi: 3.0.0\n${info}components: { schemas: { X: { type: strin } } }\n`), /baseline|Rule IDs/);
   });
 
   it("writes SARIF 2.1.0", () => {

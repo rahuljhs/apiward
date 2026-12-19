@@ -66,7 +66,7 @@ Options for check:
   --output <file>              Write the report to a file instead of stdout
   --context <name>             Severity context, e.g. dev or ci (default: from config, else dev)
   --config <file|folder>       Use this config instead of searching for .apiward.yaml
-  --recommended                Also run apiward:recommended rules when checking files directly
+  --no-recommended             Files named here: only the checks of the specification
   --watch, -w                  Check again whenever a file changes
   --fix                        Correct what has only one sensible answer, such as a misspelled field
   --dry-run                    With --fix: show the changes without writing them
@@ -121,7 +121,8 @@ async function main(argv: string[]): Promise<number> {
         context: { type: "string" },
         api: { type: "string", multiple: true },
         config: { type: "string" },
-        recommended: { type: "boolean" },
+        recommended: { type: "boolean" }, // the default for files since 0.27
+        "no-recommended": { type: "boolean" },
         fix: { type: "boolean" },
         watch: { type: "boolean", short: "w" },
         "dry-run": { type: "boolean" },
@@ -198,6 +199,7 @@ interface CheckFlags {
   api?: string[];
   config?: string;
   recommended?: boolean;
+  "no-recommended"?: boolean;
   fix?: boolean;
   watch?: boolean;
   "dry-run"?: boolean;
@@ -273,11 +275,14 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
       context: opts.context ?? "dev",
       root,
       today: today(),
-      recommended: opts.recommended === true,
+      recommended: opts["no-recommended"] !== true,
     };
-    return { result: await check(apis, options), root, notes: [] };
+    const project = configPath(opts);
+    const notes = project === undefined ? [] : [`${displayPath(pathToFileURL(project).href, cwd)} isn't used when files are named; run "apiward check" without them for the rules of the project`];
+    return { result: await check(apis, options), root, notes };
   }
 
+  if (opts["no-recommended"]) throw new UsageError("--no-recommended is for files named here; in a project, remove apiward:recommended from extends");
   const config = await loadProject(opts);
   if (config === undefined) {
     throw new UsageError('no .apiward.yaml found here or in a parent folder; pass files to check, or run "apiward init"');
@@ -444,6 +449,7 @@ async function runUpgrade(files: string[], opts: CheckFlags): Promise<number> {
   }
   if (opts.output !== undefined && apis.length !== 1) throw new UsageError("--output takes the result of one API; pass one file");
 
+  let fromSwagger = false;
   let code = 0;
   const done = new Set<string>();
   const written = new Map<string, string>(); // APIs can share files
@@ -457,6 +463,7 @@ async function runUpgrade(files: string[], opts: CheckFlags): Promise<number> {
       if (plan.failed) code = 3;
       continue;
     }
+    if (plan.from.startsWith("2")) fromSwagger = true;
     const output = opts.output === undefined ? undefined : resolve(cwd, opts.output);
     if (output !== undefined && (plan.upgrade.files.length !== 1 || !canMove(plan, entry, output))) throw new UsageError(`${name} consists of several files, so it can't be written to ${opts.output}; leave --output out`);
     let failed = false;
@@ -479,12 +486,13 @@ async function runUpgrade(files: string[], opts: CheckFlags): Promise<number> {
   }
 
   if (config !== undefined && done.size > 0) {
-    const named: string[] = [];
-    for (const uri of [config.uri, config.waivers, ...config.apis.map((a) => a.baseline)]) {
-      const text = await host.readText(uri).catch(() => "");
-      if (/\b(?:swagger2|oas3\.[01])\//.test(text)) named.push(displayPath(uri, cwd));
+    // A baseline or waiver knows a rule by its name in any version, but `rules:` and `gate:` don't
+    if (/\b(?:swagger2|oas3\.[01])\//.test(await host.readText(config.uri).catch(() => ""))) {
+      process.stdout.write(`Rule IDs start with the OpenAPI version, such as oas3.1/schema-valid, so check the ones in ${displayPath(config.uri, cwd)}. Baselines and waivers keep working.\n`);
     }
-    if (named.length > 0) process.stdout.write(`Rule IDs start with the OpenAPI version, such as oas3.1/schema-valid, so check the ones in ${named.join(", ")}. "apiward baseline" writes baselines anew.\n`);
+    const moved: string[] = [];
+    for (const uri of [config.waivers, ...config.apis.map((a) => a.baseline)]) if (/\/(?:definitions|parameters|responses|securityDefinitions)\//.test(await host.readText(uri).catch(() => "")) && fromSwagger) moved.push(displayPath(uri, cwd));
+    if (moved.length > 0) process.stdout.write(`Places such as /definitions/… are below /components now, so check ${moved.join(", ")}. "apiward baseline" writes baselines anew.\n`);
   }
   return code;
 }

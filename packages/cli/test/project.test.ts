@@ -85,6 +85,30 @@ describe("apiward project workflow (init → check → baseline → waivers)", (
     assert.doesNotMatch(fresh.stdout, /tags: must be array/, "baselined issue not listed");
   });
 
+  it("baselines and waivers stay when an API moves to a newer OpenAPI version", () => {
+    const at = mkdtempSync(join(tmpdir(), "apiward-versions-"));
+    const go = (...args: string[]) => spawnSync(process.execPath, [main, ...args], { cwd: at, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+    const api = (version: string, more = "") => `openapi: ${version}\ninfo: { title: A, version: "1" }\npaths:\n  /a/{id}: { get: { responses: { "200": { description: OK } } } }\n  /b/{id}: { get: { responses: { "200": { description: OK } } } }\n${more}`;
+    try {
+      writeFileSync(join(at, ".apiward.yaml"), "extends: []\napis: { a: { entry: api.yaml } }\n");
+      mkdirSync(join(at, ".apiward"));
+      writeFileSync(join(at, ".apiward/waivers.yaml"), "- { rule: oas3.0/path-params-declared, pointer: '/paths/~1a~1{id}', reason: Known }\n");
+      writeFileSync(join(at, "api.yaml"), api("3.0.3"));
+      assert.equal(go("baseline").status, 0);
+      for (const version of ["3.0.3", "3.1.0", "3.2.0"]) {
+        writeFileSync(join(at, "api.yaml"), api(version));
+        const r = go("check");
+        assert.equal(r.status, 0, version + r.stdout);
+        assert.match(r.stdout, /\(1 baselined, 1 waived\)/);
+        assert.doesNotMatch(r.stdout, /fixed/);
+      }
+      writeFileSync(join(at, "api.yaml"), api("3.2.0", '  /c/{id}: { get: { responses: { "200": { description: OK } } } }\n'));
+      assert.equal(go("check").status, 1, "a new one still fails");
+    } finally {
+      rmSync(at, { recursive: true, force: true });
+    }
+  });
+
   it("waivers (file) suppress with reason; expired ones are reported", () => {
     mkdirSync(join(dir, ".apiward"), { recursive: true });
     writeFileSync(

@@ -6,7 +6,7 @@ Status: researched 2026-12-17. Tool capabilities change quickly, so re-check bef
 
 ## 1. Summary
 
-Every individual feature Apiward plans exists *somewhere*. **No open-source tool combines them in one engine with one config.** The tool that came closest, Optic (linting and breaking changes together, with rules that apply only to new surface area), was **archived in January 2026** with no announced successor.
+Every individual feature of Apiward exists *somewhere*. **No open-source tool combines them in one engine with one config.** The tool that came closest, Optic (linting and breaking changes together, with rules that apply only to new surface area), was **archived in January 2026** with no announced successor.
 
 In 2026 the API-governance community is saying this out loud. Kin Lane's July 2026 post is titled *"There is no platform for API governance"*. It lists the gaps Spectral leaves at scale: no shared rulesets across repos, no health over time, no drift detection, pass/fail only so "everything is a warning and the real issue drowns", and review that is "hostile to the non-engineers".
 
@@ -40,7 +40,7 @@ For protobuf, **buf** already shows what an integrated tool looks like: lint and
 
 ✅ yes · ◐ partial or separate tool · ❌ no · ? not verified
 
-| Capability | Apiward (planned) | vacuum | Speakeasy | Redocly | Spectral | oasdiff | Optic | API Commons |
+| Capability | Apiward | vacuum | Speakeasy | Redocly | Spectral | oasdiff | Optic | API Commons |
 |---|---|---|---|---|---|---|---|---|
 | Spec compliance | ✅ locked, cited | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
 | Custom rules (declarative) | ✅ | ✅ | ? | ✅ | ✅ | ❌ | ✅ | ✅ |
@@ -56,8 +56,8 @@ For protobuf, **buf** already shows what an integrated tool looks like: lint and
 | Runs fully in the browser | ✅ same engine | ◐ demo | ❌ | ◐ | ◐ | ❌ | ❌ | ✅ |
 | Large-spec performance target | ✅ < 3 s, < 1 GB | ◐ fast, memory-heavy | ✅ (vendor claim) | ✅ | ❌ | ? | ? | ❌ (Spectral) |
 | Runtime dependencies | **0** | Go modules | Go modules + goja | npm tree | npm tree | Go modules | npm tree | npm tree |
-| Other formats | ✅ via format packs | AsyncAPI, Arazzo | ❌ | AsyncAPI, Arazzo | AsyncAPI | ❌ | ❌ | AsyncAPI, Arazzo |
-| Maintained | — | ✅ | ✅ | ✅ | ◐ | ✅ | ❌ archived | ✅ new |
+| Other formats | GraphQL | AsyncAPI, Arazzo | ❌ | AsyncAPI, Arazzo | AsyncAPI | ❌ | ❌ | AsyncAPI, Arazzo |
+| Maintained | ✅ new | ✅ | ✅ | ✅ | ◐ | ✅ | ❌ archived | ✅ new |
 
 ## 5. Positioning
 

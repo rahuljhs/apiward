@@ -68,4 +68,4 @@ What is valid in 3.1 means the same in 3.2, so only the version changes, and the
 
 ## Afterwards
 
-Rule IDs start with the version, such as `swagger2/schema-valid` or `oas3.0/schema-valid`. If your `.apiward.yaml` or your waivers name some, change them to the new one. Baselines are written again with `npx apiward baseline`. The command tells you which files this is about.
+Rule IDs start with the version, such as `swagger2/schema-valid` or `oas3.0/schema-valid`. If your `.apiward.yaml` names some, change them to the new one. Baselines and waivers know a rule by its name in every version, so they keep working. The exception is Swagger 2.0: `definitions` and others move below `components`, so run `npx apiward baseline` again, and correct waivers for places in there. The command tells you which files this is about.

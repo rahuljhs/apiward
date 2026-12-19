@@ -76,6 +76,9 @@ export function verifyGates(config: ProjectConfig, run: ProjectRun, custom: read
   const settings = new Map([...compliance, ...(options.recommended ? recommended : []), ...run.optional.flatMap((name) => [...optionalRules(name)]), ...custom.map((r) => [r.meta.id, r.meta] as const)].map(([id, meta]) => [id, meta.severity]));
   const verify = (gate: Gate, at: readonly string[], api?: ProjectRun["apis"][number]) => {
     const known = new Map(settings);
+    if (gate.requireBase && !gate.mandatory.includes(BREAKING_CHANGES)) {
+      errors.push({ uri: config.uri, pointer: [...at, "requireBase"].map((s) => `/${s}`).join(""), message: `${[...at, "requireBase"].join(".")}: this needs ${BREAKING_CHANGES} in mandatory` });
+    }
     for (const r of api?.rules ?? []) known.set(r.meta.id, r.meta.severity);
     gate.mandatory.forEach((entry, i) => {
       if (entry === SPECIFICATION || entry === BREAKING_CHANGES) return;

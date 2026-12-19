@@ -44,22 +44,49 @@ export function parseBaseline(text: string, uri: string): { baseline?: Baseline;
   return { baseline: { api: raw.api, entries } };
 }
 
+/** The same name for a rule in each version of a format: a description that moves to a newer one keeps what was accepted. */
+export function versionless(namespaces: readonly string[] = []): (rule: string) => string {
+  return (rule) => {
+    const slash = rule.indexOf("/");
+    return namespaces.includes(rule.slice(0, slash)) ? rule.slice(slash) : rule;
+  };
+}
+
 /**
- * Mark issues present in the baseline (matched by fingerprint, as a multiset);
- * entries no longer found are "fixed" (FR-BL-2).
+ * Mark issues present in the baseline (matched by fingerprint, as a multiset; then, for a rule whose name has
+ * another version, by what the fingerprint is made of). Entries no longer found are "fixed" (FR-BL-2).
  */
-export function applyBaseline(issues: readonly Issue[], baseline: Baseline): { issues: Issue[]; fixed: BaselineEntry[] } {
+export function applyBaseline(issues: readonly Issue[], baseline: Baseline, nameOf: (rule: string) => string = (r) => r): { issues: Issue[]; fixed: BaselineEntry[] } {
   const remaining = new Map<string, BaselineEntry[]>();
   for (const e of baseline.entries) {
     const list = remaining.get(e.fingerprint);
     if (list === undefined) remaining.set(e.fingerprint, [e]);
     else list.push(e);
   }
+  const known = new Set<Issue>();
+  const take = (i: Issue, list: BaselineEntry[] | undefined) => {
+    if (list?.pop() !== undefined) known.add(i);
+  };
+  const mine = issues.filter((i) => i.api === baseline.api);
+  for (const i of mine) take(i, remaining.get(i.fingerprint));
+  const left = [...remaining.values()].flat().filter((e) => nameOf(e.rule) !== e.rule);
+  if (left.length > 0) {
+    const keyOf = (rule: string, pointer: string, message: string) => JSON.stringify([nameOf(rule), pointer, message]);
+    const renamed = new Map<string, BaselineEntry[]>();
+    for (const e of left) renamed.set(keyOf(e.rule, e.pointer, e.message), [...(renamed.get(keyOf(e.rule, e.pointer, e.message)) ?? []), e]);
+    for (const i of mine) {
+      if (known.has(i)) continue;
+      const found = renamed.get(keyOf(i.ruleId, i.location.pointer, i.message));
+      const e = found?.findIndex((x) => x.rule !== i.ruleId) ?? -1;
+      if (e < 0) continue;
+      const [entry] = (found as BaselineEntry[]).splice(e, 1) as [BaselineEntry];
+      const list = remaining.get(entry.fingerprint) as BaselineEntry[];
+      list.splice(list.indexOf(entry), 1);
+      known.add(i);
+    }
+  }
   const out = issues.map((i) => {
-    if (i.api !== baseline.api) return i;
-    const list = remaining.get(i.fingerprint);
-    if (list === undefined || list.length === 0) return i;
-    list.pop();
+    if (!known.has(i)) return i;
     // A waived issue still accounts for its baseline entry (it isn't fixed); the waiver wins for display.
     return i.suppressed !== undefined ? i : { ...i, suppressed: { kind: "baseline" } satisfies Suppression };
   });
@@ -218,13 +245,14 @@ export function applyWaivers(
   issues: readonly Issue[],
   waivers: readonly Waiver[],
   today: string,
+  nameOf: (rule: string) => string = (r) => r,
 ): { issues: Issue[]; expired: Waiver[]; unused: Waiver[] } {
   const used = new Set<Waiver>();
   const expired = new Set<Waiver>();
   const out = issues.map((i) => {
     if (i.suppressed !== undefined) return i;
     for (const w of waivers) {
-      if (w.rule !== i.ruleId || (w.api !== undefined && w.api !== i.api)) continue;
+      if ((w.rule !== i.ruleId && nameOf(w.rule) !== nameOf(i.ruleId)) || (w.api !== undefined && w.api !== i.api)) continue;
       const p = i.location.pointer;
       if (!(p === w.pointer || p.startsWith(w.pointer === "" ? "/" : `${w.pointer}/`))) continue;
       if (w.expires !== undefined && w.expires < today) {

@@ -111,7 +111,7 @@ sequenceDiagram
 2. It runs [the container image](service.md) with that folder.
 3. Each pipeline sends its description, and goes on only if `pass` is true. Other findings are in the answer, but don't stop it.
 4. Descriptions that need other rules, such as the ones for a gateway, name a [rule set](configuration.md#rule-sets): `"ruleset": "kong"`.
-5. A breaking change that is intended is sent again with `acceptBreaking: "the reason"`, if the central team allows that.
+5. A breaking change that is intended is sent again with `acceptBreaking: "the reason"`, if the central team allows that with `acceptBreaking: true`.
 
 More: [Service](service.md)
 

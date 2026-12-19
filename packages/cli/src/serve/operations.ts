@@ -93,24 +93,28 @@ export async function perform(operation: Exclude<Operation, "rules/test">, reque
       const result = await checkSource(spec, name, rules);
       const checked = checkReport(result, rules.config);
       const found = given === undefined ? undefined : await diffSources(given, spec, name, rules);
-      const allowed = gate?.acceptBreaking ?? true;
+      const allowed = gate?.acceptBreaking ?? false;
       const accepting = reason !== undefined && allowed;
       const compared = found && diffReport(!comparesMandatory(gate) ? allowBreaking(found) : accepting ? allowBreaking(found, reason) : found, found);
       const failed = gate === undefined ? undefined : failedRules(result.issues, gate);
       const breaking = compared?.summary.failing ?? 0;
+      const uncompared = given === undefined && comparesMandatory(gate);
+      const needsBase = uncompared && gate?.requireBase === true;
       const reasons = [
         ...ruleReasons(checked, failed),
         ...count(breaking, "breaking change"),
+        ...(needsBase ? ['"base" is missing, so breaking changes could not be checked'] : []),
         ...new Set([...checked.problems, ...(compared?.problems ?? [])]),
       ];
       const advice = [
+        ...(needsBase ? ['Send the previous version as "base". For the first version of an API, send the description itself'] : []),
         ...(breaking > 0 && reason !== undefined ? ["This service doesn't accept breaking changes on request"] : []),
         ...(breaking > 0 ? [`If it is intended, deprecate first and remove later, or publish a new version${allowed ? ', or send the reason as "acceptBreaking"' : ""}`] : []),
       ];
-      const pass = checked.pass && (compared?.pass ?? true);
-      const decided = gate === undefined ? null : { mandatory: gate.mandatory, failed: [...(failed ?? []).map((f) => f.rule), ...(breaking > 0 ? [BREAKING_CHANGES] : [])] };
-      const report = printable(name, pass, { blocking: checked.issues.filter((_, n) => (failed === undefined ? result.issues[n]?.severity === "error" && result.issues[n]?.suppressed === undefined : failed.some((f) => f.issues.includes(result.issues[n] as Issue)))), checked, compared, advice, problems: [...new Set([...checked.problems, ...(compared?.problems ?? [])])] });
-      return { body: { version: 1, pass, reasons, advice, report, notChecked: given === undefined && comparesMandatory(gate) ? [BREAKING_CHANGES] : [], gate: decided, check: checked, diff: compared ?? null, rules: used }, pass };
+      const pass = checked.pass && (compared?.pass ?? true) && !needsBase;
+      const decided = gate === undefined ? null : { mandatory: gate.mandatory, failed: [...(failed ?? []).map((f) => f.rule), ...(breaking > 0 || needsBase ? [BREAKING_CHANGES] : [])] };
+      const report = printable(name, pass, { ruleset: rules.ruleset, uncompared, blocking: checked.issues.filter((_, n) => (failed === undefined ? result.issues[n]?.severity === "error" && result.issues[n]?.suppressed === undefined : failed.some((f) => f.issues.includes(result.issues[n] as Issue)))), checked, compared, advice, problems: [...new Set([...checked.problems, ...(compared?.problems ?? [])])] });
+      return { body: { version: 1, pass, reasons, advice, report, notChecked: uncompared ? [BREAKING_CHANGES] : [], gate: decided, check: checked, diff: compared ?? null, rules: used }, pass };
     }
     case "upgrade":
       return { body: await upgrade(spec, text("to")) };
@@ -122,11 +126,18 @@ const count = (n: number, what: string) => (n === 0 ? [] : [`${n} ${what}${n ===
 export const ruleReasons = (checked: ReturnType<typeof checkReport>, failed: ReturnType<typeof failedRules> | undefined): string[] =>
   failed === undefined ? count(checked.summary.errors, "error") : failed.map((f) => `${f.rule} failed in ${count(f.places, "place")[0]}`);
 
+/** `*` stands for any text. */
+const matches = (pattern: string, name: string) => new RegExp(`^${pattern.split("*").map((s) => s.replace(/[\\^$.|?+()[\]{}]/g, "\\$&")).join(".*")}$`, "s").test(name);
+
 export function rulesFor(service: Service, api: string | undefined, wanted: string | undefined): Rules {
   const listed = api === undefined ? undefined : service.rulesetOf.get(api);
   // A request can't get around what the owner of the rules decided for an API
   if (listed !== undefined && wanted !== undefined && wanted !== listed) throw bad(`the API "${api}" uses the rule set "${listed}" here; leave "ruleset" out`);
   const found = service.sets.get(wanted ?? listed);
+  const only = wanted === undefined || listed !== undefined ? undefined : found?.config?.rulesets[wanted]?.onlyFor;
+  if (only !== undefined && !only.some((pattern) => matches(pattern, api ?? ""))) {
+    throw bad(`the rule set "${wanted}" is only for ${only.join(", ")} here; ${api === undefined ? 'name the API in "api"' : `"${api}" uses the general rules, so leave "ruleset" out`}`);
+  }
   if (found !== undefined) return found;
   const names = [...service.sets.keys()].filter((n) => n !== undefined);
   throw bad(`there is no rule set "${wanted}"; ${names.length === 0 ? "this service has none" : `this service has ${names.join(", ")}`}`);
@@ -251,9 +262,9 @@ const PLACES = 10;
 function printable(
   name: string | undefined,
   pass: boolean,
-  found: { readonly blocking: ReturnType<typeof checkReport>["issues"]; readonly checked: ReturnType<typeof checkReport>; readonly compared: ReturnType<typeof diffReport> | undefined; readonly advice: readonly string[]; readonly problems: readonly string[] },
+  found: { readonly ruleset: string | undefined; readonly uncompared: boolean; readonly blocking: ReturnType<typeof checkReport>["issues"]; readonly checked: ReturnType<typeof checkReport>; readonly compared: ReturnType<typeof diffReport> | undefined; readonly advice: readonly string[]; readonly problems: readonly string[] },
 ): string {
-  const { blocking, checked, compared, advice, problems } = found;
+  const { ruleset, uncompared, blocking, checked, compared, advice, problems } = found;
   const at = (p: { file: string; line: number; column: number } | undefined) => (p === undefined ? "" : `${p.file}:${p.line}:${p.column}  `);
   const places = (list: readonly string[]) => [...list.slice(0, PLACES).map((l) => `  ${l}`), ...(list.length > PLACES ? [`  … and ${list.length - PLACES} more`] : [])];
   const rules = new Map<string, typeof checked.issues>();
@@ -268,10 +279,11 @@ function printable(
   ] as const;
   const others = rest.filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}${n === 1 || what === "info" ? "" : "s"}`);
   const blocksOfText = [
-    `${pass ? "✔" : "✖"} ${name ?? "The API"} ${pass ? "passed" : "did not pass"}`,
+    `${pass ? "✔" : "✖"} ${name ?? "The API"} ${pass ? "passed" : "did not pass"}${ruleset !== undefined ? ` (rule set ${ruleset})` : ""}`,
     ...(problems.length > 0 ? [problems.join("\n")] : []),
     ...[...rules].map(([rule, issues]) => [rule, ...places(issues.map((i) => `${at(i)}${i.message}`)), ...(issues[0]?.howToFix !== undefined ? [`  How to fix: ${issues[0].howToFix}`] : [])].join("\n")),
     ...(changes.length > 0 ? [["Breaking changes", ...places(changes.map((c) => `${c.after === undefined && c.before !== undefined ? "base " : ""}${at(c.after ?? c.before)}${c.message}`)), ...advice.map((a) => `  ${a}`)].join("\n")] : []),
+    ...(uncompared ? [["Breaking changes were not checked: there was no previous version in \"base\"", ...advice.map((a) => `  ${a}`)].join("\n")] : []),
     ...(others.length > 0 ? [`Also found, but not a reason to stop: ${others.join(", ")}`] : []),
   ];
   return `${blocksOfText.join("\n\n")}\n`;

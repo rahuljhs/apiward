@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 work="$(mktemp -d "${TMPDIR:-/tmp}/apiward-image-XXXX")"
 name="apiward-image-test-$$"
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
-cp -R examples/kong/. "$work"
+cp -R examples/kong/. examples/rules/. "$work"
 chmod -R a+rX "$work"
 # A rule in TypeScript too: its sandbox must work in the container
 cat > "$work/rules/summary.ts" <<'R'

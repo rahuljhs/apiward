@@ -17,6 +17,8 @@ export interface Gate {
   readonly mandatory: readonly string[];
   /** Whether a request to the service may accept breaking changes with a reason. */
   readonly acceptBreaking: boolean;
+  /** Whether a precheck without a `base` to compare with fails. */
+  readonly requireBase: boolean;
 }
 
 /** Rules for one purpose, such as the descriptions that go to a gateway. Nothing of the project's own rules is in it. */
@@ -24,6 +26,8 @@ export interface RuleSet {
   readonly extends: readonly string[];
   readonly rules: Readonly<Record<string, unknown>>;
   readonly gate?: Gate;
+  /** The APIs a request may ask for it with, such as `*-gateway`. Left out: all. */
+  readonly onlyFor?: readonly string[];
 }
 
 /** Which access tokens `apiward serve` accepts. */
@@ -78,6 +82,8 @@ export interface ProjectConfig {
   readonly output: Readonly<Record<string, readonly string[]>>;
   /** Parsed config document, so later stages can point errors at config positions. */
   readonly doc: Document;
+  /** Fields that are set and do nothing yet, such as "mock". */
+  readonly unused: readonly string[];
 }
 
 /** A problem in the config file itself (exit code 3). */
@@ -167,13 +173,17 @@ export function loadConfig(text: string, uri: string, options: { readonly settin
       rules: raw.rules ?? {},
       ...(raw.gate !== undefined ? { gate: gateFrom(raw.gate) } : {}),
       rulesets: Object.fromEntries(
-        Object.entries(raw.rulesets ?? {}).map(([name, s]) => [name, { extends: s.extends ?? [], rules: s.rules ?? {}, ...(s.gate !== undefined ? { gate: gateFrom(s.gate) } : {}) }]),
+        Object.entries(raw.rulesets ?? {}).map(([name, s]) => [name, { extends: s.extends ?? [], rules: s.rules ?? {}, ...(s.gate !== undefined ? { gate: gateFrom(s.gate) } : {}), ...(s.onlyFor !== undefined ? { onlyFor: s.onlyFor } : {}) }]),
       ),
       service: raw.service?.oauth2 !== undefined ? { oauth2: { ...raw.service.oauth2, scopes: raw.service.oauth2.scopes ?? [] } } : {},
       waivers: resolveUri(root, raw.waivers ?? ".apiward/waivers.yaml"),
       remote: { allow: raw.remote?.allow ?? false, hosts: raw.remote?.hosts ?? [] },
       output: raw.output ?? {},
       doc,
+      unused: [
+        ...["formats", "shared", "remote", "output", "mock"].filter((f) => Object.hasOwn(raw, f)),
+        ...Object.entries(raw.apis ?? {}).flatMap(([id, a]) => ["sunset", "generated"].filter((f) => Object.hasOwn(a, f)).map((f) => `apis.${id}.${f}`)),
+      ],
     },
   };
 }
@@ -195,6 +205,11 @@ export function viewPointer(view: ProjectConfig): string[] {
   return view.ruleset === undefined ? [] : ["rulesets", view.ruleset];
 }
 
+/** What to tell about fields that are accepted and do nothing yet. */
+export function unusedFields(config: ProjectConfig): string[] {
+  return config.unused.map((f) => `${f} in ${config.uri.replace(/^.*\//, "")} does nothing yet`);
+}
+
 /** Severity overrides in a rules map: `id: warn` or `id: { severity: … }` with no rule body. */
 export function severityOverrides(rules: Readonly<Record<string, unknown>>): Map<string, SeveritySetting> {
   const out = new Map<string, SeveritySetting>();
@@ -210,13 +225,15 @@ export function severityOverrides(rules: Readonly<Record<string, unknown>>): Map
 interface RawGate {
   mandatory: string[];
   acceptBreaking?: boolean;
+  requireBase?: boolean;
 }
 
 function gateFrom(raw: RawGate): Gate {
-  return { mandatory: raw.mandatory, acceptBreaking: raw.acceptBreaking ?? true };
+  return { mandatory: raw.mandatory, acceptBreaking: raw.acceptBreaking ?? false, requireBase: raw.requireBase ?? false };
 }
 
 interface RawRuleSet {
+  onlyFor?: string[];
   extends?: string[];
   rules?: Record<string, unknown>;
   gate?: RawGate;

@@ -13,6 +13,7 @@ ask() {
     { cat "$2"; echo "✖ $1: no answer, so it isn't deployed" >&2; exit 1; }
   jq -e '.pass' "$2" > /dev/null || { jq -r '.report // ({problems, withoutBackend, differences} | with_entries(select(.value)))' "$2"; echo "✖ $1 did not pass" >&2; exit 1; }
   echo "✔ $1"
+  jq -r '(.notChecked // [])[] | "  not checked: \(.)"' "$2"
 }
 
 # 1. The backend's description: rules, and breaking changes if there is an earlier version of it

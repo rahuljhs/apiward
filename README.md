@@ -14,7 +14,7 @@
 *What would break your clients? [Open this example](https://rahuljhs.github.io/apiward/?sample=changes).*
 
 ```bash
-npx apiward check openapi.yaml    # or: npm i -D apiward
+npx apiward check openapi.yaml    # what is wrong, and what is missing
 ```
 
 **New here? Follow [Getting started](docs/getting-started.md).**
@@ -58,7 +58,7 @@ On GitHub, the [Apiward Action](action/README.md) runs both checks on pull reque
 
 ```yaml
 # .apiward.yaml
-extends: [apiward:recommended, npm:@acme/api-standards@^1]
+extends: [apiward:recommended]        # and your own: ./standards, or a package from npm
 apis:
   orders-v1: { entry: specs/orders/v1/openapi.yaml, status: deprecated }
   orders-v2: { entry: specs/orders/v2/openapi.yaml, supersedes: orders-v1 }
