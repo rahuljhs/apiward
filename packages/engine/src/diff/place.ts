@@ -1,5 +1,5 @@
 import type { ApiGraph } from "../format.ts";
-import { at, decodePointer, get, getEntry, isString, positionAt, type Document, type Node, type Position } from "../model.ts";
+import { at, decodePointer, get, getEntry, isString, positionAt, type Document, type Node, type PointerSegment, type Position } from "../model.ts";
 import type { Change } from "./run.ts";
 
 /** Showing changes in the new revision's files, for editors. Changes must come from `diffApis` without `root`. */
@@ -72,9 +72,9 @@ function identity(node: Node): string | undefined {
 }
 
 /** The key of what's there, or its first line. */
-export function markOf(doc: Document, pointer: readonly string[]): Place {
+export function markOf(doc: Document, pointer: readonly PointerSegment[]): Place {
   const parent = pointer.length > 0 ? at(doc.root, pointer.slice(0, -1)) : undefined;
-  const key = parent && getEntry(parent, pointer.at(-1) as string)?.keyRange;
+  const key = parent && getEntry(parent, String(pointer.at(-1)))?.keyRange;
   const range = (key && key.end > key.start ? key : undefined) ?? at(doc.root, pointer)?.range ?? doc.root.range;
   const start = positionAt(doc, range.start);
   const end = positionAt(doc, range.end);

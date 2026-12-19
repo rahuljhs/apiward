@@ -1,5 +1,6 @@
-import type { ApiGraph, FormatPack } from "../format.ts";
+import type { ApiGraph, Diagnostic, FormatPack } from "../format.ts";
 import { encodePointer, positionAt, type Position } from "../model.ts";
+import { markOf } from "./place.ts";
 import { classify, type ChangeClass, type ChangeDirection, type ChangeKind, type ChangeSide, type RawChange } from "./types.ts";
 
 /**
@@ -94,12 +95,19 @@ export function diffApis(before: ApiGraph, after: ApiGraph, pack: FormatPack, op
     return { ...base, changes: [], summary: empty, toolErrors: [`${pack.id} does not support breaking-change detection yet`] };
   }
   const toolErrors: string[] = [];
-  if (before.entry === undefined && before.roots === undefined) toolErrors.push("the base revision could not be read");
-  if (after.entry === undefined && after.roots === undefined) toolErrors.push("the new revision could not be read");
+  if (before.entry === undefined && before.roots === undefined) toolErrors.push(`the base revision could not be read${reason(before, options.root)}`);
+  if (after.entry === undefined && after.roots === undefined) toolErrors.push(`the new revision could not be read${reason(after, options.root)}`);
+  // A referenced file that can't be read looks like a schema that allows anything
+  const brokenBefore = new Set(unreadable(before).map((d) => fileName(d.uri)));
+  for (const d of toolErrors.length === 0 ? unreadable(after) : []) {
+    if (!brokenBefore.has(fileName(d.uri))) toolErrors.push(`a file of the new revision could not be read: ${fileName(d.uri)}: ${d.message}`);
+  }
   const beforeVersion = pack.version(before);
   const afterVersion = pack.version(after);
   if (toolErrors.length === 0 && (beforeVersion === undefined || afterVersion === undefined)) {
-    toolErrors.push(`could not determine the ${pack.id} version of ${beforeVersion === undefined ? "the base" : "the new"} revision`);
+    const [which, graph] = beforeVersion === undefined ? ["base", before] : ["new", after];
+    const why = reason(graph, options.root);
+    toolErrors.push(why === "" ? `could not determine the ${pack.id} version of the ${which} revision` : `the ${which} revision could not be read${why}`);
   }
   if (toolErrors.length > 0 || beforeVersion === undefined || afterVersion === undefined) {
     return { ...base, beforeVersion, afterVersion, changes: [], summary: empty, toolErrors };
@@ -235,9 +243,28 @@ function findAck(r: Pick<RawChange, "kind" | "subject">, options: DiffOptions): 
   return undefined;
 }
 
+const fileName = (uri: string) => uri.split("/").pop() ?? uri;
+
+/** The first error in each file that has no document because it couldn't be parsed. */
+function unreadable(graph: ApiGraph): Diagnostic[] {
+  const out = new Map<string, Diagnostic>();
+  for (const d of graph.diagnostics) if ((d.severity ?? "error") === "error" && !graph.documents.has(d.uri) && !out.has(d.uri)) out.set(d.uri, d);
+  return [...out.values()];
+}
+
+/** The first error in a revision's files, and where it is. */
+function reason(graph: ApiGraph, root: string | undefined): string {
+  const d = graph.diagnostics.find((x) => (x.severity ?? "error") === "error");
+  if (d === undefined) return "";
+  const uri = root !== undefined && d.uri.startsWith(root) ? d.uri.slice(root.length) : fileName(d.uri);
+  const doc = graph.documents.get(d.uri);
+  const at = doc !== undefined && d.start !== undefined ? positionAt(doc, d.start) : undefined;
+  return `: ${uri}${at === undefined ? "" : `:${at.line}:${at.column}`}: ${d.message}`;
+}
+
 function locate(side: ChangeSide, root: string | undefined): ChangeLocation {
   const uri = root !== undefined && side.doc.uri.startsWith(root) ? side.doc.uri.slice(root.length) : side.doc.uri;
-  return { uri, pointer: encodePointer(side.pointer), start: positionAt(side.doc, side.node.range.start) };
+  return { uri, pointer: encodePointer(side.pointer), start: markOf(side.doc, side.pointer).start };
 }
 
 function compareChanges(a: Change, b: Change): number {
