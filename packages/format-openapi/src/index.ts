@@ -9,3 +9,4 @@ import { openapiPack } from "./pack.ts";
 export const formatPacks = [openapiPack] as const;
 export { openapiChangeCatalog } from "./diff/catalog.ts";
 export { OPENAPI_CHANGE_KINDS } from "./diff/kinds.ts";
+export { upgradeOpenApi, upgradesFrom, type Upgrade, type UpgradedFile, type UpgradeRemark } from "./upgrade/index.ts";

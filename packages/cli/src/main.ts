@@ -34,6 +34,7 @@ import { convertRuleset, displaySource, findRuleset, renderPack, RulesetError } 
 import { checkLock, LOCK_FILE, resolvePacks } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
 import { writeFixed } from "./fix.ts";
+import { canMove, formatUpgrade, planUpgrade } from "./upgrade.ts";
 import { Inputs, nextChange } from "./watch.ts";
 import { ConfigProblem, discover, displayPath, findConfig, readConfig, starterConfig } from "./project.ts";
 
@@ -48,6 +49,7 @@ Usage:
   apiward lock                         Re-pin npm rule packs in apiward.lock after an update
   apiward diff --base <git-ref>        Breaking changes in the project's APIs since a git revision
   apiward diff <old> <new>             Breaking changes between two files
+  apiward upgrade [files...]           Write APIs in a later OpenAPI version, with their comments
   apiward explain <rule-id>            Show what a rule checks and why
   apiward lsp                          Language server for editors (LSP over stdin and stdout)
   apiward --version | --help
@@ -71,6 +73,12 @@ Options for diff:
   --successor                  Two files are different API versions: report breaks, don't fail
   --format <text|json|markdown>  Output format (markdown: a changelog)
   --show-safe                  Also list safe changes in text output
+
+Options for upgrade:
+  --to <version>               3.1 or 3.2 (default: the next one)
+  --api <id>                   Only this API from .apiward.yaml (repeatable)
+  --output <file>              Write the result to another file
+  --dry-run                    Say what would happen without writing anything
 
 Options for import spectral:
   --output <folder>            Where to write the pack (default: spectral-rules)
@@ -103,6 +111,7 @@ async function main(argv: string[]): Promise<number> {
         force: { type: "boolean" },
         namespace: { type: "string" },
         base: { type: "string" },
+        to: { type: "string" },
         successor: { type: "boolean" },
         "show-safe": { type: "boolean" },
         color: { type: "boolean" },
@@ -136,6 +145,8 @@ async function main(argv: string[]): Promise<number> {
       return runInit(values);
     case "diff":
       return runDiff(rest, values);
+    case "upgrade":
+      return runUpgrade(rest, values);
     case "import":
       if (rest[0] !== "spectral" || rest.length > 2) throw new UsageError('usage: apiward import spectral [ruleset file]');
       return runImport(rest[1], values);
@@ -168,6 +179,7 @@ interface CheckFlags {
   force?: boolean;
   namespace?: string;
   base?: string;
+  to?: string;
   successor?: boolean;
   "show-safe"?: boolean;
 }
@@ -340,6 +352,71 @@ async function runFix(files: string[], opts: CheckFlags): Promise<{ result: Chec
   const count = `${shown.length} problem${shown.length === 1 ? "" : "s"} in ${written.size} file${written.size === 1 ? "" : "s"}`;
   say(shown.length === 0 ? "Nothing to fix automatically\n" : opts["dry-run"] ? `Would fix ${count}; nothing was written\n` : `✔ Fixed ${count}\n`);
   return { result: (opts["dry-run"] ? (first as NonNullable<typeof first>) : (last as NonNullable<typeof last>)).result, root, notes, failed };
+}
+
+/** Write APIs in a later version of OpenAPI. */
+async function runUpgrade(files: string[], opts: CheckFlags): Promise<number> {
+  const cwd = process.cwd();
+  if (opts.to !== undefined && !["3.1", "3.2"].includes(opts.to)) throw new UsageError(`can't upgrade to "${opts.to}"; --to takes 3.1 or 3.2`);
+  let apis: { name: string; entry: string }[];
+  let config: ProjectConfig | undefined;
+  if (files.length > 0) {
+    if (opts.api !== undefined) throw new UsageError("--api selects APIs from .apiward.yaml; don't combine it with file arguments");
+    apis = files.map((f) => ({ name: displayPath(pathToFileURL(resolve(cwd, f)).href, cwd), entry: pathToFileURL(resolve(cwd, f)).href }));
+  } else {
+    config = await loadProject(opts);
+    if (config === undefined) throw new UsageError('no .apiward.yaml found here or in a parent folder; pass files to upgrade, or run "apiward init"');
+    const { api: only = [] } = opts;
+    const unknown = only.find((id) => !config?.apis.some((a) => a.id === id));
+    if (unknown !== undefined) throw new UsageError(`no API "${unknown}" in ${displayPath(config.uri, cwd)}`);
+    apis = config.apis.flatMap((a) => (a.entry !== undefined && (only.length === 0 || only.includes(a.id)) ? [{ name: a.id, entry: a.entry }] : []));
+    if (apis.length === 0) throw new UsageError("there are no OpenAPI descriptions to upgrade");
+  }
+  if (opts.output !== undefined && apis.length !== 1) throw new UsageError("--output takes the result of one API; pass one file");
+
+  let code = 0;
+  const done = new Set<string>();
+  const written = new Map<string, string>(); // APIs can share files
+  const from: Host = { readText: async (uri) => written.get(uri) ?? host.readText(uri) };
+  for (const { name, entry } of apis) {
+    const plan = await planUpgrade(entry, from, opts.to);
+    if ("reason" in plan) {
+      // Other APIs of a project can be GraphQL
+      if (config !== undefined && opts.api === undefined && plan.reason.startsWith("not an OpenAPI")) continue;
+      process.stdout.write(`${plan.failed ? "✖ " : ""}${name} ${plan.reason}\n\n`);
+      if (plan.failed) code = 3;
+      continue;
+    }
+    const output = opts.output === undefined ? undefined : resolve(cwd, opts.output);
+    if (output !== undefined && (plan.upgrade.files.length !== 1 || !canMove(plan, entry, output))) throw new UsageError(`${name} consists of several files, so it can't be written to ${opts.output}; leave --output out`);
+    let failed = false;
+    for (const f of plan.upgrade.files) {
+      if (opts["dry-run"]) written.set(f.uri, f.after);
+      else if (output !== undefined) await writeFile(output, f.after);
+      else if (await writeFixed(f)) done.add(f.uri);
+      else {
+        failed = true;
+        process.stderr.write(`apiward: ${displayPath(f.uri, cwd)} changed while it was being upgraded, so it was not written; run the command again\n`);
+      }
+    }
+    if (failed) {
+      code = 3;
+      continue;
+    }
+    const display = (uri: string) => displayPath(output === undefined ? uri : pathToFileURL(output).href, cwd);
+    process.stdout.write(`${formatUpgrade(name, plan, { dryRun: opts["dry-run"] === true, display })}\n`);
+    if (plan.newErrors.length > 0 && code === 0) code = 1;
+  }
+
+  if (config !== undefined && done.size > 0) {
+    const named: string[] = [];
+    for (const uri of [config.uri, config.waivers, ...config.apis.map((a) => a.baseline)]) {
+      const text = await host.readText(uri).catch(() => "");
+      if (/\b(?:swagger2|oas3\.[01])\//.test(text)) named.push(displayPath(uri, cwd));
+    }
+    if (named.length > 0) process.stdout.write(`Rule IDs start with the OpenAPI version, such as oas3.1/schema-valid, so check the ones in ${named.join(", ")}. "apiward baseline" writes baselines anew.\n`);
+  }
+  return code;
 }
 
 /** D5: re-pin npm packs in apiward.lock after reviewing an update. */
