@@ -68,6 +68,7 @@ Options for check:
   --watch, -w                  Check again whenever a file changes
   --fix                        Correct what has only one sensible answer, such as a misspelled field
   --dry-run                    With --fix: show the changes without writing them
+  --all                        List every issue in text output (normally the first few of each rule)
   --show-suppressed            Also list baselined and waived issues
   --no-color                   Disable colors (also: NO_COLOR environment variable)
 
@@ -121,6 +122,7 @@ async function main(argv: string[]): Promise<number> {
         fix: { type: "boolean" },
         watch: { type: "boolean", short: "w" },
         "dry-run": { type: "boolean" },
+        all: { type: "boolean" },
         "show-suppressed": { type: "boolean" },
         force: { type: "boolean" },
         namespace: { type: "string" },
@@ -196,6 +198,7 @@ interface CheckFlags {
   fix?: boolean;
   watch?: boolean;
   "dry-run"?: boolean;
+  all?: boolean;
   "show-suppressed"?: boolean;
   "no-color"?: boolean;
   force?: boolean;
@@ -327,6 +330,7 @@ function textReport(result: CheckResult, opts: CheckFlags): string {
   return formatText(result, {
     color: opts.output === undefined && !opts["no-color"] && process.env["NO_COLOR"] === undefined && process.stdout.isTTY === true,
     showSuppressed: opts["show-suppressed"] === true,
+    ...(opts.all === true || opts.output !== undefined ? {} : { perRule: { error: 50, other: 5 } }),
     relativize: (uri) => displayPath(uri, cwd),
   });
 }
@@ -614,16 +618,22 @@ async function runInit(opts: CheckFlags): Promise<number> {
   if (existing !== undefined && !opts.force) {
     throw new UsageError(`${displayPath(pathToFileURL(existing).href, cwd)} already exists (use --force to overwrite)`);
   }
-  const found = await discover(cwd, packs, host);
+  const { apis: found, leftOut } = await discover(cwd, packs, host);
   await writeFile(path, starterConfig(found));
   process.stdout.write(
     found.length === 0
       ? "Wrote .apiward.yaml, but found no API descriptions; add them under apis:\n"
       : `Wrote .apiward.yaml with ${found.length} API${found.length === 1 ? "" : "s"}:\n${found
-          .map((f) => `  ${f.id.padEnd(24)} ${f.entry}${f.version ? `  (${f.format} ${f.version})` : ""}`)
-          .join("\n")}\nNext: apiward check\n`,
+          .map((f) => `  ${f.id.padEnd(24)} ${f.entry ?? filesOf(f.files ?? [])}${f.version ? `  (${f.format} ${f.version})` : ""}`)
+          .join("\n")}\n${leftOut
+          .map((l) => `Left out ${l.paths.length} ${l.reason}${l.paths.length === 1 ? "" : "s"}: ${filesOf(l.paths)}\n`)
+          .join("")}Next: apiward check\n`,
   );
   return 0;
+}
+
+function filesOf(paths: readonly string[]): string {
+  return `${paths.slice(0, 3).join(", ")}${paths.length > 3 ? ` and ${paths.length - 3} more` : ""}`;
 }
 
 /** Convert a Spectral ruleset into a local rule pack. An existing .apiward.yaml is never edited. */
@@ -664,7 +674,7 @@ async function runImport(file: string | undefined, opts: CheckFlags): Promise<nu
   const ref = rel.startsWith("..") ? rel : `./${rel}`;
   const config = findConfig(cwd);
   if (config === undefined) {
-    const found = await discover(cwd, packs, host);
+    const { apis: found } = await discover(cwd, packs, host);
     await writeFile(resolve(cwd, ".apiward.yaml"), starterConfig(found, [ref]));
     out.push(`Wrote .apiward.yaml with ${found.length} API${found.length === 1 ? "" : "s"}${found.length === 0 ? "; add them under apis:" : ""}`, "Next: apiward check");
   } else {
