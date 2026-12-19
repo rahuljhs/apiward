@@ -19,7 +19,7 @@ export default {
   },
 };
 R
-sed -i.bak 's#^rules:#rules:\n  acme/short-summary: { module: ./summary.ts }#' "$work/rules/.apiward.yaml"
+printf 'rules:\n  acme/short-summary: { module: ./summary.ts }\n' >> "$work/rules/.apiward.yaml"
 docker run -d --name "$name" --read-only --tmpfs /tmp -p 127.0.0.1::8080 -e APIWARD_TOKEN=secret -v "$work/rules:/rules:ro" apiward:dev > /dev/null
 export APIWARD_TOKEN=secret APIWARD_URL="http://$(docker port "$name" 8080/tcp | head -1)"
 curl -sS --retry 30 --retry-all-errors --retry-delay 1 -o /dev/null "$APIWARD_URL/healthz" || { docker logs "$name"; exit 1; }
@@ -29,6 +29,7 @@ export DECK="docker run --rm --user $(id -u):$(id -g) -v $work:/work -w /work ko
 grep -q 'name: rate-limiting' "$work/kong.yaml"
 if grep -q health "$work/kong.yaml"; then echo "✖ health is published"; exit 1; fi
 grep -q 'acme/short-summary' "$work/backend.result.json"
+if grep -q 'acme/short-summary' "$work/gateway.result.json"; then echo "✖ the rule set has rules that aren't its own"; exit 1; fi
 
 fails() { if "$@" > "$work/out" 2>&1; then echo "✖ should have failed"; cat "$work/out"; exit 1; fi; }
 echo "— a breaking change"

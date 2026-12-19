@@ -10,7 +10,7 @@ import type { Host, ProjectConfig } from "@apiward/engine";
 import type { PackSet } from "../packs.ts";
 import { LOCK_FILE } from "../packs.ts";
 import { prepareProject, readConfig } from "../project.ts";
-import { host, loadPacks, packs } from "../runner.ts";
+import { host, loadPacks, packs, packsOf } from "../runner.ts";
 import type { Inputs } from "../watch.ts";
 
 export interface Snapshot {
@@ -20,7 +20,8 @@ export interface Snapshot {
   readonly timeoutMs: number;
   readonly context: string;
   readonly config?: ProjectConfig;
-  readonly packSet?: PackSet;
+  /** The project's own rules first, then each rule set. */
+  readonly views: readonly { readonly config: ProjectConfig; readonly packSet: PackSet }[];
   /** Waivers and baselines, by URI. */
   readonly files: ReadonlyMap<string, string>;
   /** Copies of the TypeScript and JavaScript rules, by the URI of the original. */
@@ -32,16 +33,17 @@ export async function takeSnapshot(options: { readonly config?: string; readonly
   const { timeoutMs } = options;
   const hash = createHash("sha256");
   const finish = () => ({ revision: hash.digest("hex").slice(0, 12), loadedAt: new Date().toISOString(), timeoutMs });
-  if (options.config === undefined) return { ...finish(), context: options.context ?? "dev", files: new Map(), modules: new Map() };
+  if (options.config === undefined) return { ...finish(), context: options.context ?? "dev", views: [], files: new Map(), modules: new Map() };
 
   inputs.addFile(pathToFileURL(options.config).href);
   const read = await readConfig(options.config, { settingsOnly: true });
   // The service checks what it is sent, not the project's own APIs. Their rules, baselines and waivers count.
   const config: ProjectConfig = { ...read, apis: read.apis.map(({ entry: _entry, files: _files, ...api }) => api) };
   for (const uri of [config.waivers, `${config.root}${LOCK_FILE}`, ...config.apis.map((a) => a.baseline)]) inputs.addFile(uri);
-  const packSet = await loadPacks(config, { readOnly: true });
-  for (const p of packSet.packs) if (p.source === "local") inputs.addFolder(p.dir); // its rule files are found with a pattern
-  for (const l of packSet.layers) inputs.addFile(l.uri);
+  const views = await loadPacks(config, { readOnly: true });
+  const layers = [...new Map(views.flatMap((v) => v.packSet.layers).map((l) => [l.uri, l])).values()];
+  for (const p of packsOf(views).packs) if (p.source === "local") inputs.addFolder(p.dir); // its rule files are found with a pattern
+  for (const l of layers) inputs.addFile(l.uri);
 
   const files = new Map<string, string>();
   const recording: Host = {
@@ -51,15 +53,17 @@ export async function takeSnapshot(options: { readonly config?: string; readonly
       return text;
     },
   };
-  const run = await prepareProject(config, recording, [], packs.map((p) => p.id), packSet);
   const sources = new Map<string, string>();
-  for (const { module } of run.modules) {
-    inputs.addFile(module);
-    sources.set(module, await host.readText(module));
+  for (const view of views) {
+    const run = await prepareProject(view.config, recording, [], packs.map((p) => p.id), view.packSet);
+    for (const { module } of run.modules) {
+      inputs.addFile(module);
+      if (!sources.has(module)) sources.set(module, await host.readText(module));
+    }
   }
 
   const context = options.context ?? config.context;
-  const used = [[config.uri, config.doc.text], ...packSet.layers.map((l) => [l.uri, l.doc.text]), ...files, ...sources] as [string, string][];
+  const used = [[config.uri, config.doc.text], ...layers.map((l) => [l.uri, l.doc.text]), ...files, ...sources] as [string, string][];
   hash.update(context);
   for (const [uri, text] of used.map(([u, t]) => [u.startsWith(config.root) ? u.slice(config.root.length) : u.replace(/^.*\/node_modules\//, ""), t]).sort()) hash.update(`\0${uri}\0${text}`);
   const done = finish();
@@ -70,5 +74,5 @@ export async function takeSnapshot(options: { readonly config?: string; readonly
     writeFileSync(path, text);
     modules.set(uri, pathToFileURL(path).href);
   }
-  return { ...done, context, config, packSet, files, modules };
+  return { ...done, context, config, views, files, modules };
 }

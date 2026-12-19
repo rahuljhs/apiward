@@ -1,6 +1,6 @@
 /** Running a project's rules, shared by the commands and the language server. */
 import { readFileSync } from "node:fs";
-import { satisfies, tier3Rules, type FormatPack, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
+import { check, mergeResults, satisfies, tier3Rules, viewsOf, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
@@ -19,22 +19,80 @@ export function today(): string {
   return process.env["APIWARD_TODAY"] ?? new Date().toISOString().slice(0, 10);
 }
 
-/** Packs (extends), the lock file, the engine pin, then rules, baselines and waivers. `readOnly` never writes a lock file. */
-export async function prepare(config: ProjectConfig, only: readonly string[], options: { readonly readOnly?: boolean } = {}): Promise<ProjectRun> {
-  return prepareProject(config, host, only, packs.map((p) => p.id), await loadPacks(config, options));
+/** The project's own rules, or those of one rule set, with the APIs that use them. */
+export interface View {
+  readonly config: ProjectConfig;
+  readonly run: ProjectRun;
 }
 
-export async function loadPacks(config: ProjectConfig, options: { readonly readOnly?: boolean } = {}): Promise<PackSet> {
+/** Packs (extends), the lock file, the engine pin, then rules, baselines and waivers. `readOnly` never writes a lock file. */
+export async function prepare(config: ProjectConfig, only: readonly string[], options: { readonly readOnly?: boolean } = {}): Promise<View[]> {
+  const unknown = only.filter((id) => !config.apis.some((a) => a.id === id));
+  if (unknown.length > 0) throw new ConfigProblem(unknown.map((id) => ({ uri: config.uri, pointer: "/apis", message: `no API named "${id}" in ${config.uri}` })));
+  const views: View[] = [];
+  for (const { config: view, packSet } of await loadPacks(config, options)) {
+    const mine = only.filter((id) => view.apis.some((a) => a.id === id));
+    if (only.length > 0 && mine.length === 0) continue;
+    views.push({ config: view, run: await prepareProject(view, host, mine, packs.map((p) => p.id), packSet) });
+  }
+  return views;
+}
+
+/** The notes of all views: what is about the project as a whole comes once. */
+export const notesOf = (views: readonly View[]): string[] => [...new Set(views.flatMap((v) => v.run.notes))];
+
+/** Check the APIs of each view with its rules. `before` can refuse the rules. */
+export async function checkViews(
+  views: readonly View[],
+  options: { readonly host: Host; readonly context: string; readonly recommended?: boolean; readonly order: readonly string[] },
+  before: (view: View, rules: readonly Rule[]) => void = () => {},
+): Promise<CheckResult> {
+  const results: CheckResult[] = [];
+  for (const view of views) {
+    const { config, run } = view;
+    results.push(
+      await withProjectRules(run, (rules) => {
+        before(view, rules);
+        return check(run.apis, {
+          host: options.host,
+          packs,
+          context: options.context,
+          root: config.root,
+          rules,
+          overrides: run.overrides,
+          waivers: run.waivers,
+          today: today(),
+          recommended: run.recommended || options.recommended === true,
+          optional: run.optional,
+        });
+      }),
+    );
+  }
+  return mergeResults(results, options.order);
+}
+
+/** The packs of each rule set, without a look at the lock file. */
+export async function resolveViews(config: ProjectConfig): Promise<{ config: ProjectConfig; packSet: PackSet }[]> {
+  const views: { config: ProjectConfig; packSet: PackSet }[] = [];
+  for (const view of viewsOf(config)) views.push({ config: view, packSet: await resolvePacks(view, VERSION) });
+  return views;
+}
+
+/** Every pack once: rule sets can share them, and the lock file is for the whole project. */
+export const packsOf = (views: readonly { readonly packSet: PackSet }[]) => ({ packs: [...new Map(views.flatMap((v) => v.packSet.packs).map((p) => [p.ref, p])).values()] });
+
+export async function loadPacks(config: ProjectConfig, options: { readonly readOnly?: boolean } = {}): Promise<{ config: ProjectConfig; packSet: PackSet }[]> {
   if (config.engine !== undefined && !satisfies(VERSION, config.engine)) {
     throw new ConfigProblem([{ uri: config.uri, pointer: "/apiward", message: `this project needs Apiward ${config.engine}; this is Apiward ${VERSION}` }]);
   }
-  const packSet = await resolvePacks(config, VERSION);
-  if (packSet.errors.length === 0) {
-    const lock = await checkLock(config, packSet, false, options.readOnly);
+  const views = await resolveViews(config);
+  if (views.every((v) => v.packSet.errors.length === 0)) {
+    const all = packsOf(views);
+    const lock = await checkLock(config, all, false, options.readOnly);
     if (lock.errors.length > 0) throw new ConfigProblem(lock.errors);
-    if (lock.wrote) process.stderr.write(`apiward: wrote ${LOCK_FILE} (pins ${packSet.packs.filter((p) => p.source === "npm").length} npm pack(s)); commit it\n`);
+    if (lock.wrote) process.stderr.write(`apiward: wrote ${LOCK_FILE} (pins ${all.packs.filter((p) => p.source === "npm").length} npm pack(s)); commit it\n`);
   }
-  return packSet;
+  return views;
 }
 
 /**

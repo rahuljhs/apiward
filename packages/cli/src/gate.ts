@@ -2,7 +2,7 @@
  * What decides whether an API passes (`gate:` in the config). The owner of the rules lists the mandatory ones;
  * everything else is reported and doesn't fail anything. Without a gate, errors and breaking changes do.
  */
-import { severityFor, type CheckResult, type ConfigError, type DiffResult, type Gate, type Issue, type ProjectConfig, type Rule } from "@apiward/engine";
+import { severityFor, viewPointer, type CheckResult, type ConfigError, type DiffResult, type Gate, type Issue, type ProjectConfig, type Rule } from "@apiward/engine";
 import { ConfigProblem, type ProjectRun } from "./project.ts";
 import { OPTIONAL_PACKS } from "./packs.ts";
 import { complianceRules, optionalRules, recommendedRules } from "./runner.ts";
@@ -21,7 +21,10 @@ export interface Failed {
 
 /** The gate for an API: its own, or else the one for all. */
 export function gateFor(config: ProjectConfig | undefined, api: string | undefined): Gate | undefined {
-  return config?.apis.find((a) => a.id === api)?.gate ?? config?.gate;
+  const own = config?.apis.find((a) => a.id === api);
+  if (own?.gate !== undefined) return own.gate;
+  // A view has the gate of its rule set already
+  return own?.ruleset !== undefined && config?.ruleset === undefined ? config?.rulesets[own.ruleset]?.gate : config?.gate;
 }
 
 export function comparesMandatory(gate: Gate | undefined): boolean {
@@ -87,11 +90,11 @@ export function verifyGates(config: ProjectConfig, run: ProjectRun, custom: read
       if (off !== undefined) say(`"${off}" is turned off${api !== undefined ? ` for ${api.id}` : ""}, so it can't be mandatory`);
     });
   };
-  if (config.gate !== undefined) verify(config.gate, ["gate"]);
+  if (config.gate !== undefined) verify(config.gate, [...viewPointer(config), "gate"]);
   for (const api of run.apis) {
     const own = config.apis.find((a) => a.id === api.id)?.gate;
     if (own !== undefined) verify(own, ["apis", api.id, "gate"], api);
-    else if (config.gate !== undefined && api.overrides !== undefined) verify(config.gate, ["gate"], api);
+    else if (config.gate !== undefined && api.overrides !== undefined) verify(config.gate, [...viewPointer(config), "gate"], api);
   }
   if (errors.length > 0) throw new ConfigProblem(errors.filter((e, i) => errors.findIndex((x) => x.message === e.message) === i));
 }

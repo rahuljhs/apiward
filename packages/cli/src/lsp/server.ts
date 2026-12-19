@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { at, check, decodePointer, editFor, fixesFor, get, getEntry, HostError, isString, positionAt, type ApiConfig, type ApiGraph, type ApiSpec, type Change, type CheckOptions, type Document, type FormatPack, type Host, type Issue, type Node, type Place, type Position, type ProjectConfig, type RuleMeta, type Target } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 import { ConfigProblem, findConfig, readConfig, type ProjectRun } from "../project.ts";
-import { builtInRules, host as disk, packs, prepare, today, VERSION, withProjectRules } from "../runner.ts";
+import { builtInRules, host as disk, notesOf, packs, prepare, today, VERSION, withProjectRules, type View } from "../runner.ts";
 import { sandboxUnsupported } from "../sandbox/index.ts";
 import { findBase } from "../base.ts";
 import { accepting } from "./accept.ts";
@@ -40,7 +40,7 @@ interface Unit {
   readonly key: string;
   readonly configPath?: string;
   config?: ProjectConfig;
-  run?: ProjectRun;
+  views?: View[];
   /** Files each API reads, and what was found in them. */
   readonly apis: Map<string, { readonly reads: Set<string>; readonly found: Found; readonly issues: readonly Issue[] }>;
   /** What breaking changes are measured against. */
@@ -223,8 +223,8 @@ export class Server {
         const known = this.dirty.get(unit.key);
         if (known === undefined) this.dirty.set(unit.key, new Set([uri]));
         else if (known !== "all") known.add(uri);
-      } else if (unit.configPath !== undefined && (SETUP_FILE.test(uri) || (RULE_FILE.test(uri) && (unit.run?.modules.some((m) => m.module === uri) ?? true)))) {
-        delete unit.run;
+      } else if (unit.configPath !== undefined && (SETUP_FILE.test(uri) || (RULE_FILE.test(uri) && (unit.views?.some((v) => v.run.modules.some((m) => m.module === uri)) ?? true)))) {
+        delete unit.views;
         this.dirty.set(unit.key, "all");
       }
     }
@@ -279,16 +279,21 @@ export class Server {
   }
 
   private async checkProject(unit: Unit, what: "all" | Set<string>): Promise<void> {
-    if (unit.run === undefined || unit.config === undefined) {
+    if (unit.views === undefined || unit.config === undefined) {
       unit.config = await readConfig(unit.configPath as string);
-      unit.run = this.withoutUnsupportedModules(await prepare(unit.config, [], { readOnly: true }));
-      for (const n of unit.run.notes) this.log(2, n);
+      unit.views = (await prepare(unit.config, [], { readOnly: true })).map((v) => ({ ...v, run: this.withoutUnsupportedModules(v.run) }));
+      for (const n of notesOf(unit.views)) this.log(2, n);
       unit.apis.clear();
       delete unit.baseline;
       what = "all";
     }
-    const { config, run } = unit;
+    const { config, views } = unit;
     if (await this.findBaseline(unit, config)) what = "all";
+    for (const { run } of views) await this.checkView(unit, config, run, what);
+    this.publishAll(unit);
+  }
+
+  private async checkView(unit: Unit, config: ProjectConfig, run: ProjectRun, what: "all" | Set<string>): Promise<void> {
     const apis = run.apis.filter((api) => {
       const reads = unit.apis.get(api.id)?.reads;
       return what === "all" || reads === undefined || [...what].some((u) => reads.has(u));
@@ -301,7 +306,6 @@ export class Server {
         await new Promise((resolve) => setImmediate(resolve));
       }
     });
-    this.publishAll(unit);
   }
 
   private withoutUnsupportedModules(run: ProjectRun): ProjectRun {
@@ -329,9 +333,9 @@ export class Server {
     try {
       unit.baseline = new Baseline(base, config, cwd);
       this.log(3, `Breaking changes are compared with ${base.name} (${base.sha.slice(0, 7)})`);
-      if (unit.run !== undefined) {
+      if (unit.views !== undefined) {
         const found: Found = (unit.removed = new Map());
-        for (const { api, result } of await unit.baseline.removed(today(), unit.run.acceptedChanges)) {
+        for (const { api, result } of await unit.baseline.removed(today(), unit.views[0]?.run.acceptedChanges ?? [])) {
           for (const change of result?.changes ?? []) if (change.fails) add(found, config.uri, this.changeDiagnostic([change], TOP, base.name, api));
         }
       }
@@ -349,7 +353,7 @@ export class Server {
     try {
       // Changes of one kind at one place, such as twenty removed operations, are one diagnostic
       const groups = new Map<string, { place: Place; changes: Change[] }>();
-      for (const { change, place } of await baseline.changes(api.id, graph, pack, today(), unit.run?.acceptedChanges ?? [])) {
+      for (const { change, place } of await baseline.changes(api.id, graph, pack, today(), unit.views?.[0]?.run.acceptedChanges ?? [])) {
         const key = `${place.uri} ${place.start.line}:${place.start.column} ${change.kind} ${change.fails}`;
         const group = groups.get(key);
         if (group === undefined) groups.set(key, { place, changes: [change] });
@@ -404,7 +408,7 @@ export class Server {
       const start = e.start ?? { line: 1, column: 1 };
       add(found, e.uri, { range: rangeOf(start, { line: start.line, column: END }), severity: 1, source: "apiward", message: e.message });
     }
-    delete unit.run;
+    delete unit.views;
     delete unit.baseline;
     delete unit.removed;
     unit.apis.clear();

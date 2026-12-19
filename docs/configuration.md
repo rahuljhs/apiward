@@ -42,6 +42,7 @@ The second line gives you completion and checking in editors that support YAML s
 | `rules` | | Severities of existing rules, and [your own rules](rules.md) |
 | `context` | `dev` | Which severity applies when a rule has one per context. `--context ci` overrides it |
 | `gate` | none | What is [mandatory](service.md#decide-what-is-mandatory), for `serve` and for the exit codes of `check` and `diff`. An API can have its own |
+| `rulesets` | none | Other rules by name: see [Rule sets](#rule-sets) |
 | `waivers` | `.apiward/waivers.yaml` | Where [waivers](#waivers) are |
 | `apiward` | any | The versions of Apiward this project accepts, such as `^0.3.0` |
 
@@ -53,11 +54,40 @@ Each API has:
 | `files` | For GraphQL: the schema files. Use `entry` or `files`, not both |
 | `format` | `openapi` or `graphql`. Usually detected |
 | `rules` | Severities for this API only |
+| `ruleset` | The [rule set](#rule-sets) for this API, instead of the rules above |
 | `status` | `active` (default), `deprecated` or `retired`. A retired API [can be removed](breaking-changes.md#removing-an-api) |
 | `supersedes` | The API this one replaces: see [A new version of an API](breaking-changes.md#a-new-version-of-an-api) |
 | `baseline` | Where its [baseline](#baselines) is. Default: `.apiward/baselines/<name>.json` |
 
 `formats`, `shared`, `remote`, `output`, `mock`, and an API's `sunset` and `generated` are accepted but **do nothing yet**. They are reserved for planned features.
+
+## Rule sets
+
+One list of rules doesn't always fit every description: what goes to a gateway needs other checks than the backend's own. Give such rules a name:
+
+```yaml
+extends: [apiward:recommended, ./standards]      # for every API without a rule set
+
+rulesets:
+  kong:
+    extends: [apiward:kong]
+    rules:
+      acme/rate-limit:
+        message: "Every published API needs a rate limit"
+        given: $
+        then: { field: x-kong-plugin-rate-limiting, function: truthy }
+    gate: { mandatory: [specification, kong/*, acme/rate-limit] }
+
+apis:
+  orders: { entry: openapi.yaml }
+  orders-gateway: { entry: gateway.yaml, ruleset: kong }
+```
+
+- **A rule set takes over nothing** from `extends`, `rules` and `gate` above. What it lists is what runs, and always the checks of the specification. For rules that both need, name the same [pack](rules.md#sharing-rules) in both, such as `./standards`.
+- `extends` is optional: a rule set can have only rules of your own. Unlike at the top, nothing is extended when it is left out.
+- An API's own `rules` and `gate` come on top of its rule set.
+- `check`, `baseline`, the editor and the [service](service.md#rule-sets) all follow it. A request to the service can also name a rule set, so the API doesn't have to be listed.
+- Waivers are for the whole project.
 
 ## Severities
 

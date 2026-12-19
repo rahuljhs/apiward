@@ -15,6 +15,7 @@ import {
   fixAll,
   parseWaivers,
   resolveUri,
+  viewsOf,
   runRuleTests,
   PACK_FILE,
   CONFIG_FILES,
@@ -31,10 +32,10 @@ import {
 import { openapiPack, planUpgrade } from "@apiward/format-openapi";
 import { runServer } from "./lsp/server.ts";
 import { allowBreaking, comparesMandatory, failedRules, gatedExitCode, gateFor, verifyGates } from "./gate.ts";
-import { builtInRules, host, packs, prepare, today, VERSION, withProjectRules } from "./runner.ts";
+import { builtInRules, checkViews, host, notesOf, packs, packsOf, prepare, resolveViews, today, VERSION } from "./runner.ts";
 import { serve, ServeProblem } from "./serve/index.ts";
 import { convertRuleset, displaySource, findRuleset, renderPack, RulesetError } from "./spectral/convert.ts";
-import { checkLock, LOCK_FILE, resolvePacks } from "./packs.ts";
+import { checkLock, LOCK_FILE } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
 import { writeFixed } from "./fix.ts";
 import { canMove, formatUpgrade } from "./upgrade.ts";
@@ -280,17 +281,15 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
     throw new UsageError('no .apiward.yaml found here or in a parent folder; pass files to check, or run "apiward init"');
   }
   for (const uri of [config.uri, config.waivers, `${config.root}${LOCK_FILE}`, ...config.apis.map((a) => a.baseline)]) inputs?.addFile(uri);
-  for (const ref of config.extends) if (/^\.\.?\//.test(ref)) inputs?.addFile(resolveUri(config.uri, `${ref.replace(/\/$/, "")}/${PACK_FILE}`));
+  for (const ref of viewsOf(config).flatMap((v) => v.extends)) if (/^\.\.?\//.test(ref)) inputs?.addFile(resolveUri(config.uri, `${ref.replace(/\/$/, "")}/${PACK_FILE}`));
   for (const pattern of config.apis.flatMap((a) => a.files ?? [])) inputs?.addFolder(resolve(fileURLToPath(config.root), /^(?:[^*?[{]*\/)?/.exec(pattern)?.[0] ?? ""));
-  const run = await prepare(config, opts.api ?? []);
-  for (const uri of [...run.packFiles, ...run.modules.map((m) => m.module)]) inputs?.addFile(uri);
+  const views = await prepare(config, opts.api ?? []);
+  for (const { run } of views) for (const uri of [...run.packFiles, ...run.modules.map((m) => m.module)]) inputs?.addFile(uri);
   const context = opts.context ?? config.context;
-  const recommended = run.recommended || opts.recommended === true;
-  const result = await withProjectRules(run, (rules) => {
-    verifyGates(config, run, rules, { context, recommended });
-    return check(run.apis, { host: from, packs, context, root: config.root, rules, overrides: run.overrides, waivers: run.waivers, today: today(), recommended, optional: run.optional });
-  });
-  return { result, root: config.root, notes: run.notes, config };
+  const result = await checkViews(views, { host: from, context, recommended: opts.recommended === true, order: config.apis.map((a) => a.id) }, (view, rules) =>
+    verifyGates(view.config, view.run, rules, { context, recommended: view.run.recommended || opts.recommended === true }),
+  );
+  return { result, root: config.root, notes: notesOf(views), config };
 }
 
 async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
@@ -492,8 +491,10 @@ async function runUpgrade(files: string[], opts: CheckFlags): Promise<number> {
 async function runLock(opts: CheckFlags): Promise<number> {
   const config = await loadProject(opts);
   if (config === undefined) throw new UsageError('no .apiward.yaml found; run "apiward init" first');
-  const packSet = await resolvePacks(config, VERSION);
-  if (packSet.errors.length > 0) throw new ConfigProblem(packSet.errors);
+  const views = await resolveViews(config);
+  const errors = views.flatMap((v) => v.packSet.errors);
+  if (errors.length > 0) throw new ConfigProblem(errors);
+  const packSet = packsOf(views);
   await checkLock(config, packSet, true);
   const npm = packSet.packs.filter((p) => p.source === "npm");
   process.stdout.write(
@@ -561,8 +562,10 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
 async function runRulesTest(opts: CheckFlags): Promise<number> {
   const config = await loadProject(opts);
   if (config === undefined) throw new UsageError('rule tests need a project: run "apiward init" first');
-  const run = await prepare(config, []);
-  const withTests = run.rules.filter((r) => r.tests !== undefined);
+  const seen = new Set<string>();
+  const withTests = (await prepare(config, []))
+    .flatMap((v) => v.run.rules)
+    .filter((r) => r.tests !== undefined && !seen.has(JSON.stringify([r.meta.id, r.tests])) && seen.add(JSON.stringify([r.meta.id, r.tests]))); // rule sets can share a pack
   if (withTests.length === 0) {
     process.stdout.write("No rules with tests: add tests: { pass: [...], fail: [...] } to a rule\n");
     return 0;
@@ -584,23 +587,9 @@ async function runRulesTest(opts: CheckFlags): Promise<number> {
 async function runBaseline(opts: CheckFlags): Promise<number> {
   const config = await loadProject(opts);
   if (config === undefined) throw new UsageError('baselines need a project: run "apiward init" first');
-  const run = await prepare(config, opts.api ?? []);
   // Record everything that isn't waived: ignore the old baseline so fixed entries are pruned.
-  const apis = run.apis.map(({ baseline: _old, ...api }) => api);
-  const result = await withProjectRules(run, (rules) =>
-    check(apis, {
-      host,
-      packs,
-      context: opts.context ?? config.context,
-      root: config.root,
-      rules,
-      overrides: run.overrides,
-      waivers: run.waivers,
-      today: today(),
-      recommended: run.recommended,
-      optional: run.optional,
-    }),
-  );
+  const views = (await prepare(config, opts.api ?? [])).map((v) => ({ ...v, run: { ...v.run, apis: v.run.apis.map(({ baseline: _old, ...api }) => api) } }));
+  const result = await checkViews(views, { host, context: opts.context ?? config.context, order: config.apis.map((a) => a.id) });
   let failed = false;
   for (const api of result.apis) {
     const target = config.apis.find((a) => a.id === api.api);

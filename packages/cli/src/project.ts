@@ -15,6 +15,7 @@ import {
   positionAt,
   resolveUri,
   discoverApis,
+  viewPointer,
   type CustomRule,
   type DiscoveredApi,
   type Discovery,
@@ -107,7 +108,7 @@ export async function prepareProject(
     for (const [id, value] of Object.entries(layer.defs)) {
       if (isRecord(value) && "module" in value) {
         if (!allowModules) {
-          errors.push(errorIn(layer.doc, layer.uri, [...layer.pointer, id], `${id}: rule modules can only be declared in the top-level rules`));
+          errors.push(errorIn(layer.doc, layer.uri, [...layer.pointer, id], `${id}: rule modules can only be declared in the top-level rules, or in those of a rule set`));
         } else if (typeof value["module"] !== "string") {
           errors.push(errorIn(layer.doc, layer.uri, [...layer.pointer, id, "module"], `${id}: module must be a path to a .ts or .js file`));
         } else {
@@ -126,7 +127,7 @@ export async function prepareProject(
   // Layers (docs/design/rules.md §1): packs in dependency order, then the project's own rules; later definitions win.
   const byId = new Map<string, CustomRule>();
   const overrides = new Map<string, SeveritySetting>();
-  const projectLayer: RuleLayer = { defs: config.rules, doc: config.doc, uri: config.uri, pointer: ["rules"], baseUri: config.uri };
+  const projectLayer: RuleLayer = { defs: config.rules, doc: config.doc, uri: config.uri, pointer: [...viewPointer(config), "rules"], baseUri: config.uri };
   for (const layer of [...(packSet?.layers ?? []), projectLayer]) {
     const r = compile(layer, true);
     for (const rule of r.rules) byId.set(rule.meta.id, rule);

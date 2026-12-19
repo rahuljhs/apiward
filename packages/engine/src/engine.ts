@@ -79,6 +79,14 @@ export async function check(apis: readonly ApiSpec[], options: CheckOptions): Pr
   return { apis: results, issues };
 }
 
+/** Puts the results of several checks together, with the APIs in the given order. */
+export function mergeResults(results: readonly CheckResult[], order: readonly string[]): CheckResult {
+  const [only] = results;
+  if (results.length === 1 && only !== undefined) return only;
+  const apis = results.flatMap((r) => r.apis).sort((a, b) => order.indexOf(a.api) - order.indexOf(b.api));
+  return { apis, issues: apis.flatMap((a) => a.issues).sort(compareIssues) };
+}
+
 export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<ApiResult> {
   const context = options.context ?? "dev";
   const empty = { documents: 0, nodesVisited: 0 };
