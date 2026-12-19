@@ -1,0 +1,88 @@
+# Checking APIs before they reach a gateway
+
+How to put [the service](service.md) in front of an API gateway, with Kong as the example. The same steps work for AWS API Gateway, Apigee, Envoy and others: only the commands that add the gateway's tags and deploy are different.
+
+```
+backend description ─► precheck ─► add the gateway's tags ─► precheck ─► compare ─► deploy
+                          ▲                                 (as another    (optional)
+                          └─ optional: its previous version  API)
+```
+
+- **The backend's description is the source.** Compare it with an earlier version of itself, such as the last release. Don't compare it with the gateway's: paths, servers and security differ there on purpose.
+- **The gateway's description is an API of its own**, with a name of its own such as `orders-gateway`. So it can have other mandatory rules.
+- **Comparing the two** is another question: does the backend do what the gateway promises? That is what [`POST /v1/compare`](service.md#compare-a-backend-with-its-gateway) answers.
+
+## Run the service
+
+Put the rules in a repository of their own, and make an image with them:
+
+```dockerfile
+FROM ghcr.io/rahuljhs/apiward:0.21
+COPY . /rules
+```
+
+```bash
+docker run -p 8080:8080 -e APIWARD_TOKEN=… my-registry/api-rules
+```
+
+Each change of the rules is then a new image, which you can roll back. To try it, a folder works as well: `docker run -p 8080:8080 -v ./rules:/rules:ro ghcr.io/rahuljhs/apiward`. The container needs no network of its own, and runs with `--read-only --tmpfs /tmp`.
+
+The rules say what is mandatory for the backend, and for what goes to Kong:
+
+```yaml
+# rules/.apiward.yaml
+extends: [apiward:recommended]
+rules:
+  acme/rate-limit:
+    severity: error
+    message: "Every published API needs a rate limit"
+    given: $
+    then: { field: x-kong-plugin-rate-limiting, function: truthy }
+gate: { mandatory: [specification, breaking-changes] }
+apis:
+  orders-gateway:
+    gate: { mandatory: [specification, acme/rate-limit] }
+```
+
+## In the pipeline, with Kong
+
+[`examples/kong`](../examples/kong) has everything together, and Apiward's own tests run it with [decK](https://developer.konghq.com/deck/).
+
+1. **Check the backend's description** with `POST /v1/precheck`. To look for breaking changes too, send the previous version as `base`:
+
+   ```bash
+   git show v1.4.0:openapi.yaml > previous.yaml
+   ```
+
+2. **Add what Kong needs.** decK can do that from a file, so the backend's description stays free of it:
+
+   ```yaml
+   # kong-tags.yaml
+   _format_version: "3.0"
+   patches:
+     - selectors: ["$"]
+       values:
+         x-kong-name: orders
+         x-kong-tags: [orders]
+         x-kong-plugin-rate-limiting: { config: { minute: 60, policy: local } }
+     - selectors: ["$.paths"]
+       remove: ["/internal/health"]    # not published
+   ```
+
+   ```bash
+   deck file patch -s openapi.yaml -o gateway.yaml kong-tags.yaml
+   ```
+
+3. **Check the result** with `POST /v1/precheck` as `orders-gateway`.
+4. **Compare the two**, if you want, with `POST /v1/compare`. It lists `/internal/health` as not published.
+5. **Deploy:**
+
+   ```bash
+   deck file openapi2kong -s gateway.yaml -o kong.yaml
+   deck file validate kong.yaml
+   deck gateway sync --select-tag orders kong.yaml
+   ```
+
+   `sync` removes what isn't in the file. `--select-tag` limits that to this API.
+
+Stop the pipeline unless the status is 200 and `pass` is true, also when the service can't be reached.
