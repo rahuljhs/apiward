@@ -73,6 +73,25 @@ rules:
 `;
 
 describe("gate: the service", () => {
+  it("takes the rules of apiward:kong, and says so when the pack is missing", () => {
+    const config = (extend: string) => `extends: [${extend}]\ngate: { mandatory: [kong/*] }\napis: { orders: { entry: openapi.yaml } }\n`;
+    const dir = folder(config("apiward:kong"));
+    const spec = (plugin: string) =>
+      `openapi: 3.0.3\ninfo: { title: A, version: "1" }\nservers: [{ url: "https://a.internal" }]\nsecurity: [{ key: [] }]\n${plugin}components: { securitySchemes: { key: { type: apiKey, in: header, name: x-key } } }\npaths:\n  /a: { get: { responses: { "200": { description: OK } } } }\n`;
+    writeFileSync(join(dir, "openapi.yaml"), spec(""));
+    const open = run(dir, "check");
+    assert.equal(open.status, 1);
+    assert.match(open.out, /No Kong plugin checks "key", so Kong lets everyone use GET \/a +kong\/security-enforced/);
+    writeFileSync(join(dir, "openapi.yaml"), spec("x-kong-plugin-key-auth: { config: { key_names: [x-key] } }\n"));
+    assert.equal(run(dir, "check").status, 0);
+    const missing = folder(config("apiward:recommended"));
+    writeFileSync(join(missing, "openapi.yaml"), spec(""));
+    assert.match(run(missing, "check").err, /"kong\/\*" isn't in use; add apiward:kong to extends/);
+    writeFileSync(join(missing, ".apiward.yaml"), config("apiward:kongg"));
+    assert.match(run(missing, "check").err, /unknown built-in pack "apiward:kongg" \(available: apiward:recommended, apiward:kong\)/);
+    assert.match(run(dir, "explain", "kong/server").out, /localhost/);
+  });
+
   it("only fails for mandatory rules, also when they are warnings, and reports the rest", async () => {
     const s = await serve(`${RULES}gate: { mandatory: [acme/summary, specification] }\n`);
     const good = await s.call("/v1/precheck", { spec: spec({ max: 5 }), base: spec() });

@@ -1,0 +1,41 @@
+openapi: 3.0.3
+info:
+  title: Orders
+  version: 1.0.0
+  description: What goes to Kong, with its x-kong tags. Each of them has a mistake.
+servers:
+  - url: https://orders.internal.example.com/api
+  - url: https://orders-test.internal.example.com/api
+x-kong-tags: orders
+x-kong-rate-limiting:
+  config: { minute: 60, policy: local }
+security:
+  - apiKey: []
+paths:
+  /orders:
+    get:
+      operationId: listOrders
+      summary: List orders
+      x-kong-plugin-proxy-cache:
+        strategy: memory
+      responses:
+        "200": { description: The orders }
+    post:
+      operationId: createOrder
+      summary: Create an order
+      x-kong-plugin-request-size-limitng:
+        config: { allowed_payload_size: 1 }
+      responses:
+        "201": { description: Created }
+  /orders/{order-id}:
+    parameters:
+      - { name: order-id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listorders
+      summary: Get an order
+      x-kong-route-defaults: { strip_path: true }
+      responses:
+        "200": { description: The order }
+components:
+  securitySchemes:
+    apiKey: { type: apiKey, in: header, name: X-Api-Key }

@@ -205,7 +205,7 @@ async function checkSource(source: Source, name: string | undefined, rules: Rule
   return withProjectRules(
     run,
     (all: readonly Rule[]) =>
-      check([api], { host: source.host, packs, context: rules.context, root: ROOT, rules: all, overrides: run.overrides, waivers: run.waivers, today: today(), recommended: run.recommended }),
+      check([api], { host: source.host, packs, context: rules.context, root: ROOT, rules: all, overrides: run.overrides, waivers: run.waivers, today: today(), recommended: run.recommended, optional: run.optional }),
     { timeoutMs: rules.ruleTimeoutMs },
   );
 }

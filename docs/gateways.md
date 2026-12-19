@@ -31,7 +31,7 @@ The rules say what is mandatory for the backend, and for what goes to Kong:
 
 ```yaml
 # rules/.apiward.yaml
-extends: [apiward:recommended]
+extends: [apiward:recommended, apiward:kong]
 rules:
   acme/rate-limit:
     severity: error
@@ -41,8 +41,10 @@ rules:
 gate: { mandatory: [specification, breaking-changes] }
 apis:
   orders-gateway:
-    gate: { mandatory: [specification, acme/rate-limit] }
+    gate: { mandatory: [specification, kong/*, acme/rate-limit] }
 ```
+
+`apiward:kong` finds [what Kong refuses, and what it ignores without a message](kong.md). The rules run on the backend's description too, but there they aren't mandatory.
 
 ## In the pipeline, with Kong
 
@@ -73,7 +75,7 @@ apis:
    deck file patch -s openapi.yaml -o gateway.yaml kong-tags.yaml
    ```
 
-3. **Check the result** with `POST /v1/precheck` as `orders-gateway`.
+3. **Check the result** with `POST /v1/precheck` as `orders-gateway`. This is where [the Kong rules](kong.md) count.
 4. **Compare the two**, if you want, with `POST /v1/compare`. It lists `/internal/health` as not published.
 5. **Deploy:**
 

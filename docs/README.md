@@ -7,11 +7,13 @@
 
 ## Guides
 
+- **[Flows](flows.md)**: which command, when, from the first draft to the gateway
 - [Breaking changes](breaking-changes.md): what counts as breaking, accepting an intended change, API versions
 - [Upgrading OpenAPI](upgrading.md): from Swagger 2.0 to 3.0, 3.1 and 3.2, keeping your comments
 - [Writing rules](rules.md): your own rules in YAML or TypeScript, testing them, and sharing them
 - [CI](ci.md): GitHub, GitLab and others
 - [Service](service.md): the checks over HTTP, for other systems such as a gateway pipeline
+- [Gateways](gateways.md): checking APIs before they reach a gateway, and [the rules for Kong](kong.md)
 - [Editors](editors.md): results as you type in VS Code and others
 
 ## Reference

@@ -38,7 +38,7 @@ The second line gives you completion and checking in editors that support YAML s
 | Field | Default | |
 |---|---|---|
 | `apis` | | Your APIs, by a name you choose |
-| `extends` | `[apiward:recommended]` | [Rule packs](rules.md#sharing-rules), in order. `[]` runs only the specification checks and your own rules |
+| `extends` | `[apiward:recommended]` | [Rule packs](rules.md#sharing-rules), in order. `apiward:kong` adds [the rules for Kong](kong.md). `[]` runs only the specification checks and your own rules |
 | `rules` | | Severities of existing rules, and [your own rules](rules.md) |
 | `context` | `dev` | Which severity applies when a rule has one per context. `--context ci` overrides it |
 | `gate` | none | What is [mandatory](service.md#decide-what-is-mandatory), for `serve` and for the exit codes of `check` and `diff`. An API can have its own |

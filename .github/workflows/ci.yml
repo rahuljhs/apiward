@@ -124,3 +124,5 @@ jobs:
       - run: docker build -t apiward:dev .
       - name: Check an API as a pipeline in front of Kong does
         run: bash scripts/test/image.sh
+      - name: decK and Kong still do what the Kong rules are tested against
+        run: node scripts/kong-cases.ts

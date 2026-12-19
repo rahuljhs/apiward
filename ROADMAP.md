@@ -49,7 +49,8 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] Spectral ruleset import (`apiward import spectral`)
 - [x] `apiward serve`: the checks over HTTP, for teams to run themselves ([docs/service.md](docs/service.md))
 - [x] Service: a Docker image, `POST /v1/compare` for a backend and what its gateway publishes, and a guide for Kong ([docs/gateways.md](docs/gateways.md))
-- [ ] Rule packs for gateways, such as `extends: [apiward:kong]`: what the gateway can't import or ignores, each rule proven with the gateway's own tool. Kong first, then AWS API Gateway, Apigee and Envoy
+- [x] `extends: [apiward:kong]`: what Kong can't import or ignores, each rule proven with decK and Kong ([docs/kong.md](docs/kong.md))
+- [ ] The same for AWS API Gateway, Apigee and Envoy
 - [ ] Service: named rule sets, and `POST /v1/rules/test`
 - [x] A central service for many teams: `gate: { mandatory: [...] }` lists the rules, and `breaking-changes`, that can fail an API; the rest is only reported. Teams send a description and the API's name, and keep no files ([docs/service.md](docs/service.md#decide-what-is-mandatory))
 - [x] New-user test: run `init`, `check` and `diff` on the real history of about 10 open-source projects that publish an API description (locally, nothing is posted to them), and fix what is confusing, noisy or wrong

@@ -5,6 +5,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { loadPackManifest, PACK_FILE, parseNpmRef, parseYaml, satisfies, toValue, type ConfigError, type Document, type PackManifest, type ProjectConfig } from "@apiward/engine";
+import { openapiPack } from "@apiward/format-openapi";
 
 const globAsync = promisify(glob) as (pattern: string | string[], options: { cwd: string }) => Promise<string[]>;
 
@@ -30,6 +31,8 @@ export interface ResolvedPack {
 
 export interface PackSet {
   readonly recommended: boolean;
+  /** Built-in packs that only some need: "kong" for apiward:kong. */
+  readonly optional: string[];
   /** Dependency order: a pack's own `extends` come before it. */
   readonly packs: ResolvedPack[];
   /** Rule maps in layer order (packs first, in dependency order). */
@@ -39,12 +42,16 @@ export interface PackSet {
   readonly errors: ConfigError[];
 }
 
+/** The built-in packs besides apiward:recommended. */
+export const OPTIONAL_PACKS: readonly string[] = Object.keys(openapiPack.optional ?? {});
+
 export const LOCK_FILE = "apiward.lock";
 
 /** Resolve `extends` (FR-RU-8, D5): apiward:recommended, local folders, npm packages. */
 export async function resolvePacks(config: ProjectConfig, engineVersion: string): Promise<PackSet> {
-  const set: { recommended: boolean; packs: ResolvedPack[]; layers: RuleLayer[]; modules: string[]; errors: ConfigError[] } = {
+  const set: { recommended: boolean; optional: string[]; packs: ResolvedPack[]; layers: RuleLayer[]; modules: string[]; errors: ConfigError[] } = {
     recommended: false,
+    optional: [],
     packs: [],
     layers: [],
     modules: [],
@@ -60,7 +67,12 @@ export async function resolvePacks(config: ProjectConfig, engineVersion: string)
       set.recommended = true;
       return;
     }
-    if (ref.startsWith("apiward:")) return void fail(`unknown built-in pack "${ref}" (available: apiward:recommended)`);
+    if (ref.startsWith("apiward:")) {
+      const name = ref.slice("apiward:".length);
+      if (!OPTIONAL_PACKS.includes(name)) return void fail(`unknown built-in pack "${ref}" (available: ${["recommended", ...OPTIONAL_PACKS].map((n) => `apiward:${n}`).join(", ")})`);
+      if (!set.optional.includes(name)) set.optional.push(name);
+      return;
+    }
     if (/^(github:|gitlab:|git\+|https?:)/.test(ref)) return void fail(`"${ref}": git and URL packs come after v1.0 (D5); use npm:<package>@<range> or a local path`);
 
     let dir: string;

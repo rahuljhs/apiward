@@ -19,6 +19,7 @@ describe("release script", () => {
     assert.throws(() => setVersion("packages/cli/package.json", "{}", "0.2.2", "0.2.3"), /found no 0\.2\.2/);
     const readme = "**Status: 0.2.** uses: rahuljhs/apiward/action@v0.2";
     assert.equal(setVersion("README.md", readme, "0.2.2", "0.2.3"), readme);
+    assert.equal(setVersion("docs/gateways.md", "FROM ghcr.io/rahuljhs/apiward:0.2\n", "0.2.2", "0.3.0"), "FROM ghcr.io/rahuljhs/apiward:0.3\n");
     assert.equal(setVersion("README.md", readme, "0.2.2", "0.3.0"), "**Status: 0.3.** uses: rahuljhs/apiward/action@v0.3");
   });
 });

@@ -73,6 +73,8 @@ export interface ProjectRun {
   /** Plain-language notes about the project setup (ignored baselines or waivers). */
   readonly notes: string[];
   readonly recommended: boolean;
+  /** Optional built-in packs in `extends`, such as "kong". */
+  readonly optional: readonly string[];
   /** Tier 1 rules from the top-level `rules:` map. */
   readonly rules: CustomRule[];
   /** Severity overrides from the top-level `rules:` map. */
@@ -163,6 +165,7 @@ export async function prepareProject(
     acceptedChanges,
     notes,
     recommended: packSet?.recommended ?? config.extends.includes("apiward:recommended"),
+    optional: packSet?.optional ?? [],
     rules: [...byId.values()],
     overrides,
     modules,

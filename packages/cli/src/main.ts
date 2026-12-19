@@ -288,7 +288,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
   const recommended = run.recommended || opts.recommended === true;
   const result = await withProjectRules(run, (rules) => {
     verifyGates(config, run, rules, { context, recommended });
-    return check(run.apis, { host: from, packs, context, root: config.root, rules, overrides: run.overrides, waivers: run.waivers, today: today(), recommended });
+    return check(run.apis, { host: from, packs, context, root: config.root, rules, overrides: run.overrides, waivers: run.waivers, today: today(), recommended, optional: run.optional });
   });
   return { result, root: config.root, notes: run.notes, config };
 }
@@ -598,6 +598,7 @@ async function runBaseline(opts: CheckFlags): Promise<number> {
       waivers: run.waivers,
       today: today(),
       recommended: run.recommended,
+      optional: run.optional,
     }),
   );
   let failed = false;

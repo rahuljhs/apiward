@@ -4,7 +4,7 @@ import { satisfies, tier3Rules, type FormatPack, type ProjectConfig, type Rule, 
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
-import { checkLock, LOCK_FILE, resolvePacks, type PackSet } from "./packs.ts";
+import { checkLock, LOCK_FILE, OPTIONAL_PACKS, resolvePacks, type PackSet } from "./packs.ts";
 import { ConfigProblem, prepareProject, type ProjectRun } from "./project.ts";
 import { createSandbox, sandboxUnsupported } from "./sandbox/index.ts";
 
@@ -96,7 +96,12 @@ export function recommendedRules(): ReadonlyMap<string, RuleMeta> {
   return rulesOf((pack, version) => pack.recommended?.(version) ?? []);
 }
 
+/** The rules of one optional pack, such as "kong". */
+export function optionalRules(name: string): ReadonlyMap<string, RuleMeta> {
+  return rulesOf((pack, version) => pack.optional?.[name]?.(version) ?? []);
+}
+
 /** Every built-in rule, by ID. */
 export function builtInRules(): Map<string, RuleMeta> {
-  return new Map([...complianceRules(), ...recommendedRules()]);
+  return new Map([...complianceRules(), ...recommendedRules(), ...OPTIONAL_PACKS.flatMap((name) => [...optionalRules(name)])]);
 }
