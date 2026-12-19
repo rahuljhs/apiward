@@ -1,6 +1,6 @@
 {
   "name": "apiward",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "description": "API contract validator: spec compliance, custom rules, baselines and breaking-change detection",
   "license": "Apache-2.0",
   "type": "module",
@@ -8,8 +8,8 @@
     "apiward": "./src/main.ts"
   },
   "dependencies": {
-    "@apiward/engine": "0.24.0",
-    "@apiward/format-openapi": "0.24.0",
-    "@apiward/format-graphql": "0.24.0"
+    "@apiward/engine": "0.25.0",
+    "@apiward/format-openapi": "0.25.0",
+    "@apiward/format-graphql": "0.25.0"
   }
 }
