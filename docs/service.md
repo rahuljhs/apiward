@@ -162,6 +162,8 @@ When a file in the folder changes, for example after `git pull`, the service loa
 
 [Waivers](configuration.md) in the folder work too. An API description can also waive an issue in itself, with `x-apiward-waive` and a reason. Such issues are listed with `accepted`, and `summary.accepted` counts them, if you want to look at them before a deployment.
 
+If your style guide is a Spectral ruleset, [use it as it is](from-spectral.md#use-it-as-it-is): `extends: [./payments.spectral.yaml]`.
+
 Rules in TypeScript need Node 26 or later, as they do elsewhere.
 
 ## Settings
