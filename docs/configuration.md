@@ -41,6 +41,7 @@ The second line gives you completion and checking in editors that support YAML s
 | `extends` | `[apiward:recommended]` | [Rule packs](rules.md#sharing-rules), in order. `[]` runs only the specification checks and your own rules |
 | `rules` | | Severities of existing rules, and [your own rules](rules.md) |
 | `context` | `dev` | Which severity applies when a rule has one per context. `--context ci` overrides it |
+| `gate` | none | What is [mandatory](service.md#decide-what-is-mandatory), for `serve` and for the exit codes of `check` and `diff`. An API can have its own |
 | `waivers` | `.apiward/waivers.yaml` | Where [waivers](#waivers) are |
 | `apiward` | any | The versions of Apiward this project accepts, such as `^0.3.0` |
 

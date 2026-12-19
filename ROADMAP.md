@@ -49,7 +49,7 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] Spectral ruleset import (`apiward import spectral`)
 - [x] `apiward serve`: the checks over HTTP, for teams to run themselves ([docs/service.md](docs/service.md))
 - [ ] Service: named rule sets, `POST /v1/rules/test`, a Docker image, and a guide with a gateway example
-- [ ] A central service for many teams: `gate: { mandatory: [...] }` in the config lists the rules, and `breaking-changes`, that can fail `precheck` (and `check`/`diff` in CI); everything else is only reported. Teams send a description and the API's name, and keep no files. An intended breaking change goes through deprecation or a new version, or a request gives a reason (`acceptBreaking`), which the result shows and the owner can forbid. No score unless someone needs one
+- [x] A central service for many teams: `gate: { mandatory: [...] }` lists the rules, and `breaking-changes`, that can fail an API; the rest is only reported. Teams send a description and the API's name, and keep no files ([docs/service.md](docs/service.md#decide-what-is-mandatory))
 - [x] New-user test: run `init`, `check` and `diff` on the real history of about 10 open-source projects that publish an API description (locally, nothing is posted to them), and fix what is confusing, noisy or wrong
 
 ## Phase 5: v1.2, reviewers and the web (playground moved ahead of Phase 4, 2026-12-18)

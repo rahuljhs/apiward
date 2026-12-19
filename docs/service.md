@@ -24,6 +24,8 @@ The last command fails when the API shouldn't be deployed, or when the service c
   "version": 1,
   "pass": false,
   "reasons": ["1 breaking change"],
+  "advice": ["If it is intended, deprecate first and remove later, or …"],
+  "gate": null,
   "check": { "pass": true, "summary": { "errors": 0, "warnings": 2, "infos": 1, "accepted": 0 }, "issues": [] },
   "diff": { "pass": false, "summary": { "breaking": 1, "failing": 1 }, "changes": [] },
   "rules": { "revision": "5f0c1b2a9d3e" }
@@ -32,7 +34,47 @@ The last command fails when the API shouldn't be deployed, or when the service c
 
 - The HTTP status is 200 whenever there is a result, also when `pass` is false. Other statuses mean that nothing was checked, so **treat everything except 200 with `"pass": true` as a no**.
 - Without `base`, such as for a new API, only the rules count and `diff` is null.
+- What fails is up to you: see [Decide what is mandatory](#decide-what-is-mandatory).
 - With `api`, the settings of that API in `.apiward.yaml` apply: its own rules, accepted breaking changes, waivers and baseline.
+
+## Decide what is mandatory
+
+Without further settings, errors and breaking changes fail a precheck. With a `gate` in `.apiward.yaml`, the team that owns the rules lists what is mandatory. Only that fails. Everything else is still reported, also errors.
+
+```yaml
+# api-rules/.apiward.yaml
+gate:
+  mandatory:
+    - specification                # errors against OpenAPI or GraphQL itself
+    - breaking-changes
+    - apiward/security-defined     # a built-in rule
+    - acme/*                       # all rules of your own
+
+apis:
+  payments:
+    gate:                          # instead of the list above, for this API
+      mandatory: [specification, breaking-changes, apiward/security-defined, acme/*, audit/*]
+```
+
+- A mandatory rule fails whatever its severity is, also as a warning.
+- A name that matches no rule in use is a mistake in the rules, so that a typo can't turn the gate off.
+- A description that can't be read never passes.
+- An `x-apiward-waive` in a description doesn't count for mandatory rules. Waivers in the rules folder do.
+- `npx apiward check` and `diff` use the gate of their own project for the exit code.
+
+The teams that send their APIs need no settings and no files. They send the description and the name of the API. An API that isn't listed under `apis:` uses the common gate.
+
+### Intended breaking changes
+
+Removing a deprecated operation doesn't fail, so the normal way is to deprecate first and remove later, or to publish a new version next to the old one. If neither is possible, the request can give a reason:
+
+```json
+{ "api": "orders", "spec": "…", "base": "…", "acceptBreaking": "All clients moved to /v2, see API-214" }
+```
+
+The changes are then listed with `"accepted": { "by": "request", "reason": "…" }`. They are not remembered, and don't have to be: after the deployment, `base` is the new version. To refuse this, set `acceptBreaking: false` in the `gate`.
+
+Always send the version that is live as `base`. Without it nothing is compared, and the `advice` says so.
 
 ## Endpoints
 
