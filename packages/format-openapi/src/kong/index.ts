@@ -1,5 +1,6 @@
-import { closest, get, getEntry, isArray, isClearTypo, isObject, isString, type Category, type Document, type Fix, type Node, type PointerSegment, type Rule, type RuleContext, type Severity } from "@apiward/engine";
+import { at as nodeAt, closest, decodePointer, get, getEntry, isArray, isClearTypo, isObject, isString, type Category, type Document, type Fix, type Node, type PointerSegment, type Rule, type RuleContext, type Severity } from "@apiward/engine";
 import { operationsOf, type Family } from "../types.ts";
+import { endlessCircles } from "./circular.ts";
 import { DEFAULTS, isLogin, PLUGIN_FIELDS, PLUGINS, slug } from "./names.ts";
 
 /**
@@ -125,31 +126,80 @@ const pathsRequired = rule(
   },
 );
 
-const bundled: Rule = {
-  meta: {
-    id: "kong/one-file",
-    category: "compliance",
-    severity: "error",
-    formats: ["openapi"],
-    why: "decK reads one file, and stops at a reference to another one.",
-    howToFix: "Bundle the files into one before decK, such as with `npx @redocly/cli bundle`.",
-    docs: `${DOCS}#kongone-file`,
-  },
-  create: (ctx) => {
+/** Names that are up to the author, so a "$ref" among them isn't a reference. */
+const NAMED = new Set(["properties", "patternProperties", "dependentSchemas", "$defs", "definitions", "schemas"]);
+
+const bundled = rule(
+  "one-file",
+  "compliance",
+  "error",
+  "decK reads one file, and stops at a reference to another one. It looks at every `$ref`, also in extensions and examples, where the specification gives it no meaning.",
+  "Bundle the files into one before decK, such as with `npx @redocly/cli bundle`. Remove a `$ref` in an extension or example, or write the content there.",
+  ({ ctx, root }) => {
     const seen = new Set<string>();
-    return {
-      visit: {},
-      reference: (_node, ref, visit) => {
-        const file = ref.split("#")[0] as string;
-        if (file === "" || visit.doc !== ctx.graph.entry || seen.has(file)) return;
-        seen.add(file);
-        ctx.report(visit, { message: `decK can't follow the reference to ${file}; bundle the files into one first`, path: ["$ref"] });
-      },
+    const scan = (p: Place, inData: boolean, parent: string) => {
+      if (isArray(p.node)) return parent === "example" ? undefined : p.node.items.forEach((node, i) => scan({ doc: p.doc, pointer: [...p.pointer, i], node }, inData, ""));
+      if (!isObject(p.node)) return;
+      for (const e of p.node.entries) {
+        const at = { doc: p.doc, pointer: [...p.pointer, e.key], node: e.value };
+        if (NAMED.has(parent) && !inData) scan(at, false, "");
+        else if (e.key === "$ref" && isString(e.value)) judge(at, e.value.value, inData);
+        else if (parent !== "example" && (e.key !== "value" || parent !== "example name")) scan(at, inData || e.key.startsWith("x-") || DATA.has(e.key), parent === "examples" ? "example name" : e.key);
+      }
     };
+    const judge = (at: Place, ref: string, inData: boolean) => {
+      const [file = "", pointer] = ref.split("#") as [string, string?];
+      if (file !== "") {
+        if (!seen.has(file)) say(ctx, at, inData ? `decK follows this reference to ${file} too, and can't read it` : `decK can't follow the reference to ${file}; bundle the files into one first`);
+        seen.add(file);
+      } else if (inData && pointer?.startsWith("/") && nodeAt(root.node, decodePointer(pointer) ?? []) === undefined) {
+        say(ctx, at, `decK follows this reference too, and there is nothing at ${ref}`);
+      }
+    };
+    scan(root, false, "");
   },
-};
+);
+
+const circular = rule(
+  "circular-schemas",
+  "compliance",
+  "error",
+  "decK stops when schemas need each other in a circle. An array counts as well, although it could be empty.",
+  "Take one of the properties in the circle out of `required`, at least in the copy for Kong.",
+  ({ ctx, root }) => {
+    for (const circle of endlessCircles(root.node)) {
+      const path = decodePointer((circle[0] as string).slice(1)) ?? [];
+      const node = nodeAt(root.node, path);
+      const names = circle.map((r) => decodePointer(r.slice(1))?.at(-1) ?? r);
+      if (node !== undefined) say(ctx, { doc: root.doc, pointer: path, node }, `decK stops here: ${circle.length === 1 ? `${names[0]} needs itself` : `${names.join(" needs ")} needs ${names[0]}`}`, String(path.at(-1)));
+    }
+  },
+);
 
 const PROTOCOLS = new Set(["http:", "https:"]);
+
+/** As decK (Go) reads an address, and Kong a host. */
+function readable(address: string): boolean {
+  const authority = (/^[^:]+:\/\/([^/?#]*)/.exec(address)?.[1] ?? "").replace(/^.*@/, "");
+  const [, host = "", port = ""] = /^(\[[\da-f:.]+\]|[^:]*)(?::(.*))?$/i.exec(authority) ?? [];
+  return (/^\[[\da-f:.]+\]$/i.test(host) || /^[\w.~!$&'()*+,;=-]+$/.test(host)) && /^\d*$/.test(port) && Number(port) <= 65535;
+}
+
+/** Whether decK can read the address of a server. The first one is also where Kong sends the requests. */
+function judge(ctx: RuleContext, at: Place, first: boolean): void {
+  const url = child(at, "url");
+  const written = text(url?.node);
+  if (url === undefined || written === undefined) return;
+  const variables = get(at.node, "variables");
+  const missing = [...written.matchAll(/\{([^{}]+)\}/g)].map((m) => m[1] as string).find((name) => get(variables, name) === undefined);
+  if (missing !== undefined) return say(ctx, url, `The server has no variable "${missing}", so decK can't read its address`);
+  const address = written.replace(/\{([^{}]+)\}/g, (_, name: string) => text(get(get(variables, name), "default")) ?? "x");
+  if (address.startsWith("/")) return first ? say(ctx, url, `"${written}" has no host, so Kong sends the requests to localhost`) : undefined;
+  const scheme = /^([a-z][a-z0-9+.-]*:)\/\/[^/]/i.exec(address)?.[1]?.toLowerCase();
+  if (scheme === undefined) say(ctx, url, `"${written}" isn't an address that decK can read; start it with https://`);
+  else if (first && !PROTOCOLS.has(scheme)) say(ctx, url, `Kong can't send requests to a ${scheme}// address that has paths; use http:// or https://`);
+  else if (!readable(address)) say(ctx, url, `decK can't read the host or port in "${address}"`);
+}
 
 const server = rule(
   "server",
@@ -175,20 +225,12 @@ const server = rule(
         say(api.ctx, place, `There is no server for ${label(o)}, so Kong sends its requests to localhost`, "info");
         continue;
       }
-      const url = child(first, "url");
-      const written = text(url?.node);
-      if (url === undefined || written === undefined) continue;
-      const missing = [...written.matchAll(/\{([^{}]+)\}/g)].map((m) => m[1] as string).find((name) => get(get(first.node, "variables"), name) === undefined);
-      if (missing !== undefined) {
-        say(api.ctx, url, `The server has no variable "${missing}", so decK can't read its address`);
-        continue;
-      }
-      const address = written.replace(/\{([^{}]+)\}/g, (_, name: string) => text(get(get(get(first.node, "variables"), name), "default")) ?? "x");
-      const scheme = /^([a-z][a-z0-9+.-]*:)\/\/[^/]/i.exec(address)?.[1]?.toLowerCase();
-      if (scheme === undefined) {
-        say(api.ctx, url, address.startsWith("/") ? `"${written}" has no host, so Kong sends the requests to localhost` : `"${written}" isn't an address that decK can read; start it with https://`);
-      } else if (!PROTOCOLS.has(scheme)) {
-        say(api.ctx, url, `Kong can't send requests to a ${scheme}// address that has paths; use http:// or https://`);
+      judge(api.ctx, first, true);
+      // decK puts the others into the load balancer, so it reads them as well
+      for (let n = 1; ; n++) {
+        const other = child(servers as Place, n);
+        if (other === undefined) break;
+        judge(api.ctx, other, false);
       }
     }
   },
@@ -473,7 +515,7 @@ const parameterNames = rule(
   },
 );
 
-const RULES: readonly Rule[] = [pathsRequired, bundled, server, oneServer, security, extensions, settings, pluginName, tags, stripPath, routeNames, parameterNames];
+const RULES: readonly Rule[] = [pathsRequired, bundled, circular, server, oneServer, security, extensions, settings, pluginName, tags, stripPath, routeNames, parameterNames];
 
 /** The `apiward:kong` rules. Nothing else matters as long as decK can't read the description. */
 export function kongRules(family: Family): readonly Rule[] {
