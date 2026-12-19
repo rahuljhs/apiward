@@ -75,7 +75,7 @@ function required(ctx: RuleContext, visit: Visit, schema: Node): void {
     if (!isString(n) || defined.has(n.value)) return;
     const word = meant(n.value, [...defined].filter((k) => !listed.has(k)), defined);
     if (word === undefined) return;
-    const fixes = (): Fix[] => [{ title: `Change to "${word}"`, doc: visit.doc, change: { set: word, at: [...visit.pointer, "required", i] } }];
+    const fixes = (): Fix[] => [{ title: `Change to "${word}"`, doc: visit.doc, change: { set: word, at: [...visit.pointer, "required", i] }, decision: true }]; // or the property is what is misspelled
     ctx.report(visit, { message: `"${n.value}" is required, but there is no property with this name; did you mean "${word}"?`, node: n, path: ["required", i], fixes });
   });
 }

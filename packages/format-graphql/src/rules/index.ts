@@ -76,18 +76,27 @@ const knownTypes = schemaRule(
   meta("known-types", "sec-Schema", "A type that is referenced but never defined makes the schema impossible to build."),
   (m, report) => {
     const unknown = (name: string) => !m.types.has(name);
+    const uses = new Map<string, number>();
+    for (const name of [...m.typeRefs.map((r) => namedType(r.type)), ...userTypes(m).flatMap((t) => [...t.interfaces, ...t.members].map((x) => x.name)), ...[...m.operations.values()].map((o) => o.name)]) uses.set(name, (uses.get(name) ?? 0) + 1);
+    // When nothing uses the known name, its definition may be what is misspelled
+    const suggest = (name: string, known: Iterable<string>, loc: Loc) =>
+      renames(name, known, loc).map(({ safe, ...f }, _, all) => {
+        const used = all.length > 1 || [...uses.keys()].some((k) => !unknown(k) && f.title === `Change to "${k}"`);
+        const lowered = /^[A-Z]/.test(name) && new RegExp(`"${name[0]?.toLowerCase()}`).test(f.title);
+        return used ? { ...f, ...(safe && { safe }) } : (uses.get(name) ?? 0) > 1 || lowered ? { ...f, decision: true } : f;
+      });
     for (const r of m.typeRefs) {
       const name = namedType(r.type);
-      if (unknown(name)) report(r.loc, `Unknown type "${name}" (used by ${r.owner})`, () => renames(name, named(m, r.position === "input" ? INPUT_KINDS : OUTPUT_KINDS), r.loc));
+      if (unknown(name)) report(r.loc, `Unknown type "${name}" (used by ${r.owner})`, () => suggest(name, named(m, r.position === "input" ? INPUT_KINDS : OUTPUT_KINDS), r.loc));
     }
     for (const t of userTypes(m)) {
-      for (const i of t.interfaces) if (unknown(i.name)) report(i.loc, `${t.name} implements unknown interface "${i.name}"`, () => renames(i.name, named(m, ["INTERFACE"]), i.loc));
-      for (const u of t.members) if (unknown(u.name)) report(u.loc, `Union ${t.name} includes unknown type "${u.name}"`, () => renames(u.name, named(m, ["OBJECT"]), u.loc));
+      for (const i of t.interfaces) if (unknown(i.name)) report(i.loc, `${t.name} implements unknown interface "${i.name}"`, () => suggest(i.name, named(m, ["INTERFACE"]), i.loc));
+      for (const u of t.members) if (unknown(u.name)) report(u.loc, `Union ${t.name} includes unknown type "${u.name}"`, () => suggest(u.name, named(m, ["OBJECT"]), u.loc));
     }
     for (const [op, ref] of m.operations) {
       if (ref.loc !== undefined && unknown(ref.name)) {
         const { loc } = ref;
-        report(loc, `The ${op} root type "${ref.name}" is not defined`, () => renames(ref.name, named(m, ["OBJECT"]), loc));
+        report(loc, `The ${op} root type "${ref.name}" is not defined`, () => suggest(ref.name, named(m, ["OBJECT"]), loc));
       }
     }
   },
