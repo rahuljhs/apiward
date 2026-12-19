@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { loadPackManifest, PACK_FILE, parseNpmRef, parseYaml, satisfies, toValue, type ConfigError, type Document, type PackManifest, type ProjectConfig } from "@apiward/engine";
+import { loadPackManifest, PACK_FILE, parseNpmRef, parseYaml, satisfies, toValue, viewPointer, type ConfigError, type Document, type PackManifest, type ProjectConfig } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 
 const globAsync = promisify(glob) as (pattern: string | string[], options: { cwd: string }) => Promise<string[]>;
@@ -138,7 +138,7 @@ export async function resolvePacks(config: ProjectConfig, engineVersion: string)
   };
 
   for (let i = 0; i < config.extends.length; i++) {
-    await visit(config.extends[i] as string, configDir, { uri: config.uri, pointer: `/extends/${i}` });
+    await visit(config.extends[i] as string, configDir, { uri: config.uri, pointer: [...viewPointer(config), "extends", i].map((s) => `/${s}`).join("") });
   }
   return set;
 }
@@ -178,7 +178,7 @@ interface LockFile {
  * Check npm packs against apiward.lock. Missing lock → written (like npm).
  * A pack whose version or content changed fails until `apiward lock` is run.
  */
-export async function checkLock(config: ProjectConfig, set: PackSet, update: boolean, readOnly = false): Promise<{ errors: ConfigError[]; wrote: boolean }> {
+export async function checkLock(config: ProjectConfig, set: Pick<PackSet, "packs">, update: boolean, readOnly = false): Promise<{ errors: ConfigError[]; wrote: boolean }> {
   const npmPacks = set.packs.filter((p) => p.source === "npm");
   const path = join(fileURLToPath(config.root), LOCK_FILE);
   const uri = pathToFileURL(path).href;

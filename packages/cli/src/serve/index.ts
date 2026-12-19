@@ -129,7 +129,11 @@ export async function serve(options: ServeOptions): Promise<number> {
     if (path === "/v1/rules") {
       allow("GET");
       const { snapshot, ready } = current;
-      return json(200, { version: 1, engine: VERSION, revision: snapshot.revision, loadedAt: snapshot.loadedAt, context: snapshot.context, mistakes, apis: ready.apis, notes: ready.notes, gate: snapshot.config?.gate ?? null, rules: ready.rules });
+      const ruleset = url.searchParams.get("ruleset");
+      const names = Object.keys(ready.rules).filter((n) => n !== "");
+      if (ruleset !== null && !names.includes(ruleset)) throw new RequestProblem(404, `there is no rule set "${ruleset}"; ${names.length === 0 ? "this service has none" : `this service has ${names.join(", ")}`}`);
+      const gate = (ruleset === null ? snapshot.config?.gate : snapshot.config?.rulesets[ruleset]?.gate) ?? null;
+      return json(200, { version: 1, engine: VERSION, revision: snapshot.revision, loadedAt: snapshot.loadedAt, context: snapshot.context, mistakes, apis: ready.apis, notes: ready.notes, rulesets: names, ruleset, gate, rules: ready.rules[ruleset ?? ""] });
     }
     const operation = /^\/v1\/([a-z]+)$/.exec(path)?.[1];
     if (operation === undefined || !Object.hasOwn(OPERATIONS, operation)) throw new RequestProblem(404, `there is nothing at ${path}; /openapi.json describes this service`);

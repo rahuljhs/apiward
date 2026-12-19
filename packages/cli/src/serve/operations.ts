@@ -26,10 +26,18 @@ const ROOT = "mem:///request/";
 export interface Rules {
   readonly run: ProjectRun;
   readonly config?: ProjectConfig;
+  /** Name of the rule set; the project's own rules have none. */
+  readonly ruleset?: string;
   readonly context: string;
   readonly revision: string;
   /** Time limit for rules in TypeScript or JavaScript. */
   readonly ruleTimeoutMs: number;
+}
+
+export interface Service {
+  readonly sets: ReadonlyMap<string | undefined, Rules>;
+  /** The APIs of the config that name a rule set. */
+  readonly rulesetOf: ReadonlyMap<string, string>;
 }
 
 /** A description as it was sent: one file, or several by name. */
@@ -42,9 +50,9 @@ interface Source {
 
 export type Operation = "check" | "diff" | "precheck" | "compare" | "upgrade";
 export const OPERATIONS: Readonly<Record<Operation, readonly string[]>> = {
-  check: ["spec", "api"],
-  diff: ["spec", "base", "api"],
-  precheck: ["spec", "base", "api", "acceptBreaking"],
+  check: ["spec", "api", "ruleset"],
+  diff: ["spec", "base", "api", "ruleset"],
+  precheck: ["spec", "base", "api", "ruleset", "acceptBreaking"],
   compare: ["backend", "gateway", "gatewayPrefix", "backendPrefix"],
   upgrade: ["spec", "to"],
 };
@@ -53,7 +61,7 @@ const bad = (detail: string) => new RequestProblem(400, detail);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** `request` is the parsed JSON body. */
-export async function perform(operation: Operation, request: unknown, rules: Rules, options: { readonly sarif?: boolean } = {}): Promise<{ readonly body: unknown; readonly pass?: boolean }> {
+export async function perform(operation: Operation, request: unknown, service: Service, options: { readonly sarif?: boolean } = {}): Promise<{ readonly body: unknown; readonly pass?: boolean }> {
   if (!isRecord(request)) throw bad('send a JSON object, such as { "spec": "…" }');
   const known = OPERATIONS[operation];
   // A typo in "base" must not skip the comparison
@@ -73,8 +81,10 @@ export async function perform(operation: Operation, request: unknown, rules: Rul
     };
     return compare(await readSource(request["backend"], "backend"), await readSource(request["gateway"], "gateway"), prefix("gatewayPrefix"), prefix("backendPrefix"));
   }
-  const spec = await readSource(request["spec"], "spec");
   const name = text("api");
+  const rules = rulesFor(service, name, text("ruleset"));
+  const used = { revision: rules.revision, ruleset: rules.ruleset ?? null };
+  const spec = await readSource(request["spec"], "spec");
   const given = request["base"] === undefined || request["base"] === null ? undefined : await readSource(request["base"], "base");
   if (given !== undefined && given.pack !== spec.pack) throw new RequestProblem(422, `"base" is ${given.pack.id} and "spec" is ${spec.pack.id}, so they can't be compared`);
 
@@ -85,13 +95,13 @@ export async function perform(operation: Operation, request: unknown, rules: Rul
       const result = await checkSource(spec, name, rules);
       if (options.sarif) return { body: JSON.parse(clean(formatSarif(result, { toolVersion: VERSION, root: ROOT }))), pass: gatedExitCode(result, rules.config) === 0 };
       const report = checkReport(result, rules.config);
-      return { body: { version: 1, ...report, rules: { revision: rules.revision } }, pass: report.pass };
+      return { body: { version: 1, ...report, rules: used }, pass: report.pass };
     }
     case "diff": {
       if (given === undefined) throw bad('"base" is missing: the version to compare with');
       const result = await diffSources(given, spec, name, rules);
       const report = diffReport(comparesMandatory(gate) ? result : allowBreaking(result));
-      return { body: { version: 1, ...report, rules: { revision: rules.revision } }, pass: report.pass };
+      return { body: { version: 1, ...report, rules: used }, pass: report.pass };
     }
     case "precheck": {
       const reason = text("acceptBreaking")?.trim();
@@ -116,11 +126,21 @@ export async function perform(operation: Operation, request: unknown, rules: Rul
       ];
       const pass = checked.pass && (compared?.pass ?? true);
       const decided = gate === undefined ? null : { mandatory: gate.mandatory, failed: [...(failed ?? []).map((f) => f.rule), ...(breaking > 0 ? [BREAKING_CHANGES] : [])] };
-      return { body: { version: 1, pass, reasons, advice, notChecked: given === undefined && comparesMandatory(gate) ? [BREAKING_CHANGES] : [], gate: decided, check: checked, diff: compared ?? null, rules: { revision: rules.revision } }, pass };
+      return { body: { version: 1, pass, reasons, advice, notChecked: given === undefined && comparesMandatory(gate) ? [BREAKING_CHANGES] : [], gate: decided, check: checked, diff: compared ?? null, rules: used }, pass };
     }
     case "upgrade":
       return { body: await upgrade(spec, text("to")) };
   }
+}
+
+function rulesFor(service: Service, api: string | undefined, wanted: string | undefined): Rules {
+  const listed = api === undefined ? undefined : service.rulesetOf.get(api);
+  // A request can't get around what the owner of the rules decided for an API
+  if (listed !== undefined && wanted !== undefined && wanted !== listed) throw bad(`the API "${api}" uses the rule set "${listed}" here; leave "ruleset" out`);
+  const found = service.sets.get(wanted ?? listed);
+  if (found !== undefined) return found;
+  const names = [...service.sets.keys()].filter((n) => n !== undefined);
+  throw bad(`there is no rule set "${wanted}"; ${names.length === 0 ? "this service has none" : `this service has ${names.join(", ")}`}`);
 }
 
 // ---------------------------------------------------------------------------

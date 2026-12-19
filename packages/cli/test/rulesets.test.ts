@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { compileSchema, parseJson } from "@apiward/engine";
+import { describeService } from "../src/serve/description.ts";
+
+/** `rulesets:` in the config: for an API that names one, and for a request to the service that does. */
+
+const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const temp = mkdtempSync(join(tmpdir(), "apiward-rulesets-"));
+const running: ChildProcess[] = [];
+after(() => {
+  for (const p of running) p.kill("SIGKILL");
+  rmSync(temp, { recursive: true, force: true });
+});
+type Json = any;
+const env = { ...process.env, NO_COLOR: "1" };
+
+const CONFIG = `extends: []
+rules:
+  acme/summary: { severity: error, message: No summary, given: "$.paths[*][*]", then: { field: summary, function: truthy } }
+rulesets:
+  kong:
+    extends: [apiward:kong]
+    rules:
+      acme/limit: { severity: warn, message: No rate limit, given: $, then: { field: x-kong-plugin-rate-limiting, function: truthy } }
+    gate: { mandatory: [specification, acme/limit] }
+  loose: {}
+`;
+const SPEC = (extra = "", summary = "") => `openapi: 3.0.3
+info: { title: A, version: "1" }
+servers: [{ url: "https://a.internal" }]
+security: [{ key: [] }]
+components: { securitySchemes: { key: { type: apiKey, in: header, name: k } } }
+${extra}paths:
+  /a: { get: { ${summary}responses: { "200": { description: OK } } } }
+`;
+const LIMIT = "x-kong-plugin-rate-limiting: { config: { minute: 5 } }\n";
+
+function project(files: Record<string, string>): string {
+  const dir = mkdtempSync(join(temp, "p-"));
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  return dir;
+}
+const run = (dir: string, ...args: string[]) => {
+  const r = spawnSync(process.execPath, [MAIN, ...args], { cwd: dir, encoding: "utf8", env });
+  return { status: r.status, out: r.stdout, err: r.stderr };
+};
+const APIS = "apis:\n  gateway: { entry: gateway.yaml, ruleset: kong }\n  backend: { entry: openapi.yaml }\n";
+const found = (dir: string, ...args: string[]) => {
+  const result = JSON.parse(run(dir, "check", "--format", "json", ...args).out) as Json;
+  const list = (api: string) => result.issues.filter((i: Json) => i.api === api).map((i: Json) => i.ruleId).sort();
+  return { backend: list("backend"), gateway: list("gateway"), order: result.apis.map((a: Json) => a.id ?? a.api) };
+};
+
+describe("rule sets in a project", () => {
+  it("each API gets its own rules and nothing else", () => {
+    const dir = project({ ".apiward.yaml": CONFIG + APIS, "openapi.yaml": SPEC(), "gateway.yaml": SPEC() });
+    const all = found(dir);
+    assert.deepEqual([all.backend, all.gateway, all.order], [["acme/summary"], ["acme/limit", "kong/security-enforced"], ["gateway", "backend"]]);
+    assert.deepEqual(found(dir, "--api", "gateway").backend, []);
+    assert.deepEqual(found(dir, "--api", "backend").backend, ["acme/summary"]);
+    assert.match(run(dir, "check", "--api", "nope").err, /no API named "nope"/);
+  });
+
+  it("the gate of the rule set decides, unless the API has its own", () => {
+    const files = { "openapi.yaml": SPEC("", "summary: S, "), "gateway.yaml": SPEC() };
+    const dir = project({ ".apiward.yaml": CONFIG + APIS, ...files });
+    const failed = run(dir, "check");
+    assert.equal(failed.status, 1);
+    assert.match(failed.out, /✖ gateway: mandatory rules fail: acme\/limit \(1\)/);
+    assert.doesNotMatch(failed.out, /backend: /);
+    writeFileSync(join(dir, "gateway.yaml"), SPEC(LIMIT));
+    assert.equal(run(dir, "check").status, 0);
+    writeFileSync(join(dir, ".apiward.yaml"), CONFIG + APIS.replace("ruleset: kong", "ruleset: kong, gate: { mandatory: [kong/*] }"));
+    assert.match(run(dir, "check").out, /✖ gateway: mandatory rules fail: kong\/security-enforced/);
+  });
+
+  it("baselines record what the rule set finds", () => {
+    const dir = project({ ".apiward.yaml": CONFIG + APIS, "openapi.yaml": SPEC(), "gateway.yaml": SPEC() });
+    assert.equal(run(dir, "baseline").status, 0);
+    assert.match(readFileSync(join(dir, ".apiward/baselines/gateway.json"), "utf8"), /acme\/limit/);
+    assert.equal(run(dir, "check").status, 0);
+  });
+
+  it("points at mistakes", () => {
+    const at = (config: string) => run(project({ ".apiward.yaml": config, "openapi.yaml": SPEC(), "gateway.yaml": SPEC() }), "check").err;
+    assert.match(at(CONFIG + APIS.replace("kong", "kongg")), /\.apiward\.yaml:12:\d+: apis\.gateway\.ruleset: there is no rule set "kongg" \(there are kong, loose\)/);
+    assert.match(at(`extends: []\n${APIS}`), /there is no rule set "kong" \(add it under rulesets\)/);
+    assert.match(at(CONFIG.replace("apiward:kong]", "apiward:king]") + APIS), /unknown built-in pack "apiward:king"/);
+    assert.match(at(CONFIG.replace("given: $, then", "given: 5, then") + APIS), /\.apiward\.yaml:8:/);
+    assert.match(at(CONFIG.replace("specification, acme/limit", "acme/limits") + APIS), /rulesets\.kong\.gate\.mandatory: there is no rule "acme\/limits"/);
+    assert.match(at(CONFIG.replace("specification, acme/limit", "acme/summary") + APIS), /there is no rule "acme\/summary"/, "a rule from outside the set");
+    assert.match(at(CONFIG.replace("loose: {}", "loose: { rule: {} }") + APIS), /rulesets\.loose: property "rule" is not allowed/);
+  });
+
+  it("locks the npm packs of every rule set", () => {
+    const pack = (name: string) => ({
+      [`node_modules/${name}/package.json`]: `{ "name": "${name}", "version": "1.2.0" }`,
+      [`node_modules/${name}/apiward-pack.yaml`]: `name: ${name}\nversion: 1.2.0\nrules:\n  ${name}/one: { severity: warn, message: M, given: $, then: { field: x-a, function: truthy } }\n`,
+    });
+    const config = 'extends: ["npm:alpha@^1"]\nrulesets:\n  gw: { extends: ["npm:beta@^1", "npm:alpha@^1"] }\n  other: { extends: ["npm:beta@^1"] }\napis:\n  backend: { entry: openapi.yaml }\n  gateway: { entry: gateway.yaml, ruleset: gw }\n';
+    const dir = project({ ".apiward.yaml": config, "openapi.yaml": SPEC(), "gateway.yaml": SPEC(), ...pack("alpha"), ...pack("beta") });
+    const all = found(dir);
+    assert.deepEqual([all.backend, all.gateway], [["alpha/one"], ["alpha/one", "beta/one"]]);
+    const lock = readFileSync(join(dir, "apiward.lock"), "utf8");
+    assert.deepEqual(Object.keys(JSON.parse(lock).packs), ["npm:alpha@^1", "npm:beta@^1"]);
+    rmSync(join(dir, "apiward.lock"));
+    assert.equal(run(dir, "lock").status, 0);
+    assert.equal(readFileSync(join(dir, "apiward.lock"), "utf8"), lock);
+    writeFileSync(join(dir, "node_modules/beta/apiward-pack.yaml"), pack("beta")["node_modules/beta/apiward-pack.yaml"]!.replace("message: M", "message: N"));
+    assert.match(run(dir, "check").err, /beta changed since apiward\.lock/);
+  });
+
+  it("without rule sets, everything stays as it was", () => {
+    const dir = project({ ".apiward.yaml": `extends: []\napis: { backend: { entry: openapi.yaml } }\n`, "openapi.yaml": SPEC() });
+    assert.equal(run(dir, "check").status, 0);
+    assert.equal(existsSync(join(dir, "apiward.lock")), false);
+  });
+});
+
+describe("rule sets in the service", () => {
+  const follows = (name: string, value: unknown) => {
+    const { components } = JSON.parse(JSON.stringify(describeService("x", false)));
+    const schema = compileSchema({ $ref: `#/components/schemas/${name}`, components } as never, { dialect: "2020-12", baseUri: "mem:///s" });
+    assert.deepEqual(schema.validate(parseJson(JSON.stringify(value), "mem:///v.json").doc!.root).map((e) => `${e.instancePointer.join("/")}: ${e.message}`), []);
+  };
+  async function serve(files: Record<string, string>) {
+    const proc = spawn(process.execPath, [MAIN, "serve", "--port", "0"], { cwd: project(files), env });
+    running.push(proc);
+    let out = "";
+    for (const s of [proc.stdout, proc.stderr]) s.on("data", (d) => (out += d));
+    let url: string | undefined;
+    for (let i = 0; i < 1000 && url === undefined && proc.exitCode === null; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      url = /listening on (http:\S+)/.exec(out)?.[1];
+    }
+    assert.ok(url !== undefined, out);
+    return async (path: string, body?: unknown, type = "application/json"): Promise<{ status: number; body: Json }> => {
+      const res = await fetch(url + path, body === undefined ? {} : { method: "POST", headers: { "content-type": type }, body: typeof body === "string" ? body : JSON.stringify(body) });
+      return { status: res.status, body: await res.json() };
+    };
+  }
+  const rules = (body: Json) => (body.check ?? body).issues.map((i: Json) => i.rule).sort();
+
+  it("a request names one, or the API has one", async () => {
+    const call = await serve({ ".apiward.yaml": `${CONFIG}apis:\n  orders-gateway: { ruleset: kong }\n  orders: { rules: { acme/summary: warn } }\n` });
+    const general = await call("/v1/precheck", { spec: SPEC() });
+    assert.deepEqual([general.body.pass, rules(general.body), general.body.rules.ruleset, general.body.gate], [false, ["acme/summary"], null, null]);
+    for (const request of [{ ruleset: "kong" }, { api: "orders-gateway" }, { api: "orders-gateway", ruleset: "kong" }, { api: "orders", ruleset: "kong" }]) {
+      const r = await call("/v1/precheck", { spec: SPEC(), ...request });
+      assert.deepEqual([r.body.pass, rules(r.body), r.body.rules.ruleset, r.body.reasons], [false, ["acme/limit", "kong/security-enforced"], "kong", ["acme/limit failed in 1 place"]], JSON.stringify(request));
+      follows("PrecheckResult", r.body);
+    }
+    assert.equal((await call("/v1/precheck", { spec: SPEC(LIMIT), ruleset: "kong" })).body.pass, true);
+    assert.deepEqual(rules((await call("/v1/check", { spec: SPEC(), ruleset: "loose" })).body), []);
+    assert.deepEqual(rules((await call("/v1/check?ruleset=kong", SPEC(), "application/yaml")).body), ["acme/limit", "kong/security-enforced"]);
+    // Breaking changes aren't mandatory in this one
+    const without = SPEC(LIMIT).replace("/a:", "/b:");
+    assert.equal((await call("/v1/diff", { spec: without, base: SPEC(LIMIT) })).body.pass, false);
+    assert.equal((await call("/v1/diff", { spec: without, base: SPEC(LIMIT), ruleset: "kong" })).body.pass, true);
+  });
+
+  it("refuses what it doesn't know, and what the config decided otherwise", async () => {
+    const call = await serve({ ".apiward.yaml": `${CONFIG}apis:\n  orders-gateway: { ruleset: kong }\n` });
+    const detail = async (body: Json, path = "/v1/check") => {
+      const r = await call(path, { spec: SPEC(), ...body });
+      return `${r.status} ${r.body.detail}`;
+    };
+    assert.match(await detail({ ruleset: "king" }), /^400 there is no rule set "king"; this service has kong, loose$/);
+    assert.match(await detail({ api: "orders-gateway", ruleset: "loose" }), /^400 the API "orders-gateway" uses the rule set "kong" here; leave "ruleset" out$/);
+    assert.match(await detail({ ruleset: "kong" }, "/v1/upgrade"), /^400 unknown field "ruleset"/);
+    const general = await call("/v1/rules");
+    assert.deepEqual([general.body.rulesets, general.body.ruleset, general.body.gate, general.body.apis], [["kong", "loose"], null, null, ["orders-gateway"]]);
+    assert.ok(general.body.rules.some((r: Json) => r.id === "acme/summary") && !general.body.rules.some((r: Json) => r.id.startsWith("kong/")));
+    const kong = await call("/v1/rules?ruleset=kong");
+    assert.deepEqual(kong.body.gate.mandatory, ["specification", "acme/limit"]);
+    assert.ok(kong.body.rules.some((r: Json) => r.id === "kong/server") && !kong.body.rules.some((r: Json) => r.id === "acme/summary"));
+    for (const r of [general, kong]) follows("RuleList", r.body);
+    assert.equal((await call("/v1/rules?ruleset=king")).status, 404);
+  });
+
+  it("runs TypeScript rules of a rule set", { skip: Number(process.versions.node.split(".")[0]) < 26 }, async () => {
+    const call = await serve({
+      ".apiward.yaml": "extends: []\nrulesets:\n  strict: { rules: { acme/ts: { module: ./ts.ts } } }\n",
+      "ts.ts": 'export default { id: "acme/ts", severity: "error", why: "W", given: { type: "Operation" }, check(_o: any, ctx: any) { ctx.report({ message: "M" }); } };\n',
+    });
+    assert.deepEqual(rules((await call("/v1/check", { spec: SPEC() })).body), []);
+    assert.deepEqual(rules((await call("/v1/check", { spec: SPEC(), ruleset: "strict" })).body), ["acme/ts"]);
+  });
+});

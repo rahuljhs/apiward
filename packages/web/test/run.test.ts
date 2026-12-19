@@ -69,6 +69,19 @@ describe("playground check (packages/web/src/run.ts)", () => {
     assert.ok(out.issues.some((i) => i.path === "specs/orders/v2/paths/orders.yaml"), "issues in referenced files");
   });
 
+  it("gives an API the rules of its rule set", async () => {
+    const config = `extends: []
+rules: { acme/all: { severity: warn, message: M, given: $, then: { field: x-a, function: truthy } } }
+rulesets: { gw: { extends: [apiward:kong] } }
+apis: { gateway: { entry: g.yaml, ruleset: gw }, pets: { entry: p.yaml } }
+`;
+    const out = await check({ ".apiward.yaml": config, "p.yaml": pets, "g.yaml": pets.replace(/^servers:\n(?: .*\n)+/m, "") });
+    assert.deepEqual([out.configErrors, out.apis.map((a) => a.id)], [[], ["gateway", "pets"]]);
+    const of = (api: string) => new Set(out.issues.filter((i) => i.api === api).map((i) => i.ruleId.split("/")[0]));
+    assert.ok(of("gateway").has("kong") && !of("gateway").has("acme"));
+    assert.ok(of("pets").has("acme") && !of("pets").has("kong"));
+  });
+
   it("finds API roots in loose files and groups GraphQL files into one API", async () => {
     const files = { ...folder(join(SAMPLES, "orders")), "schema.graphql": "type Query { a: Int }\n", "more.graphql": "extend type Query { b: Int }\n" };
     const out = await check(files, { useConfig: false });

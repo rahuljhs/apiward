@@ -33,7 +33,8 @@ const schemas: Json = {
     ],
   },
   ApiName: string("Name of the API, as in `.apiward.yaml`. Its own rules, waivers and baseline apply, if it has any", { minLength: 1 }),
-  RulesUsed: object({ revision: string("Changes when the rules do; see GET /v1/rules") }, [], "The rules that were used"),
+  RulesetName: string("Name of a rule set of this service, which is then used instead of its general rules. GET /v1/rules lists them. Not needed for an API that has one in `.apiward.yaml`", { minLength: 1 }),
+  RulesUsed: object({ revision: string("Changes when the rules do; see GET /v1/rules"), ruleset: { type: ["string", "null"], description: "The rule set. Null for the general rules" } }, [], "The rules that were used"),
   Issue: object(
     {
       rule: string("ID of the rule"),
@@ -161,6 +162,8 @@ const schemas: Json = {
       mistakes: list({ type: "string" }, "Mistakes in the newest rule files. While there are any, the rules from before are used"),
       apis: list({ type: "string" }, "APIs that have settings of their own"),
       notes: list({ type: "string" }, "Waivers and baselines that are ignored, and why"),
+      rulesets: list({ type: "string" }, "The rule sets that a request can name"),
+      ruleset: { type: ["string", "null"], description: "The rule set that `gate` and `rules` are about. Null for the general rules" },
       gate: {
         description: "What an API must fulfil to pass. Null if the config has no gate. An API can have one of its own",
         oneOf: [object({ mandatory: list({ type: "string" }, "The mandatory rules"), acceptBreaking: boolean("Whether a request may accept breaking changes with a reason") }, [], "The gate for all APIs"), { type: "null" }],
@@ -193,6 +196,7 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   "400": "The request can't be read",
   "401": "The token is missing or wrong",
   "403": "Without a token, the service only answers to localhost",
+  "404": "There is no such rule set",
   "413": "The request is too large",
   "415": "Another content type is needed",
   "422": "The text is not an API description that can be used",
@@ -218,7 +222,7 @@ function operation(open: Json, id: string, summary: string, description: string,
           ...(required.length === 1 ? { "application/yaml": { schema: { type: "string" }, example: SPEC } } : {}),
         },
       },
-      responses: { "200": { description: `${summary}: the result. It is also 200 when the description did not pass`, content: { ...body(result), ...extra.content } }, ...problems(...Object.keys(PROBLEMS)) },
+      responses: { "200": { description: `${summary}: the result. It is also 200 when the description did not pass`, content: { ...body(result), ...extra.content } }, ...problems(...Object.keys(PROBLEMS).filter((s) => s !== "404")) },
     },
   };
 }
@@ -227,9 +231,10 @@ export function describeService(version: string, needsToken: boolean): Json {
   const open: Json = needsToken ? {} : { security: [] };
   const spec = { spec: ref("Source") };
   const base = { base: { ...ref("Source"), description: "An earlier version of the same description, such as the last release. Not the one of a gateway: POST /v1/compare is for that" } };
-  const api = { api: ref("ApiName") };
+  const api = { api: ref("ApiName"), ruleset: ref("RulesetName") };
   const query = (name: string, schema: Json, description: string): Json => ({ name, in: "query", required: false, description, schema });
   const apiQuery = query("api", ref("ApiName"), "Name of the API, when the body is the description itself");
+  const rulesetQuery = query("ruleset", ref("RulesetName"), "Name of a rule set");
   return {
     openapi: "3.1.0",
     info: {
@@ -243,9 +248,9 @@ export function describeService(version: string, needsToken: boolean): Json {
     ...(needsToken ? { security: [{ token: [] }] } : {}),
     tags: [{ name: "API descriptions", description: "Work with the files in the request" }, { name: "Service", description: "About the service itself" }],
     paths: {
-      "/v1/precheck": operation(open, "precheck", "Check before a deployment", "Runs the rules, and looks for breaking changes if there is a `base`. `pass` says whether to go on.", { ...spec, ...base, ...api, acceptBreaking: string("The reason for intended breaking changes. They then don't fail the check, unless the config has `acceptBreaking: false`", { minLength: 1 }) }, ["spec"], "PrecheckResult", { api: "orders", spec: SPEC, base: SPEC }, { parameters: [apiQuery] }),
+      "/v1/precheck": operation(open, "precheck", "Check before a deployment", "Runs the rules, and looks for breaking changes if there is a `base`. `pass` says whether to go on.", { ...spec, ...base, ...api, acceptBreaking: string("The reason for intended breaking changes. They then don't fail the check, unless the config has `acceptBreaking: false`", { minLength: 1 }) }, ["spec"], "PrecheckResult", { api: "orders", spec: SPEC, base: SPEC }, { parameters: [apiQuery, rulesetQuery] }),
       "/v1/check": operation(open, "check", "Check the rules", "Finds the places where a description breaks a rule. With `Accept: application/sarif+json` the result is SARIF.", { ...spec, ...api }, ["spec"], "CheckResult", { api: "orders", spec: SPEC }, {
-        parameters: [apiQuery],
+        parameters: [apiQuery, rulesetQuery],
         content: { "application/sarif+json": { schema: { type: "object", description: "A SARIF 2.1.0 log" } } },
       }),
       "/v1/diff": operation(open, "diff", "Find breaking changes", "Compares two versions of an API.", { ...spec, ...base, ...api }, ["spec", "base"], "DiffResult", { spec: SPEC, base: SPEC }),
@@ -268,7 +273,7 @@ export function describeService(version: string, needsToken: boolean): Json {
         parameters: [query("to", { type: "string", enum: ["3.0", "3.1", "3.2"] }, "The version, when the body is the description itself")],
       }),
       "/v1/rules": {
-        get: { ...open, operationId: "listRules", tags: ["Service"], summary: "List the rules", description: "The rules in use. They come from files, so there is no way to change them here.", responses: { "200": { description: "The rules", content: body("RuleList") }, ...problems("401", "403") } },
+        get: { ...open, operationId: "listRules", tags: ["Service"], summary: "List the rules", description: "The rules in use. They come from files, so there is no way to change them here.", parameters: [rulesetQuery], responses: { "200": { description: "The rules", content: body("RuleList") }, ...problems("401", "403", "404") } },
       },
       "/healthz": {
         get: { operationId: "getHealth", tags: ["Service"], summary: "Ask whether it works", description: "For load balancers and containers. It needs no token.", security: [], responses: { "200": { description: "It works", content: body("Health") }, ...problems("403") } },

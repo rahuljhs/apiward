@@ -221,6 +221,23 @@ test("never writes a lock file, and skips rule modules in an untrusted folder", 
   await e.stop();
 });
 
+test("an API with a rule set gets its rules, also after the configuration changes", async () => {
+  const config = "extends: []\nrulesets: { gw: { extends: [apiward:kong] } }\napis:\n  shop: { entry: openapi.yaml, ruleset: gw }\n  other: { entry: other.yaml }\n";
+  const text = SPEC.replace(/^servers:.*\n(?: .*\n)*/m, "");
+  const dir = folder({ ".apiward.yaml": config, "openapi.yaml": text, "other.yaml": text, "schemas.yaml": SCHEMAS });
+  const e = new Editor();
+  await e.start();
+  const [spec, other, setup] = ["openapi.yaml", "other.yaml", ".apiward.yaml"].map((n) => url(dir, n)) as [string, string, string];
+  e.open(spec, text);
+  const kong = (uri: string) => (e.diagnostics.get(uri) ?? []).filter((d) => String(d.code).startsWith("kong/")).length;
+  await e.until(() => kong(spec) > 0, "the rules of the set");
+  assert.equal(kong(other), 0);
+  writeFileSync(join(dir, ".apiward.yaml"), config.replace(", ruleset: gw", ""));
+  e.notify("workspace/didChangeWatchedFiles", { changes: [{ uri: setup, type: 2 }] });
+  await e.until(() => kong(spec) === 0, "the rules are gone");
+  await e.stop();
+});
+
 test("closing a file while it is being checked leaves nothing behind", async () => {
   const text = SPEC.replace("description: OK", "descriptio: OK");
   const dir = folder({ ".apiward.yaml": CONFIG, "openapi.yaml": text, "schemas.yaml": SCHEMAS });

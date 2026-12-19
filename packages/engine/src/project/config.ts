@@ -19,6 +19,13 @@ export interface Gate {
   readonly acceptBreaking: boolean;
 }
 
+/** Rules for one purpose, such as the descriptions that go to a gateway. Nothing of the project's own rules is in it. */
+export interface RuleSet {
+  readonly extends: readonly string[];
+  readonly rules: Readonly<Record<string, unknown>>;
+  readonly gate?: Gate;
+}
+
 export interface ApiConfig {
   readonly id: string;
   readonly format?: string;
@@ -35,6 +42,8 @@ export interface ApiConfig {
   readonly rules?: Readonly<Record<string, unknown>>;
   /** Replaces the project's gate for this API. */
   readonly gate?: Gate;
+  /** The rule set that is used instead of the project's rules. */
+  readonly ruleset?: string;
   readonly generated: boolean;
 }
 
@@ -51,6 +60,9 @@ export interface ProjectConfig {
   /** Raw `rules:` map, compiled by the custom-rules compiler. */
   readonly rules: Readonly<Record<string, unknown>>;
   readonly gate?: Gate;
+  readonly rulesets: Readonly<Record<string, RuleSet>>;
+  /** Set when this is the part of the config for one rule set (`viewsOf`). */
+  readonly ruleset?: string;
   /** Absolute URI of the waivers file. */
   readonly waivers: string;
   readonly remote: { readonly allow: boolean; readonly hosts: readonly string[] };
@@ -109,6 +121,10 @@ export function loadConfig(text: string, uri: string, options: { readonly settin
     if (a.supersedes !== undefined && !ids.has(a.supersedes)) {
       errors.push(errorAt(doc, ["apis", id, "supersedes"], `apis.${id}.supersedes: unknown API "${a.supersedes}"`));
     }
+    if (a.ruleset !== undefined && !Object.hasOwn(raw.rulesets ?? {}, a.ruleset)) {
+      const names = Object.keys(raw.rulesets ?? {});
+      errors.push(errorAt(doc, ["apis", id, "ruleset"], `apis.${id}.ruleset: there is no rule set "${a.ruleset}" (${names.length === 0 ? "add it under rulesets" : `there ${names.length === 1 ? "is" : "are"} ${names.join(", ")}`})`));
+    }
     if (a.supersedes === id) errors.push(errorAt(doc, ["apis", id, "supersedes"], `apis.${id}: an API can't supersede itself`));
     apis.push({
       id,
@@ -121,6 +137,7 @@ export function loadConfig(text: string, uri: string, options: { readonly settin
       baseline: resolveUri(root, a.baseline ?? `.apiward/baselines/${id}.json`),
       ...(a.rules !== undefined ? { rules: a.rules } : {}),
       ...(a.gate !== undefined ? { gate: gateFrom(a.gate) } : {}),
+      ...(a.ruleset !== undefined ? { ruleset: a.ruleset } : {}),
       generated: a.generated ?? false,
     });
   }
@@ -140,12 +157,32 @@ export function loadConfig(text: string, uri: string, options: { readonly settin
       shared: raw.shared ?? [],
       rules: raw.rules ?? {},
       ...(raw.gate !== undefined ? { gate: gateFrom(raw.gate) } : {}),
+      rulesets: Object.fromEntries(
+        Object.entries(raw.rulesets ?? {}).map(([name, s]) => [name, { extends: s.extends ?? [], rules: s.rules ?? {}, ...(s.gate !== undefined ? { gate: gateFrom(s.gate) } : {}) }]),
+      ),
       waivers: resolveUri(root, raw.waivers ?? ".apiward/waivers.yaml"),
       remote: { allow: raw.remote?.allow ?? false, hosts: raw.remote?.hosts ?? [] },
       output: raw.output ?? {},
       doc,
     },
   };
+}
+
+/**
+ * The config once for the project's own rules, and once for each rule set: with its rules, and the APIs that use it.
+ * Each of them can be prepared and checked like a config without rule sets.
+ */
+export function viewsOf(config: ProjectConfig): ProjectConfig[] {
+  const { gate: _gate, ...shared } = config;
+  return [
+    { ...config, apis: config.apis.filter((a) => a.ruleset === undefined) },
+    ...Object.entries(config.rulesets).map(([name, set]) => ({ ...shared, ...set, ruleset: name, apis: config.apis.filter((a) => a.ruleset === name) })),
+  ];
+}
+
+/** Where the rules of a view are in the config file. */
+export function viewPointer(view: ProjectConfig): string[] {
+  return view.ruleset === undefined ? [] : ["rulesets", view.ruleset];
 }
 
 /** Severity overrides in a rules map: `id: warn` or `id: { severity: … }` with no rule body. */
@@ -169,6 +206,12 @@ function gateFrom(raw: RawGate): Gate {
   return { mandatory: raw.mandatory, acceptBreaking: raw.acceptBreaking ?? true };
 }
 
+interface RawRuleSet {
+  extends?: string[];
+  rules?: Record<string, unknown>;
+  gate?: RawGate;
+}
+
 interface RawApi {
   format?: string;
   entry?: string;
@@ -179,6 +222,7 @@ interface RawApi {
   baseline?: string;
   rules?: Record<string, unknown>;
   gate?: RawGate;
+  ruleset?: string;
   generated?: boolean;
 }
 
@@ -190,6 +234,7 @@ interface RawConfig {
   shared?: string[];
   rules?: Record<string, unknown>;
   gate?: RawGate;
+  rulesets?: Record<string, RawRuleSet>;
   waivers?: string;
   remote?: { allow?: boolean; hosts?: string[] };
   output?: Record<string, string[]>;

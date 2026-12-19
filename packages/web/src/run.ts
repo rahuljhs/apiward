@@ -17,6 +17,9 @@ import {
   HostError,
   decodePointer,
   loadConfig,
+  mergeResults,
+  viewPointer,
+  viewsOf,
   markOf,
   newErrors,
   placeOf,
@@ -280,12 +283,10 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
   const ruleErrors: Problem[] = [];
   const packIds = packs.map((p) => p.id);
   let apis: ApiSpec[] = [];
-  let rules: Rule[] = [];
-  const overrides = new Map<string, SeveritySetting>();
   let waivers: Waiver[] = [];
   let accepted: ChangeWaiver[] = [];
-  let recommended = input.recommended;
-  let optional: string[] = [];
+  // One for the project's rules, and one for each rule set
+  let groups: { rules: Rule[]; overrides: Map<string, SeveritySetting>; recommended: boolean; optional: string[]; apis: ApiSpec[] }[] = [{ rules: [], overrides: new Map(), recommended: input.recommended, optional: [], apis: [] }];
   let context = "dev";
   let configUsed = false;
 
@@ -299,10 +300,9 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
     for (const e of errors) configErrors.push({ path: configPath, ...(e.start ? { line: e.start.line, column: e.start.column } : {}), message: e.message });
     if (config !== undefined) {
       context = config.context;
-      recommended = config.extends.includes("apiward:recommended");
       const builtIn = new Map(Object.keys(openapiPack.optional ?? {}).map((name) => [`apiward:${name}`, name]));
-      optional = config.extends.flatMap((x) => builtIn.get(x) ?? []);
-      for (const e of config.extends.filter((x) => x !== "apiward:recommended" && !builtIn.has(x))) {
+      const views = viewsOf(config);
+      for (const e of [...new Set(views.flatMap((v) => v.extends))].filter((x) => x !== "apiward:recommended" && !builtIn.has(x))) {
         notes.push(`extends: ${e} is skipped: the playground only has ${["apiward:recommended", ...builtIn.keys()].join(" and ")} (rule packs work in the CLI)`);
       }
       const compileLayer = (defs: Readonly<Record<string, unknown>>, pointer: PointerSegment[]) => {
@@ -316,9 +316,10 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
         for (const e of r.errors) configErrors.push(problemAt(config.doc, configPath, e.pointer, e.message));
         return r;
       };
-      const top = compileLayer(config.rules, ["rules"]);
-      rules = top.rules;
-      for (const [id, s] of top.overrides) overrides.set(id, s);
+      groups = views.map((v) => {
+        const top = compileLayer(v.rules, [...viewPointer(v), "rules"]);
+        return { rules: top.rules, overrides: new Map(top.overrides), recommended: v.extends.includes("apiward:recommended"), optional: v.extends.flatMap((x) => builtIn.get(x) ?? []), apis: [] };
+      });
       for (const api of config.apis) {
         const r = compileLayer(api.rules ?? {}, ["apis", api.id, "rules"]);
         const spec: { -readonly [K in keyof ApiSpec]: ApiSpec[K] } = { id: api.id };
@@ -338,6 +339,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
           else notes.push(`${pathOf(api.baseline)} is ignored: ${b.error}`);
         }
         apis.push(spec);
+        groups[views.findIndex((v) => v.apis.includes(api))]?.apis.push(spec);
       }
       const waiverText = memory.get(config.waivers);
       if (waiverText !== undefined) {
@@ -367,8 +369,10 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
       const r = compileRules(node, { baseUri: "mem:///rules.yaml", formats: packIds, pointer: hasRulesKey ? ["rules"] : [] });
       for (const e of r.errors) ruleErrors.push(problemAt(parsed.doc, "rules", e.pointer, e.message));
       const ids = new Set(r.rules.map((x) => x.meta.id));
-      rules = [...rules.filter((x) => !ids.has(x.meta.id)), ...r.rules];
-      for (const [id, s] of r.overrides) overrides.set(id, s);
+      for (const g of groups) {
+        g.rules = [...g.rules.filter((x) => !ids.has(x.meta.id)), ...r.rules];
+        for (const [id, s] of r.overrides) g.overrides.set(id, s);
+      }
     }
   }
 
@@ -383,7 +387,10 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
       assemble: async (entry, from) => keep({ entry }, pack, await pack.assemble(entry, from)),
       ...(pack.assembleFiles !== undefined ? { assembleFiles: async (files: readonly string[], from: Host) => keep({ files }, pack, await (pack.assembleFiles as NonNullable<FormatPack["assembleFiles"]>)(files, from)) } : {}),
     }));
-    result = await check(apis, { host, packs: old === undefined ? packs : noting, rules, recommended, optional, overrides, waivers, context, root: ROOT, today: input.today });
+    if (!configUsed) (groups[0] as (typeof groups)[number]).apis = apis;
+    const results: CheckResult[] = [];
+    for (const { apis: mine, ...settings } of groups) results.push(await check(mine, { host, packs: old === undefined ? packs : noting, ...settings, waivers, context, root: ROOT, today: input.today }));
+    result = mergeResults(results, apis.map((a) => a.id));
     if (old !== undefined) comparison = await compare(old, apis, graphs, accepted, configUsed, input.today);
   }
 
