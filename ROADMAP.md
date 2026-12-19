@@ -52,6 +52,9 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] `extends: [apiward:kong]`: what Kong can't import or ignores, each rule proven with decK and Kong ([docs/kong.md](docs/kong.md))
 - [ ] The same for AWS API Gateway, Apigee and Envoy
 - [x] Named rule sets, for an API in the config or a request to the service ([docs/configuration.md](docs/configuration.md#rule-sets))
+- [x] Service: optional OAuth 2 with the access tokens of an identity provider ([docs/service.md](docs/service.md#oauth-2))
+- [x] Spectral rulesets used as they are, also in the playground ([docs/from-spectral.md](docs/from-spectral.md))
+
 - [ ] Service: `POST /v1/rules/test`
 - [x] A central service for many teams: `gate: { mandatory: [...] }` lists the rules, and `breaking-changes`, that can fail an API; the rest is only reported. Teams send a description and the API's name, and keep no files ([docs/service.md](docs/service.md#decide-what-is-mandatory))
 - [x] New-user test: run `init`, `check` and `diff` on the real history of about 10 open-source projects that publish an API description (locally, nothing is posted to them), and fix what is confusing, noisy or wrong
