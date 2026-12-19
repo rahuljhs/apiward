@@ -5,9 +5,8 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { loadPackManifest, PACK_FILE, parseNpmRef, parseYaml, satisfies, toValue, viewPointer, type ConfigError, type Document, type PackManifest, type ProjectConfig } from "@apiward/engine";
-import { openapiPack } from "@apiward/format-openapi";
-import { BUILT_IN } from "./spectral/builtin.ts";
-import { convertRuleset, namespaceOf, RulesetError, type Conversion } from "./spectral/convert.ts";
+import { hasApiwardRules, namespaceOf, openapiPack, RulesetError, useRuleset, type RulesetInUse } from "@apiward/format-openapi";
+import { onDisk } from "./spectral.ts";
 
 const globAsync = promisify(glob) as (pattern: string | string[], options: { cwd: string }) => Promise<string[]>;
 
@@ -159,38 +158,26 @@ export async function resolvePacks(config: ProjectConfig, engineVersion: string)
     if (other !== undefined) return fail(`the rules of ${other} and ${name} would both be called "${namespace}/…"; rename one of the files`);
     namespaces.set(namespace, name);
     const uri = pathToFileURL(file).href;
-    let found: Conversion;
+    const files = onDisk((path) => relative(configDir, path).split(sep).join("/"));
+    if (hasApiwardRules(parseYaml(files.read(uri) ?? "", uri).doc)) return fail(`${name} has Apiward rules; put it in a folder with an ${PACK_FILE}, and extend the folder`);
+    let found: RulesetInUse;
     try {
-      const doc = existsSync(file) ? parseYaml(readFileSync(file, "utf8"), uri).doc : undefined;
-      const ids = entriesOf(doc);
-      if (ids.length > 0 && ids.every((id) => id.includes("/"))) return fail(`${name} has Apiward rules; put it in a folder with an ${PACK_FILE}, and extend the folder`);
       const recommendedRules = (openapiPack.recommended?.("3.1.0") ?? []).map((r) => r.meta.id);
-      found = convertRuleset(file, { namespace, recommendedRules });
-      // Rules that only Apiward has are off for the same result as in Spectral, unless the config asks for them
-      const off = new Set(config.extends.includes("apiward:recommended") ? found.extra : []);
-      const defs = Object.fromEntries([...found.rules].filter(([id]) => !off.has(id)));
-      set.layers.push({ defs, doc: doc as Document, uri, pointer: ["rules"], baseUri: uri });
+      found = useRuleset(uri, files, { namespace, recommendedRules, recommended: config.extends.includes("apiward:recommended") });
     } catch (err) {
       if (!(err instanceof RulesetError)) throw err;
-      return fail(err.message.replaceAll(`${configDir.replace(/[\\/]$/, "")}${sep}`, ""));
+      return fail(err.message);
     }
+    set.layers.push({ defs: found.defs, doc: found.doc, uri, pointer: ["rules"], baseUri: uri });
     if (found.recommended) set.recommended = true;
-    set.files.push(...found.files.filter((f) => f !== file).map((f) => pathToFileURL(f).href));
-    const theirs = found.skipped.filter((s) => Object.hasOwn(BUILT_IN, s.rule)).map((s) => s.rule);
-    if (theirs.length > 0) set.notes.push(`${name}: Apiward has no equivalent for ${theirs.length} of Spectral's own rules: ${theirs.join(", ")}`);
-    for (const s of found.skipped) if (!theirs.includes(s.rule)) set.notes.push(`${name}: ${s.rule} is not checked: ${s.reason}`);
-    for (const n of found.notes) set.notes.push(`${name}: ${n}`);
+    set.files.push(...found.files.filter((f) => f !== uri));
+    set.notes.push(...found.notes);
   };
 
   for (let i = 0; i < config.extends.length; i++) {
     await visit(config.extends[i] as string, configDir, { uri: config.uri, pointer: [...viewPointer(config), "extends", i].map((s) => `/${s}`).join("") });
   }
   return set;
-}
-
-function entriesOf(doc: Document | undefined): string[] {
-  const rules = doc?.root.kind === "object" ? doc.root.entries.find((e) => e.key === "rules")?.value : undefined;
-  return rules?.kind === "object" ? rules.entries.map((e) => e.key) : [];
 }
 
 /** Find node_modules/<name> from `dir` upwards, like Node's resolution. */

@@ -1,0 +1,44 @@
+openapi: 3.0.3
+info:
+  title: Library
+  version: 1.2.0
+  description: Books that can be borrowed
+servers:
+  - url: https://api.library.example/v1
+tags:
+  - name: books
+    description: What is on the shelves
+paths:
+  /books:
+    get:
+      operationId: listBooks
+      summary: List books
+      tags: [books]
+      responses:
+        "200":
+          description: The books
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Book" }
+  /overdueLoans:
+    get:
+      summary: List loans that are overdue
+      tags: [books]
+      responses:
+        "200":
+          description: The loans
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Book" }
+components:
+  schemas:
+    Book:
+      type: object
+      required: [isbn]
+      properties:
+        isbn: { type: string }
+        title: { type: string }

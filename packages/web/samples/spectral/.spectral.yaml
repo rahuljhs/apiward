@@ -1,0 +1,20 @@
+# The team's own Spectral ruleset. Apiward uses it as it is.
+extends: spectral:oas
+rules:
+  operation-description: off
+  info-contact: off
+
+  paths-kebab-case:
+    description: Paths are written in kebab-case
+    message: "{{property}} should be in kebab-case"
+    severity: error
+    given: $.paths[*]~
+    then:
+      function: pattern
+      functionOptions: { match: "^(/[a-z0-9-]+|/{[^}]+})+$" }
+
+  must-have-owner:
+    description: Every API names the team that owns it
+    message: "info.x-owner is missing: who looks after this API?"
+    given: $.info
+    then: { field: x-owner, function: truthy }

@@ -4,10 +4,7 @@
  * A rule is either converted with the same meaning or listed with the reason it
  * wasn't; every converted rule has been compiled, so the pack always loads.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-import { compileRules, parseYaml, positionAt, toValue } from "@apiward/engine";
+import { compileRules, parseYaml, positionAt, resolveUri, toValue, type Document } from "@apiward/engine";
 import { ALIASES, BUILT_IN, type Severity } from "./builtin.ts";
 import { translatePath, Unsupported } from "./jsonpath.ts";
 
@@ -46,6 +43,16 @@ export function namespaceOf(file: string): string {
   return isNamespace(name) ? name : "spectral";
 }
 
+/** Where rulesets come from: a disk, or the files in a browser. */
+export interface RulesetFiles {
+  /** The text of a file, or undefined if there is none. */
+  readonly read: (uri: string) => string | undefined;
+  /** How messages call a file. */
+  readonly name: (uri: string) => string;
+}
+
+const basename = (uri: string): string => uri.replace(/^.*[\\/]/, "");
+
 type Json = Record<string, unknown>;
 type Mode = "recommended" | "all" | "off";
 
@@ -66,6 +73,7 @@ interface State {
   readonly skipped: Map<string, string>;
   readonly notes: Set<string>;
   readonly files: Set<string>;
+  readonly from: RulesetFiles;
 }
 
 const SEVERITIES: readonly Severity[] = ["error", "warn", "info", "hint"];
@@ -85,9 +93,9 @@ function severityOf(x: unknown): Severity | undefined {
   return undefined;
 }
 
-export function convertRuleset(file: string, options: { readonly namespace: string; readonly recommendedRules: readonly string[] }): Conversion {
-  const state: State = { rules: new Map(), builtIn: new Map(), oas: false, skipped: new Map(), notes: new Set(), files: new Set() };
-  load(resolve(file), "recommended", state, [], {});
+export function convertRuleset(uri: string, from: RulesetFiles, options: { readonly namespace: string; readonly recommendedRules: readonly string[] }): Conversion {
+  const state: State = { rules: new Map(), builtIn: new Map(), oas: false, skipped: new Map(), notes: new Set(), files: new Set(), from };
+  load(uri, "recommended", state, [], {});
 
   const rules = new Map<string, unknown>();
   const converted = new Map<string, string>();
@@ -123,7 +131,7 @@ export function convertRuleset(file: string, options: { readonly namespace: stri
   // The ruleset's own rules
   for (const [name, rule] of state.rules) {
     try {
-      const made = convertRule(name, rule, options.namespace, pathToFileURL(resolve(file)).href, notes);
+      const made = convertRule(name, rule, options.namespace, uri, notes);
       for (const [id, def] of made) {
         let unique = id;
         for (let n = 2; rules.has(unique); n++) unique = `${id}-${n}`;
@@ -141,21 +149,21 @@ export function convertRuleset(file: string, options: { readonly namespace: stri
 // ---------------------------------------------------------------------------
 // Loading
 
-function load(path: string, mode: Mode, state: State, from: readonly string[], inherited: Json): Json {
-  if (from.includes(path)) throw new RulesetError(`rulesets extend each other in a cycle: ${[...from, path].map((p) => basename(p)).join(" → ")}`);
-  if (/\.(?:[cm]?[jt]s)$/.test(path)) throw new RulesetError(`${basename(path)} is a program, not data, and the importer never runs a ruleset's code; import a YAML or JSON version of it`);
-  if (!existsSync(path)) throw new RulesetError(`ruleset not found: ${path}`);
-  state.files.add(path);
-  const uri = pathToFileURL(path).href;
-  const text = readFileSync(path, "utf8");
+function load(uri: string, mode: Mode, state: State, from: readonly string[], inherited: Json): Json {
+  if (from.includes(uri)) throw new RulesetError(`rulesets extend each other in a cycle: ${[...from, uri].map(basename).join(" → ")}`);
+  if (/\.(?:[cm]?[jt]s)$/.test(uri)) throw new RulesetError(`${basename(uri)} is a program, not data, and the importer never runs a ruleset's code; import a YAML or JSON version of it`);
+  const name = state.from.name(uri);
+  const text = state.from.read(uri);
+  if (text === undefined) throw new RulesetError(`ruleset not found: ${name}`);
+  state.files.add(uri);
   const parsed = parseYaml(text, uri);
   const [problem] = parsed.diagnostics;
   if (parsed.doc === undefined || problem !== undefined) {
     const at = problem?.start !== undefined ? positionAt({ uri, text, root: { kind: "scalar", value: null, range: { file: uri, start: 0, end: 0 } } }, problem.start) : undefined;
-    throw new RulesetError(`${path}${at ? `:${at.line}:${at.column}` : ""}: ${problem?.message ?? "can't be read"}`);
+    throw new RulesetError(`${name}${at ? `:${at.line}:${at.column}` : ""}: ${problem?.message ?? "can't be read"}`);
   }
   const ruleset = toValue(parsed.doc.root);
-  if (!isMap(ruleset)) throw new RulesetError(`${path} is not a ruleset (a map with rules: or extends:)`);
+  if (!isMap(ruleset)) throw new RulesetError(`${name} is not a ruleset (a map with rules: or extends:)`);
 
   const aliases: Json = { ...inherited };
   const ext = ruleset["extends"];
@@ -172,8 +180,8 @@ function load(path: string, mode: Mode, state: State, from: readonly string[], i
       }
     } else if (ref.startsWith("spectral:")) {
       state.notes.add(`${ref} was left out: Apiward doesn't check that format yet`);
-    } else if (/^\.{0,2}\//.test(ref) || existsSync(resolve(dirname(path), ref))) {
-      Object.assign(aliases, load(resolve(dirname(path), ref), sub, state, [...from, path], {}));
+    } else if (/^\.{0,2}\//.test(ref) || state.from.read(resolveUri(uri, ref)) !== undefined) {
+      Object.assign(aliases, load(resolveUri(uri, ref), sub, state, [...from, uri], {}));
     } else {
       state.skipped.set(`extends: ${ref}`, "rulesets from npm or a URL are not downloaded; save it next to this one and extend the file");
     }
@@ -371,12 +379,41 @@ export function renderPack(c: Conversion, options: { readonly source: string; re
   return `${lines.join("\n")}\n`;
 }
 
-/** The ruleset Spectral would pick up in a folder. */
-export function findRuleset(dir: string): string | undefined {
-  return [".spectral.yaml", ".spectral.yml", ".spectral.json", ".spectral.js", ".spectral.mjs", ".spectral.ts"].map((f) => resolve(dir, f)).find((f) => existsSync(f));
+// ---------------------------------------------------------------------------
+// Using a ruleset as it is
+
+export interface RulesetInUse {
+  /** Rules for `compileRules`, with the positions of `doc`. */
+  readonly defs: Readonly<Record<string, unknown>>;
+  readonly doc: Document;
+  /** Whether `apiward:recommended` is needed too. */
+  readonly recommended: boolean;
+  readonly notes: readonly string[];
+  readonly files: readonly string[];
 }
 
-export function displaySource(file: string, dir: string): string {
-  const rel = relative(dir, file);
-  return rel.startsWith("..") ? basename(file) : rel;
+/** Throws RulesetError. `recommended`: the recommended rules that Spectral doesn't have are wanted as well. */
+export function useRuleset(uri: string, from: RulesetFiles, options: { readonly namespace: string; readonly recommended: boolean; readonly recommendedRules: readonly string[] }): RulesetInUse {
+  const found = convertRuleset(uri, from, options);
+  const name = from.name(uri);
+  // Off for the same result as in Spectral, unless they are asked for
+  const off = new Set(options.recommended ? found.extra : []);
+  const theirs = found.skipped.filter((s) => Object.hasOwn(BUILT_IN, s.rule)).map((s) => s.rule);
+  return {
+    defs: Object.fromEntries([...found.rules].filter(([id]) => !off.has(id))),
+    doc: parseYaml(from.read(uri) as string, uri).doc as Document,
+    recommended: found.recommended,
+    files: found.files,
+    notes: [
+      ...(theirs.length > 0 ? [`${name}: Apiward has no equivalent for ${theirs.length} of Spectral's own rules: ${theirs.join(", ")}`] : []),
+      ...found.skipped.filter((s) => !theirs.includes(s.rule)).map((s) => `${name}: ${s.rule} is not checked: ${s.reason}`),
+      ...found.notes.map((n) => `${name}: ${n}`),
+    ],
+  };
+}
+
+/** Rules with a namespace are Apiward's, such as acme/summary. */
+export function hasApiwardRules(doc: Document | undefined): boolean {
+  const rules = doc?.root.kind === "object" ? doc.root.entries.find((e) => e.key === "rules")?.value : undefined;
+  return rules?.kind === "object" && rules.entries.length > 0 && rules.entries.every((e) => e.key.includes("/"));
 }

@@ -7,9 +7,9 @@ import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { compileRules, parseJsonPath, parseYaml, queryJsonPath, toValue } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
-import { BUILT_IN } from "../src/spectral/builtin.ts";
-import { convertRuleset } from "../src/spectral/convert.ts";
-import { translatePath, Unsupported } from "../src/spectral/jsonpath.ts";
+import { BUILT_IN } from "../../format-openapi/src/spectral/builtin.ts";
+import { convertFile as convertRuleset } from "../src/spectral.ts";
+import { translatePath, Unsupported } from "../../format-openapi/src/spectral/jsonpath.ts";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const VENDOR = fileURLToPath(new URL("../../../vendor/", import.meta.url));

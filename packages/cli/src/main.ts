@@ -34,7 +34,8 @@ import { runServer } from "./lsp/server.ts";
 import { allowBreaking, comparesMandatory, failedRules, gatedExitCode, gateFor, verifyGates } from "./gate.ts";
 import { builtInRules, checkViews, host, notesOf, packs, packsOf, prepare, resolveViews, today, VERSION } from "./runner.ts";
 import { serve, ServeProblem } from "./serve/index.ts";
-import { convertRuleset, displaySource, findRuleset, isNamespace, renderPack, RulesetError } from "./spectral/convert.ts";
+import { isNamespace, renderPack, RulesetError } from "@apiward/format-openapi";
+import { convertFile, displaySource, findRuleset } from "./spectral.ts";
 import { checkLock, LOCK_FILE } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
 import { writeFixed } from "./fix.ts";
@@ -651,7 +652,7 @@ async function runImport(file: string | undefined, opts: CheckFlags): Promise<nu
   let result;
   try {
     const recommendedRules = (openapiPack.recommended?.("3.1.0") ?? []).map((r) => r.meta.id);
-    result = convertRuleset(source, { namespace, recommendedRules });
+    result = convertFile(source, { namespace, recommendedRules });
   } catch (err) {
     if (err instanceof RulesetError) throw new UsageError(err.message);
     throw err;
