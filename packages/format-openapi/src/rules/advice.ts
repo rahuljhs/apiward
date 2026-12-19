@@ -33,6 +33,10 @@ export const HOW_TO_FIX: Readonly<Record<string, string>> = {
   "tag-parent-valid": "Correct the `parent` to a tag that is in the list, or add that tag. Break a circle by removing one `parent`.",
   "discriminator-default-mapping": "Add `defaultMapping` with the schema to use when the property is missing, or make the property required.",
 
+  // Swagger 2.0 only
+  "body-parameter-unique": "Keep one `in: body` parameter, and put everything that is sent into its `schema`. For a form, use only `in: formData` parameters.",
+  "file-parameter-consumes": "Add `consumes: [multipart/form-data]` to the operation.",
+
   // apiward:recommended
   "likely-typo": "Correct the word. If it is a name of your own, add it as a field that starts with `x-`, or accept this with a waiver.",
   "yaml-ambiguous-scalar": "Put quotes around the value if it is text. If it is meant as a number or a boolean, write it the way both YAML versions read it, such as `true` or `10`.",
@@ -55,9 +59,25 @@ export const HOW_TO_FIX: Readonly<Record<string, string>> = {
   "unused-components": "Remove it, or refer to it with `$ref` where it was meant to be used.",
   "path-trailing-slash": "Remove the slash at the end. If clients already use it, let the server accept both.",
   "path-duplicate": "Keep one path, and move the operations of the other into it.",
-  "servers-defined": "Add `servers` with the `url` of the production API, such as https://api.example.com/v1.",
+  "servers-defined": "Add `servers` with the `url` of the production API, such as https://api.example.com/v1. In Swagger 2.0, add `host`, `basePath` and `schemes` instead.",
   "security-defined": "Add a top-level `security` with a scheme from `components/securitySchemes`. Write `security: []` on operations that are meant to be public.",
   "server-https": "Use the https address. If the server doesn't support https yet, set that up before publishing this.",
   "no-apikey-in-query": "Change it to `in: header`, such as X-API-Key. Accept both until clients have moved.",
   "deprecated-operation-explained": "Say in the `description` what to use instead and until when this works, or add `x-sunset` with the date.",
+};
+
+/** What is different for Swagger 2.0, where the same things have other names and places. */
+export const SWAGGER_2: Readonly<Record<string, { readonly why?: string; readonly howToFix?: string }>> = {
+  "required-fields": { howToFix: "Add the missing field. Every document needs `swagger: \"2.0\"` in quotes, `paths`, and `info` with a `title` and a `version`." },
+  "ref-resolvable": { howToFix: "Correct the reference if it is misspelled. Otherwise add what it points to, for example under `definitions`, or add the missing file." },
+  "security-schemes-defined": {
+    why: "A security requirement must name a scheme declared in securityDefinitions; otherwise clients can't know how to authenticate.",
+    howToFix: "Correct the name, or declare the scheme under `securityDefinitions`.",
+  },
+  "response-codes-valid": {
+    why: "Response keys must be HTTP status codes (100–599) or default; anything else is ignored by tools, so those responses silently disappear.",
+    howToFix: "Use a status code in quotes such as \"200\", or `default`. Swagger 2.0 has no ranges such as \"4XX\": list the codes, or use `default`.",
+  },
+  "schema-valid": { howToFix: "Correct or remove the field, or move it to where the specification allows it. The link shows which fields this object has. `oneOf`, `anyOf` and `nullable` came with OpenAPI 3. Your own fields start with `x-`." },
+  "discriminator-property-required": { howToFix: "Add the property to `properties` and to `required` in the schema that has the `discriminator`." },
 };

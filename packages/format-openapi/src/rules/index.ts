@@ -12,6 +12,7 @@ import { securitySchemesDefined } from "./security-schemes-defined.ts";
 import { exampleXorExamples, ignoredHeaders, parameterStyleValid, parametersUnique, pathTemplatesUnique, schemaOrContent } from "./parameters.ts";
 import { linkTargetValid, runtimeExpressionsValid } from "./links.ts";
 import { discriminatorDefaultMapping, querystringParameterValid, tagParentValid } from "./v32.ts";
+import { bodyParameterUnique, fileParameterConsumes } from "./swagger2.ts";
 import { schemaDialectSupported } from "./schema-dialect.ts";
 import {
   componentNamesValid,
@@ -29,7 +30,23 @@ const cache = new Map<Family, readonly Rule[]>();
 export function complianceRules(family: Family): readonly Rule[] {
   let rules = cache.get(family);
   if (rules === undefined) {
-    rules = [
+    rules = family === "2.0" ? [
+      requiredFields(family),
+      pathParamsDeclared(family),
+      operationIdUnique(family),
+      refResolvable(family),
+      securitySchemesDefined(family),
+      responseCodesValid(family),
+      schemaValid(family),
+      examplesValid(family),
+      yamlAmbiguousScalar,
+      remoteRefUnchecked,
+      parametersUnique(family),
+      pathTemplatesUnique(family),
+      discriminatorPropertyRequired(family),
+      bodyParameterUnique,
+      fileParameterConsumes,
+    ] : [
       requiredFields(family),
       pathParamsDeclared(family),
       operationIdUnique(family),

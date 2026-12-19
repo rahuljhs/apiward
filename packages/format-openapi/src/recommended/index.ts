@@ -58,9 +58,12 @@ const RULES: readonly Rule[] = [
   deprecatedOperationExplained,
 ];
 
-const TYPOS: Record<Family, Rule> = { "3.0": likelyTypo("3.0"), "3.1": likelyTypo("3.1"), "3.2": likelyTypo("3.2") };
+/** About `requestBody` and `content`, which Swagger 2.0 doesn't have. */
+const ONLY_3: ReadonlySet<Rule> = new Set([requestBodyContent, mediaTypeSchema]);
+
+const TYPOS: Record<Family, Rule> = { "2.0": likelyTypo("2.0"), "3.0": likelyTypo("3.0"), "3.1": likelyTypo("3.1"), "3.2": likelyTypo("3.2") };
 
 /** The `apiward:recommended` rules for OpenAPI (FR-CP-1). */
 export function recommendedRules(family: Family): readonly Rule[] {
-  return [...RULES, TYPOS[family]];
+  return [...(family === "2.0" ? RULES.filter((r) => !ONLY_3.has(r)) : RULES), TYPOS[family]];
 }

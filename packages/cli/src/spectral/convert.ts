@@ -199,7 +199,7 @@ function convertRule(name: string, rule: Loaded, namespace: string, baseUri: str
   const formats = list(d["formats"]).map((f) => String(f).replace(/[._-]/g, ""));
   const oas3 = formats.filter((f) => /^oas3/.test(f));
   if (formats.length > 0 && oas3.length === 0) {
-    throw new Unsupported(formats.every((f) => f === "oas2") ? "for Swagger 2.0, which Apiward doesn't check yet" : `for ${formats.join(", ")}, which Apiward doesn't check yet`);
+    throw new Unsupported(formats.every((f) => f === "oas2") ? "only for Swagger 2.0; an imported rule would run on every OpenAPI version" : `for ${formats.join(", ")}, which Apiward doesn't check yet`);
   }
   if (oas3.length > 0 && !oas3.includes("oas3")) notes.add(`${name} was written for ${oas3.join(", ")} only; here it runs on every OpenAPI 3 version`);
 

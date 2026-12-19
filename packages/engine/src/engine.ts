@@ -580,7 +580,7 @@ const HOW_TO_READ: Readonly<Record<string, string>> = {
   "graphql/file-unreadable": "Correct the path in the configuration, or add the file.",
   "yaml/alias-limit": "Use fewer aliases inside each other, or write the repeated parts as components with `$ref`.",
   "apiward/version-missing": "Add the version at the top, such as `openapi: 3.1.0`.",
-  "apiward/unsupported-version": "Change it to a version that Apiward can check, such as 3.1.0. Convert a Swagger 2.0 file to OpenAPI 3 first.",
+  "apiward/unsupported-version": "Change it to a version that Apiward can check, such as 3.1.0.",
   "graphql/executable-definition": "Move queries, mutations and fragments to another file. A schema has only type definitions.",
 };
 

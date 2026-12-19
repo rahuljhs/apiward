@@ -75,7 +75,7 @@ export async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly 
 export function builtInRules(): Map<string, RuleMeta> {
   const metas = new Map<string, RuleMeta>();
   for (const pack of packs) {
-    for (const version of ["3.0.0", "3.1.0", "3.2.0", GRAPHQL_EDITION]) {
+    for (const version of ["2.0", "3.0.0", "3.1.0", "3.2.0", GRAPHQL_EDITION]) {
       if (!pack.supports(version)) continue;
       for (const rule of [...pack.compliance(version), ...(pack.recommended?.(version) ?? [])]) metas.set(rule.meta.id, rule.meta);
     }

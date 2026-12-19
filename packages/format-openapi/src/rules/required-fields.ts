@@ -17,9 +17,14 @@ export function requiredFields(family: Family): Rule {
             ctx.report(visit, { message: "An OpenAPI document must be an object" });
             return;
           }
-          const openapi = get(root, "openapi");
-          if (openapi === undefined) ctx.report(visit, { message: 'Missing required field "openapi"' });
-          else if (!isString(openapi)) ctx.report(visit, { node: openapi, path: ["openapi"], message: '"openapi" must be a string' });
+          const field = family === "2.0" ? "swagger" : "openapi";
+          const version = get(root, field);
+          if (version === undefined) ctx.report(visit, { message: `Missing required field "${field}"` });
+          else if (!isString(version)) {
+            // `swagger: 2.0` without quotes is a number in YAML
+            const fixes = () => (family === "2.0" ? [{ title: 'Change to "2.0", in quotes', doc: visit.doc, change: { set: "2.0", at: [field] }, safe: true }] : []);
+            ctx.report(visit, { node: version, path: [field], message: `"${field}" must be a string`, fixes });
+          }
 
           const info = get(root, "info");
           if (info === undefined) ctx.report(visit, { message: 'Missing required field "info"' });
@@ -32,7 +37,7 @@ export function requiredFields(family: Family): Rule {
             }
           }
 
-          if (family === "3.0") {
+          if (family === "2.0" || family === "3.0") {
             if (get(root, "paths") === undefined) ctx.report(visit, { message: 'Missing required field "paths"' });
           } else if (["paths", "components", "webhooks"].every((k) => get(root, k) === undefined)) {
             ctx.report(visit, { message: 'The document must contain at least one of "paths", "components" or "webhooks"' });

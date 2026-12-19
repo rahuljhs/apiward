@@ -1,4 +1,4 @@
-import { closest, isClearTypo, compileSchema, at, get, isObject, isString, type CompiledSchema, type Document, type Fix, type PointerSegment, type Rule, type SchemaError } from "@apiward/engine";
+import { closest, isClearTypo, compileSchema, at, get, getString, isObject, isString, type CompiledSchema, type Document, type Fix, type Node, type PointerSegment, type Rule, type SchemaError, type Visit } from "@apiward/engine";
 import oas30 from "../schemas/oas-3.0.json" with { type: "json" };
 import oas31dialect from "../schemas/oas-3.1-dialect.json" with { type: "json" };
 import oas31 from "../schemas/oas-3.1.json" with { type: "json" };
@@ -14,6 +14,8 @@ import js2020metadata from "../schemas/json-schema-2020-12/meta-meta-data.json" 
 import js2020unevaluated from "../schemas/json-schema-2020-12/meta-unevaluated.json" with { type: "json" };
 import js2020validation from "../schemas/json-schema-2020-12/meta-validation.json" with { type: "json" };
 import js2020 from "../schemas/json-schema-2020-12/schema.json" with { type: "json" };
+import draft04 from "../schemas/json-schema-draft-04/schema.json" with { type: "json" };
+import swagger2 from "../schemas/swagger-2.0.json" with { type: "json" };
 import { isOperationKey, type Family } from "../types.ts";
 import { complianceMeta } from "./meta.ts";
 
@@ -24,6 +26,37 @@ const BUNDLED = new Map<string, unknown>(
   ),
 );
 BUNDLED.set(oas30.id, oas30);
+/**
+ * In Swagger 2.0, the kind of a parameter or security scheme is one of its fields, which the official schema
+ * writes as a `oneOf`. Its errors are then about whichever kind is nearest, so `byKind` picks the right one
+ * and checks against that. Here they only need to be objects.
+ */
+const swagger2Outline = {
+  ...swagger2,
+  definitions: {
+    ...swagger2.definitions,
+    parameter: { type: "object", not: { required: ["$ref"] } },
+    securityDefinitions: { type: "object", additionalProperties: { type: "object" } },
+  },
+};
+const PARAMETER_KINDS: Readonly<Record<string, string>> = {
+  query: "queryParameterSubSchema",
+  header: "headerParameterSubSchema",
+  path: "pathParameterSubSchema",
+  formData: "formDataParameterSubSchema",
+  body: "bodyParameter",
+};
+const SCHEME_KINDS: Readonly<Record<string, string>> = { basic: "basicAuthenticationSecurity", apiKey: "apiKeySecurity", oauth2: "" };
+const FLOW_KINDS: Readonly<Record<string, string>> = {
+  implicit: "oauth2ImplicitSecurity",
+  password: "oauth2PasswordSecurity",
+  application: "oauth2ApplicationSecurity",
+  accessCode: "oauth2AccessCodeSecurity",
+};
+const SWAGGER_ID = swagger2.id.replace(/#$/, "");
+BUNDLED.set(SWAGGER_ID, swagger2);
+/** Swagger 2.0's schema refers to this one, which isn't part of any OpenAPI version itself. */
+const retrieve = (uri: string) => (uri === "http://json-schema.org/draft-04/schema" ? draft04 : BUNDLED.get(uri));
 
 /** Whether Apiward validates Schema Objects in this dialect strictly (others are only checked loosely). */
 export function supportsDialect(family: Family, uri: string): boolean {
@@ -49,6 +82,14 @@ const MODERN_DEFS = {
 
 /** Semantic type → definition in the official schema, for files reached through $ref (FR-IN-6). */
 const FRAGMENT_DEFS: Record<Family, Readonly<Record<string, string>>> = {
+  "2.0": {
+    PathItem: "pathItem",
+    Operation: "operation",
+    Responses: "responses",
+    Response: "response",
+    Header: "header",
+    Schema: "schema",
+  },
   "3.0": {
     PathItem: "PathItem",
     Operation: "Operation",
@@ -71,7 +112,7 @@ const FRAGMENT_DEFS: Record<Family, Readonly<Record<string, string>>> = {
 const compiled = new Map<string, CompiledSchema>();
 
 /**
- * 3.0: the official schema. 3.1 and later, strict: like OAI's schema-base, Schema Objects are
+ * 2.0 and 3.0: the official schema. 3.1 and later, strict: like OAI's schema-base, Schema Objects are
  * validated against the OAS dialect (via `$dynamicRef: "#meta"`); loose: as
  * published, Schema Objects only need to be objects or booleans.
  */
@@ -79,11 +120,12 @@ function validatorFor(family: Family, def: string | undefined, strict: boolean):
   const key = `${family}|${def ?? ""}|${strict}`;
   let c = compiled.get(key);
   if (c !== undefined) return c;
-  if (family === "3.0") {
-    c = compileSchema(def === undefined ? oas30 : { $ref: `${oas30.id}#/definitions/${def}` }, {
+  if (family === "2.0" || family === "3.0") {
+    const [schema, id] = family === "2.0" ? [swagger2Outline, SWAGGER_ID] : [oas30, oas30.id];
+    c = compileSchema(def === undefined ? schema : { $ref: `${id}#/definitions/${def}` }, {
       dialect: "draft-04",
-      baseUri: def === undefined ? oas30.id : "apiward:oas-3.0-fragment",
-      retrieve: (uri) => BUNDLED.get(uri),
+      baseUri: def === undefined ? id : `apiward:oas-${family}-fragment`,
+      retrieve,
     });
   } else {
     const [schema, dialect] = family === "3.1" ? [oas31, oas31dialect] : [oas32, oas32dialect];
@@ -112,8 +154,9 @@ export function schemaValid(family: Family): Rule {
     ),
     create: (ctx) => {
       const entry = ctx.graph.entry;
-      const dialect = family !== "3.0" && entry ? get(entry.root, "jsonSchemaDialect") : undefined;
-      const strict = family === "3.0" || !isString(dialect) || supportsDialect(family, dialect.value);
+      const modern = family !== "2.0" && family !== "3.0";
+      const dialect = modern && entry ? get(entry.root, "jsonSchemaDialect") : undefined;
+      const strict = !modern || !isString(dialect) || supportsDialect(family, dialect.value);
       const checked = new Set<string>();
       const report = (doc: Document, base: readonly PointerSegment[], errors: SchemaError[], fragment: string | undefined) => {
         for (const err of errors) {
@@ -123,12 +166,52 @@ export function schemaValid(family: Family): Rule {
           const last = path.at(-1);
           const owner = isUnknownField(err) && typeof last === "string" ? at(doc.root, path.slice(0, -1)) : undefined;
           // A field that doesn't belong here is marked itself, not its value, which can start on the next line
-          if (owner !== undefined) ctx.reportAt(doc, path.slice(0, -1), owner, message, last as string, () => spellingFixes(err, doc, path));
-          else ctx.reportAt(doc, path, err.instance, message, undefined, () => spellingFixes(err, doc, path));
+          if (owner !== undefined) ctx.reportAt(doc, path.slice(0, -1), owner, message, last as string, () => spellingFixes(err, doc, path, family));
+          else ctx.reportAt(doc, path, err.instance, message, undefined, () => spellingFixes(err, doc, path, family));
         }
+      };
+      /** Check against the kind that `field` names. False if that isn't one of them, which is then reported. */
+      const byKind = (kinds: Readonly<Record<string, string>>, field: string, visit: Visit): boolean => {
+        const { doc, node, pointer } = visit;
+        const value = get(node, field);
+        const known = Object.keys(kinds);
+        const list = known.map((k) => `"${k}"`).join(", ");
+        if (value === undefined) {
+          const [near] = isObject(node) ? closest(field, node.entries.map((e) => e.key).filter((k) => !everyField().has(k) && !k.startsWith("x-"))) : [];
+          if (near !== undefined) {
+            const fixes = (): Fix[] => [{ title: `Rename to "${field}"`, doc, change: { rename: field, at: [...pointer, near] }, safe: isClearTypo(near, field) }];
+            ctx.report(visit, { message: describe([...pointer, near], `property "${near}" is not allowed; did you mean "${field}"?`), onKey: near, fixes });
+            return false;
+          }
+          ctx.report(visit, { message: describe(pointer, `missing required property "${field}" (one of: ${list})`) });
+          return false;
+        }
+        const def = isString(value) && Object.hasOwn(kinds, value.value) ? kinds[value.value] : undefined;
+        if (def === undefined) {
+          const path = [...pointer, field];
+          const fixes = () => (isString(value) ? closest(value.value, known).map((k, _, all) => ({ title: `Change to "${k}"`, doc, change: { set: k, at: path }, safe: all.length === 1 && isClearTypo(value.value, k) })) : []);
+          ctx.report(visit, { node: value, path: [field], message: describe(path, `must be one of: ${list}`), fixes });
+          return false;
+        }
+        if (def !== "") report(doc, pointer, validatorFor(family, def, strict).validate(node), def);
+        return true;
+      };
+      const parameter = (node: Node, visit: Visit) => {
+        if (!isObject(node) || !byKind(PARAMETER_KINDS, "in", visit) || getString(node, "in") === "body") return;
+        // The official schema asks for these next to its `oneOf`
+        for (const key of ["name", "type"]) if (get(node, key) === undefined) ctx.report(visit, { message: describe(visit.pointer, `missing required property "${key}"`) });
+        needsItems(node, visit);
+      };
+      const securityScheme = (node: Node, visit: Visit) => {
+        if (isObject(node) && byKind(SCHEME_KINDS, "type", visit) && getString(node, "type") === "oauth2") byKind(FLOW_KINDS, "flow", visit);
+      };
+      // "Required if type is array", which the official schema doesn't check
+      const needsItems = (node: Node, visit: Visit) => {
+        if (getString(node, "type") === "array" && get(node, "items") === undefined) ctx.report(visit, { message: describe(visit.pointer, 'an array needs "items" that says what is in it') });
       };
       return {
         visit: {
+          ...(family === "2.0" && { Parameter: parameter, SecurityScheme: securityScheme, Header: needsItems, Items: needsItems }),
           Root: (root, visit) => {
             if (visit.doc !== entry) return;
             report(visit.doc, visit.pointer, validatorFor(family, undefined, strict).validate(root), undefined);
@@ -152,14 +235,14 @@ export function schemaValid(family: Family): Rule {
 const isUnknownField = (err: SchemaError) => err.keyword === "additionalProperties" || err.keyword === "unevaluatedProperties";
 
 /** A field or value that is a typo away from one the schema knows. */
-function spellingFixes(err: SchemaError, doc: Document, path: readonly PointerSegment[]): Fix[] {
+function spellingFixes(err: SchemaError, doc: Document, path: readonly PointerSegment[], family: Family): Fix[] {
   const last = path[path.length - 1];
   if (isUnknownField(err) && typeof last === "string") {
     const owner = at(doc.root, path.slice(0, -1));
     const taken = new Set(isObject(owner) ? owner.entries.map((e) => e.key) : []);
     const known = new Set<string>();
     const [uri, pointer] = splitOnce(err.schemaPointer);
-    const root = uri === "" ? oas30 : BUNDLED.get(uri); // the 3.0 schema's own errors have no address
+    const root = uri === "" ? (family === "2.0" ? swagger2 : oas30) : BUNDLED.get(uri); // the 2.0 and 3.0 schemas' own errors have no address
     if (root !== undefined) collectFields(root, root, pointer.split("/").slice(1, -1).map((s) => s.replaceAll("~1", "/").replaceAll("~0", "~")), known);
     return closest(last, [...known].filter((k) => !taken.has(k))).map((k, _, all) => ({ title: `Rename to "${k}"`, doc, change: { rename: k, at: path }, safe: all.length === 1 && isClearTypo(last, k, everyField()) }));
   }
@@ -177,7 +260,7 @@ function spellingFixes(err: SchemaError, doc: Document, path: readonly PointerSe
 }
 
 let fields: Set<string> | undefined;
-/** Every field of every OpenAPI version: `examples` in a 3.0 schema is misplaced, not a typo of `example`. */
+/** Every field of every OpenAPI version, also 2.0: `examples` in a 3.0 schema is misplaced, not a typo of `example`. */
 export function everyField(): Set<string> {
   if (fields !== undefined) return fields;
   const out = new Set<string>();
@@ -189,8 +272,6 @@ export function everyField(): Set<string> {
     }
   };
   for (const s of BUNDLED.values()) visit(s);
-  // Swagger 2.0's, for documents that were converted by hand
-  for (const k of ["swagger", "host", "basePath", "schemes", "consumes", "produces", "definitions", "securityDefinitions", "collectionFormat"]) out.add(k);
   return (fields = out);
 }
 
@@ -226,7 +307,14 @@ function coveredElsewhere(err: SchemaError, family: Family, p: readonly PointerS
   const at = err.schemaPointer.slice(err.schemaPointer.indexOf("#") + 1);
   // parameter-schema-or-content: content has exactly one entry
   if (/^\/(definitions|\$defs)\/(Parameter|Header|parameter|header)\/properties\/content\/(min|max)Properties$/.test(at)) return true;
-  if (family === "3.0") {
+  if (family === "2.0") {
+    // required-fields: the version is a number
+    if (p.length === 1 && p[0] === "swagger" && !isString(err.instance)) return true;
+    // path-params-declared: path parameters must be required
+    if (/^\/definitions\/pathParameterSubSchema\/(required|properties\/required\/)/.test(at)) return true;
+    // response-codes-valid: only extensions, no response
+    if (isResponses(p, family) && err.keyword === "not") return true;
+  } else if (family === "3.0") {
     // parameter-schema-or-content, example-xor-examples, parameter-style-valid, link-target-valid
     if (/^\/definitions\/(SchemaXORContent|ExampleXORExamples)\//.test(at)) return true;
     // The location-specific branches check `in`, `style` and `required`: parameter-style-valid and path-params-declared report them
