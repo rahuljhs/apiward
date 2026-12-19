@@ -1,9 +1,9 @@
 {
   "name": "@apiward/format-graphql",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "description": "GraphQL SDL format pack for Apiward (spike)",
   "license": "Apache-2.0",
   "type": "module",
   "exports": { ".": "./src/index.ts" },
-  "dependencies": { "@apiward/engine": "0.13.1" }
+  "dependencies": { "@apiward/engine": "0.14.0" }
 }
