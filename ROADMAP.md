@@ -45,8 +45,10 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] Watch mode (`apiward check --watch`)
 - [ ] Incremental checks: only the APIs a change affects (the editor does this already)
 - [x] GitHub Action ([action/](action/README.md)): rules and breaking changes on PRs, one updating comment, annotations, SARIF upload
-- [ ] GitLab template, Docker image, JUnit
+- [ ] GitLab template, JUnit
 - [x] Spectral ruleset import (`apiward import spectral`)
+- [x] `apiward serve`: the checks over HTTP, for teams to run themselves ([docs/service.md](docs/service.md))
+- [ ] Service: named rule sets, `POST /v1/rules/test`, a Docker image, and a guide with a gateway example
 - [ ] New-user test: run `init`, `check` and `diff` on the real history of about 10 open-source projects that publish an API description (locally, nothing is posted to them), and fix what is confusing, noisy or wrong
 
 ## Phase 5: v1.2, reviewers and the web (playground moved ahead of Phase 4, 2026-12-18)

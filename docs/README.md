@@ -11,6 +11,7 @@
 - [Upgrading OpenAPI](upgrading.md): from Swagger 2.0 to 3.0, 3.1 and 3.2, keeping your comments
 - [Writing rules](rules.md): your own rules in YAML or TypeScript, testing them, and sharing them
 - [CI](ci.md): GitHub, GitLab and others
+- [Service](service.md): the checks over HTTP, for other systems such as a gateway pipeline
 - [Editors](editors.md): results as you type in VS Code and others
 
 ## Reference

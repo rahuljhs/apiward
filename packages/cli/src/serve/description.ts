@@ -1,0 +1,231 @@
+/** The service described in OpenAPI 3.1. Tests check it with Apiward, and real answers against it. */
+type Json = Record<string, unknown>;
+
+const ref = (name: string): Json => ({ $ref: `#/components/schemas/${name}` });
+const object = (properties: Json, optional: readonly string[] = [], description?: string): Json => ({
+  type: "object",
+  ...(description !== undefined ? { description } : {}),
+  required: Object.keys(properties).filter((k) => !optional.includes(k)),
+  properties,
+});
+const string = (description: string, extra: Json = {}): Json => ({ type: "string", description, ...extra });
+const integer = (description: string): Json => ({ type: "integer", minimum: 0, description });
+const boolean = (description: string): Json => ({ type: "boolean", description });
+const list = (items: Json, description: string): Json => ({ type: "array", description, items });
+
+const SPEC = "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n";
+const place = { file: string("The file, by its name in the request"), line: integer("Line, from 1"), column: integer("Column, from 1"), pointer: string("JSON pointer to the place") };
+
+const schemas: Json = {
+  Source: {
+    description: "An API description: the text of one file, or several files by name",
+    oneOf: [
+      { type: "string", minLength: 1, description: "The text of an OpenAPI or Swagger file (YAML or JSON), or of a GraphQL schema" },
+      {
+        type: "object",
+        required: ["files"],
+        additionalProperties: false,
+        properties: {
+          files: { type: "object", minProperties: 1, additionalProperties: { type: "string" }, description: "The text of each file, by its relative path. `$ref`s between them work" },
+          entry: string("The file to start from. Needed only if several files are API descriptions that don't refer to each other"),
+        },
+      },
+    ],
+  },
+  ApiName: string("Name of the API, as in `.apiward.yaml`. Its own rules, waivers and baseline apply, if it has any", { minLength: 1 }),
+  RulesUsed: object({ revision: string("Changes when the rules do; see GET /v1/rules") }, [], "The rules that were used"),
+  Issue: object(
+    {
+      rule: string("ID of the rule"),
+      severity: { type: "string", enum: ["error", "warn", "info", "hint"], description: "Only errors make the check fail" },
+      message: string("What is wrong"),
+      why: string("Why it matters"),
+      howToFix: string("What to do about it"),
+      docs: string("Where to read more"),
+      ...place,
+      accepted: object({ by: { type: "string", enum: ["baseline", "waiver"], description: "What accepts it" }, reason: string("The reason that was given") }, ["reason"], "Set when it is accepted, so that it doesn't count"),
+    },
+    ["howToFix", "accepted"],
+    "A place where the description breaks a rule",
+  ),
+  CheckReport: object(
+    {
+      pass: boolean("No errors"),
+      api: object({ name: string("Name of the API"), format: { type: ["string", "null"], description: "openapi or graphql" }, version: { type: ["string", "null"], description: "Version of the format" } }, [], "What was checked"),
+      summary: object({ errors: integer("Errors"), warnings: integer("Warnings"), infos: integer("Suggestions"), accepted: integer("Issues that a baseline or waiver accepts") }, [], "How many there are"),
+      problems: list({ type: "string" }, "Reasons why something could not be checked"),
+      issues: list(ref("Issue"), "What was found, by place"),
+    },
+    [],
+    "The result of the rules",
+  ),
+  Place: object(place, [], "A place in a file"),
+  Change: object(
+    {
+      kind: string("Kind of change, as in the reference"),
+      class: { type: "string", enum: ["breaking", "risky", "safe"], description: "What it means for clients" },
+      message: string("What changed"),
+      why: string("What happens to clients"),
+      instead: string("How to reach the same goal without breaking clients"),
+      subject: string("What it is about; used to accept the change in the waivers file"),
+      fails: boolean("Whether it makes the comparison fail"),
+      before: ref("Place"),
+      after: ref("Place"),
+      accepted: object({ reason: string("The reason that was given") }, [], "Set when the waivers file accepts the change"),
+    },
+    ["instead", "before", "after", "accepted"],
+    "A difference between the two versions",
+  ),
+  DiffReport: object(
+    {
+      pass: boolean("No breaking changes, except accepted ones"),
+      from: { type: ["string", "null"], description: "Version of the format before" },
+      to: { type: ["string", "null"], description: "Version of the format after" },
+      summary: object({ breaking: integer("Breaking changes"), risky: integer("Risky changes"), safe: integer("Safe changes"), accepted: integer("Changes that the waivers file accepts"), failing: integer("Breaking changes that aren't accepted") }, [], "How many there are"),
+      problems: list({ type: "string" }, "Reasons why the versions could not be compared"),
+      changes: list(ref("Change"), "All changes, the worst first"),
+    },
+    [],
+    "The result of the comparison",
+  ),
+  CheckResult: { description: "The answer to a check", allOf: [ref("CheckReport"), object({ version: { const: 1, description: "Version of this format" }, rules: ref("RulesUsed") })] },
+  DiffResult: { description: "The answer to a comparison", allOf: [ref("DiffReport"), object({ version: { const: 1, description: "Version of this format" }, rules: ref("RulesUsed") })] },
+  PrecheckResult: object(
+    {
+      version: { const: 1, description: "Version of this format" },
+      pass: boolean("Whether the API can be deployed: no errors, and no breaking changes"),
+      reasons: list({ type: "string" }, "Why it did not pass, in short"),
+      check: ref("CheckReport"),
+      diff: { description: "Null when the request had no `base`", oneOf: [ref("DiffReport"), { type: "null" }] },
+      rules: ref("RulesUsed"),
+    },
+    [],
+    "Both results, and what they mean together",
+  ),
+  UpgradeResult: object(
+    {
+      version: { const: 1, description: "Version of this format" },
+      from: string("The version it had"),
+      to: string("The version it has now"),
+      files: { type: "object", additionalProperties: { type: "string" }, description: "The text of each file that changed" },
+      remarks: list(object({ message: string("What to look at"), places: list(object({ file: string("The file"), line: integer("Line, from 1") }), "Where") }), "What a person should look at"),
+      newErrors: list(object({ rule: string("ID of the rule"), message: string("What is wrong"), file: string("The file"), line: integer("Line, from 1") }), "Errors that come from the stricter rules of the new version"),
+      changesForClients: list({ type: "string" }, "What differs for clients. There should be nothing"),
+    },
+    [],
+    "The description in a later version",
+  ),
+  RuleList: object(
+    {
+      version: { const: 1, description: "Version of this format" },
+      engine: string("Version of Apiward"),
+      revision: string("Changes when the rules, waivers or baselines do"),
+      loadedAt: string("When they were loaded", { format: "date-time" }),
+      context: string("The severity context, such as dev or ci"),
+      mistakes: list({ type: "string" }, "Mistakes in the newest rule files. While there are any, the rules from before are used"),
+      apis: list({ type: "string" }, "APIs that have settings of their own"),
+      notes: list({ type: "string" }, "Waivers and baselines that are ignored, and why"),
+      rules: list(
+        object(
+          {
+            id: string("ID of the rule"),
+            severity: { description: "Severity here, or one for each context", oneOf: [{ type: "string" }, { type: "object", additionalProperties: { type: "string" } }] },
+            source: { type: "string", enum: ["built-in", "recommended", "custom"], description: "Where it comes from" },
+            category: string("What it is about"),
+            why: string("Why it exists"),
+            docs: string("Where to read more"),
+            formats: list({ type: "string" }, "Formats that it is for; all of them if missing"),
+          },
+          ["formats"],
+        ),
+        "The rules in use",
+      ),
+    },
+    [],
+    "The rules that the service uses",
+  ),
+  Health: object({ status: { const: "ok", description: "The service works" }, version: string("Version of Apiward"), rules: object({ revision: string("The rules in use"), upToDate: boolean("False when the newest rule files have a mistake") }, [], "State of the rules") }, [], "State of the service"),
+  Problem: object({ title: string("The kind of problem"), status: integer("The HTTP status"), detail: string("What is wrong and what to do") }, [], "Problem details (RFC 9457)"),
+};
+
+const body = (name: string) => ({ "application/json": { schema: ref(name) } });
+const PROBLEMS: Readonly<Record<string, string>> = {
+  "400": "The request can't be read",
+  "401": "The token is missing or wrong",
+  "403": "Without a token, the service only answers to localhost",
+  "413": "The request is too large",
+  "415": "Another content type is needed",
+  "422": "The text is not an API description that can be used",
+  "503": "There are too many requests; try again soon",
+  "504": "It took too long",
+};
+const problems = (...statuses: string[]): Json => Object.fromEntries(statuses.map((s) => [s, { $ref: `#/components/responses/Problem${s}` }]));
+
+function operation(open: Json, id: string, summary: string, description: string, request: Json, required: readonly string[], result: string, example: Json, extra: { readonly parameters?: readonly Json[]; readonly content?: Json } = {}): Json {
+  return {
+    post: {
+      operationId: id,
+      ...open,
+      tags: ["API descriptions"],
+      summary,
+      description,
+      ...(extra.parameters !== undefined ? { parameters: extra.parameters } : {}),
+      requestBody: {
+        required: true,
+        description: "JSON, or the description as it is if nothing else is needed",
+        content: {
+          "application/json": { schema: { type: "object", required, additionalProperties: false, properties: request }, example },
+          ...(required.length === 1 ? { "application/yaml": { schema: { type: "string" }, example: SPEC } } : {}),
+        },
+      },
+      responses: { "200": { description: `${summary}: the result. It is also 200 when the description did not pass`, content: { ...body(result), ...extra.content } }, ...problems(...Object.keys(PROBLEMS)) },
+    },
+  };
+}
+
+export function describeService(version: string, needsToken: boolean): Json {
+  const open: Json = needsToken ? {} : { security: [] };
+  const spec = { spec: ref("Source") };
+  const base = { base: { ...ref("Source"), description: "The version to compare with, such as the one that is live" } };
+  const api = { api: ref("ApiName") };
+  const query = (name: string, schema: Json, description: string): Json => ({ name, in: "query", required: false, description, schema });
+  const apiQuery = query("api", ref("ApiName"), "Name of the API, when the body is the description itself");
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "Apiward",
+      version,
+      description: "Checks API descriptions against rules and finds breaking changes. Nothing that is sent is stored.",
+      license: { name: "Apache-2.0", identifier: "Apache-2.0" },
+      contact: { name: "Apiward", url: "https://github.com/rahuljhs/apiward" },
+    },
+    servers: [{ url: "/", description: "This service" }],
+    ...(needsToken ? { security: [{ token: [] }] } : {}),
+    tags: [{ name: "API descriptions", description: "Work with the files in the request" }, { name: "Service", description: "About the service itself" }],
+    paths: {
+      "/v1/precheck": operation(open, "precheck", "Check before a deployment", "Runs the rules, and looks for breaking changes if there is a `base`. `pass` says whether to go on.", { ...spec, ...base, ...api }, ["spec"], "PrecheckResult", { api: "orders", spec: SPEC, base: SPEC }, { parameters: [apiQuery] }),
+      "/v1/check": operation(open, "check", "Check the rules", "Finds the places where a description breaks a rule. With `Accept: application/sarif+json` the result is SARIF.", { ...spec, ...api }, ["spec"], "CheckResult", { api: "orders", spec: SPEC }, {
+        parameters: [apiQuery],
+        content: { "application/sarif+json": { schema: { type: "object", description: "A SARIF 2.1.0 log" } } },
+      }),
+      "/v1/diff": operation(open, "diff", "Find breaking changes", "Compares two versions of an API.", { ...spec, ...base, ...api }, ["spec", "base"], "DiffResult", { spec: SPEC, base: SPEC }),
+      "/v1/upgrade": operation(open, "upgrade", "Write it in a later version", "Writes a Swagger 2.0 or OpenAPI description in a later version, with its comments.", { ...spec, to: { type: "string", enum: ["3.0", "3.1", "3.2"], description: "The next version, if left out" } }, ["spec"], "UpgradeResult", { spec: SPEC, to: "3.2" }, {
+        parameters: [query("to", { type: "string", enum: ["3.0", "3.1", "3.2"] }, "The version, when the body is the description itself")],
+      }),
+      "/v1/rules": {
+        get: { ...open, operationId: "listRules", tags: ["Service"], summary: "List the rules", description: "The rules in use. They come from files, so there is no way to change them here.", responses: { "200": { description: "The rules", content: body("RuleList") }, ...problems("401", "403") } },
+      },
+      "/healthz": {
+        get: { operationId: "getHealth", tags: ["Service"], summary: "Ask whether it works", description: "For load balancers and containers. It needs no token.", security: [], responses: { "200": { description: "It works", content: body("Health") }, ...problems("403") } },
+      },
+      "/openapi.json": {
+        get: { operationId: "getDescription", tags: ["Service"], summary: "Get this description", description: "It needs no token.", security: [], responses: { "200": { description: "The description of this service", content: { "application/json": { schema: { type: "object", description: "An OpenAPI document" } } } }, ...problems("403") } },
+      },
+    },
+    components: {
+      schemas,
+      responses: Object.fromEntries(Object.entries(PROBLEMS).map(([status, description]) => [`Problem${status}`, { description, content: { "application/problem+json": { schema: ref("Problem") } } }])),
+      ...(needsToken ? { securitySchemes: { token: { type: "http", scheme: "bearer", description: "The value of APIWARD_TOKEN" } } } : {}),
+    },
+  };
+}

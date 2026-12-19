@@ -1,0 +1,105 @@
+# Apiward as a service
+
+`apiward serve` offers the checks over HTTP, so that other systems can use them: a pipeline that deploys to an API gateway, a developer portal, or a tool that isn't written for Node. You run it yourself. It stores nothing and makes no requests of its own.
+
+```bash
+npx apiward serve                          # http://127.0.0.1:8080, built-in and recommended rules
+npx apiward serve --config ./api-rules     # with your own rules
+```
+
+## Check before a deployment
+
+`POST /v1/precheck` runs the rules and looks for breaking changes. Send the new version as `spec`, and the one that is live as `base`:
+
+```bash
+jq -n --rawfile spec openapi.yaml --rawfile base live.yaml '{ api: "orders", $spec, $base }' |
+  curl -sS --fail-with-body -H 'Content-Type: application/json' -d @- http://localhost:8080/v1/precheck > result.json &&
+  jq -e '.pass' result.json
+```
+
+The last command fails when the API shouldn't be deployed, or when the service couldn't say. The result has the details:
+
+```json
+{
+  "version": 1,
+  "pass": false,
+  "reasons": ["1 breaking change"],
+  "check": { "pass": true, "summary": { "errors": 0, "warnings": 2, "infos": 1, "accepted": 0 }, "issues": [] },
+  "diff": { "pass": false, "summary": { "breaking": 1, "failing": 1 }, "changes": [] },
+  "rules": { "revision": "5f0c1b2a9d3e" }
+}
+```
+
+- The HTTP status is 200 whenever there is a result, also when `pass` is false. Other statuses mean that nothing was checked, so **treat everything except 200 with `"pass": true` as a no**.
+- Without `base`, such as for a new API, only the rules count and `diff` is null.
+- With `api`, the settings of that API in `.apiward.yaml` apply: its own rules, accepted breaking changes, waivers and baseline.
+
+## Endpoints
+
+| Endpoint | What it does |
+|---|---|
+| `POST /v1/precheck` | Rules and breaking changes, with one answer |
+| `POST /v1/check` | Rules. With `Accept: application/sarif+json` the result is SARIF |
+| `POST /v1/diff` | Changes from `base` to `spec` |
+| `POST /v1/upgrade` | The description in a later OpenAPI version (`to`: 3.0, 3.1 or 3.2) |
+| `GET /v1/rules` | The rules in use, yours included, and their revision |
+| `GET /healthz` | For load balancers and containers |
+| `GET /openapi.json` | All of this in OpenAPI 3.1, to generate a client from |
+
+Problems with a request come as [problem details](https://www.rfc-editor.org/rfc/rfc9457), with a `detail` that says what to do. Unknown fields are refused, because a typo in `base` would otherwise skip the comparison.
+
+### Sending a description
+
+`spec` and `base` are the text of a file. If an API has several files, send them by name, and `$ref`s between them work:
+
+```json
+{ "spec": { "files": { "openapi.yaml": "…", "schemas/order.yaml": "…" }, "entry": "openapi.yaml" } }
+```
+
+If you need nothing else, send the file as it is:
+
+```bash
+curl -sS -H 'Content-Type: application/yaml' --data-binary @openapi.yaml 'http://localhost:8080/v1/check?api=orders'
+```
+
+References to files that aren't in the request, and to other servers, are never followed.
+
+## Your rules
+
+The rules come from a folder with an [`.apiward.yaml`](configuration.md), the same as for the command line, the editor and CI. Keep it in git. Then changes to the rules are reviewed, and every place gives the same answer.
+
+```yaml
+# api-rules/.apiward.yaml
+extends: [apiward:recommended]
+rules:
+  acme/operation-summary:
+    severity: error
+    message: "Operations need a summary"
+    given: "$.paths[*]['get','put','post','delete','patch']"
+    then: { field: summary, function: truthy }
+```
+
+There is no endpoint to change rules: whoever can call the service could then turn off the rule that stops them.
+
+When a file in the folder changes, for example after `git pull`, the service loads the rules again without a restart. If there is a mistake in them, it logs it and goes on with the last good ones. `GET /v1/rules` then lists the `mistakes`, and `upToDate` in `GET /healthz` is false. Each result has the `revision` of the rules it was made with. The same files have the same revision on every machine.
+
+[Waivers](configuration.md) in the folder work too. An API description can also waive an issue in itself, with `x-apiward-waive` and a reason. Such issues are listed with `accepted`, and `summary.accepted` counts them, if you want to look at them before a deployment.
+
+Rules in TypeScript need Node 26 or later, as they do elsewhere.
+
+## Settings
+
+| Option | Default | |
+|---|---|---|
+| `--port` | 8080 | |
+| `--host` | 127.0.0.1 | Only this computer can reach it. `0.0.0.0` lets others in |
+| `APIWARD_TOKEN` (variable) | none | Requests then need `Authorization: Bearer <token>`, except for `/healthz` and `/openapi.json` |
+| `--config` | the closest `.apiward.yaml` | A file, or the folder it is in |
+| `--context` | from the config | [Severity context](configuration.md), such as `ci` |
+| `--timeout` | 30 | Seconds until a request is stopped |
+| `--max-body` | 32 | Size of a request in MB |
+| `--workers` | up to 4 | How many requests are checked at the same time |
+
+Most descriptions are checked in milliseconds and need little memory. For very large ones (GitHub's has 14 MB), allow about 500 MB for each worker. When too much arrives at once, the answer is 503 with `Retry-After`.
+
+Set a token if other computers can reach the service. It speaks plain HTTP, so put it behind a proxy with TLS if the network isn't yours. The log has a line for each request with its path, status and duration, never what was sent.

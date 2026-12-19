@@ -43,6 +43,7 @@ Every feature below exists *somewhere*, but spread across separate tools: Spectr
 ```bash
 npx apiward init                          # find the specs in this repo, write .apiward.yaml
 npx apiward check                         # check every API: compliance + your rules
+npx apiward serve                         # the checks over HTTP, for other systems
 npx apiward check --format sarif          # for GitHub code scanning (also: json)
 npx apiward check --fix                   # correct misspelled fields and other clear mistakes
 npx apiward baseline                      # accept today's issues; CI fails only on new ones

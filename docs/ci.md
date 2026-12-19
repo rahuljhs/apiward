@@ -42,6 +42,8 @@ git fetch --depth=1 origin main
 npx apiward diff --base FETCH_HEAD
 ```
 
+If a system can't run Node, it can ask [Apiward as a service](service.md).
+
 ## Reports for other tools
 
 ```bash

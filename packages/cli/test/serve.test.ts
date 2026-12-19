@@ -1,0 +1,328 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { check, compileSchema, MemoryHost, parseJson } from "@apiward/engine";
+import { openapiPack } from "@apiward/format-openapi";
+import { describeService } from "../src/serve/description.ts";
+import { sandboxUnsupported } from "../src/sandbox/index.ts";
+
+const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const SAMPLES = fileURLToPath(new URL("../../web/samples/", import.meta.url));
+const temp = realpathSync(mkdtempSync(join(tmpdir(), "apiward-serve-test-")));
+const running: ChildProcess[] = [];
+after(() => {
+  for (const p of running) p.kill("SIGKILL");
+  rmSync(temp, { recursive: true, force: true });
+});
+
+type Json = any;
+let n = 0;
+
+async function start(files: Record<string, string> = {}, args: string[] = [], env: Record<string, string> = {}) {
+  const dir = join(temp, String(n++));
+  mkdirSync(dir);
+  const write = (name: string, text: string) => {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), text);
+  };
+  for (const [name, text] of Object.entries(files)) write(name, text);
+  const proc = spawn(process.execPath, [MAIN, "serve", "--port", "0", ...args], { cwd: dir, env: { ...process.env, NO_COLOR: "1", ...env } });
+  running.push(proc);
+  let out = "";
+  for (const s of [proc.stdout, proc.stderr]) s.on("data", (d) => (out += d));
+  const until = async (pattern: RegExp) => {
+    for (let i = 0; i < 1000; i++) {
+      const m = pattern.exec(out);
+      if (m) return m;
+      if (proc.exitCode !== null) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error(`${pattern} did not come (exit code ${proc.exitCode}): ${out}`);
+  };
+  const url = (await until(/listening on (http:\S+)/))[1] as string;
+  const call = async (path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; type: string | null; body: Json; headers: Headers }> => {
+    const raw = typeof body === "string";
+    const res = await fetch(url + path, body === undefined ? { headers } : { method: "POST", headers: { "content-type": raw ? "application/yaml" : "application/json", ...headers }, body: raw ? body : JSON.stringify(body) });
+    return { status: res.status, type: res.headers.get("content-type"), body: await res.json(), headers: res.headers };
+  };
+  return { dir, proc, write, until, url, call, output: () => out };
+}
+
+const spec = (extra = "", max = 10) => `openapi: 3.1.0
+info: { title: Orders, version: 1.0.0 }
+paths:
+  /orders:
+    get:
+      operationId: listOrders
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, maximum: ${max} } }
+      responses: { "200": { description: OK } }
+${extra}`;
+const RULE = `extends: []
+rules:
+  acme/summary:
+    severity: error
+    message: "Operations need a summary"
+    given: "$.paths[*].get"
+    then: { field: summary, function: truthy }
+`;
+
+describe("apiward serve: the service describes itself", () => {
+  for (const token of [false, true]) {
+    it(`in a description without problems (${token ? "with" : "without"} a token)`, async () => {
+      const text = JSON.stringify(describeService("1.0.0", token));
+      const result = await check([{ id: "a", entry: "mem:///openapi.json" }], { host: new MemoryHost({ "mem:///openapi.json": text }), packs: [openapiPack], recommended: true });
+      assert.deepEqual(result.apis[0]?.toolErrors, []);
+      assert.deepEqual(result.issues.filter((i) => i.ruleId !== "apiward/schema-example").map((i) => `${i.ruleId} ${i.location.pointer} ${i.message}`), []);
+    });
+  }
+});
+
+describe("apiward serve: without a config", () => {
+  let s: Awaited<ReturnType<typeof start>>;
+  before(async () => void (s = await start()));
+  const doc = describeService("x", false) as Json;
+  /** The answer has the shape that the description promises. */
+  const follows = (name: string, value: unknown) => {
+    const strict = JSON.parse(JSON.stringify(doc.components));
+    const schema = compileSchema({ $ref: `#/components/schemas/${name}`, components: strict } as never, { dialect: "2020-12", baseUri: "mem:///s" });
+    const errors = schema.validate(parseJson(JSON.stringify(value), "mem:///v.json").doc!.root);
+    assert.deepEqual(errors.map((e) => `${e.instancePointer.join("/")}: ${e.message}`), []);
+    // Nothing undocumented either
+    const known = new Set<string>();
+    const collect = (x: Json): void => {
+      if (x?.$ref) return collect(strict.schemas[x.$ref.split("/").at(-1)]);
+      for (const p of Object.keys(x?.properties ?? {})) known.add(p);
+      for (const a of x?.allOf ?? []) collect(a);
+    };
+    collect(strict.schemas[name]);
+    assert.deepEqual(Object.keys(value as object).filter((k) => !known.has(k)), []);
+  };
+
+  it("checks the playground's samples, sent as they are", async () => {
+    for (const [file, version] of [["parcels-2.0.yaml", "2.0"], ["petstore-3.0.yaml", "3.0.3"]] as const) {
+      const r = await s.call("/v1/check?api=shop", readFileSync(join(SAMPLES, file), "utf8"));
+      assert.deepEqual([r.status, r.body.pass, r.body.api], [200, false, { name: "shop", format: "openapi", version }]);
+      assert.ok(r.body.issues.length > 5 && r.body.issues.every((i: Json) => i.file === "openapi.yaml" && i.line > 0));
+      follows("CheckResult", r.body);
+    }
+  });
+
+  it("gives SARIF when asked", async () => {
+    const r = await s.call("/v1/check", readFileSync(join(SAMPLES, "petstore-3.0.yaml"), "utf8"), { accept: "application/sarif+json" });
+    assert.equal(r.type, "application/sarif+json");
+    assert.equal(r.body.version, "2.1.0");
+    assert.equal(r.body.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri, "openapi.yaml");
+  });
+
+  it("answers the question before a deployment", async () => {
+    const good = await s.call("/v1/precheck", { spec: spec("", 10), base: spec("", 10) });
+    assert.deepEqual([good.body.pass, good.body.reasons, good.body.diff.changes], [true, [], []]);
+    const worse = await s.call("/v1/precheck", { spec: spec("", 5), base: spec("", 10) });
+    assert.deepEqual([worse.status, worse.body.pass, worse.body.reasons, worse.body.check.pass], [200, false, ["1 breaking change"], true]);
+    assert.equal(worse.body.diff.changes[0].after.line, 8);
+    const first = await s.call("/v1/precheck", { spec: spec() });
+    assert.deepEqual([first.body.pass, first.body.diff], [true, null]);
+    const broken = await s.call("/v1/precheck", { spec: spec("x: [1\n"), base: spec() });
+    assert.equal(broken.body.pass, false);
+    assert.ok(broken.body.reasons.length >= 1);
+    const brokenBase = await s.call("/v1/precheck", { spec: spec(), base: spec("x: [1\n") });
+    assert.equal(brokenBase.body.pass, false, "what can't be compared doesn't pass");
+    for (const r of [good, worse, first, broken, brokenBase]) follows("PrecheckResult", r.body);
+  });
+
+  it("compares and upgrades", async () => {
+    const d = await s.call("/v1/diff", { spec: spec("", 5), base: spec("", 10) });
+    assert.deepEqual([d.body.pass, d.body.summary.failing, d.body.changes[0].kind], [false, 1, "constraint-tightened"]);
+    follows("DiffResult", d.body);
+    const u = await s.call("/v1/upgrade", { spec: readFileSync(join(SAMPLES, "parcels-2.0.yaml"), "utf8"), to: "3.1" });
+    assert.deepEqual([u.body.from, u.body.to, Object.keys(u.body.files), u.body.changesForClients], ["2.0", "3.1.0", ["openapi.yaml"], []]);
+    follows("UpgradeResult", u.body);
+    assert.equal((await s.call("/v1/upgrade?to=3.2", spec())).body.to, "3.2.0");
+    assert.equal((await s.call("/v1/upgrade", { spec: spec(), to: "3.0" })).status, 422);
+  });
+
+  it("takes several files, finds where to start, and names them as they were sent", async () => {
+    const files = { "my specs/api.yaml": spec('components: { schemas: { A: { $ref: "../shared/a.yaml#/A" } } }\n'), "shared/a.yaml": "A: { type: strng }\n" };
+    const r = await s.call("/v1/check", { spec: { files } });
+    assert.deepEqual([...new Set(r.body.issues.filter((i: Json) => i.severity === "error").map((i: Json) => `${i.file}:${i.line}`))], ["shared/a.yaml:1"]);
+    assert.doesNotMatch(JSON.stringify(r.body), /mem:/);
+    assert.equal((await s.call("/v1/check", { spec: { files: { "a.yaml": spec(), "b.yaml": spec() } } })).status, 400);
+    assert.equal((await s.call("/v1/check", { spec: { files: { "a.yaml": spec(), "b.yaml": spec() }, entry: "b.yaml" } })).body.issues[0].file, "b.yaml");
+  });
+
+  it("takes GraphQL, as one text or several files", async () => {
+    const one = await s.call("/v1/diff", { base: "type Query { a: Int, b: Int }", spec: "type Query { a: Int }" });
+    assert.deepEqual([one.body.pass, one.body.changes.length], [false, 1]);
+    const two = await s.call("/v1/check", { spec: { files: { "q.graphql": "type Query { a: Thing }", "t.graphql": "type Thing { id: ID }" } } });
+    assert.deepEqual([two.body.api.format, two.body.summary.errors], ["graphql", 0]);
+    assert.equal((await s.call("/v1/diff", { base: "type Query { a: Int }", spec: spec() })).status, 422);
+  });
+
+  it("never reads files or addresses that a description names", async () => {
+    const r = await s.call("/v1/check", spec(`components: { schemas: { A: { $ref: "file://${MAIN}" }, B: { $ref: "../../../../etc/hosts" }, C: { $ref: "${s.url}/openapi.json" } } }\n`));
+    assert.equal(r.status, 200);
+    assert.ok(r.body.issues.filter((i: Json) => i.rule === "oas3.1/ref-resolvable").length >= 2, JSON.stringify(r.body.issues));
+    assert.doesNotMatch(s.output(), /GET \/openapi\.json/);
+  });
+
+  it("says what is wrong with a request", async () => {
+    const cases: [string, unknown, number, RegExp, Record<string, string>?][] = [
+      ["/v1/precheck", { spec: spec(), bsae: spec() }, 400, /unknown field "bsae"; precheck takes spec, base, api/],
+      ["/v1/check?apii=x", spec(), 400, /unknown field "apii"/],
+      ["/v1/check?apii=x", { spec: spec() }, 400, /unknown field "apii"/],
+      ["/v1/check", {}, 400, /"spec" is missing/],
+      ["/v1/check", [], 400, /send a JSON object/],
+      ["/v1/check", { spec: { openapi: "3.1.0" } }, 400, /as text/],
+      ["/v1/check", { spec: { files: { "../a.yaml": "" } } }, 400, /relative path/],
+      ["/v1/check", { spec: { files: { "a.yaml": 1 } } }, 400, /text of the file/],
+      ["/v1/check", { spec: { files: { "a.yaml": spec() }, entry: "toString" } }, 400, /name of one of its files/],
+      ["/v1/diff", { spec: spec() }, 400, /"base" is missing/],
+      ["/v1/check", "hello", 422, /not an OpenAPI/],
+      ["/v1/check", "{", 400, /not valid JSON/, { "content-type": "application/json" }],
+      ["/v1/check", "a=1", 415, /application\/yaml/, { "content-type": "application/x-www-form-urlencoded" }],
+      ["/v1/nothing", "a", 404, /nothing at/],
+      ["/v1/toString", "a", 404, /nothing at/],
+      ["/v1/rules", "a", 405, /takes GET/],
+      ["/v1/check", undefined, 405, /takes POST/],
+    ];
+    for (const [path, body, status, detail, headers] of cases) {
+      const r = await s.call(path, body, headers);
+      assert.deepEqual([r.status, r.type], [status, "application/problem+json"], `${path} ${JSON.stringify(body)}: ${JSON.stringify(r.body)}`);
+      assert.match(r.body.detail, detail);
+      follows("Problem", r.body);
+    }
+  });
+
+  it("lists its rules, and is healthy", async () => {
+    const r = await s.call("/v1/rules");
+    follows("RuleList", r.body);
+    assert.ok(r.body.rules.some((x: Json) => x.source === "recommended") && r.body.rules.some((x: Json) => x.source === "built-in"));
+    follows("Health", (await s.call("/healthz")).body);
+    assert.equal((await s.call("/openapi.json")).body.openapi, "3.1.0");
+  });
+
+  it("only answers to localhost without a token", async () => {
+    const status = await new Promise((resolve, reject) => httpRequest(`${s.url}/v1/rules`, { headers: { host: "evil.test" } }, (res) => (res.resume(), resolve(res.statusCode))).on("error", reject).end());
+    assert.equal(status, 403);
+  });
+
+  it("answers many requests at the same time, each with its own result", async () => {
+    const answers = await Promise.all(Array.from({ length: 40 }, (_, i) => s.call("/v1/diff", { spec: spec("", i + 1), base: spec("", i + 2) })));
+    answers.forEach((a, i) => assert.match(a.body.changes[0].message, new RegExp(`from ${i + 2} to ${i + 1}$`)));
+  });
+
+  it("finishes what it is doing when it is told to stop", async () => {
+    const last = s.call("/v1/check", spec());
+    await new Promise((r) => setTimeout(r, 5));
+    s.proc.kill("SIGTERM");
+    assert.equal((await last).status, 200);
+    if (s.proc.exitCode === null) await new Promise((r) => s.proc.on("exit", r));
+    assert.equal(s.proc.exitCode, 0, s.output());
+  });
+});
+
+describe("apiward serve: a team's rules", () => {
+  it("uses the folder's rules, per API too, and what its waivers accept", async () => {
+    const s = await start(
+      {
+        "rules/.apiward.yaml": `${RULE}apis:\n  old: { entry: not-here.yaml, rules: { acme/summary: warn } }\n`,
+        "rules/.apiward/waivers.yaml": '- { change: constraint-tightened, api: accepted, subject: "*", reason: Nobody uses it }\n',
+      },
+      ["--config", "rules"],
+    );
+    const pass = async (api: string) => (await s.call("/v1/check", { spec: spec(), api })).body.pass;
+    assert.deepEqual([await pass("new"), await pass("old")], [false, true]);
+    const diff = async (api: string) => (await s.call("/v1/diff", { spec: spec("", 5), base: spec("", 10), api })).body;
+    assert.deepEqual([(await diff("other")).pass, (await diff("accepted")).pass, (await diff("accepted")).changes[0].accepted], [false, true, { reason: "Nobody uses it" }]);
+    const rules = (await s.call("/v1/rules")).body;
+    assert.deepEqual(rules.rules.filter((r: Json) => r.source === "custom").map((r: Json) => [r.id, r.severity]), [["acme/summary", "error"]]);
+    assert.deepEqual([rules.apis, rules.rules.some((r: Json) => r.source === "recommended")], [["old"], false]);
+  });
+
+  it("picks up new rules, and keeps the last good ones when there is a mistake", async () => {
+    const s = await start({ ".apiward.yaml": RULE }, ["--timeout", "2", "--workers", "1"]);
+    const errors = async () => (await s.call("/v1/check", spec())).body.summary.errors;
+    const state = async () => (await s.call("/healthz")).body.rules;
+    const { revision } = await state();
+    assert.equal(await errors(), 1);
+
+    s.write(".apiward.yaml", RULE.replace("truthy", "no-such-function"));
+    await s.until(/have a mistake[^]*no-such-function/);
+    assert.deepEqual([await errors(), await state()], [1, { revision, upToDate: false }]);
+    assert.match((await s.call("/v1/rules")).body.mistakes[0], /^\.apiward\.yaml:\d+:\d+: .*no-such-function/);
+
+    // Also in a worker that starts while the mistake is there
+    const slow = spec(`components: { schemas: { A: { type: string, pattern: "^(a+)+$", example: "${"a".repeat(60)}!" } } }\n`);
+    const stopped = await s.call("/v1/check", slow);
+    assert.deepEqual([stopped.status, stopped.type], [504, "application/problem+json"]);
+    assert.equal(await errors(), 1);
+
+    s.write(".apiward.yaml", RULE.replace("severity: error", "severity: warn"));
+    await s.until(/Rules loaded again/);
+    assert.equal(await errors(), 0);
+    assert.notEqual((await state()).revision, revision);
+    s.write(".apiward.yaml", RULE);
+    await s.until(/Rules loaded again[^]*Rules loaded again/);
+    assert.deepEqual(await state(), { revision, upToDate: true }, "the same rules have the same revision");
+  });
+
+  it("runs rules in TypeScript, from the copy it took", { skip: sandboxUnsupported() }, async () => {
+    const rule = (word: string) => `export default { id: "acme/title", category: "naming", severity: "error", why: "w", docs: "https://acme.test", given: "$.info", check(value: { title: string }, ctx: any) { if (value.title !== "${word}") ctx.report({ message: "not ${word}" }); } };\n`;
+    const s = await start({ ".apiward.yaml": "extends: []\nrules:\n  acme/title: { module: ./title.ts }\n", "title.ts": rule("Shop") });
+    const messages = async () => (await s.call("/v1/check", spec())).body.issues.map((i: Json) => i.message);
+    assert.deepEqual(await messages(), ["not Shop"]);
+    s.write("title.ts", "export default {");
+    await s.until(/have a mistake[^]*title\.ts/);
+    assert.deepEqual(await messages(), ["not Shop"]);
+    s.write("title.ts", rule("Orders"));
+    await s.until(/Rules loaded again/);
+    assert.deepEqual(await messages(), []);
+  });
+
+  it("doesn't start with rules that have a mistake", async () => {
+    await assert.rejects(start({ ".apiward.yaml": "rulez: {}\n" }), /exit code 3\).*rulez/s);
+    await assert.rejects(start({}, ["--port", "x"]), /--port must be a whole number/);
+    await assert.rejects(start({}, ["--config", "nowhere"]), /config file not found/);
+  });
+});
+
+describe("apiward serve: protection", () => {
+  it("asks for the token, except for its health and description", async () => {
+    const s = await start({}, [], { APIWARD_TOKEN: "secret-1" });
+    for (const authorization of ["", "Bearer wrong", "Basic secret-1"]) {
+      const r = await s.call("/v1/check", spec(), { authorization });
+      assert.deepEqual([r.status, r.headers.get("www-authenticate")], [401, "Bearer"]);
+    }
+    assert.equal((await s.call("/v1/check", spec(), { authorization: "Bearer secret-1" })).status, 200);
+    assert.deepEqual([(await s.call("/healthz")).status, (await s.call("/openapi.json")).body.security], [200, [{ token: [] }]]);
+    assert.doesNotMatch(s.output(), /secret-1/);
+  });
+
+  it("refuses what is too large, whether or not the size was announced", async () => {
+    const s = await start({}, ["--max-body", "1"]);
+    const large = "x".repeat(1024 * 1024 + 1);
+    const announced = await fetch(`${s.url}/v1/check`, { method: "POST", headers: { "content-type": "application/yaml" }, body: large }).then((r) => r.status, () => 413);
+    assert.equal(announced, 413);
+    const status = await new Promise((resolve, reject) => {
+      const req = httpRequest(`${s.url}/v1/check`, { method: "POST", headers: { "content-type": "application/yaml", "transfer-encoding": "chunked" } }, (res) => (res.resume(), resolve(res.statusCode)));
+      req.on("error", reject);
+      req.write(large);
+      req.end();
+    });
+    assert.equal(status, 413);
+    assert.equal((await s.call("/v1/check", spec())).status, 200);
+  });
+
+  it("survives a description that is nested very deeply", async () => {
+    const s = await start();
+    const r = await s.call("/v1/check", { spec: `{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"x-a":${"[".repeat(200_000)}${"]".repeat(200_000)}}` });
+    assert.ok(r.status === 200 || r.status === 422, JSON.stringify(r.body).slice(0, 300));
+    assert.equal((await s.call("/v1/check", spec())).status, 200);
+  });
+});
