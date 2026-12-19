@@ -95,6 +95,7 @@ Options for serve:
   --max-body <MB>              Largest request (default: 32)
   --workers <number>           How many requests are checked at the same time
   APIWARD_TOKEN                If this variable is set, requests need "Authorization: Bearer <token>"
+                               (for OAuth 2, use service.oauth2 in the config)
 
 Options for import spectral:
   --output <folder>            Where to write the pack (default: spectral-rules)

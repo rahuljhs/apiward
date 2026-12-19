@@ -73,8 +73,8 @@ rules:
 `;
 
 describe("apiward serve: the service describes itself", () => {
-  for (const token of [false, true]) {
-    it(`in a description without problems (${token ? "with" : "without"} a token)`, async () => {
+  for (const token of [false, true, { scopes: ["apiward.check"], tokenUrl: "https://id.acme.io/token" }, { scopes: [] }]) {
+    it(`in a description without problems (token: ${JSON.stringify(token)})`, async () => {
       const text = JSON.stringify(describeService("1.0.0", token));
       const result = await check([{ id: "a", entry: "mem:///openapi.json" }], { host: new MemoryHost({ "mem:///openapi.json": text }), packs: [openapiPack], recommended: true });
       assert.deepEqual(result.apis[0]?.toolErrors, []);

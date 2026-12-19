@@ -1,4 +1,4 @@
-/** `apiward serve`: the checks over HTTP, with a team's own rules. It stores nothing and makes no requests. */
+/** `apiward serve`: the checks over HTTP, with a team's own rules. It stores nothing, and only asks the identity provider for its keys. */
 import { createHash, timingSafeEqual } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -11,6 +11,7 @@ import { VERSION } from "../runner.ts";
 import { Inputs, nextChange } from "../watch.ts";
 import { describeService } from "./description.ts";
 import { OPERATIONS, type Operation } from "./operations.ts";
+import { oauth, OAuthProblem, type OAuth } from "./oauth.ts";
 import { Pool, type Ready } from "./pool.ts";
 import { problemBody, RequestProblem } from "./problem.ts";
 import { takeSnapshot, type Snapshot } from "./snapshot.ts";
@@ -59,6 +60,9 @@ export async function serve(options: ServeOptions): Promise<number> {
     for (const n of current.ready.notes) process.stderr.write(`apiward: ${n}\n`);
   };
 
+  const serviceSettings = () => JSON.stringify(current.snapshot.config?.service ?? {});
+  let settings = "";
+
   const follow = async (inputs: Inputs) => {
     for (;;) {
       await nextChange(inputs, stop.signal);
@@ -67,6 +71,7 @@ export async function serve(options: ServeOptions): Promise<number> {
       try {
         await load(inputs);
         mistakes = [];
+        if (serviceSettings() !== settings) process.stderr.write("apiward: a change under service: in the config needs a restart of the service\n");
         say(`Rules loaded again: revision ${current.snapshot.revision}`);
       } catch (err) {
         if (stop.signal.aborted) return;
@@ -81,7 +86,8 @@ export async function serve(options: ServeOptions): Promise<number> {
   // Requests
 
   const secret = options.token === undefined ? undefined : digest(options.token);
-  const description = `${JSON.stringify(describeService(VERSION, options.token !== undefined), null, 2)}\n`;
+  let auth: OAuth | undefined;
+  const open = () => secret === undefined && auth === undefined;
   let held = 0; // bytes of requests that aren't answered yet
   let waiting = 0;
 
@@ -104,14 +110,14 @@ export async function serve(options: ServeOptions): Promise<number> {
   };
   const busy = () => new RequestProblem(503, "there are too many requests at the moment; try again soon", { "retry-after": "2", connection: "close" });
 
-  const respond = async (req: IncomingMessage, signal: AbortSignal): Promise<Answer> => {
+  const respond = async (req: IncomingMessage, signal: AbortSignal, who: { client?: string | undefined }): Promise<Answer> => {
     const url = new URL(req.url ?? "/", "http://service");
     const path = url.pathname;
     const allow = (method: string) => {
       if (req.method !== method && !(method === "GET" && req.method === "HEAD")) throw new RequestProblem(405, `${path} takes ${method}`, { allow: method === "GET" ? "GET, HEAD" : method });
     };
     // Without a token, a web page could point its own name at this computer to get in
-    if (secret === undefined && LOOPBACK.test(options.host) && !LOOPBACK.test((req.headers.host ?? "").replace(/:\d+$/, ""))) {
+    if (open() && LOOPBACK.test(options.host) && !LOOPBACK.test((req.headers.host ?? "").replace(/:\d+$/, ""))) {
       throw new RequestProblem(403, "this service only answers to localhost; set APIWARD_TOKEN or --host to use another name");
     }
     if (path === "/healthz") {
@@ -120,9 +126,11 @@ export async function serve(options: ServeOptions): Promise<number> {
     }
     if (path === "/openapi.json") {
       allow("GET");
-      return { status: 200, type: "application/json", body: description };
+      const scopes = current.snapshot.config?.service.oauth2?.scopes ?? [];
+      return json(200, describeService(VERSION, auth !== undefined ? { scopes, ...(auth.tokenUrl !== undefined ? { tokenUrl: auth.tokenUrl } : {}) } : secret !== undefined));
     }
-    if (secret !== undefined) {
+    if (auth !== undefined) who.client = await auth.check(req.headers.authorization);
+    else if (secret !== undefined) {
       const given = /^Bearer +(\S+) *$/i.exec(req.headers.authorization ?? "")?.[1];
       if (given === undefined || !timingSafeEqual(digest(given), secret)) throw new RequestProblem(401, 'send "Authorization: Bearer <token>" with the token of this service', { "www-authenticate": "Bearer", connection: "close" });
     }
@@ -158,9 +166,10 @@ export async function serve(options: ServeOptions): Promise<number> {
     const start = performance.now();
     const gone = new AbortController();
     res.on("close", () => gone.abort());
+    const who: { client?: string | undefined } = {};
     let answer: Answer;
     try {
-      answer = await respond(req, gone.signal);
+      answer = await respond(req, gone.signal, who);
     } catch (err) {
       const known = err instanceof RequestProblem ? err : undefined;
       if (known === undefined && !gone.signal.aborted) process.stderr.write(`apiward: internal error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
@@ -173,7 +182,7 @@ export async function serve(options: ServeOptions): Promise<number> {
     }
     const path = (req.url ?? "/").split("?")[0] as string;
     if (path === "/healthz" && answer.status === 200) return; // asked every few seconds
-    say(`${new Date().toISOString()} ${req.method} ${JSON.stringify(path).slice(1, -1)} ${res.destroyed && !res.writableFinished ? "cancelled" : answer.status}${answer.pass === undefined ? "" : answer.pass ? " pass" : " fail"} ${Math.round(performance.now() - start)} ms`);
+    say(`${new Date().toISOString()} ${req.method} ${JSON.stringify(path).slice(1, -1)} ${res.destroyed && !res.writableFinished ? "cancelled" : answer.status}${answer.pass === undefined ? "" : answer.pass ? " pass" : " fail"} ${Math.round(performance.now() - start)} ms${who.client === undefined ? "" : ` ${who.client}`}`);
   });
 
   // -------------------------------------------------------------------------
@@ -181,6 +190,14 @@ export async function serve(options: ServeOptions): Promise<number> {
   try {
     const inputs = new Inputs();
     await load(inputs);
+    settings = serviceSettings();
+    const oauth2 = current!.snapshot.config?.service.oauth2;
+    if (oauth2 !== undefined) {
+      if (secret !== undefined) throw new ServeProblem("the config has service.oauth2, and APIWARD_TOKEN is set; use one of them");
+      auth = await oauth(oauth2, { warn: (message) => void process.stderr.write(`apiward: ${message}\n`) }).catch((err: unknown) => {
+        throw err instanceof OAuthProblem ? new ServeProblem(err.message) : err;
+      });
+    }
     const stopped = new Promise<void>((resolve) => {
       for (const name of ["SIGINT", "SIGTERM"] as const) process.once(name, () => resolve());
     });
@@ -193,7 +210,8 @@ export async function serve(options: ServeOptions): Promise<number> {
     const { address, port, family } = server.address() as AddressInfo;
     say(`Apiward ${VERSION} is listening on http://${family === "IPv6" ? `[${address}]` : address}:${port}`);
     say(options.config === undefined ? "Rules: built-in and recommended (no .apiward.yaml found; --config names one)" : `Rules: ${displayPath(pathToFileURL(options.config).href, process.cwd())}, revision ${current!.snapshot.revision}`);
-    if (secret === undefined && !LOOPBACK.test(options.host)) process.stderr.write("apiward: other computers may be able to use this service without a token; set APIWARD_TOKEN to ask for one\n");
+    if (oauth2 !== undefined) say(`Requests need an access token from ${oauth2.issuer}`);
+    if (open() && !LOOPBACK.test(options.host)) process.stderr.write("apiward: other computers may be able to use this service without a token; set APIWARD_TOKEN, or service.oauth2 in the config, to ask for one\n");
     if (options.config !== undefined) follow(inputs).catch((err: unknown) => void (stop.signal.aborted || process.stderr.write(`apiward: changes to the rules are no longer picked up: ${String(err)}\n`)));
 
     await stopped;
