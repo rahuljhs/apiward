@@ -47,6 +47,7 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] GitHub Action ([action/](action/README.md)): rules and breaking changes on PRs, one updating comment, annotations, SARIF upload
 - [ ] GitLab template, Docker image, JUnit
 - [x] Spectral ruleset import (`apiward import spectral`)
+- [ ] New-user test: run `init`, `check` and `diff` on the real history of about 10 open-source projects that publish an API description (locally, nothing is posted to them), and fix what is confusing, noisy or wrong
 
 ## Phase 5: v1.2, reviewers and the web (playground moved ahead of Phase 4, 2026-12-18)
 - [x] Static web playground on GitHub Pages: drop a folder, paste or open by URL; config, custom rules, waivers, baselines, share links, SARIF; browser-tested in CI (D2) ✔
