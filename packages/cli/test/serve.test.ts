@@ -342,3 +342,15 @@ describe("apiward serve: protection", () => {
     assert.equal((await s.call("/v1/check", spec())).status, 200);
   });
 });
+
+describe("apiward serve: the report of a precheck", () => {
+  it("says what failed, where, and what to do", async () => {
+    const s = await start({ ".apiward.yaml": `${RULE}gate: { mandatory: [acme/summary, breaking-changes] }\n` });
+    const r = await s.call("/v1/precheck", { api: "orders", spec: spec("", 5), base: spec("", 10) });
+    assert.match(r.body.report, /^✖ orders did not pass\n\nacme\/summary\n  openapi\.yaml:\d+:\d+  Operations need a summary\n\nBreaking changes\n  openapi\.yaml:\d+:\d+  .*from 10 to 5\n  If it is intended, /);
+    const paths = Array.from({ length: 12 }, (_, i) => `  /x${i}: { get: { responses: { "200": { description: OK } } } }`).join("\n");
+    assert.match((await s.call("/v1/precheck", { spec: `${spec()}${paths}\n` })).body.report, /^✖ The API did not pass\n\nacme\/summary\n(?:  openapi.*\n){10}  … and 3 more\n/);
+    const fine = await s.call("/v1/precheck", { spec: spec().replace("operationId", "summary: List\n      operationId") });
+    assert.equal(fine.body.report, "✔ The API passed\n");
+  });
+});

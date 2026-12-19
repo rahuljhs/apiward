@@ -13,7 +13,7 @@ const LOCKED = /^(?:oas\d(?:\.\d)?|swagger2|asyncapi\d|graphql|arazzo\d|proto)\/
 const ID = /^[a-z0-9][a-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 const RULE_KEYS = new Set([
-  "category", "formats", "severity", "message", "why", "howToFix", "description", "docs", "given", "then", "resolved", "fix", "examples", "tests", "recommended",
+  "category", "formats", "versions", "severity", "message", "why", "howToFix", "description", "docs", "given", "then", "resolved", "fix", "examples", "tests", "recommended",
 ]);
 const THEN_KEYS = new Set(["field", "function", "args", "functionOptions"]);
 
@@ -200,6 +200,10 @@ function compileOne(
       formats = f as string[];
     }
   }
+  const versions = d["versions"];
+  if (versions !== undefined && !(Array.isArray(versions) && versions.length > 0 && versions.every((v) => typeof v === "string" && /^\d+(\.\d+)*$/.test(v)))) {
+    fail(["versions"], '"versions" must be a list of versions in quotes, e.g. ["3.0", "3.1"], or ["3"] for all that start with 3');
+  }
   for (const k of ["why", "howToFix", "description", "docs"] as const) {
     if (d[k] !== undefined && typeof d[k] !== "string") fail([k], `"${k}" must be a string`);
   }
@@ -217,6 +221,7 @@ function compileOne(
     ...(typeof d["howToFix"] === "string" ? { howToFix: d["howToFix"] } : {}),
     docs: typeof d["docs"] === "string" ? d["docs"] : "",
     ...(formats ? { formats } : {}),
+    ...(versions !== undefined ? { versions: versions as string[] } : {}),
   };
   const resolved = d["resolved"] !== false;
   const template = message as string;

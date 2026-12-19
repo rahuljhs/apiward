@@ -19,6 +19,8 @@ export interface RuleMeta {
   readonly docs: string;
   /** Formats the rule applies to; omit for all (ADR 0007). */
   readonly formats?: readonly string[];
+  /** Versions of the format it applies to, such as "3.1", or "3" for all that start with it; omit for all. */
+  readonly versions?: readonly string[];
   /** Compliance rules are locked: they can be waived, never turned off (FR-SC-5). */
   readonly locked?: boolean;
 }

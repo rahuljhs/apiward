@@ -118,7 +118,7 @@ export function convertRuleset(uri: string, from: RulesetFiles, options: { reado
         if (severity !== "off") builtIn.push(name);
       } else if (severity !== "off") {
         if (b.definition !== undefined) {
-          rules.set(`${options.namespace}/${name}`, { ...b.definition, severity, formats: ["openapi"] });
+          rules.set(`${options.namespace}/${name}`, { ...b.definition, severity, formats: ["openapi"], ...(name.startsWith("oas3") ? { versions: ["3"] } : {}) });
           builtIn.push(name);
         } else skip(name, b.missing ?? "no equivalent");
       }
@@ -225,15 +225,15 @@ const CORE = new Set(["truthy", "falsy", "defined", "undefined", "pattern", "cas
 function convertRule(name: string, rule: Loaded, namespace: string, baseUri: string, notes: Set<string>): Map<string, unknown> {
   const d = rule.definition;
   const formats = list(d["formats"]).map((f) => String(f).replace(/[._-]/g, ""));
-  const oas3 = formats.filter((f) => /^oas3/.test(f));
-  if (formats.length > 0 && oas3.length === 0) {
-    throw new Unsupported(formats.every((f) => f === "oas2") ? "only for Swagger 2.0; an imported rule would run on every OpenAPI version" : `for ${formats.join(", ")}, which Apiward doesn't check yet`);
-  }
-  if (oas3.length > 0 && !oas3.includes("oas3")) notes.add(`${name} was written for ${oas3.join(", ")} only; here it runs on every OpenAPI 3 version`);
+  const openapi = formats.filter((f) => /^oas[23]/.test(f));
+  if (formats.length > 0 && openapi.length === 0) throw new Unsupported(`for ${formats.join(", ")}, which Apiward doesn't check yet`);
+  let versions = [...new Set(openapi.map((f) => ({ oas2: "2.0", oas3: "3" })[f] ?? f.slice(3).split("").join(".")))].sort();
+  if (versions.includes("2.0") && versions.includes("3")) versions = [];
+  const family = versions.length === 1 && versions[0] === "2.0" ? 2 : 3;
 
   const thens = list(d["then"]).filter(isMap);
   if (thens.length === 0) throw new Unsupported('no "then"');
-  const places = list(d["given"]).flatMap((g) => expand(String(g), rule.aliases, []));
+  const places = list(d["given"]).flatMap((g) => expand(String(g), rule.aliases, family, []));
   if (places.length === 0) throw new Unsupported('no "given"');
   const paths = places.map((p) => translatePath(p));
   for (const p of paths) for (const n of p.notes) notes.add(`${name}: ${n}`);
@@ -253,6 +253,7 @@ function convertRule(name: string, rule: Loaded, namespace: string, baseUri: str
     ...(description !== undefined ? { description } : {}),
     severity: rule.severity,
     formats: ["openapi"],
+    ...(versions.length > 0 ? { versions } : {}),
     ...(typeof d["documentationUrl"] === "string" ? { docs: d["documentationUrl"] } : {}),
     ...(d["resolved"] === false ? { resolved: false } : {}),
   };
@@ -274,7 +275,7 @@ function convertRule(name: string, rule: Loaded, namespace: string, baseUri: str
 }
 
 /** Replace a leading `#Alias` with its paths. */
-function expand(given: string, aliases: Json, inside: readonly string[]): string[] {
+function expand(given: string, aliases: Json, family: 2 | 3, inside: readonly string[]): string[] {
   const m = /^#([A-Za-z][\w-]*)(.*)$/s.exec(given.trim());
   if (m === null) return [given];
   const [, name, rest] = m as unknown as [string, string, string];
@@ -283,11 +284,11 @@ function expand(given: string, aliases: Json, inside: readonly string[]): string
   if (target === undefined) throw new Unsupported(`unknown alias #${name}`);
   if (isMap(target)) {
     const variants = list(target["targets"]).filter(isMap);
-    const pick = variants.filter((v) => list(v["formats"]).some((f) => /^oas3/.test(String(f))));
-    if (pick.length === 0) throw new Unsupported(`alias #${name} has no OpenAPI 3 variant`);
+    const pick = variants.filter((v) => list(v["formats"]).some((f) => String(f).startsWith(`oas${family}`)));
+    if (pick.length === 0) throw new Unsupported(`alias #${name} has no ${family === 2 ? "Swagger 2.0" : "OpenAPI 3"} variant`);
     target = pick.flatMap((v) => list(v["given"]));
   }
-  return list(target).flatMap((t) => expand(`${String(t)}${rest}`, aliases, [...inside, name]));
+  return list(target).flatMap((t) => expand(`${String(t)}${rest}`, aliases, family, [...inside, name]));
 }
 
 function convertThen(t: Json, custom: ReadonlySet<string>): Json {
@@ -372,7 +373,7 @@ export function renderPack(c: Conversion, options: { readonly source: string; re
     }
     lines.push("", `  ${JSON.stringify(id)}:`);
     for (const [k, v] of Object.entries(def)) {
-      if (Array.isArray(v) && k !== "formats") lines.push(`    ${k}:`, ...v.map((x) => `      - ${JSON.stringify(x)}`));
+      if (Array.isArray(v) && k !== "formats" && k !== "versions") lines.push(`    ${k}:`, ...v.map((x) => `      - ${JSON.stringify(x)}`));
       else lines.push(`    ${k}: ${typeof v === "string" && /^[a-z]+$/.test(v) ? v : JSON.stringify(v)}`);
     }
   }

@@ -702,6 +702,7 @@ function runExplain(args: string[]): number {
       `  Category:  ${meta.category}${meta.locked ? " (locked: can be waived, not turned off)" : ""}`,
       `  Severity:  ${severity}`,
       ...(meta.formats ? [`  Formats:   ${meta.formats.join(", ")}`] : []),
+      ...(meta.versions ? [`  Versions:  ${meta.versions.join(", ")}`] : []),
       "",
       `  Why it matters: ${meta.why}`,
       ...(meta.howToFix !== undefined ? ["", `  How to fix: ${meta.howToFix}`] : []),

@@ -91,7 +91,7 @@ describe("import spectral: rulesets", () => {
       const known = new Set([...c.converted.values(), ...c.skipped.map((s) => s.rule)]);
       assert.deepEqual(own.filter((r) => !known.has(r)), []);
     }
-    assert.deepEqual(counts, { adidas: 11, azure: 25, digitalocean: 10 });
+    assert.deepEqual(counts, { adidas: 14, azure: 39, digitalocean: 10 });
   });
 
   it("every built-in mapping points to a rule that exists, and every definition compiles", () => {
@@ -140,6 +140,9 @@ rules:
   both: { given: $.info, then: [{ field: "@key", function: casing, functionOptions: { type: camel } }, { field: title, function: truthy }] }
   js: { given: $, then: { function: mine } }
   two: { given: $, formats: [oas2], then: { function: truthy } }
+  three: { given: $, formats: [oas3.0, oas3_1], then: { function: truthy } }
+  any: { given: $, formats: [oas2, oas3], then: { function: truthy } }
+  async: { given: $, formats: [asyncapi2], then: { function: truthy } }
   remote: { given: $, then: { function: schema, functionOptions: { schema: { $ref: "https://example.com/s.json" } } } }
   tuple: { given: $, then: { function: schema, functionOptions: { schema: { items: [{}] } } } }
   wrong: { given: $, then: { function: casing, functionOptions: { type: nope } } }
@@ -149,7 +152,9 @@ rules:
     assert.ok(c.rules.has("acme/both") && c.rules.has("acme/both-keys"));
     const r = reasons(c);
     assert.match(r["js"]!, /JavaScript function mine/);
-    assert.match(r["two"]!, /Swagger 2\.0/);
+    const versions = (name: string) => (c.rules.get(`acme/${name}`) as { versions?: string[] }).versions;
+    assert.deepEqual([versions("two"), versions("three"), versions("any")], [["2.0"], ["3.0", "3.1"], undefined]);
+    assert.match(r["async"]!, /asyncapi2/);
     assert.match(r["remote"]!, /example\.com/);
     assert.match(r["tuple"]!, /prefixItems/);
     assert.match(r["wrong"]!, /"type" must be one of/);

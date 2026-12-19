@@ -159,7 +159,7 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
   const recommended = options.recommended === true ? (pack.recommended?.(version) ?? []) : [];
   const optional = [...new Set(options.optional ?? [])].flatMap((name) => pack.optional?.[name]?.(version) ?? []);
   const rules = [...pack.compliance(version), ...recommended, ...optional, ...(options.rules ?? []), ...(api.rules ?? [])].filter(
-    (r) => r.meta.formats === undefined || r.meta.formats.includes(pack.id),
+    (r) => (r.meta.formats === undefined || r.meta.formats.includes(pack.id)) && (r.meta.versions === undefined || r.meta.versions.some((v) => version === v || version.startsWith(`${v}.`))),
   );
   const overrides = mergeOverrides(options.overrides, api.overrides);
   const walked = walk(graph, entry, pack, version, rules, context, reporter, { id: api.id, format: pack.id, version }, overrides);

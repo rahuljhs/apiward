@@ -97,6 +97,7 @@ const schemas: Json = {
       pass: boolean("Whether the API can be deployed: no mandatory rule fails. Without a `gate` in the config, that is no errors and no breaking changes"),
       reasons: list({ type: "string" }, "Why it did not pass, in short"),
       advice: list({ type: "string" }, "What to do about it"),
+      report: string("The same as a text to print: what failed, where, and what to do"),
       notChecked: list({ type: "string" }, "What is mandatory but could not be checked: `breaking-changes` when there is no `base`"),
       gate: {
         description: "What decided, from `gate` in the config. Null without one",
@@ -178,8 +179,9 @@ const schemas: Json = {
             why: string("Why it exists"),
             docs: string("Where to read more"),
             formats: list({ type: "string" }, "Formats that it is for; all of them if missing"),
+            versions: list({ type: "string" }, "Versions of the format that it is for; all of them if missing"),
           },
-          ["formats"],
+          ["formats", "versions"],
         ),
         "The rules in use",
       ),

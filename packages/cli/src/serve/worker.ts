@@ -35,6 +35,7 @@ export interface RuleInfo {
   readonly why: string;
   readonly docs: string;
   readonly formats?: readonly string[];
+  readonly versions?: readonly string[];
 }
 
 export type FromWorker =
@@ -77,6 +78,7 @@ async function list({ run, config }: { run: ProjectRun; config?: ProjectConfig }
           why: m.why,
           docs: m.docs,
           ...(m.formats !== undefined ? { formats: m.formats } : {}),
+          ...(m.versions !== undefined ? { versions: m.versions } : {}),
         };
       })
       .sort((a, b) => (a.id < b.id ? -1 : 1));

@@ -49,7 +49,7 @@ function decodePointer(p: string): Seg[] {
 
 function definitionOf(m: RuleModule): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const k of ["id", "category", "severity", "why", "howToFix", "docs", "formats", "given"]) if (m[k] !== undefined) out[k] = structuredClone(m[k]);
+  for (const k of ["id", "category", "severity", "why", "howToFix", "docs", "formats", "versions", "given"]) if (m[k] !== undefined) out[k] = structuredClone(m[k]);
   return out;
 }
 
