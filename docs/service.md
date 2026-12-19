@@ -1,6 +1,6 @@
 # Apiward as a service
 
-`apiward serve` offers the checks over HTTP, so that other systems can use them: a pipeline that deploys to an API gateway, a developer portal, or a tool that isn't written for Node. You run it yourself. It stores nothing and makes no requests of its own.
+`apiward serve` offers the checks over HTTP, so that other systems can use them: a pipeline that deploys to an API gateway, a developer portal, or a tool that isn't written for Node. You run it yourself. It stores nothing. The only requests it makes are for the keys of your identity provider, if you [use OAuth 2](#oauth-2).
 
 ```bash
 npx apiward serve                          # http://127.0.0.1:8080, built-in and recommended rules
@@ -166,13 +166,58 @@ If your style guide is a Spectral ruleset, [use it as it is](from-spectral.md#us
 
 Rules in TypeScript need Node 26 or later, as they do elsewhere.
 
+## Who can use it
+
+| | Set | Requests need |
+|---|---|---|
+| Everyone who can reach it | nothing | nothing. By default, that is only this computer |
+| Who has the shared token | `APIWARD_TOKEN` | `Authorization: Bearer <that token>` |
+| Who gets a token from your identity provider | `service.oauth2` in the config | `Authorization: Bearer <access token>` |
+
+`/healthz` and `/openapi.json` need no token in any case. Use one of the two: with both set, the service doesn't start.
+
+### OAuth 2
+
+Each team has its own client at your identity provider (Keycloak, Okta, Entra ID, Auth0 and so on), and you add or remove teams there. Apiward only needs to know which tokens to accept:
+
+```yaml
+# .apiward.yaml of the service
+service:
+  oauth2:
+    issuer: https://login.acme.io/realms/acme
+    audience: apiward
+    scopes: [apiward.check]
+```
+
+| Field | |
+|---|---|
+| `issuer` | The provider's address, exactly as in the `iss` field of its tokens |
+| `audience` | What the token must have in `aud`. Without it, a token for any other service of yours would work here too |
+| `scopes` | Optional. The token must have all of them, in `scope`, `scp` or `roles` |
+
+A pipeline gets a token with its own client, and sends it like the shared one:
+
+```bash
+token=$(curl -sS --fail -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=client_credentials -d scope=apiward.check \
+  https://login.acme.io/realms/acme/protocol/openid-connect/token | jq -r .access_token)
+curl -sS -H "Authorization: Bearer $token" -H "Content-Type: application/yaml" \
+  --data-binary @openapi.yaml https://apiward.acme.io/v1/precheck
+```
+
+- The provider must give out **JWT** access tokens (RFC 9068) and publish its metadata at `/.well-known/openid-configuration` or `/.well-known/oauth-authorization-server`. Opaque tokens aren't supported.
+- An answer of 401 says what is wrong with the token, 403 which scope is missing.
+- The log names the client of each request, so you can see which team it was.
+- The keys are read again every 10 minutes, and when a token has a new one. If the provider is down, the keys that are known stay in use. If it was down from the start, the answer is 503 until it is back.
+- The address must be `https://`, except for localhost. For a certificate of your own, set `NODE_EXTRA_CA_CERTS` to its file.
+- A change under `service:` needs a restart, so a change of the rules can never open the service.
+
 ## Settings
 
 | Option | Default | |
 |---|---|---|
 | `--port` | 8080 | |
 | `--host` | 127.0.0.1 | Only this computer can reach it. `0.0.0.0` lets others in |
-| `APIWARD_TOKEN` (variable) | none | Requests then need `Authorization: Bearer <token>`, except for `/healthz` and `/openapi.json` |
+| `APIWARD_TOKEN` (variable) | none | The shared token: see [Who can use it](#who-can-use-it) |
 | `--config` | the closest `.apiward.yaml` | A file, or the folder it is in |
 | `--context` | from the config | [Severity context](configuration.md), such as `ci` |
 | `--timeout` | 30 | Seconds until a request is stopped |
@@ -181,4 +226,4 @@ Rules in TypeScript need Node 26 or later, as they do elsewhere.
 
 Most descriptions are checked in milliseconds and need little memory. For very large ones (GitHub's has 14 MB), allow about 500 MB for each worker. When too much arrives at once, the answer is 503 with `Retry-After`.
 
-Set a token if other computers can reach the service. It speaks plain HTTP, so put it behind a proxy with TLS if the network isn't yours. The log has a line for each request with its path, status and duration, never what was sent.
+Ask for [a token](#who-can-use-it) if other computers can reach the service. It speaks plain HTTP, so put it behind a proxy with TLS if the network isn't yours. The log has a line for each request with its path, status, duration and the OAuth 2 client, never what was sent.

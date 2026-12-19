@@ -22,10 +22,10 @@ COPY . /rules
 ```
 
 ```bash
-docker run -p 8080:8080 -e APIWARD_TOKEN=… my-registry/api-rules
+docker run -p 8080:8080 -e APIWARD_TOKEN=… my-registry/api-rules   # or use OAuth 2
 ```
 
-Each change of the rules is then a new image, which you can roll back. To try it, a folder works as well: `docker run -p 8080:8080 -v ./rules:/rules:ro ghcr.io/rahuljhs/apiward`. The container needs no network of its own, and runs with `--read-only --tmpfs /tmp`.
+Each change of the rules is then a new image, which you can roll back. To try it, a folder works as well: `docker run -p 8080:8080 -v ./rules:/rules:ro ghcr.io/rahuljhs/apiward`. Who may use it is up to you: [a shared token, or OAuth 2](service.md#who-can-use-it). Without OAuth 2, the container needs no network of its own. It runs with `--read-only --tmpfs /tmp`.
 
 The rules say what is mandatory for the backend, and for what goes to Kong:
 
