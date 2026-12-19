@@ -22,6 +22,7 @@ The same rules run on OpenAPI 3.0, 3.1 and 3.2.
 | [`apiward/request-body-content`](#apiwardrequest-body-content) | warn | design | Request body with an empty `content` map |
 | [`apiward/media-type-schema`](#apiwardmedia-type-schema) | warn | design | Structured media type without `schema` |
 | [`apiward/unused-components`](#apiwardunused-components) | warn | design | Component no operation reaches |
+| [`apiward/likely-typo`](#apiwardlikely-typo) | warn | design | Word that is allowed, but one slip away from one with a meaning |
 | [`apiward/path-trailing-slash`](#apiwardpath-trailing-slash) | warn | naming | Path ending in `/` |
 | [`apiward/path-duplicate`](#apiwardpath-duplicate) | warn | design | Paths that match the same requests |
 | [`apiward/servers-defined`](#apiwardservers-defined) | warn | design | No top-level `servers` |
@@ -93,6 +94,10 @@ A media type in a request, response, parameter or header should have a `schema`.
 ## `apiward/unused-components`
 
 Reports components (`schemas`, `responses`, `parameters`, `examples`, `requestBodies`, `headers`, `links`, `callbacks`, `pathItems`) that no operation reaches, directly or through other components. It follows `$ref`s, `discriminator.mapping` and references in top-level extensions such as `x-webhooks`, so components that only use each other are still reported. A `$ref` inside an example `value` is literal data, not a reference. Documents with no paths or webhooks (shared component libraries) are skipped. Security schemes are used by name and are not checked here.
+
+## `apiward/likely-typo`
+
+OpenAPI allows any word in some places, so a misspelled one is valid and does nothing: `propreties` in a 3.1 schema, `with_upload` in `required` when the property is `with_uploads`, `format: datetime`, or `scheme: baerer`. This rule reports such a word only when it is a clear typo of exactly one known word.
 
 ## `apiward/path-trailing-slash`
 

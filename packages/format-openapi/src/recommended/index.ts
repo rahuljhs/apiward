@@ -27,6 +27,7 @@ import {
   serversDefined,
   unusedComponents,
 } from "./structure.ts";
+import { likelyTypo } from "./typos.ts";
 
 const RULES: readonly Rule[] = [
   // What the API does
@@ -57,7 +58,9 @@ const RULES: readonly Rule[] = [
   deprecatedOperationExplained,
 ];
 
-/** The `apiward:recommended` rules for OpenAPI (FR-CP-1). Same rules for every 3.x version. */
-export function recommendedRules(_family: Family): readonly Rule[] {
-  return RULES;
+const TYPOS: Record<Family, Rule> = { "3.0": likelyTypo("3.0"), "3.1": likelyTypo("3.1"), "3.2": likelyTypo("3.2") };
+
+/** The `apiward:recommended` rules for OpenAPI (FR-CP-1). */
+export function recommendedRules(family: Family): readonly Rule[] {
+  return [...RULES, TYPOS[family]];
 }

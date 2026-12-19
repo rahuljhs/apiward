@@ -34,6 +34,7 @@ export const HOW_TO_FIX: Readonly<Record<string, string>> = {
   "discriminator-default-mapping": "Add `defaultMapping` with the schema to use when the property is missing, or make the property required.",
 
   // apiward:recommended
+  "likely-typo": "Correct the word. If it is a name of your own, add it as a field that starts with `x-`, or accept this with a waiver.",
   "yaml-ambiguous-scalar": "Put quotes around the value if it is text. If it is meant as a number or a boolean, write it the way both YAML versions read it, such as `true` or `10`.",
   "remote-ref-unchecked": "Copy the file into this project and refer to the copy, so that it is checked too and can't change unnoticed.",
   "operation-description": "Add a `summary` that says in a few words what it does, such as \"List the pets of a store\". Add a `description` for limits and side effects.",

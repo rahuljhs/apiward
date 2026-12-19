@@ -152,8 +152,8 @@ describe("conformance: spec rules beyond the official schema", () => {
     const { issues, messages } = await run("fragments-3.0.yaml");
     assert.deepEqual(issues, [
       ["oas3.0/parameter-style-valid", "parts.yaml", "/LimitParam/in"],
-      ["oas3.0/schema-valid", "parts.yaml", "/OkResponse"],
       ["oas3.0/schema-valid", "parts.yaml", "/OkResponse/descriptin"],
+      ["oas3.0/schema-valid", "parts.yaml", "/OkResponse"],
     ]);
     assert.ok(messages.includes('OkResponse: missing required property "description"'), messages.join("\n"));
   });
