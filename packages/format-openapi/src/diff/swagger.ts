@@ -226,17 +226,20 @@ class Converter {
     }));
   }
 
-  private parameter(p: Located): Node {
+  /** How the items of an array are written; nothing for other values. */
+  private listStyle(p: Located, usual: string): Field[] {
+    if (getString(p.node, "type") !== "array") return [];
     const format = getString(p.node, "collectionFormat") ?? "csv";
-    const array = getString(p.node, "type") === "array";
-    const style = COLLECTION_STYLES[format] ?? (getString(p.node, "in") === "query" ? "form" : "simple");
+    return [["style", this.scalar(p, COLLECTION_STYLES[format] ?? usual)], ["explode", this.scalar(p, format === "multi")]];
+  }
+
+  private parameter(p: Located): Node {
     return this.object(p, [
       ["name", this.keep(child(p, "name"))],
       ["in", this.keep(child(p, "in"))],
       ["required", this.keep(child(p, "required"))],
       ["deprecated", this.keep(child(p, "deprecated"))],
-      ["style", array ? this.scalar(p, style) : undefined],
-      ["explode", array ? this.scalar(p, format === "multi") : undefined],
+      ...this.listStyle(p, getString(p.node, "in") === "query" ? "form" : "simple"),
       ["schema", this.valueSchema(p)],
     ]);
   }
@@ -285,11 +288,15 @@ class Converter {
       ["required", required.length > 0 ? this.list(origin, required.map((p) => this.scalar(p.use, name(p)))) : undefined],
       ["properties", this.object(origin, form.map((p) => [name(p), p.target && this.valueSchema(p.target)]))],
     ]);
+    const encoding = this.object(origin, form.map((p) => {
+      const style = p.target === undefined ? [] : this.listStyle(p.target, "form");
+      return [name(p), p.target && style.length > 0 ? this.object(p.target, style) : undefined];
+    }));
     const types = consumes.filter((t) => FORM.test(t.name));
     const media = types.length > 0 ? types : [{ name: UNKNOWN_MEDIA_TYPE, at: origin }];
     return this.object(origin, [
       ["required", this.scalar(origin, required.length > 0)],
-      ["content", this.object(origin, media.map((t) => [t.name, this.object(t.at, [["schema", schema]])]))],
+      ["content", this.object(origin, media.map((t) => [t.name, this.object(t.at, [["schema", schema], ["encoding", encoding]])]))],
     ]);
   }
 

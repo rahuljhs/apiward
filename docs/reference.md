@@ -174,7 +174,7 @@ Found by comparing the project's config with the base revision's. Allowed when t
 |---|---|---|---|---|
 | `api-removed` | breaking | An API was removed from the project | Nothing checks or publishes this contract any more, so its clients can lose every operation at once. | Set `status: retired` on the API and merge that first. Remove it later, when nobody uses it any more. |
 
-## OpenAPI breaking-change kinds (75)
+## OpenAPI breaking-change kinds (76)
 
 Directions: `input` is data clients send (requests), `output` is data clients receive (responses). Inputs may widen but not narrow; outputs may grow but not shrink.
 
@@ -193,6 +193,7 @@ Directions: `input` is data clients send (requests), `output` is data clients re
 | `enum-removed` | input: safe, output: breaking, both: breaking | A value is no longer restricted to an enum | Clients may receive values outside the old list. | Keep the enum and add the new values to it, so that clients still know what to expect. |
 | `enum-value-added` | input: safe, output: risky, both: risky | An enum value was added | Clients may receive a value they don't handle. | Tell clients before you send the new value. Say in the description that more can come, so that they handle values they don't know. |
 | `enum-value-removed` | input: breaking, output: safe, both: breaking | An enum value was removed | Requests using that value will be rejected. | Keep accepting the value, and treat it as the one that replaces it. |
+| `form-field-style-changed` | breaking | The way a list or object in a form is written changed (encoding or collectionFormat) | Senders write it the old way, so the receiver reads the list or object wrongly or rejects it. | Keep accepting the old way to write it, or add a field with a new name that uses the new one. |
 | `format-added` | input: breaking, output: safe, both: breaking | A format was added | Requests whose values don't have that format will be rejected. | Keep accepting values in other formats, and describe the one you prefer. |
 | `format-changed` | breaking | A format changed | Clients that produce or parse the value (dates, UUIDs) break. | Keep the old format, and add a new property for the new one. |
 | `format-removed` | input: safe, output: breaking, both: breaking | A format was removed | Responses may contain values clients can't parse as the old format. | Keep sending values in the old format, and say so in the description. |

@@ -11,6 +11,7 @@ export const INSTEAD: Readonly<Record<string, string>> = {
   "request-parameter-removed": "Mark it `deprecated: true` and keep accepting it, even if the server ignores it.",
   "request-parameter-became-required": "Keep it optional, and document the value used without it as its `default`.",
   "request-parameter-style-changed": "Keep accepting the old way to write it, or add a parameter with a new name that uses the new one.",
+  "form-field-style-changed": "Keep accepting the old way to write it, or add a field with a new name that uses the new one.",
   "request-body-required-added": "Make the body optional (`required: false`), or add a new operation that takes it.",
   "request-body-removed": "Keep accepting the body, and describe its fields as deprecated.",
   "request-body-became-required": "Keep `required: false`, and document what happens without a body.",

@@ -269,6 +269,11 @@ export function plainProperties(graph: ApiGraph, loc: Located): { properties: Re
   return view;
 }
 
+/** Every property of a schema, also those that its `allOf` members describe. */
+export function propertiesOf(graph: ApiGraph, loc: Located): ReadonlyMap<string, Located> {
+  return viewOf(graph, loc).properties;
+}
+
 /** First layer that sets `key`. */
 function first(view: View, key: string): { node: Node; loc: Located } | undefined {
   for (const l of view.layers) {

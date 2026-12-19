@@ -12,7 +12,7 @@ import {
 } from "@apiward/engine";
 import { operationsOf } from "../types.ts";
 import { OPENAPI_CHANGE_KINDS } from "./kinds.ts";
-import { derefPure, json, lostRef, plainProperties, SchemaDiffer, shapeOf, type Dir, type SchemaChange } from "./schema.ts";
+import { derefPure, json, lostRef, plainProperties, propertiesOf, SchemaDiffer, shapeOf, type Dir, type SchemaChange } from "./schema.ts";
 import { asOpenApi3, UNKNOWN_MEDIA_TYPE } from "./swagger.ts";
 
 /** Media type without parameters, lower-cased: "application/json; charset=utf-8" → "application/json". */
@@ -80,11 +80,14 @@ class OpenApiDiff {
   private readonly before: ApiGraph;
   private readonly after: ApiGraph;
   private readonly schemas: SchemaDiffer;
+  /** One of the two is a Swagger 2.0 document, and the other one isn't. */
+  private readonly fromSwagger: boolean;
   private readonly out: RawChange[] = [];
 
   constructor(input: DiffInput) {
     this.before = input.before;
     this.after = input.after;
+    this.fromSwagger = (input.beforeVersion === "2.0") !== (input.afterVersion === "2.0");
     this.schemas = new SchemaDiffer(input.before, input.after);
   }
 
@@ -353,7 +356,9 @@ class OpenApiDiff {
     if (unknown(was) !== unknown(is) && was.length > 0 && is.length > 0) {
       // Swagger 2.0 without `consumes` or `produces`: naming the media types isn't a change, only the schema can be
       const [x, y] = [was[0], is[0]] as [(typeof was)[0], (typeof was)[0]];
-      return this.mediaTypeSchemas(x.loc, y.loc, dir, what, group, `${subject} ${(unknown(is) ? x : y).key}`);
+      const named = unknown(is) ? x : y;
+      if (FORMS.has(named.key)) this.formFields(x.loc, y.loc, named.key, dir, group, `${subject} ${named.key}`, new Set());
+      return this.mediaTypeSchemas(x.loc, y.loc, dir, what, group, `${subject} ${named.key}`);
     }
     const exact = matchBy(was, is, (x) => full(x.label));
     const rest = matchBy(exact.removed, exact.added, (x) => x.key);
@@ -369,12 +374,46 @@ class OpenApiDiff {
     for (const x of m.added) {
       this.push({ kind: "media-type-added", direction: dir, message: `Media type ${x.label} was added to the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: b, after: x.loc });
     }
+    const told = new Set<string>();
     for (const [x, y] of m.matched) {
       if (this.lost(x.loc, y.loc, dir, `Media type ${y.label} in the ${what}`, group, `${subject} ${y.key}`)) continue;
       if (full(x.label) !== full(y.label)) {
         this.push({ kind: "media-type-parameters-changed", direction: dir, message: `Media type ${x.label} changed to ${y.label} in the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: x.loc, after: y.loc });
       }
+      if (FORMS.has(y.key) || y.label === UNKNOWN_MEDIA_TYPE) this.formFields(x.loc, y.loc, y.key, dir, group, `${subject} ${y.key}`, told);
       this.mediaTypeSchemas(x.loc, y.loc, dir, m.matched.length > 1 ? `${what} (${y.label})` : what, group, `${subject} ${y.key}`);
+    }
+  }
+
+  /** How the fields of a form are written. `told` has what was already said about another media type of the same body. */
+  private formFields(b: Located, a: Located, type: string, dir: Dir, group: string, subject: string, told: Set<string>): void {
+    const fields = (graph: ApiGraph, media: Located) => {
+      const schema = get(media.node, "schema");
+      return schema === undefined ? new Map<string, Located>() : propertiesOf(graph, loc(media, ["schema"], schema));
+    };
+    const old = fields(this.before, b);
+    for (const [name, schema] of fields(this.after, a)) {
+      const had = old.get(name);
+      if (had === undefined) continue;
+      const was = formField(this.before, b, name, had);
+      const is = formField(this.after, a, name, schema);
+      const push = (c: Pick<RawChange, "kind" | "message">) => {
+        if (told.has(c.message)) return;
+        told.add(c.message);
+        this.push({ ...c, direction: dir, subject: `${subject} ${name}`, group, before: was.loc, after: is.loc });
+      };
+      const field = `form field "${name}" of ${group}`;
+      if (was.types !== undefined && is.types !== undefined) {
+        const [x, y] = [was.types, is.types];
+        const covers = (all: readonly string[], type: string) => all.some((t) => t === type || t === "*/*" || (t.endsWith("/*") && type.startsWith(t.slice(0, -1))));
+        for (const t of x.filter((t) => !covers(y, t))) push({ kind: "media-type-removed", message: `Media type ${t} was removed from ${field}` });
+        for (const t of y.filter((t) => !covers(x, t))) push({ kind: "media-type-added", message: `Media type ${t} was added to ${field}` });
+        continue;
+      }
+      if (was.sent === undefined || is.sent === undefined || was.sent.shape !== is.sent.shape || was.sent.text === is.sent.text) continue;
+      // What Swagger 2.0 can say and OpenAPI 3 can't: tabs, and (in 3.0) a list in one part of a multipart form
+      if (this.fromSwagger && (type === "multipart/form-data" ? !was.styled || !is.styled : `${was.sent.text}${is.sent.text}`.includes("%09"))) continue;
+      push({ kind: "form-field-style-changed", message: `${cap(field)} is now sent as ${is.sent.text} instead of ${was.sent.text}` });
     }
   }
 
@@ -644,21 +683,47 @@ function isTrue(n: Node | undefined): boolean {
   return n?.kind === "scalar" && n.value === true;
 }
 
+/** Media types whose fields the Encoding Object describes. */
+const FORMS = new Set(["application/x-www-form-urlencoded", "multipart/form-data"]);
+
+interface Sent {
+  readonly shape: string;
+  readonly text: string;
+}
+
+/** How a field of a form is written: as given by `encoding`, or the default for its type. */
+function formField(graph: ApiGraph, media: Located, name: string, schema: Located): { readonly loc: Located; readonly styled: boolean; readonly sent?: Sent; readonly types?: readonly string[] } {
+  const encoding = get(media.node, "encoding");
+  const own = get(encoding, name);
+  const at = own === undefined ? media : loc(media, ["encoding", name], own);
+  const shape = shapeOf(graph, schema);
+  const styled = ["style", "explode", "allowReserved"].some((k) => get(own, k) !== undefined);
+  const types = styled ? undefined : (getString(own, "contentType")?.split(",").map(essence) ?? (shape === "object" ? ["application/json"] : undefined));
+  if (shape === undefined || shape === "primitive" || (shape === "array" && types !== undefined)) return { loc: at, styled, ...(types && { types }) };
+  const sent = types !== undefined ? { shape, text: types.join(" or ") } : written(name, shape, true, getString(own, "style") ?? "form", flag(get(own, "explode")));
+  return { loc: at, styled, sent, ...(types && { types }) };
+}
+
 /** How a parameter's value is written in the request, by example. Undefined when it isn't clear. */
-function sentAs(graph: ApiGraph, p: Param, schema: Located): { readonly shape: string; readonly text: string } | undefined {
+function sentAs(graph: ApiGraph, p: Param, schema: Located): Sent | undefined {
   const shape = shapeOf(graph, schema);
   if (shape === undefined || get(p.loc.node, "schema") === undefined) return undefined;
   const inName = p.in === "query" || p.in === "cookie";
-  const style = getString(p.loc.node, "style") ?? (inName ? "form" : "simple");
-  const explode = flag(get(p.loc.node, "explode")) ?? style === "form";
-  const given = inName ? `${p.name}=` : "";
+  return written(p.name, shape, inName, getString(p.loc.node, "style") ?? (inName ? "form" : "simple"), flag(get(p.loc.node, "explode")));
+}
+
+/** `inName`: written as `name=value`, not as the value only. */
+function written(name: string, shape: string, inName: boolean, style: string, exploded: boolean | undefined): Sent {
+  const explode = exploded ?? style === "form";
+  const given = inName ? `${name}=` : "";
   const text = (() => {
-    if (shape === "primitive") return style === "label" ? ".a" : style === "matrix" ? `;${p.name}=a` : `${given}a`;
+    if (shape === "primitive") return style === "label" ? ".a" : style === "matrix" ? `;${name}=a` : `${given}a`;
+    if (shape === "object" && style === "deepObject") return `${name}[x]=1&${name}[y]=2`; // `explode` makes no difference
     if (shape === "object") return style === "simple" || style === "form" ? (explode ? "x=1" + (inName ? "&" : ",") + "y=2" : `${given}x,1,y,2`) : `${style}${explode ? " (explode)" : ""}`;
     if (inName && explode) return `${given}a&${given}b`; // the delimited styles are the same then
     switch (style) {
       case "label": return explode ? ".a.b" : ".a,b";
-      case "matrix": return explode ? `;${p.name}=a;${p.name}=b` : `;${p.name}=a,b`;
+      case "matrix": return explode ? `;${name}=a;${name}=b` : `;${name}=a,b`;
       case "spaceDelimited": return `${given}a%20b`;
       case "tabDelimited": return `${given}a%09b`; // only in Swagger 2.0
       case "pipeDelimited": return `${given}a|b`;
