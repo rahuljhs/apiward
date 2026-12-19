@@ -482,3 +482,34 @@ describe("OpenAPI 3: how a parameter is written", () => {
     assert.deepEqual(await messages("schema: { type: object }", "explode: true, schema: { type: object }"), ['Path parameter "x": sent as `x=1,y=2` instead of `x,1,y,2`']);
   });
 });
+
+describe("Swagger 2.0: how a list in a form is written", () => {
+  const head = (v: string) => `${v}\ninfo: { title: t, version: "1" }\npaths:\n  /a:\n    post:\n`;
+  const two = (format: string, consumes = "application/x-www-form-urlencoded") =>
+    `${head('swagger: "2.0"')}      ${consumes === "" ? "" : `consumes: [${consumes}]\n      `}parameters:\n        - { name: ids, in: formData, type: array, items: { type: string }${format} }\n      responses: { "200": { description: ok } }\n`;
+  const three = (encoding: string, type = "application/x-www-form-urlencoded") =>
+    `${head("openapi: 3.0.4")}      requestBody: { content: { ${type}: { schema: { type: object, properties: { ids: { type: array, items: { type: string } } } }${encoding} } } }\n      responses: { "200": { description: ok } }\n`;
+  const CSV = "";
+  const MULTI = ", collectionFormat: multi";
+  const messages = async (a: string, b: string) => (await changesOf({ "api.yaml": a }, { "api.yaml": b })).map((c) => `${c.class} ${c.message} @${c.after?.start.line}`);
+
+  it("reports a new collectionFormat once, at the parameter", async () => {
+    const changed = (line: number) => [`breaking Form field "ids" of POST /a is now sent as \`ids=a&ids=b\` instead of \`ids=a,b\` @${line}`];
+    assert.deepEqual(await messages(two(CSV), two(MULTI)), changed(8));
+    assert.deepEqual(await messages(two(CSV, ""), two(MULTI, "")), changed(7));
+    assert.deepEqual(await messages(two(CSV, "multipart/form-data, application/x-www-form-urlencoded"), two(MULTI, "multipart/form-data, application/x-www-form-urlencoded")), changed(8));
+    assert.deepEqual(await messages(two(CSV), two(", collectionFormat: csv")), []);
+  });
+
+  it("finds a list whose encoding was forgotten in the move to OpenAPI 3", async () => {
+    assert.equal((await messages(two(CSV), three(""))).length, 1);
+    assert.equal((await messages(two(CSV, ""), three(""))).length, 1);
+    assert.deepEqual(await messages(two(CSV), three(", encoding: { ids: { explode: false } }")), []);
+    assert.deepEqual(await messages(two(MULTI), three("")), []);
+  });
+
+  it("is silent about what OpenAPI 3.0 has no words for", async () => {
+    assert.deepEqual(await messages(two(CSV, "multipart/form-data"), three("", "multipart/form-data")), []);
+    assert.deepEqual(await messages(two(", collectionFormat: tsv"), three("")), []);
+  });
+});

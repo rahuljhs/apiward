@@ -9,14 +9,15 @@ the fix probably goes.
 
 ## Open
 
-| Issue | Impact | Repro and where to fix |
-|---|---|---|
-| `apiward diff` doesn't compare how a property of a form is written (`encoding` in OpenAPI 3, `collectionFormat` of an `in: formData` parameter in 2.0). Found while adding `request-parameter-style-changed` | A list in a form that changes from `a,b` to `a=1&a=2` isn't reported | Change `collectionFormat: csv` to `multi` on a `formData` parameter. `content` in `packages/format-openapi/src/diff/catalog.ts` |
+None at the moment.
 
 ## Fixed
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.17.0 | OpenAPI: `apiward diff` didn't compare how a field of a form is written (`encoding` in OpenAPI 3, `collectionFormat` of an `in: formData` parameter in 2.0), such as a list that changes from `a,b` to `a=1&a=2` | Adding `request-parameter-style-changed` |
+| 0.17.0 | OpenAPI: `apiward diff` took `explode` on a `deepObject` parameter for a change, although it makes no difference | Comparing forms |
+| 0.17.0 | `apiward upgrade` wrote YAML into JSON that is in a `.yaml` file | Pasting JSON into the playground |
 | 0.16.0 | OpenAPI: `apiward diff` reported a security scheme that only got another name as a breaking change, although clients never see the name | Upgrading real Swagger 2.0 specs and comparing them |
 | 0.15.0 | OpenAPI: `apiward diff` reported breaking changes when a file was moved from 3.0 to 3.1 and only the way of writing differed: `nullable: true` against `anyOf` with `type: "null"`, `exclusiveMinimum: true` against a number, null in an `enum` | Upgrading the real specs with `apiward upgrade` and comparing them |
 | 0.15.0 | OpenAPI: `apiward diff` took a schema for nullable when one of its `allOf` members was, although another one rules null out | Same |

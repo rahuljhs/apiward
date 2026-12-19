@@ -535,3 +535,50 @@ describe("OpenAPI diff: edits to a shared schema", () => {
     assert.deepEqual(result.changes.map((c) => c.group).sort(), ["GET /a", "GET /b"]);
   });
 });
+
+describe("openapi diff: how the fields of a form are written", () => {
+  const form = (type: string, encoding?: Spec, version?: string) =>
+    spec((s) => {
+      (s.paths["/items/{id}"]!.put!.requestBody as Spec) = {
+        content: {
+          [type]: {
+            schema: { allOf: [{ properties: { tags: { type: "array", items: { type: "string" } } } }, { properties: { owner: { type: "object" }, photo: { type: "string", format: "binary" }, name: { type: "string" } } }] },
+            ...(encoding && { encoding }),
+          },
+        },
+      };
+    }, version);
+  const URLENCODED = "application/x-www-form-urlencoded";
+  const MULTIPART = "multipart/form-data";
+  const messages = async (type: string, a?: Spec, b?: Spec) => (await diff(form(type, a), form(type, b))).result.changes.map((c) => `${c.class} ${c.kind}: ${c.message.replace(" of PUT /items/{id}", "")}`);
+
+  it("compares what is sent, not the words for it", async () => {
+    const list = ['breaking form-field-style-changed: Form field "tags" is now sent as `tags=a,b` instead of `tags=a&tags=b`'];
+    for (const type of [URLENCODED, MULTIPART]) {
+      assert.deepEqual(await messages(type, undefined, { tags: { explode: false } }), list);
+      for (const same of [{ tags: { explode: true } }, { tags: { style: "form" } }, { tags: { style: "pipeDelimited", explode: true } }, { name: { style: "form", explode: false } }]) assert.deepEqual(await messages(type, undefined, same), []);
+    }
+    assert.deepEqual(await messages(URLENCODED, { tags: { explode: false } }, { tags: { style: "pipeDelimited" } }), ['breaking form-field-style-changed: Form field "tags" is now sent as `tags=a|b` instead of `tags=a,b`']);
+  });
+
+  it("knows that objects are JSON unless the encoding says otherwise", async () => {
+    const deep = { owner: { style: "deepObject", explode: true } };
+    assert.deepEqual(await messages(URLENCODED, deep, undefined), ['breaking form-field-style-changed: Form field "owner" is now sent as application/json instead of `owner[x]=1&owner[y]=2`']);
+    assert.deepEqual(await messages(URLENCODED, deep, { owner: { style: "deepObject" } }), []);
+    assert.deepEqual(await messages(MULTIPART, undefined, { owner: { contentType: "application/json; charset=utf-8" } }), []);
+  });
+
+  it("compares the media types of a field", async () => {
+    const photo = (contentType: string) => ({ photo: { contentType } });
+    assert.deepEqual(await messages(MULTIPART, photo("image/png, image/jpeg"), photo("image/png")), ['breaking media-type-removed: Media type image/jpeg was removed from form field "photo"']);
+    assert.deepEqual(await messages(MULTIPART, photo("image/png"), photo("image/*")), ['safe media-type-added: Media type image/* was added to form field "photo"']);
+    assert.deepEqual(await messages(MULTIPART, undefined, photo("image/png")), []);
+  });
+
+  it("points to the encoding, and leaves other media types alone", async () => {
+    const after = form(URLENCODED, { tags: { explode: false } });
+    const [change] = (await diff(form(URLENCODED), after)).result.changes;
+    assert.match(after.split("\n")[(change?.after?.start.line ?? 1) - 1] ?? "", /"tags": \{/);
+    assert.deepEqual(await messages("application/json", undefined, { tags: { explode: false } }), []);
+  });
+});

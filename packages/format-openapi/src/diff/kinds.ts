@@ -47,6 +47,8 @@ export const OPENAPI_CHANGE_KINDS: readonly ChangeKind[] = [
   k("request-body-became-required", "breaking", "The request body became required", "Requests without a body will be rejected."),
   k("request-body-became-optional", "safe", "The request body became optional", "Existing requests remain valid."),
 
+  k("form-field-style-changed", "breaking", "The way a list or object in a form is written changed (encoding or collectionFormat)", "Senders write it the old way, so the receiver reads the list or object wrongly or rejects it."),
+
   // Media types, responses, headers
   k("media-type-removed", "breaking", "A media type was removed from a request or response", "Clients sending or expecting that content type break."),
   k("media-type-parameters-changed", "risky", "A media type's parameters changed (e.g. charset, profile)", "Clients that match on the full media type may not recognize it."),

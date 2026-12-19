@@ -31,7 +31,7 @@ Direction matters. **Requests** may accept more than before, and **responses** m
 | New enum value | safe | risky |
 | Enum value removed | breaking | safe |
 
-The [reference](reference.md#openapi-breaking-change-kinds-75) lists every kind of change, for OpenAPI and GraphQL.
+The [reference](reference.md#openapi-breaking-change-kinds-76) lists every kind of change, for OpenAPI and GraphQL.
 
 An API can be split into several files. Moving a part to another file, or renaming a file together with the references to it, isn't a change. When a `$ref` no longer leads anywhere, nobody can tell what changed behind it, so that is reported as breaking (`reference-lost`).
 
