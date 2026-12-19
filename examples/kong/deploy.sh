@@ -25,8 +25,8 @@ fi | ask precheck backend.result.json
 # 2. Add what Kong needs
 $DECK file patch -s openapi.yaml -o gateway.yaml kong-tags.yaml
 
-# 3. The gateway's description, with its own mandatory rules
-jq -n --rawfile spec gateway.yaml '{ api: "orders-gateway", $spec }' | ask precheck gateway.result.json
+# 3. The gateway's description, with the rules for Kong
+jq -n --rawfile spec gateway.yaml '{ api: "orders", ruleset: "kong", $spec }' | ask precheck gateway.result.json
 
 # 4. Optional: does the backend do what the gateway promises?
 jq -n --rawfile backend openapi.yaml --rawfile gateway gateway.yaml '{ $backend, $gateway }' | ask compare compare.result.json

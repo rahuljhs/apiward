@@ -1,11 +1,15 @@
-extends: [apiward:recommended, apiward:kong]
-rules:
-  acme/rate-limit:
-    severity: error
-    message: "Every published API needs a rate limit"
-    given: $
-    then: { field: x-kong-plugin-rate-limiting, function: truthy }
+# For every description
+extends: [apiward:recommended]
 gate: { mandatory: [specification, breaking-changes] }
-apis:
-  orders-gateway:
+
+# For what goes to Kong: a request asks for it with "ruleset": "kong"
+rulesets:
+  kong:
+    extends: [apiward:kong]
+    rules:
+      acme/rate-limit:
+        severity: error
+        message: "Every published API needs a rate limit"
+        given: $
+        then: { field: x-kong-plugin-rate-limiting, function: truthy }
     gate: { mandatory: [specification, kong/*, acme/rate-limit] }
