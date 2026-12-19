@@ -37,7 +37,7 @@ const schemas: Json = {
   Issue: object(
     {
       rule: string("ID of the rule"),
-      severity: { type: "string", enum: ["error", "warn", "info", "hint"], description: "Only errors make the check fail" },
+      severity: { type: "string", enum: ["error", "warn", "info", "hint"], description: "Without a `gate` in the config, errors make the check fail" },
       message: string("What is wrong"),
       why: string("Why it matters"),
       howToFix: string("What to do about it"),
@@ -50,7 +50,7 @@ const schemas: Json = {
   ),
   CheckReport: object(
     {
-      pass: boolean("No errors"),
+      pass: boolean("No mandatory rule fails. Without a `gate` in the config: no errors"),
       api: object({ name: string("Name of the API"), format: { type: ["string", "null"], description: "openapi or graphql" }, version: { type: ["string", "null"], description: "Version of the format" } }, [], "What was checked"),
       summary: object({ errors: integer("Errors"), warnings: integer("Warnings"), infos: integer("Suggestions"), accepted: integer("Issues that a baseline or waiver accepts") }, [], "How many there are"),
       problems: list({ type: "string" }, "Reasons why something could not be checked"),
@@ -71,17 +71,17 @@ const schemas: Json = {
       fails: boolean("Whether it makes the comparison fail"),
       before: ref("Place"),
       after: ref("Place"),
-      accepted: object({ reason: string("The reason that was given") }, [], "Set when the waivers file accepts the change"),
+      accepted: object({ by: { type: "string", enum: ["waiver", "request"], description: "Where it was accepted" }, reason: string("The reason that was given") }, [], "Set when the waivers file or the request accepts the change"),
     },
     ["instead", "before", "after", "accepted"],
     "A difference between the two versions",
   ),
   DiffReport: object(
     {
-      pass: boolean("No breaking changes, except accepted ones"),
+      pass: boolean("No breaking changes, except accepted ones, or they aren't mandatory"),
       from: { type: ["string", "null"], description: "Version of the format before" },
       to: { type: ["string", "null"], description: "Version of the format after" },
-      summary: object({ breaking: integer("Breaking changes"), risky: integer("Risky changes"), safe: integer("Safe changes"), accepted: integer("Changes that the waivers file accepts"), failing: integer("Breaking changes that aren't accepted") }, [], "How many there are"),
+      summary: object({ breaking: integer("Breaking changes"), risky: integer("Risky changes"), safe: integer("Safe changes"), accepted: integer("Changes that the waivers file or the request accepts"), failing: integer("Breaking changes that aren't accepted") }, [], "How many there are"),
       problems: list({ type: "string" }, "Reasons why the versions could not be compared"),
       changes: list(ref("Change"), "All changes, the worst first"),
     },
@@ -93,8 +93,13 @@ const schemas: Json = {
   PrecheckResult: object(
     {
       version: { const: 1, description: "Version of this format" },
-      pass: boolean("Whether the API can be deployed: no errors, and no breaking changes"),
+      pass: boolean("Whether the API can be deployed: no mandatory rule fails. Without a `gate` in the config, that is no errors and no breaking changes"),
       reasons: list({ type: "string" }, "Why it did not pass, in short"),
+      advice: list({ type: "string" }, "What to do about it"),
+      gate: {
+        description: "What decided, from `gate` in the config. Null without one",
+        oneOf: [object({ mandatory: list({ type: "string" }, "The mandatory rules"), failed: list({ type: "string" }, "The ones that failed") }, [], "The gate for this API"), { type: "null" }],
+      },
       check: ref("CheckReport"),
       diff: { description: "Null when the request had no `base`", oneOf: [ref("DiffReport"), { type: "null" }] },
       rules: ref("RulesUsed"),
@@ -125,6 +130,10 @@ const schemas: Json = {
       mistakes: list({ type: "string" }, "Mistakes in the newest rule files. While there are any, the rules from before are used"),
       apis: list({ type: "string" }, "APIs that have settings of their own"),
       notes: list({ type: "string" }, "Waivers and baselines that are ignored, and why"),
+      gate: {
+        description: "What an API must fulfil to pass. Null if the config has no gate. An API can have one of its own",
+        oneOf: [object({ mandatory: list({ type: "string" }, "The mandatory rules"), acceptBreaking: boolean("Whether a request may accept breaking changes with a reason") }, [], "The gate for all APIs"), { type: "null" }],
+      },
       rules: list(
         object(
           {
@@ -203,7 +212,7 @@ export function describeService(version: string, needsToken: boolean): Json {
     ...(needsToken ? { security: [{ token: [] }] } : {}),
     tags: [{ name: "API descriptions", description: "Work with the files in the request" }, { name: "Service", description: "About the service itself" }],
     paths: {
-      "/v1/precheck": operation(open, "precheck", "Check before a deployment", "Runs the rules, and looks for breaking changes if there is a `base`. `pass` says whether to go on.", { ...spec, ...base, ...api }, ["spec"], "PrecheckResult", { api: "orders", spec: SPEC, base: SPEC }, { parameters: [apiQuery] }),
+      "/v1/precheck": operation(open, "precheck", "Check before a deployment", "Runs the rules, and looks for breaking changes if there is a `base`. `pass` says whether to go on.", { ...spec, ...base, ...api, acceptBreaking: string("The reason for intended breaking changes. They then don't fail the check, unless the config has `acceptBreaking: false`", { minLength: 1 }) }, ["spec"], "PrecheckResult", { api: "orders", spec: SPEC, base: SPEC }, { parameters: [apiQuery] }),
       "/v1/check": operation(open, "check", "Check the rules", "Finds the places where a description breaks a rule. With `Accept: application/sarif+json` the result is SARIF.", { ...spec, ...api }, ["spec"], "CheckResult", { api: "orders", spec: SPEC }, {
         parameters: [apiQuery],
         content: { "application/sarif+json": { schema: { type: "object", description: "A SARIF 2.1.0 log" } } },

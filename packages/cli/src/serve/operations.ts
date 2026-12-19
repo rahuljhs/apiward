@@ -3,7 +3,6 @@ import {
   check,
   diffApis,
   diffExitCode,
-  exitCode,
   formatSarif,
   MemoryHost,
   type ApiSpec,
@@ -11,10 +10,12 @@ import {
   type DiffResult,
   type FormatPack,
   type Host,
+  type ProjectConfig,
   type Rule,
 } from "@apiward/engine";
 import { planUpgrade } from "@apiward/format-openapi";
 import { loadGraph } from "../diff.ts";
+import { allowBreaking, BREAKING_CHANGES, comparesMandatory, failedRules, gatedExitCode, gateFor } from "../gate.ts";
 import type { ProjectRun } from "../project.ts";
 import { packs, today, VERSION, withProjectRules } from "../runner.ts";
 import { RequestProblem } from "./problem.ts";
@@ -24,6 +25,7 @@ const ROOT = "mem:///request/";
 
 export interface Rules {
   readonly run: ProjectRun;
+  readonly config?: ProjectConfig;
   readonly context: string;
   readonly revision: string;
   /** Time limit for rules in TypeScript or JavaScript. */
@@ -42,7 +44,7 @@ export type Operation = "check" | "diff" | "precheck" | "upgrade";
 export const OPERATIONS: Readonly<Record<Operation, readonly string[]>> = {
   check: ["spec", "api"],
   diff: ["spec", "base", "api"],
-  precheck: ["spec", "base", "api"],
+  precheck: ["spec", "base", "api", "acceptBreaking"],
   upgrade: ["spec", "to"],
 };
 
@@ -66,29 +68,46 @@ export async function perform(operation: Operation, request: unknown, rules: Rul
   const given = request["base"] === undefined || request["base"] === null ? undefined : await readSource(request["base"], "base");
   if (given !== undefined && given.pack !== spec.pack) throw new RequestProblem(422, `"base" is ${given.pack.id} and "spec" is ${spec.pack.id}, so they can't be compared`);
 
+  const gate = gateFor(rules.config, name);
+
   switch (operation) {
     case "check": {
       const result = await checkSource(spec, name, rules);
-      if (options.sarif) return { body: JSON.parse(clean(formatSarif(result, { toolVersion: VERSION, root: ROOT }))), pass: exitCode(result) === 0 };
-      const report = checkReport(result);
+      if (options.sarif) return { body: JSON.parse(clean(formatSarif(result, { toolVersion: VERSION, root: ROOT }))), pass: gatedExitCode(result, rules.config) === 0 };
+      const report = checkReport(result, rules.config);
       return { body: { version: 1, ...report, rules: { revision: rules.revision } }, pass: report.pass };
     }
     case "diff": {
       if (given === undefined) throw bad('"base" is missing: the version to compare with');
-      const report = diffReport(await diffSources(given, spec, name, rules));
+      const result = await diffSources(given, spec, name, rules);
+      const report = diffReport(comparesMandatory(gate) ? result : allowBreaking(result));
       return { body: { version: 1, ...report, rules: { revision: rules.revision } }, pass: report.pass };
     }
     case "precheck": {
-      const checked = checkReport(await checkSource(spec, name, rules));
-      const compared = given === undefined ? undefined : diffReport(await diffSources(given, spec, name, rules));
+      const reason = text("acceptBreaking")?.trim();
+      if (reason === "") throw bad('"acceptBreaking" must be the reason for the breaking changes');
+      const result = await checkSource(spec, name, rules);
+      const checked = checkReport(result, rules.config);
+      const found = given === undefined ? undefined : await diffSources(given, spec, name, rules);
+      const allowed = gate?.acceptBreaking ?? true;
+      const accepting = reason !== undefined && allowed;
+      const compared = found && diffReport(!comparesMandatory(gate) ? allowBreaking(found) : accepting ? allowBreaking(found, reason) : found, found);
+      const failed = gate === undefined ? undefined : failedRules(result.issues, gate);
       const count = (n: number, what: string) => (n === 0 ? [] : [`${n} ${what}${n === 1 ? "" : "s"}`]);
+      const breaking = compared?.summary.failing ?? 0;
       const reasons = [
-        ...count(checked.summary.errors, "error"),
-        ...count(compared?.summary.failing ?? 0, "breaking change"),
+        ...(failed === undefined ? count(checked.summary.errors, "error") : failed.map((f) => `${f.rule} failed in ${count(f.places, "place")[0]}`)),
+        ...count(breaking, "breaking change"),
         ...new Set([...checked.problems, ...(compared?.problems ?? [])]),
       ];
+      const advice = [
+        ...(breaking > 0 && reason !== undefined ? ["This service doesn't accept breaking changes on request"] : []),
+        ...(breaking > 0 ? [`If it is intended, deprecate first and remove later, or publish a new version${allowed ? ', or send the reason as "acceptBreaking"' : ""}`] : []),
+        ...(given === undefined && comparesMandatory(gate) ? ['Without "base", nothing was compared. Send the version that is live, unless this API is new'] : []),
+      ];
       const pass = checked.pass && (compared?.pass ?? true);
-      return { body: { version: 1, pass, reasons, check: checked, diff: compared ?? null, rules: { revision: rules.revision } }, pass };
+      const decided = gate === undefined ? null : { mandatory: gate.mandatory, failed: [...(failed ?? []).map((f) => f.rule), ...(breaking > 0 ? [BREAKING_CHANGES] : [])] };
+      return { body: { version: 1, pass, reasons, advice, gate: decided, check: checked, diff: compared ?? null, rules: { revision: rules.revision } }, pass };
     }
     case "upgrade":
       return { body: await upgrade(spec, text("to")) };
@@ -182,12 +201,12 @@ async function checkSource(source: Source, name: string | undefined, rules: Rule
   );
 }
 
-function checkReport(result: CheckResult) {
+function checkReport(result: CheckResult, config: ProjectConfig | undefined) {
   const [api] = result.apis;
   const open = result.issues.filter((i) => i.suppressed === undefined);
   const count = (...severities: string[]) => open.filter((i) => severities.includes(i.severity)).length;
   return {
-    pass: exitCode(result) === 0,
+    pass: gatedExitCode(result, config) === 0,
     api: { name: api?.api ?? "api", format: api?.format ?? null, version: api?.version ?? null },
     summary: { errors: count("error"), warnings: count("warn"), infos: count("info", "hint"), accepted: result.issues.length - open.length },
     problems: result.apis.flatMap((a) => [...a.toolErrors, ...(a.waiverProblems ?? []).map((w) => `ignored waiver: ${w.message}`)]).map(clean),
@@ -216,7 +235,8 @@ async function diffSources(base: Source, spec: Source, name: string | undefined,
 
 type Place = NonNullable<DiffResult["changes"][number]["after"]>;
 
-function diffReport(result: DiffResult) {
+/** `found` is the result before the request accepted anything. */
+function diffReport(result: DiffResult, found: DiffResult = result) {
   const at = (l: Place) => ({ file: pathOf(l.uri), line: l.start.line, column: l.start.column, pointer: l.pointer });
   const { breaking, risky, safe, acknowledged, failing } = result.summary;
   return {
@@ -225,7 +245,7 @@ function diffReport(result: DiffResult) {
     to: result.afterVersion ?? null,
     summary: { breaking, risky, safe, accepted: acknowledged, failing },
     problems: result.toolErrors.map(clean),
-    changes: result.changes.map((c) => ({
+    changes: result.changes.map((c, i) => ({
       kind: c.kind,
       class: c.class,
       message: clean(c.message),
@@ -235,7 +255,7 @@ function diffReport(result: DiffResult) {
       fails: c.fails,
       ...(c.before !== undefined ? { before: at(c.before) } : {}),
       ...(c.after !== undefined ? { after: at(c.after) } : {}),
-      ...(c.acknowledged !== undefined ? { accepted: { reason: c.acknowledged.reason } } : {}),
+      ...(c.acknowledged !== undefined ? { accepted: { by: found.changes[i]?.acknowledged === undefined ? "request" : "waiver", reason: c.acknowledged.reason } } : {}),
     })),
   };
 }

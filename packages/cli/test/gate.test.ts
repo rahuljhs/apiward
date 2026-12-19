@@ -1,0 +1,217 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { compileSchema, parseJson } from "@apiward/engine";
+import { describeService } from "../src/serve/description.ts";
+
+/** `gate:` in the config: which rules decide, for the service and for the commands. */
+
+const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const temp = mkdtempSync(join(tmpdir(), "apiward-gate-"));
+const running: ChildProcess[] = [];
+after(() => {
+  for (const p of running) p.kill("SIGKILL");
+  rmSync(temp, { recursive: true, force: true });
+});
+type Json = any;
+
+const env = { ...process.env, NO_COLOR: "1" };
+const folder = (config: string) => {
+  const dir = mkdtempSync(join(temp, "p-"));
+  writeFileSync(join(dir, ".apiward.yaml"), config);
+  return dir;
+};
+const run = (dir: string, ...args: string[]) => {
+  const r = spawnSync(process.execPath, [MAIN, ...args], { cwd: dir, encoding: "utf8", env });
+  return { status: r.status, out: r.stdout, err: r.stderr };
+};
+
+async function serve(config: string) {
+  const dir = folder(config);
+  const proc = spawn(process.execPath, [MAIN, "serve", "--port", "0"], { cwd: dir, env });
+  running.push(proc);
+  let out = "";
+  for (const s of [proc.stdout, proc.stderr]) s.on("data", (d) => (out += d));
+  let url: string | undefined;
+  for (let i = 0; i < 1000 && url === undefined && proc.exitCode === null; i++) {
+    await new Promise((r) => setTimeout(r, 20));
+    url = /listening on (http:\S+)/.exec(out)?.[1];
+  }
+  assert.ok(url !== undefined, out);
+  const call = async (path: string, body?: unknown): Promise<{ status: number; body: Json }> => {
+    const res = await fetch(url + path, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  };
+  return { dir, call, output: () => out };
+}
+
+const follows = (name: string, value: unknown) => {
+  const { components } = JSON.parse(JSON.stringify(describeService("x", false)));
+  const schema = compileSchema({ $ref: `#/components/schemas/${name}`, components } as never, { dialect: "2020-12", baseUri: "mem:///s" });
+  assert.deepEqual(schema.validate(parseJson(JSON.stringify(value), "mem:///v.json").doc!.root).map((e) => `${e.instancePointer.join("/")}: ${e.message}`), []);
+};
+
+const spec = (options: { summary?: boolean; audit?: boolean; max?: number; extra?: string; waive?: boolean } = {}) => `openapi: 3.1.0
+info: { title: Orders, version: 1.0.0 }
+paths:
+  /orders:
+    get:
+${options.summary === false ? "" : "      summary: List orders\n"}${options.audit ? "      x-audit: true\n" : ""}${options.waive ? "      x-apiward-waive: [{ rule: acme/summary, reason: we like it this way }]\n" : ""}      parameters:
+        - { name: limit, in: query, schema: { type: integer, maximum: ${options.max ?? 10} } }
+      responses: { "200": { description: OK } }
+${options.extra ?? ""}`;
+
+const RULES = `extends: []
+rules:
+  acme/summary: { severity: warn, message: "Operations need a summary", given: "$.paths[*].get", then: { field: summary, function: truthy } }
+  acme/audit: { severity: warn, message: "Operations say whether they are audited", given: "$.paths[*].get", then: { field: x-audit, function: truthy } }
+  acme/contact: { severity: error, message: "Say who owns it", given: "$.info", then: { field: contact, function: truthy } }
+`;
+
+describe("gate: the service", () => {
+  it("only fails for mandatory rules, also when they are warnings, and reports the rest", async () => {
+    const s = await serve(`${RULES}gate: { mandatory: [acme/summary, specification] }\n`);
+    const good = await s.call("/v1/precheck", { spec: spec({ max: 5 }), base: spec() });
+    assert.deepEqual([good.body.pass, good.body.reasons, good.body.advice], [true, [], []]);
+    assert.equal(good.body.check.summary.errors, 1, "acme/contact is still reported");
+    assert.deepEqual([good.body.diff.summary.breaking, good.body.diff.summary.failing, good.body.diff.pass], [1, 0, true]);
+    assert.deepEqual(good.body.gate, { mandatory: ["acme/summary", "specification"], failed: [] });
+
+    const bad = await s.call("/v1/precheck", { spec: spec({ summary: false, extra: "tags: 1\n" }) });
+    assert.equal(bad.body.pass, false);
+    assert.deepEqual(bad.body.reasons, ["acme/summary failed in 1 place", "oas3.1/schema-valid failed in 1 place"]);
+    assert.deepEqual(bad.body.gate.failed, ["acme/summary", "oas3.1/schema-valid"]);
+    assert.equal((await s.call("/v1/check", { spec: spec({ summary: false }) })).body.pass, false);
+    assert.equal((await s.call("/v1/diff", { spec: spec({ max: 5 }), base: spec() })).body.pass, true);
+    for (const r of [good, bad]) follows("PrecheckResult", r.body);
+
+    const rules = await s.call("/v1/rules");
+    assert.deepEqual(rules.body.gate, { mandatory: ["acme/summary", "specification"], acceptBreaking: true });
+    follows("RuleList", rules.body);
+  });
+
+  it("never passes what can't be read", async () => {
+    const s = await serve(`${RULES}gate: { mandatory: [] }\n`);
+    assert.equal((await s.call("/v1/precheck", { spec: spec({ summary: false, max: 1 }), base: spec() })).body.pass, true);
+    const broken = await s.call("/v1/precheck", { spec: spec({ extra: "x: [1\n" }) });
+    assert.deepEqual([broken.body.pass, broken.body.reasons], [false, ["yaml/syntax failed in 1 place"]]);
+    assert.equal((await s.call("/v1/precheck", { spec: spec(), base: spec({ extra: "x: [1\n" }) })).body.pass, false);
+  });
+
+  it("doesn't let a description excuse itself, but lets the owner", async () => {
+    const s = await serve(`${RULES}gate: { mandatory: [acme/*] }\nwaivers: accepted.yaml\n`);
+    const request = { api: "old", spec: spec({ summary: false, audit: true, waive: true, extra: "" }).replace("version: 1.0.0", "version: 1.0.0, contact: { name: Us }") };
+    assert.deepEqual((await s.call("/v1/precheck", request)).body.reasons, ["acme/summary failed in 1 place"]);
+    const own = await serve(`${RULES}gate: { mandatory: [acme/*] }\nwaivers: accepted.yaml\n`);
+    writeFileSync(join(own.dir, "accepted.yaml"), "- { rule: acme/summary, api: old, pointer: '', reason: Frozen }\n");
+    let pass = false;
+    for (let i = 0; i < 200 && !pass; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      pass = (await own.call("/v1/precheck", request)).body.pass;
+    }
+    assert.ok(pass, own.output());
+  });
+
+  it("takes a reason for intended breaking changes, if the owner allows it", async () => {
+    const open = await serve(`${RULES}gate: { mandatory: [breaking-changes] }\n`);
+    const change = { spec: spec({ max: 5 }), base: spec() };
+    const no = await open.call("/v1/precheck", change);
+    assert.deepEqual([no.body.pass, no.body.reasons, no.body.gate.failed], [false, ["1 breaking change"], ["breaking-changes"]]);
+    assert.match(no.body.advice[0], /deprecate first.*"acceptBreaking"/);
+    const yes = await open.call("/v1/precheck", { ...change, acceptBreaking: "Agreed with all clients" });
+    assert.deepEqual([yes.body.pass, yes.body.reasons, yes.body.diff.summary.accepted], [true, [], 1]);
+    assert.deepEqual(yes.body.diff.changes[0].accepted, { by: "request", reason: "Agreed with all clients" });
+    for (const r of [no, yes]) follows("PrecheckResult", r.body);
+    assert.equal((await open.call("/v1/precheck", { ...change, acceptBreaking: "  " })).status, 400);
+    assert.equal((await open.call("/v1/precheck", { ...change, acceptBreaking: true })).status, 400);
+    assert.match((await open.call("/v1/precheck", { spec: spec() })).body.advice[0], /Without "base"/);
+
+    const strict = await serve(`${RULES}gate: { mandatory: [breaking-changes], acceptBreaking: false }\n`);
+    const refused = await strict.call("/v1/precheck", { ...change, acceptBreaking: "Please" });
+    assert.deepEqual([refused.body.pass, refused.body.reasons], [false, ["1 breaking change"]]);
+    assert.match(refused.body.advice.join(), /doesn't accept breaking changes on request/);
+    assert.doesNotMatch(refused.body.advice.join(), /or send the reason/);
+  });
+
+  it("gives an API a gate of its own, without naming files", async () => {
+    const s = await serve(`${RULES}gate: { mandatory: [acme/summary] }\napis:\n  payments:\n    gate: { mandatory: [acme/summary, acme/audit] }\n`);
+    assert.equal((await s.call("/v1/precheck", { spec: spec() })).body.pass, true);
+    assert.deepEqual((await s.call("/v1/precheck", { api: "payments", spec: spec() })).body.reasons, ["acme/audit failed in 1 place"]);
+    assert.equal((await s.call("/v1/precheck", { api: "payments", spec: spec({ audit: true }) })).body.pass, true);
+  });
+
+  it("picks up a changed list, and keeps the last good one when a name is wrong", async () => {
+    const s = await serve(`${RULES}gate: { mandatory: [acme/summary] }\n`);
+    const passes = async () => (await s.call("/v1/precheck", { spec: spec() })).body.pass;
+    assert.equal(await passes(), true);
+    writeFileSync(join(s.dir, ".apiward.yaml"), `${RULES}gate: { mandatory: [acme/audit] }\n`);
+    for (let i = 0; i < 200 && (await passes()); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(await passes(), false);
+    writeFileSync(join(s.dir, ".apiward.yaml"), `${RULES}gate: { mandatory: [acme/summry] }\n`);
+    let mistakes: string[] = [];
+    for (let i = 0; i < 200 && mistakes.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      mistakes = (await s.call("/v1/rules")).body.mistakes;
+    }
+    assert.match(mistakes.join(), /gate\.mandatory: there is no rule "acme\/summry"/);
+    assert.equal(await passes(), false);
+  });
+});
+
+describe("gate: the commands", () => {
+  const project = (gate: string, text = spec()) => {
+    const dir = folder(`${RULES}${gate}\napis:\n  orders: { entry: openapi.yaml }\n`);
+    writeFileSync(join(dir, "openapi.yaml"), text);
+    return dir;
+  };
+
+  it("decide the exit code of check and say so", () => {
+    const passing = run(project("gate: { mandatory: [acme/summary] }"), "check");
+    assert.equal(passing.status, 0, passing.err);
+    assert.match(passing.out, /✖ 1 error.*\n✔ orders: no mandatory rule fails\n$/);
+    const failing = run(project("gate: { mandatory: [acme/audit] }"), "check");
+    assert.equal(failing.status, 1);
+    assert.match(failing.out, /✖ orders: mandatory rules fail: acme\/audit \(1\)\n$/);
+    assert.equal(run(project(""), "check").status, 1, "without a gate, errors decide");
+  });
+
+  it("decide the exit code of diff", () => {
+    for (const [gate, status] of [["gate: { mandatory: [acme/summary] }", 0], ["gate: { mandatory: [breaking-changes] }", 2], ["", 2]] as const) {
+      const dir = project(gate);
+      const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir, stdio: "pipe" });
+      git("init", "-q");
+      git("add", ".");
+      git("commit", "-qm", "first");
+      writeFileSync(join(dir, "openapi.yaml"), spec({ max: 5 }));
+      const r = run(dir, "diff", "--base", "HEAD");
+      assert.equal(r.status, status, r.out + r.err);
+      assert.match(r.out, /1 breaking/);
+    }
+  });
+
+  it("refuse a list that would not work as it looks", () => {
+    const cases: [string, RegExp][] = [
+      ["gate: { mandatory: [acme/nothing] }", /\.apiward\.yaml.*gate\.mandatory: there is no rule "acme\/nothing"/],
+      ["gate: { mandatory: [other/*] }", /there is no rule "other\/\*"/],
+      ["gate: { mandatory: [apiward/operation-description] }", /isn't in use; add apiward:recommended to extends/],
+      ["gate: { mandatory: [acme/summary], acceptbreaking: true }", /acceptbreaking/],
+      ["gate: { acceptBreaking: true }", /mandatory/],
+    ];
+    for (const [gate, message] of cases) {
+      const r = run(project(gate), "check");
+      assert.equal(r.status, 3, gate);
+      assert.match(r.err, message);
+    }
+    const off = folder(`${RULES.replace("acme/summary: { severity: warn", "acme/summary: { severity: off")}gate: { mandatory: [acme/summary] }\napis:\n  orders: { entry: openapi.yaml }\n`);
+    writeFileSync(join(off, "openapi.yaml"), spec());
+    assert.match(run(off, "check").err, /"acme\/summary" is turned off, so it can't be mandatory/);
+    const offHere = folder(`${RULES}gate: { mandatory: [acme/summary] }\napis:\n  orders: { entry: openapi.yaml, rules: { acme/summary: off } }\n`);
+    writeFileSync(join(offHere, "openapi.yaml"), spec());
+    assert.match(run(offHere, "check").err, /"acme\/summary" is turned off for orders/);
+    assert.match(run(folder("apis:\n  orders: { status: active }\n"), "check").err, /apis\.orders: needs entry/);
+  });
+});

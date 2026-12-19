@@ -59,8 +59,8 @@ export function findConfig(dir: string): string | undefined {
   }
 }
 
-export async function readConfig(path: string): Promise<ProjectConfig> {
-  const { config, errors } = loadConfig(await readFile(path, "utf8"), pathToFileURL(path).href);
+export async function readConfig(path: string, options: { readonly settingsOnly?: boolean } = {}): Promise<ProjectConfig> {
+  const { config, errors } = loadConfig(await readFile(path, "utf8"), pathToFileURL(path).href, options);
   if (config === undefined) throw new ConfigProblem(errors);
   return config;
 }

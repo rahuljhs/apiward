@@ -129,7 +129,7 @@ export async function serve(options: ServeOptions): Promise<number> {
     if (path === "/v1/rules") {
       allow("GET");
       const { snapshot, ready } = current;
-      return json(200, { version: 1, engine: VERSION, revision: snapshot.revision, loadedAt: snapshot.loadedAt, context: snapshot.context, mistakes, apis: ready.apis, notes: ready.notes, rules: ready.rules });
+      return json(200, { version: 1, engine: VERSION, revision: snapshot.revision, loadedAt: snapshot.loadedAt, context: snapshot.context, mistakes, apis: ready.apis, notes: ready.notes, gate: snapshot.config?.gate ?? null, rules: ready.rules });
     }
     const operation = /^\/v1\/([a-z]+)$/.exec(path)?.[1];
     if (operation === undefined || !Object.hasOwn(OPERATIONS, operation)) throw new RequestProblem(404, `there is nothing at ${path}; /openapi.json describes this service`);

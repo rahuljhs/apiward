@@ -1,6 +1,7 @@
 /** One worker thread of the service. A request that takes too long ends with its worker. */
 import { parentPort, workerData } from "node:worker_threads";
 import { MemoryHost, type ConfigError, type SeveritySetting } from "@apiward/engine";
+import { verifyGates } from "../gate.ts";
 import { ConfigProblem, prepareProject, type ProjectRun } from "../project.ts";
 import { builtInRules, packs, withProjectRules } from "../runner.ts";
 import { perform, type Operation, type Rules } from "./operations.ts";
@@ -53,10 +54,12 @@ async function load(): Promise<ProjectRun> {
 
 /** Every rule that is in use, with the severity it has here. */
 async function list(run: ProjectRun): Promise<RuleInfo[]> {
+  const { config, context } = snapshot;
   const recommended = new Set(packs.flatMap((p) => ["2.0", "3.0.0", "3.1.0", "3.2.0"].flatMap((v) => (p.supports(v) ? (p.recommended?.(v) ?? []) : [])).map((r) => r.meta.id)));
   const builtIn = builtInRules();
-  return withProjectRules(run, async (custom) =>
-    [...[...builtIn.values()].filter((m) => run.recommended || !recommended.has(m.id)), ...custom.map((r) => r.meta)]
+  return withProjectRules(run, async (custom) => {
+    if (config !== undefined) verifyGates(config, run, custom, { context, recommended: run.recommended });
+    return [...[...builtIn.values()].filter((m) => run.recommended || !recommended.has(m.id)), ...custom.map((r) => r.meta)]
       .map((m): RuleInfo => {
         const set = run.overrides.get(m.id);
         return {
@@ -69,8 +72,8 @@ async function list(run: ProjectRun): Promise<RuleInfo[]> {
           ...(m.formats !== undefined ? { formats: m.formats } : {}),
         };
       })
-      .sort((a, b) => (a.id < b.id ? -1 : 1)),
-  );
+      .sort((a, b) => (a.id < b.id ? -1 : 1));
+  });
 }
 
 async function answer(job: Job, rules: Rules): Promise<Answer> {
@@ -104,7 +107,7 @@ async function answer(job: Job, rules: Rules): Promise<Answer> {
 
 try {
   const run = await load();
-  const rules: Rules = { run, context: snapshot.context, revision: snapshot.revision, ruleTimeoutMs: Math.ceil(snapshot.timeoutMs / 2) };
+  const rules: Rules = { run, ...(snapshot.config !== undefined ? { config: snapshot.config } : {}), context: snapshot.context, revision: snapshot.revision, ruleTimeoutMs: Math.ceil(snapshot.timeoutMs / 2) };
   const infos = await list(run);
   port.on("message", (job: Job) => void answer(job, rules).then((a) => send({ answer: a })));
   send({ ready: { rules: infos, apis: run.apis.map((a) => a.id), notes: run.notes } });

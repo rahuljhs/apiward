@@ -13,6 +13,7 @@
       "propertyNames": { "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
       "additionalProperties": { "$ref": "#/$defs/api" }
     },
+    "gate": { "$ref": "#/$defs/gate" },
     "formats": { "type": "array", "items": { "type": "string" } },
     "shared": { "type": "array", "items": { "type": "string" } },
     "rules": { "type": "object" },
@@ -33,6 +34,20 @@
   },
   "$defs": {
     "severity": { "enum": ["error", "warn", "info", "hint", "off"] },
+    "gate": {
+      "type": "object",
+      "description": "What an API must fulfil to pass. Everything else is only reported",
+      "additionalProperties": false,
+      "required": ["mandatory"],
+      "properties": {
+        "mandatory": {
+          "type": "array",
+          "description": "IDs of rules, acme/* for all rules of a namespace, specification, or breaking-changes",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "acceptBreaking": { "type": "boolean", "description": "Whether a request to the service may accept breaking changes with a reason (default: true)" }
+      }
+    },
     "api": {
       "type": "object",
       "additionalProperties": false,
@@ -45,12 +60,10 @@
         "supersedes": { "type": "string" },
         "baseline": { "type": "string" },
         "rules": { "type": "object" },
+        "gate": { "$ref": "#/$defs/gate" },
         "generated": { "type": "boolean" }
       },
-      "oneOf": [
-        { "required": ["entry"], "not": { "required": ["files"] } },
-        { "required": ["files"], "not": { "required": ["entry"] } }
-      ]
+      "not": { "required": ["entry", "files"] }
     }
   }
 }

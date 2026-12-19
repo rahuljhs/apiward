@@ -157,7 +157,8 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
 
   // Waivers first (explicit decisions), then the baseline (FR-WV-1, FR-BL-2).
   const inline = inlineWaivers(graph.documents.values(), api.id);
-  const waivers = [...inline.waivers, ...(options.waivers ?? [])];
+  // The project's own first: they count where one in the description does not (a gate's mandatory rules)
+  const waivers = [...(options.waivers ?? []), ...inline.waivers];
   let issues = reporter.issues();
   let expiredWaivers: Waiver[] = [];
   if (waivers.length > 0) {

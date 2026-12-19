@@ -239,7 +239,7 @@ describe("apiward serve: a team's rules", () => {
     const pass = async (api: string) => (await s.call("/v1/check", { spec: spec(), api })).body.pass;
     assert.deepEqual([await pass("new"), await pass("old")], [false, true]);
     const diff = async (api: string) => (await s.call("/v1/diff", { spec: spec("", 5), base: spec("", 10), api })).body;
-    assert.deepEqual([(await diff("other")).pass, (await diff("accepted")).pass, (await diff("accepted")).changes[0].accepted], [false, true, { reason: "Nobody uses it" }]);
+    assert.deepEqual([(await diff("other")).pass, (await diff("accepted")).pass, (await diff("accepted")).changes[0].accepted], [false, true, { by: "waiver", reason: "Nobody uses it" }]);
     const rules = (await s.call("/v1/rules")).body;
     assert.deepEqual(rules.rules.filter((r: Json) => r.source === "custom").map((r: Json) => [r.id, r.severity]), [["acme/summary", "error"]]);
     assert.deepEqual([rules.apis, rules.rules.some((r: Json) => r.source === "recommended")], [["old"], false]);
