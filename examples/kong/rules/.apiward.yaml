@@ -1,0 +1,11 @@
+extends: [apiward:recommended]
+rules:
+  acme/rate-limit:
+    severity: error
+    message: "Every published API needs a rate limit"
+    given: $
+    then: { field: x-kong-plugin-rate-limiting, function: truthy }
+gate: { mandatory: [specification, breaking-changes] }
+apis:
+  orders-gateway:
+    gate: { mandatory: [specification, acme/rate-limit] }

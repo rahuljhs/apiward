@@ -1,0 +1,3 @@
+gateway.yaml
+kong.yaml
+*.result.json

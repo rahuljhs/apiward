@@ -1,0 +1,14 @@
+openapi: 3.0.3
+info: { title: Orders, version: 1.0.0 }
+servers: [{ url: https://orders.internal:8443 }]
+paths:
+  /orders:
+    get:
+      operationId: listOrders
+      summary: List orders
+      responses: { "200": { description: OK } }
+  /internal/health:
+    get:
+      operationId: health
+      summary: Health
+      responses: { "200": { description: OK } }

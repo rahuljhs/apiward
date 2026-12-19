@@ -109,3 +109,18 @@ jobs:
           npx apiward init
           npx apiward check
           node -e 'import("apiward").then((m) => { if (typeof m.check !== "function") process.exit(1); })'
+
+  image:
+    name: Container image, with the Kong example
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: docker build -t apiward:dev .
+      - name: Check an API as a pipeline in front of Kong does
+        run: bash scripts/test/image.sh

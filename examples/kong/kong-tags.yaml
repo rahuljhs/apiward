@@ -1,0 +1,9 @@
+_format_version: "3.0"
+patches:
+  - selectors: ["$"]
+    values:
+      x-kong-name: orders
+      x-kong-tags: [orders]
+      x-kong-plugin-rate-limiting: { config: { minute: 60, policy: local } }
+  - selectors: ["$.paths"]
+    remove: ["/internal/health"]
