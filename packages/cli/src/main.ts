@@ -38,7 +38,7 @@ import { canMove, formatUpgrade, planUpgrade } from "./upgrade.ts";
 import { Inputs, nextChange } from "./watch.ts";
 import { ConfigProblem, discover, displayPath, findConfig, readConfig, starterConfig } from "./project.ts";
 
-const HELP = `apiward ${VERSION}: API contract validator (OpenAPI 3.0/3.1/3.2, GraphQL SDL)
+const HELP = `apiward ${VERSION}: API contract validator (Swagger 2.0, OpenAPI 3.0/3.1/3.2, GraphQL SDL)
 
 Usage:
   apiward init                         Find API descriptions and write .apiward.yaml
@@ -75,7 +75,7 @@ Options for diff:
   --show-safe                  Also list safe changes in text output
 
 Options for upgrade:
-  --to <version>               3.1 or 3.2 (default: the next one)
+  --to <version>               3.0, 3.1 or 3.2 (default: the next one)
   --api <id>                   Only this API from .apiward.yaml (repeatable)
   --output <file>              Write the result to another file
   --dry-run                    Say what would happen without writing anything
@@ -357,7 +357,7 @@ async function runFix(files: string[], opts: CheckFlags): Promise<{ result: Chec
 /** Write APIs in a later version of OpenAPI. */
 async function runUpgrade(files: string[], opts: CheckFlags): Promise<number> {
   const cwd = process.cwd();
-  if (opts.to !== undefined && !["3.1", "3.2"].includes(opts.to)) throw new UsageError(`can't upgrade to "${opts.to}"; --to takes 3.1 or 3.2`);
+  if (opts.to !== undefined && !["3.0", "3.1", "3.2"].includes(opts.to)) throw new UsageError(`can't upgrade to "${opts.to}"; --to takes 3.0, 3.1 or 3.2`);
   let apis: { name: string; entry: string }[];
   let config: ProjectConfig | undefined;
   if (files.length > 0) {

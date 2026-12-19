@@ -49,13 +49,20 @@ export class Conversion {
     if (graph.entry !== undefined) this.visit(graph.entry, graph.entry.root, tree.root, []);
     // Parts of a referenced document that nothing uses yet are upgraded with it
     for (const doc of graph.documents.values()) {
-      if (this.isOwn(doc) && ["openapi", "swagger", "components"].some((k) => get(doc.root, k) !== undefined)) this.visit(doc, doc.root, tree.root, []);
+      if (!this.isOwn(doc)) continue;
+      this.extensions(doc, doc.root);
+      if (["openapi", "swagger", "components"].some((k) => get(doc.root, k) !== undefined)) this.visit(doc, doc.root, tree.root, []);
     }
   }
 
   /** Objects of a type, such as "Schema". */
   *all(type: string): Generator<ObjectNode> {
     for (const [node, t] of this.types) if (t.type === type && node.kind === "object" && this.isOwn(t.doc)) yield node;
+  }
+
+  /** The document that an object is written in. */
+  documentOf(node: Node): Document | undefined {
+    return this.types.get(node)?.doc;
   }
 
   files(): UpgradedFile[] {
@@ -165,6 +172,16 @@ export class Conversion {
     for (const e of node.entries) {
       const child = def.properties !== undefined && Object.hasOwn(def.properties, e.key) ? def.properties[e.key] : def.keyPattern === undefined || def.keyPattern.test(e.key) ? def.additionalProperties : undefined;
       if (child !== undefined) this.visit(doc, e.value, child, [...pointer, e.key]);
+    }
+  }
+
+  /** References in extensions, such as `x-webhooks`: what they lead to may move too. */
+  private extensions(doc: Document, node: Node, inside = false): void {
+    if (node.kind === "array") for (const item of node.items) this.extensions(doc, item, inside);
+    if (node.kind !== "object") return;
+    for (const e of node.entries) {
+      if (inside && e.key === "$ref" && isString(e.value)) this.refs.set(e.value, doc);
+      else if (!["example", "examples", "default", "enum"].includes(e.key)) this.extensions(doc, e.value, inside || e.key.startsWith("x-"));
     }
   }
 

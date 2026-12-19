@@ -1,7 +1,8 @@
-import { at, getEntry, positionAt, type ApiGraph, type Document, type Host } from "@apiward/engine";
+import { at, getEntry, positionAt, type ApiGraph, type Document, type Host, type SemanticTypeTree } from "@apiward/engine";
 import { openapiPack } from "../pack.ts";
 import { familyOf, typesFor, type Family } from "../types.ts";
 import { Conversion, type Conversions, type UpgradedFile, type UpgradeNote } from "./convert.ts";
+import { planSwagger, SWAGGER_TREE, TO_3_0 } from "./v30.ts";
 import { planMoves, TO_3_1 } from "./v31.ts";
 import { TO_3_2 } from "./v32.ts";
 
@@ -12,9 +13,11 @@ interface Step {
   readonly to: Family;
   readonly conversions: Conversions;
   readonly prepare?: (c: Conversion) => void;
+  readonly tree?: SemanticTypeTree;
 }
 
 const STEPS: readonly Step[] = [
+  { from: "2.0", to: "3.0", conversions: TO_3_0, prepare: planSwagger, tree: SWAGGER_TREE },
   { from: "3.0", to: "3.1", conversions: TO_3_1, prepare: planMoves },
   { from: "3.1", to: "3.2", conversions: TO_3_2 },
 ];
@@ -56,7 +59,7 @@ export async function upgradeOpenApi(entryUri: string, disk: Host, to: string): 
     if (version === undefined || familyOf(version) === to) break;
     const step = STEPS.find((s) => s.from === familyOf(version));
     if (step === undefined) throw new Error(`can't upgrade from OpenAPI ${version} to ${to}`);
-    const c = new Conversion(graph, typesFor(step.from), step.from, step.conversions);
+    const c = new Conversion(graph, step.tree ?? typesFor(step.from), step.from, step.conversions);
     step.prepare?.(c);
     for (const f of c.files()) {
       const first = files.get(f.uri);
