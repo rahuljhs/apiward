@@ -1,6 +1,6 @@
 # Checking APIs before they reach a gateway
 
-How to put [the service](service.md) in front of an API gateway, with Kong as the example. The same steps work for AWS API Gateway, Apigee, Envoy and others: only the commands that add the gateway's tags and deploy are different.
+How to put [the service](service.md) in front of an API gateway, with Kong. Kong is the only gateway that Apiward has rules for, and the only one these steps were tested with. For others, such as AWS API Gateway, Apigee or Envoy, the idea is the same, but you write the gateway's rules yourself.
 
 ```
 backend description ─► precheck ─► add the gateway's tags ─► precheck ─► compare ─► deploy

@@ -2,6 +2,14 @@
 
 Requirement IDs and decisions (D1–D8) refer to [docs/requirements.md](docs/requirements.md).
 
+## Next
+
+**Real use comes before more features.** Try Apiward with 3–5 teams, for example ones that used Optic, or Spectral with oasdiff, and correct what they run into.
+
+Versions are 0.x until then: a minor release can change defaults. 1.0 follows when the configuration and the results have held up for others.
+
+The phases below are the order of the plan, not versions.
+
 ## Phase 0: Design ✅
 - [x] Requirements, architecture, ADRs, mockups
 - [x] Baseline benchmarks of existing tools
@@ -11,7 +19,6 @@ Requirement IDs and decisions (D1–D8) refer to [docs/requirements.md](docs/req
 - [x] Open questions resolved (D2–D8)
 - [x] No domain needed: permanent URLs via the npm package + jsDelivr, schema in SchemaStore (D9)
 - [ ] GitHub name `apiward`: appeal filed to convert the suspended account into an organization (optional; GitHub Pages can stay on the personal account)
-- [ ] Interview 3–5 teams that used Optic or Spectral + oasdiff (requirements §8)
 
 ## Phase 1: End-to-end on JSON ✅
 Prove the architecture end to end on real data before building the remaining parsers:
@@ -22,13 +29,13 @@ Prove the architecture end to end on real data before building the remaining par
 5. [x] `apiward check` and `explain`, with text, JSON and SARIF output and exit codes
 6. [x] **GitHub spec against the budget (< 3 s, < 1 GB): 159 ms, 268 MB** (bench job in CI)
 
-## Phase 2: Foundations
+## Phase 2: Foundations ✅
 7. [x] RFC 9535 JSONPath (CTS 753/753); selector compiler moves to Phase 3 with Tier 1 rules
 8. [x] JSON Schema validator: 2020-12, OAS 3.0 dialect, draft-04 (official suite: 100% of applicable cases); used by `schema-valid` (FR-SC-1) and `examples-valid` (FR-SC-3)
 9. [x] YAML 1.2 parser with positions (yaml-test-suite 402/402), alias-expansion limits, ambiguous-scalar warnings (FR-CP-3)
 10. [x] GraphQL spike to validate the `FormatPack` interface (NFR-EXT-3): grew into a working pack (SDL parser, 12 compliance rules, 28 change kinds; GitHub schema in 75 ms). Interface changes from ADR 0009 all done (discriminators, shared concepts, resolveName); interface ready to freeze for v1.0
 
-## Phase 3: v1.0, "the Optic replacement" (OpenAPI)
+## Phase 3: The Optic replacement (OpenAPI) ✅
 - [x] Project model: config (validated by its own JSON Schema), APIs, entry and file-set resolution, lineage, `init` discovery (FR-IN)
 - [x] Full spec compliance for 3.0 + 3.1 with verified citations; OAI test documents; 154-spec real-world corpus (FR-SC)
 - [x] Custom rules: Tier 1 YAML + Tier 3 TS, sandboxed; rule tests ✔ · rule packs from local paths and npm (`extends`, pinned in `apiward.lock`) ✔ (FR-RU, D5)
@@ -39,7 +46,7 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] npm package build (compiled JS, one package, CI install test) and `schema/config-v1.json` ✔ · generated rule reference ✔ · published to npm as apiward@0.1.0 (2026-12-18) ✔ · SchemaStore registration: SchemaStore/schemastore#6925 merged 2026-12-18 (D9) ✔
 - [x] Performance budgets met (NFR-PERF-1/2): GitHub 14.7 MB in 0.38 s / 353 MB; 154-spec corpus in 3.7 s
 
-## Phase 4: v1.1, developer loop and CI polish
+## Phase 4: Developer loop, CI and the service
 - [x] LSP server (`apiward lsp`) + VS Code extension ([docs/editors.md](docs/editors.md)); quick fixes, hover and breaking changes ✔
 - [x] `apiward check --fix` for clear mistakes
 - [x] Watch mode (`apiward check --watch`)
@@ -54,27 +61,28 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] Named rule sets, for an API in the config or a request to the service ([docs/configuration.md](docs/configuration.md#rule-sets))
 - [x] Service: optional OAuth 2 with the access tokens of an identity provider ([docs/service.md](docs/service.md#oauth-2))
 - [x] Spectral rulesets used as they are, also in the playground ([docs/from-spectral.md](docs/from-spectral.md))
-
 - [x] Service: `POST /v1/rules/test` says which APIs a changed rule would stop ([docs/service.md](docs/service.md#try-changed-rules-first))
 - [x] A central service for many teams: `gate: { mandatory: [...] }` lists the rules, and `breaking-changes`, that can fail an API; the rest is only reported. Teams send a description and the API's name, and keep no files ([docs/service.md](docs/service.md#decide-what-is-mandatory))
 - [x] New-user test: run `init`, `check` and `diff` on the real history of about 10 open-source projects that publish an API description (locally, nothing is posted to them), and fix what is confusing, noisy or wrong
 
-## Phase 5: v1.2, reviewers and the web (playground moved ahead of Phase 4, 2026-12-18)
+## Phase 5: Reviewers and the web
 - [x] Static web playground on GitHub Pages: drop a folder, paste or open by URL; config, custom rules, waivers, baselines, share links, SARIF; browser-tested in CI (D2) ✔
 - [x] Playground: compare an old and a new version, and Fix buttons
 - [ ] Grow the playground into the web reviewer app (review flow)
-- [ ] Waivers with expiry and approval
+- [x] Waivers with an owner and an expiry date
+- [ ] Approval of waivers
 - [x] OpenAPI 3.2
 - [x] Swagger 2.0: its own rules, breaking changes, also between 2.0 and 3.x
 - [x] `apiward upgrade`: 2.0 → 3.0 → 3.1 → 3.2
 - [ ] Cross-API and lifecycle rules
 
-## Phase 6: v1.3, more API formats
+## Phase 6: More API formats
 - [ ] AsyncAPI 2.x/3.x pack (reuses JSON/YAML + JSON Schema)
-- [ ] GraphQL SDL pack, schema only (D6), subgraphs as separate APIs (D7)
+- [x] GraphQL SDL pack, schema only (D6)
+- [ ] GraphQL subgraphs as separate APIs (D7)
 - [ ] Cross-format rules on shared concepts; mixed-format projects
 
-## Phase 7: v1.4, contract-aware mocking (ADR 0008)
+## Phase 7: Contract-aware mocking (ADR 0008)
 - [ ] `@apiward/mock`: `apiward mock` for OpenAPI, examples first then seeded generation (FR-MOCK-1–3)
 - [ ] Request and response validation, `422` problem+json, security schemes (FR-MOCK-4/5/7)
 - [ ] Multiple API versions, `Deprecation`/`Sunset` headers, reload on change (FR-MOCK-6/8)

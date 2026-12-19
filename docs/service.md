@@ -55,7 +55,7 @@ Also found, but not a reason to stop: 2 warnings
 ```
 
 - The HTTP status is 200 whenever there is a result, also when `pass` is false. Other statuses mean that nothing was checked, so **treat everything except 200 with `"pass": true` as a no**.
-- `base` is optional. Without it only the rules count, `diff` is null, and `notChecked` has `breaking-changes` if that is mandatory. Take it from git, such as `git show v1.4.0:openapi.yaml`, and not from a gateway.
+- `base` is optional. Without it only the rules count, and `diff` is null. If breaking changes are mandatory, the report says that they were not checked, and `notChecked` has `breaking-changes`. To insist on it, see [Breaking changes](#breaking-changes). Take it from git, such as `git show v1.4.0:openapi.yaml`, and not from a gateway.
 - What fails is up to you: see [Decide what is mandatory](#decide-what-is-mandatory).
 - With `api`, the settings of that API in `.apiward.yaml` apply: its own rules, accepted breaking changes, waivers and baseline.
 
@@ -96,15 +96,40 @@ If some descriptions need other rules, such as the ones that go to a gateway, gi
 
 Without `ruleset`, the general rules apply. The result has the name in `rules.ruleset`, so you can see in a log what an API was checked with. To decide it yourself for an API, list it: `apis: { orders-gateway: { ruleset: kong } }`. A request for that API then can't ask for another one.
 
+To keep a rule set for what it was made for, say which APIs can ask for it:
+
+```yaml
+rulesets:
+  kong:
+    onlyFor: ["*-gateway"]      # names of APIs; * is any text
+    extends: [apiward:kong]
+```
+
+### Breaking changes
+
+The service stores nothing, so it can only compare with what the request has in `base`. A request without one passes if the rules do, and the report says what was not checked. To make it fail instead:
+
+```yaml
+gate:
+  mandatory: [specification, breaking-changes]
+  requireBase: true
+```
+
+For the first version of an API, there is nothing to compare with. The team then sends the description itself as `base`.
+
 ### Intended breaking changes
 
-Removing a deprecated operation doesn't fail, so the normal way is to deprecate first and remove later, or to publish a new version next to the old one. If neither is possible, the request can give a reason:
+Removing a deprecated operation doesn't fail, so the normal way is to deprecate first and remove later, or to publish a new version next to the old one. If that isn't always possible, allow a reason with `acceptBreaking: true` in the `gate`. A request can then have one:
 
 ```json
 { "api": "orders", "spec": "…", "base": "…", "acceptBreaking": "All clients moved to /v2, see API-214" }
 ```
 
-The changes are then listed with `"accepted": { "by": "request", "reason": "…" }`. They are not remembered, and don't have to be: after the deployment, `base` is the new version. To refuse this, set `acceptBreaking: false` in the `gate`.
+The changes are then listed with `"accepted": { "by": "request", "reason": "…" }`. They are not remembered, and don't have to be: after the deployment, `base` is the new version. Without `acceptBreaking: true`, the reason is ignored and the changes fail.
+
+### What the service can't know
+
+It believes what a request says: the name of the API, and that `base` is the version in use. So the gate protects against mistakes, not against a team that wants to get around it. Let the pipeline fill in both, from a template that the central team owns, and keep the log: it names the client of each request with [OAuth 2](#oauth-2).
 
 ## Compare a backend with its gateway
 
@@ -209,7 +234,7 @@ Rules
 
 That is the `report`. `pass` is false if an API would start to fail, `apis` has the result of each one (`newly-fails`, `still-passes`, …) with its `newIssues`, and `rules` lists what was added or removed, became mandatory or got another severity.
 
-[`examples/kong/test-rules.sh`](../examples/kong/test-rules.sh) does it for a folder of rules and a folder of descriptions, such as in the pull request that changes the rules:
+[`examples/rules/test-rules.sh`](../examples/rules/test-rules.sh) does it for a folder of rules and a folder of descriptions, such as in the pull request that changes the rules:
 
 ```bash
 ./test-rules.sh ./api-rules ./descriptions          # or with a rule set: … kong

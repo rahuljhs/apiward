@@ -31,7 +31,7 @@ rules:
     then: { function: pattern, match: "^[a-z0-9/{}-]+$" }
 ```
 
-The second line gives you completion and checking in editors that support YAML schemas. An unknown field is an error, so typos don't go unnoticed.
+The second line gives you completion and checking in editors that support YAML schemas. An unknown field is an error, so typos don't go unnoticed. If you name files, as in `npx apiward check openapi.yaml`, this file isn't used: they are checked with the specification's rules and `apiward:recommended`.
 
 ## Fields
 
@@ -60,7 +60,7 @@ Each API has:
 | `supersedes` | The API this one replaces: see [A new version of an API](breaking-changes.md#a-new-version-of-an-api) |
 | `baseline` | Where its [baseline](#baselines) is. Default: `.apiward/baselines/<name>.json` |
 
-`formats`, `shared`, `remote`, `output`, `mock`, and an API's `sunset` and `generated` are accepted but **do nothing yet**. They are reserved for planned features.
+`formats`, `shared`, `remote`, `output`, `mock`, and an API's `sunset` and `generated` are accepted but **do nothing yet**, and a message says so. They are reserved for planned features.
 
 ## Rule sets
 
@@ -87,6 +87,7 @@ apis:
 - **A rule set takes over nothing** from `extends`, `rules` and `gate` above. What it lists is what runs, and always the checks of the specification. For rules that both need, name the same [pack](rules.md#sharing-rules) in both, such as `./standards`.
 - `extends` is optional: a rule set can have only rules of your own, also [from a Spectral file](from-spectral.md#use-it-as-it-is). Unlike at the top, nothing is extended when it is left out.
 - An API's own `rules` and `gate` come on top of its rule set.
+- `onlyFor: ["*-gateway"]` limits which APIs a request to the [service](service.md#rule-sets) can name it for.
 - `check`, `baseline`, the editor and the [service](service.md#rule-sets) all follow it. A request to the service can also name a rule set, so the API doesn't have to be listed.
 - Waivers are for the whole project.
 
@@ -123,7 +124,7 @@ The same file accepts [intended breaking changes](breaking-changes.md#accepting-
 
 `npx apiward baseline` records today's problems for each API in `.apiward/baselines/`, so `check` fails only on new ones. Commit these files. Run it again after fixing problems, to remove them from the list.
 
-Moving lines around doesn't affect a baseline. Moving to a newer OpenAPI version does: the specification rules get new names (`oas3.1/…` becomes `oas3.2/…`), so run `baseline` again, and rename those rules in your waivers and `rules:`. Use `npx apiward check --show-suppressed` to see baselined and waived problems.
+Moving lines around doesn't affect a baseline, and neither does a newer OpenAPI version: the specification rules get new names (`oas3.1/…` becomes `oas3.2/…`), but baselines and waivers know them by both. Only in `rules:` and `gate:` do you have to change them. From Swagger 2.0 to 3.0, `definitions` and so on also move, so run `baseline` again for what was in there. Use `npx apiward check --show-suppressed` to see baselined and waived problems.
 
 ## Which files to commit
 

@@ -52,6 +52,6 @@ npm trust github apiward --file release.yml --repo rahuljhs/apiward --env npm --
 
 Significant design changes need an ADR in `docs/adr/` (use the template).
 
-## Sign-off
+## License
 
-Sign off your commits (`git commit -s`) to certify the [Developer Certificate of Origin](https://developercertificate.org/). Contributions are licensed under Apache-2.0.
+Contributions are licensed under [Apache-2.0](LICENSE), like the rest. Only send what you have the right to.
