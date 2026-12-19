@@ -2,6 +2,7 @@ import {
   get,
   getString,
   matchBy,
+  toValue,
   type ApiGraph,
   type ChangeCatalog,
   type DiffInput,
@@ -11,7 +12,7 @@ import {
 } from "@apiward/engine";
 import { operationsOf } from "../types.ts";
 import { OPENAPI_CHANGE_KINDS } from "./kinds.ts";
-import { derefPure, lostRef, plainProperties, SchemaDiffer, shapeOf, type Dir, type SchemaChange } from "./schema.ts";
+import { derefPure, json, lostRef, plainProperties, SchemaDiffer, shapeOf, type Dir, type SchemaChange } from "./schema.ts";
 import { asOpenApi3, UNKNOWN_MEDIA_TYPE } from "./swagger.ts";
 
 /** Media type without parameters, lower-cased: "application/json; charset=utf-8" → "application/json". */
@@ -472,7 +473,10 @@ class OpenApiDiff {
       if (n?.kind !== "array") return out;
       for (const r of n.items) {
         if (r.kind !== "object") continue;
-        const nameOf = (k: string) => k.replace(/^#\/components\/securitySchemes\//, ""); // 3.2 also allows the URI
+        const nameOf = (k: string) => {
+          const own = k.replace(/^#\/components\/securitySchemes\//, ""); // 3.2 also allows the URI
+          return (graph === this.before ? this.renamedSchemes().get(own) : undefined) ?? own;
+        };
         const key = r.entries.map((e) => nameOf(e.key)).sort().join(" + ");
         if (out.has(key)) continue;
         const scopes = new Map<string, Set<string>>();
@@ -514,15 +518,37 @@ class OpenApiDiff {
     }
   }
 
+  private schemesOf(graph: ApiGraph): { key: string; loc: Located }[] {
+    const root = graph.entry;
+    const n = get(get(root?.root, "components"), "securitySchemes");
+    if (root === undefined || n?.kind !== "object") return [];
+    return n.entries.map((e) => ({ key: e.key, loc: derefPure(graph, { doc: root, pointer: ["components", "securitySchemes", e.key], node: e.value }) }));
+  }
+
+  private renamed: ReadonlyMap<string, string> | undefined;
+
+  /** Schemes that have another name now and are the same otherwise. Clients never see the name. */
+  private renamedSchemes(): ReadonlyMap<string, string> {
+    if (this.renamed !== undefined) return this.renamed;
+    const m = matchBy(this.schemesOf(this.before), this.schemesOf(this.after), (x) => x.key);
+    const means = ({ loc }: { loc: Located }) => {
+      const { description: _, ...rest } = Object(toValue(loc.node)) as Record<string, unknown>;
+      return json(Object.fromEntries(Object.entries(rest).filter(([k]) => !k.startsWith("x-"))));
+    };
+    const letters = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const out = new Map<string, string>();
+    for (const x of m.removed) {
+      const alike = m.added.filter((y) => means(x) === means(y));
+      const rivals = m.removed.filter((y) => means(x) === means(y));
+      const [found, ...more] = alike.length === 1 && rivals.length === 1 ? alike : alike.filter((y) => letters(x.key) === letters(y.key));
+      if (found !== undefined && more.length === 0) out.set(x.key, found.key);
+    }
+    return (this.renamed = out);
+  }
+
   /** Changes to how credentials are sent, in components.securitySchemes. */
   private securitySchemes(): void {
-    const list = (graph: ApiGraph) => {
-      const root = graph.entry;
-      const n = get(get(root?.root, "components"), "securitySchemes");
-      if (root === undefined || n?.kind !== "object") return [];
-      return n.entries.map((e) => ({ key: e.key, loc: derefPure(graph, { doc: root, pointer: ["components", "securitySchemes", e.key], node: e.value }) }));
-    };
-    const m = matchBy(list(this.before), list(this.after), (x) => x.key);
+    const m = matchBy(this.schemesOf(this.before), this.schemesOf(this.after), (x) => x.key);
     for (const [x, y] of m.matched) {
       const subject = `security scheme ${y.key}`;
       const group = `Security scheme "${y.key}"`;

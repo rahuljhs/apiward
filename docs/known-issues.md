@@ -17,6 +17,7 @@ the fix probably goes.
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.16.0 | OpenAPI: `apiward diff` reported a security scheme that only got another name as a breaking change, although clients never see the name | Upgrading real Swagger 2.0 specs and comparing them |
 | 0.15.0 | OpenAPI: `apiward diff` reported breaking changes when a file was moved from 3.0 to 3.1 and only the way of writing differed: `nullable: true` against `anyOf` with `type: "null"`, `exclusiveMinimum: true` against a number, null in an `enum` | Upgrading the real specs with `apiward upgrade` and comparing them |
 | 0.15.0 | OpenAPI: `apiward diff` took a schema for nullable when one of its `allOf` members was, although another one rules null out | Same |
 | 0.14.0 | OpenAPI: `apiward diff` missed changes in a schema that is only used through its parent's `discriminator` (`Cat` extends `Pet` with `allOf`, and operations refer to `Pet`), and `apiward/unused-components` called such a schema unused | Writing the tests for Swagger 2.0, where this is the only way to have variants |

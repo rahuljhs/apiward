@@ -35,7 +35,8 @@ for (const [i, spec] of [...specs].sort((a, b) => b.bytes - a.bytes).entries()) 
       const [file] = plan.upgrade.files;
       if (file?.kept !== true) found.push("comments lost");
       for (const e of plan.newErrors) if (!STRICTER.has(e.ruleId)) found.push(`new error: ${e.ruleId} ${e.location.pointer} ${e.message}`);
-      for (const c of plan.diff.changes) found.push(`${c.class}: ${c.message}`);
+      // In 2.0, a response with examples and no `schema` officially has no content
+      for (const c of plan.diff.changes) if (!(plan.from === "2.0" && c.kind === "media-type-added")) found.push(`${c.class}: ${c.message}`);
       text = file?.after ?? text;
     }
     count++;
