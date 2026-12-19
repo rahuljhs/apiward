@@ -1,9 +1,9 @@
 /** Runs the engine off the main thread. Messages: { id, input, old? } → { id, ok, output | oldError | error }, and { id, fix } → { id, ok, edit? }. A fix is one of the latest output.
- * { id, fixAll: input } → { id, ok, all | error }. */
+ * { id, fixAll: input } → { id, ok, all | error }. { id, upgrade: { input, apis, to } } → { id, ok, upgraded | error }. */
 import { RULE_FUNCTIONS } from "@apiward/engine";
 import { graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
-import { fixEdit, fixEverything, prepareOld, run, type OldVersion, type PreparedOld, type RunInput, type RunOutput } from "./run.ts";
+import { fixEdit, fixEverything, prepareOld, run, upgradeEverything, type ApiSummary, type OldVersion, type PreparedOld, type RunInput, type RunOutput } from "./run.ts";
 
 interface Request {
   readonly id: number;
@@ -19,9 +19,14 @@ interface FixRequest {
   readonly fix: { readonly issue: number; readonly fix: number };
 }
 
+interface UpgradeRequest {
+  readonly id: number;
+  readonly upgrade: { readonly input: RunInput; readonly apis: readonly ApiSummary[]; readonly to: string };
+}
+
 const scope = self as unknown as {
   postMessage(message: unknown): void;
-  onmessage: ((event: MessageEvent<Request | FixRequest | { readonly id: number; readonly fixAll: RunInput }>) => void) | null;
+  onmessage: ((event: MessageEvent<Request | FixRequest | UpgradeRequest | { readonly id: number; readonly fixAll: RunInput }>) => void) | null;
 };
 
 const packs = [openapiPack, graphqlPack];
@@ -41,6 +46,14 @@ scope.onmessage = async (event) => {
       return scope.postMessage({ id, ok: true, all: await fixEverything(fixAll, packs) });
     } catch (err) {
       return scope.postMessage({ id, ok: false, error: String(err) });
+    }
+  }
+  if ("upgrade" in event.data) {
+    const { id, upgrade } = event.data;
+    try {
+      return scope.postMessage({ id, ok: true, upgraded: await upgradeEverything(upgrade.input, upgrade.apis, upgrade.to) });
+    } catch (err) {
+      return scope.postMessage({ id, ok: false, error: err instanceof Error ? err.message : String(err) });
     }
   }
   const { id, input, version, oldId, old } = event.data;

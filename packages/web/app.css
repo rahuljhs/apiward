@@ -165,6 +165,10 @@ button.link:hover { text-decoration: underline; }
 .fixed { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--ok-soft); font-size: 12px; }
 .fixed details { flex-basis: 100%; }
 .fixed ul { margin: 4px 0 0; padding-left: 18px; max-height: 160px; overflow: auto; }
+.fixed .look { flex-basis: 100%; margin: 0; padding-left: 18px; max-height: 260px; }
+.fixed .look li { margin-bottom: 6px; }
+.upgrade { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); padding-top: 0; border-bottom: 1px solid var(--border); }
+.select.small { padding: 2px 6px; font-size: 12px; }
 .issue .how { font-size: 12px; }
 .fixes { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 .dot.info { background: var(--info); }

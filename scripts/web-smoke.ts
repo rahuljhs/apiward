@@ -186,7 +186,18 @@ try {
   await shot("3-cinema");
   await evaluate("document.querySelector('[data-sample=swagger]').click()");
   await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent.startsWith('swagger2/'))`, "the Swagger 2.0 sample");
+  const before = await evaluate<string>("document.getElementById('text').value");
+  await waitFor(`${checked} && !document.getElementById('upgrade').hidden && document.getElementById('upgrade-to').value === '3.1'`, "the Upgrade button");
+  await evaluate("document.getElementById('upgrade-go').click()");
+  await waitFor(`document.getElementById('text').value.includes('openapi: "3.1.0"') && ${checked} && [...document.querySelectorAll('.rid')].some(e => e.textContent.startsWith('oas3.1/'))`, "the upgrade");
+  const told = await evaluate<string>("document.getElementById('upgraded').textContent");
+  expect(/Upgraded from 2\.0 to 3\.1\.0/.test(told) && /Nothing changes for clients/.test(told), "upgrades Swagger 2.0 to OpenAPI 3.1", told);
+  await shot("3-upgraded");
+  await evaluate("[...document.querySelectorAll('#upgraded button')].find(b => b.textContent === 'Undo').click()");
+  await waitFor(`document.getElementById('text').value === ${JSON.stringify(before)} && document.getElementById('upgraded').hidden && ${checked}`, "undoing the upgrade");
+  expect(true, "an upgrade can be undone");
   await evaluate("document.querySelector('[data-sample=graphql]').click()");
+  await waitFor("document.getElementById('upgrade').hidden", "no upgrade for GraphQL");
   await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent.startsWith('graphql/'))`, "the GraphQL sample");
   p = await page();
   expect(p.issues.some((i) => i.startsWith("graphql/known-types")), "checks a GraphQL schema", p.issues.join("\n    "));
