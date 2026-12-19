@@ -196,15 +196,15 @@
       "apiward": "not breaking",
       "reason": "oasdiff x-sunset policy (extension); Apiward has no sunset-date policy yet, deprecated removals are risky"
     },
+    "properties/req-body-new-required-property-new": {
+      "oasdiff": "not breaking",
+      "apiward": "breaking",
+      "reason": "A request without a name listed in `required` is rejected, even when no property describes that name"
+    },
     "properties/request-property-all-of-branch-existence-carries-disclaimer": {
       "oasdiff": "not breaking",
       "apiward": "breaking",
       "reason": "oasdiff lowers findings under allOf to warnings; Apiward merges allOf and classifies them normally"
-    },
-    "properties/request-property-one-of-wrapping-is-breaking": {
-      "oasdiff": "breaking",
-      "apiward": "not breaking",
-      "reason": "Apiward matches oneOf/anyOf variants by $ref, title, position or identical structure, and doesn't model wrapping a schema in oneOf or swapping oneOf/anyOf"
     },
     "properties/request-property-unchanged-all-of-sibling-carries-disclaimer": {
       "oasdiff": "not breaking",

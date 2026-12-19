@@ -19,6 +19,8 @@ export const INSTEAD: Readonly<Record<string, string>> = {
   "root-type-changed": "Keep the name of the root type. Add fields to it instead of replacing it.",
   "directive-removed": "Keep the directive until no query uses it, even if it does nothing.",
   "directive-location-removed": "Keep the location until no query uses the directive there.",
+  "directive-repeatable-removed": "Keep it `repeatable`, and ignore the uses after the first.",
+  "input-one-of-added": "Add a new input type with `@oneOf`, and mark the old one's argument `@deprecated`.",
   "directive-argument-added-required": "Make the argument optional, or give it a default value.",
   "directive-argument-removed": "Keep the argument, and ignore its value.",
 };

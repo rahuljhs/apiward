@@ -235,6 +235,7 @@ const MARK = { breaking: "✖", risky: "⚠", safe: "·" } as const;
 export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: boolean; baseRev?: string }): string {
   const lines: string[] = [];
   let failing = 0;
+  let unread = 0;
   const explained = new Set<string>(); // once per kind
   for (const d of diffs) {
     const title = d.against ? `${d.api} (compared with ${d.against}, its predecessor: breaking changes allowed)` : d.api;
@@ -244,6 +245,7 @@ export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: b
     }
     const r = d.result;
     if (r.toolErrors.length > 0) {
+      unread++;
       lines.push(`✖ ${title}: ${r.toolErrors.join("; ")}`, "");
       continue;
     }
@@ -276,7 +278,9 @@ export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: b
     const s = r.summary;
     lines.push(`  ${s.breaking} breaking, ${s.risky} risky, ${s.safe} safe${options.showSafe || s.safe === 0 ? "" : " (--show-safe to list)"}`, "");
   }
-  lines.push(failing > 0 ? `✖ ${failing} breaking change${failing === 1 ? " fails" : "s fail"} this check` : "✔ No breaking changes that fail this check");
+  if (failing > 0) lines.push(`✖ ${failing} breaking change${failing === 1 ? " fails" : "s fail"} this check`);
+  else if (unread === 0) lines.push("✔ No breaking changes that fail this check");
+  if (unread > 0) lines.push(`✖ ${unread} API${unread === 1 ? "" : "s"} could not be compared. Fix the errors above and try again`);
   return `${lines.join("\n")}\n`;
 }
 

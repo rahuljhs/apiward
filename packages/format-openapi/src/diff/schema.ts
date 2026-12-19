@@ -23,6 +23,8 @@ export interface SchemaChange {
 
 const UPPER = ["maxLength", "maxItems", "maximum", "maxProperties", "maxContains"] as const;
 const LOWER = ["minLength", "minItems", "minimum", "minProperties", "minContains"] as const;
+const UPPER_KEYS: ReadonlySet<string> = new Set([...UPPER, "exclusiveMaximum"]);
+const LOWER_KEYS: ReadonlySet<string> = new Set([...LOWER, "exclusiveMinimum"]);
 const ANNOTATION_KEYS = new Set(["$ref", "description", "summary", "title", "example", "examples", "externalDocs"]);
 const MAX_LAYERS = 64;
 const NULLABILITY: ReadonlySet<string> = new Set(["nullable-added", "nullable-removed"]);
@@ -63,8 +65,9 @@ export function derefPure(graph: ApiGraph, loc: Located): Located {
 
 /**
  * The schema's effective shape: the schema itself, then its `$ref` target
- * (OAS 3.1 allows siblings), then its `allOf` members. The first layer that
- * sets a keyword wins; properties and `required` are merged.
+ * (OAS 3.1 allows siblings), then its `allOf` members. A value has to satisfy
+ * every layer, so limits are combined: the lowest maximum, the values that all
+ * enums share. For keywords that can't be combined, the first layer wins.
  */
 interface View {
   readonly layers: readonly Located[];
@@ -74,9 +77,35 @@ interface View {
   readonly required: Set<string>;
 }
 
+/** Definitions of one property by several `allOf` members, as one schema that all of them apply to. */
+const combined = new WeakMap<Node, readonly Located[]>();
+interface Combination {
+  node?: Node;
+  readonly next: WeakMap<Node, Combination>;
+}
+const combinations: Combination = { next: new WeakMap() };
+
+/** The same parts always give the same node, so that comparing a recursive schema ends. */
+function combine(parts: readonly Located[]): Located {
+  const first = parts[0] as Located;
+  let at = combinations;
+  for (const p of parts) {
+    let next = at.next.get(p.node);
+    if (next === undefined) at.next.set(p.node, (next = { next: new WeakMap() }));
+    at = next;
+  }
+  if (at.node === undefined) {
+    at.node = { kind: "object", entries: [], range: first.node.range };
+    combined.set(at.node, parts);
+  }
+  return { ...first, node: at.node };
+}
+
 function layersOf(graph: ApiGraph, loc: Located, out: Located[], seen: Set<Node>): void {
   if (out.length >= MAX_LAYERS || seen.has(loc.node) || loc.node.kind !== "object") return;
   seen.add(loc.node);
+  const parts = combined.get(loc.node);
+  if (parts !== undefined) return parts.forEach((p) => layersOf(graph, p, out, seen));
   out.push(loc);
   const ref = refOf(loc.node);
   if (ref !== undefined) {
@@ -154,24 +183,83 @@ function first(view: View, key: string): { node: Node; loc: Located } | undefine
   return undefined;
 }
 
+/** Every layer that sets `key`. */
+function all(view: View, key: string): { node: Node; loc: Located; layer: Located }[] {
+  return view.layers.flatMap((layer) => {
+    const node = get(layer.node, key);
+    return node === undefined ? [] : [{ node, loc: child(layer, [key], node), layer }];
+  });
+}
+
+const FLAGS = new Set(["nullable", "readOnly", "writeOnly", "deprecated", "uniqueItems"]);
+const TEXT = new Set(["pattern", "format"]);
+
+/** The value of a keyword for the whole schema: what all its layers mean together. */
 function scalar(view: View, key: string): unknown {
+  const values = all(view, key).map((x) => toValue(x.node));
+  if (values.length < 2) return values[0];
+  if (FLAGS.has(key)) return values.includes(true) ? true : values[0];
+  const numbers = values.filter((v) => typeof v === "number");
+  if (numbers.length === values.length && UPPER_KEYS.has(key)) return Math.min(...numbers);
+  if (numbers.length === values.length && LOWER_KEYS.has(key)) return Math.max(...numbers);
+  if (TEXT.has(key)) {
+    const texts = [...new Set(values.filter((v) => typeof v === "string" && v !== ""))].sort();
+    return texts.length > 1 ? texts.join(" and ") : texts[0];
+  }
+  return firstValue(view, key);
+}
+
+const IF_THEN: ReadonlySet<string> = new Set(["if", "then", "else"]);
+
+function valueAt(loc: Located, key: string): unknown {
+  const n = get(loc.node, key);
+  return n === undefined ? null : toValue(n);
+}
+
+/**
+ * Pairs what several `allOf` members say with the same keyword: equal ones first, as members can
+ * be in another order; then ones of the same `group`, in order; then the rest, in order.
+ */
+function pairUp<T>(b: readonly T[], a: readonly T[], key: (x: T) => string | undefined, group: (x: T) => string = () => ""): { pairs: [T, T][]; removed: T[]; added: T[] } {
+  const pairs: [T, T][] = [];
+  let removed = [...b];
+  const added = [...a];
+  const passes: ((x: T, y: T) => boolean)[] = b.length === 1 && a.length === 1 ? [() => true] : [(x, y) => key(x) === key(y), (x, y) => group(x) === group(y), () => true];
+  for (const matches of passes) {
+    removed = removed.filter((x) => {
+      const i = added.findIndex((y) => matches(x, y));
+      if (i !== -1) pairs.push([x, added.splice(i, 1)[0] as T]);
+      return i === -1;
+    });
+  }
+  return { pairs, removed, added };
+}
+
+/** The layer whose value for `key` the other version doesn't have; otherwise the first that sets it. */
+function changedLayer(view: View, other: View, key: string): Located | undefined {
+  const there = new Set(all(other, key).map((x) => json(toValue(x.node))));
+  const here = all(view, key);
+  return (here.find((x) => !there.has(json(toValue(x.node)))) ?? here[0])?.layer;
+}
+
+function firstValue(view: View, key: string): unknown {
   const f = first(view, key);
   return f?.node.kind === "scalar" ? f.node.value : f === undefined ? undefined : toValue(f.node);
 }
 
-/** Declared types without "null"; undefined means any type. */
+/** Declared types without "null"; undefined means any type, none that the layers contradict each other. */
 function typesOf(view: View): { types: Set<string> | undefined; nullable: boolean } {
-  const t = first(view, "type")?.node;
   let types: Set<string> | undefined;
-  if (t?.kind === "scalar" && typeof t.value === "string") types = new Set([t.value]);
-  else if (t?.kind === "array") types = new Set(t.items.flatMap((i) => (i.kind === "scalar" && typeof i.value === "string" ? [i.value] : [])));
-  let nullable = scalar(view, "nullable") === true;
-  if (types?.has("null")) {
-    nullable = true;
-    types.delete("null");
+  let nullType: boolean | undefined;
+  for (const { node: t } of all(view, "type")) {
+    const own = new Set(t.kind === "array" ? t.items.flatMap((i) => (i.kind === "scalar" && typeof i.value === "string" ? [i.value] : [])) : t.kind === "scalar" && typeof t.value === "string" ? [t.value] : []);
+    if (own.size === 0) continue;
+    nullType = nullType !== false && own.delete("null");
+    if (own.size === 0) continue; // only null
+    const before = types;
+    types = before === undefined ? own : new Set([...[...before].filter((x) => covered(x, own)), ...[...own].filter((x) => covered(x, before))]);
   }
-  if (types !== undefined && types.size === 0) types = undefined;
-  return { types, nullable };
+  return { types, nullable: scalar(view, "nullable") === true || nullType === true };
 }
 
 function covered(type: string, by: Set<string>): boolean {
@@ -380,8 +468,31 @@ export class SchemaDiffer {
     return true;
   }
 
+  /** Pairs for a property that `allOf` members can define several times. */
+  private definitions(name: string, b: readonly Located[], a: readonly Located[], dir: Dir): Edge[] {
+    const prefix = [name];
+    if (b.length === 1 && a.length === 1) return [{ prefix, b: b[0] as Located, a: a[0] as Located }];
+    // One more or less: compare what they mean together
+    if (b.length !== a.length) return [{ prefix, b: b.length === 1 ? (b[0] as Located) : combine(b), a: a.length === 1 ? (a[0] as Located) : combine(a) }];
+    // The members can be in another order
+    const left = [...a];
+    const rest: Located[] = [];
+    const edges: Edge[] = [];
+    for (const x of b) {
+      const same = left.findIndex((y) => !this.hasChanges(x, y, dir));
+      if (same === -1) rest.push(x);
+      // Still compared: in a recursive schema, a change may not have been found yet
+      else edges.push({ prefix, b: x, a: left.splice(same, 1)[0] as Located });
+    }
+    return [...edges, ...rest.map((x, i) => ({ prefix, b: x, a: left[i] as Located }))];
+  }
+
   private compareViews(bv: View, av: View, b: Located, a: Located, dir: Dir, out: SchemaChange[], children: Edge[]): void {
-    const add = (kind: string, detail: string, path: readonly string[] = []) => out.push({ kind, path, detail, before: b, after: a });
+    /** `key` is the keyword that the change is in: the `allOf` member that sets it is the place to look. */
+    const add = (kind: string, detail: string, key?: string) => {
+      const at = (v: View, whole: Located, key: string | undefined) => (key === undefined ? undefined : changedLayer(v, v === bv ? av : bv, key)) ?? whole;
+      out.push({ kind, path: [], detail, before: at(bv, b, key), after: at(av, a, key) });
+    };
 
     // Wrapping a schema in oneOf/anyOf (or unwrapping it) is a variant change, not a rewrite
     if (this.wrapping(bv, av, b, a, dir, out, children)) return;
@@ -396,32 +507,33 @@ export class SchemaDiffer {
       else {
         const removed = [...bt.types].filter((t) => !covered(t, at.types as Set<string>));
         const added = [...at.types].filter((t) => !covered(t, bt.types as Set<string>));
-        if (removed.length > 0 && added.length > 0) add("type-changed", `changed type from ${list(bt.types)} to ${list(at.types)}`);
-        else if (removed.length > 0) add("type-narrowed", `no longer allows ${removed.join(" or ")}`);
-        else if (added.length > 0) add("type-widened", `now also allows ${added.join(" or ")}`);
+        if (at.types.size === 0 && bt.types.size > 0) add("type-changed", `no longer allows any value: the parts of its allOf have different types (was ${list(bt.types)})`, "type");
+        else if (removed.length > 0 && added.length > 0) add("type-changed", `changed type from ${list(bt.types)} to ${list(at.types)}`, "type");
+        else if (removed.length > 0) add("type-narrowed", `no longer allows ${removed.join(" or ")}`, "type");
+        else if (added.length > 0) add("type-widened", `now also allows ${added.join(" or ")}`, "type");
       }
       if (bt.types !== undefined && at.types !== undefined) {
-        if (!bt.nullable && at.nullable) add("nullable-added", "can now be null");
-        else if (bt.nullable && !at.nullable) add("nullable-removed", "can no longer be null");
+        const key = (v: View) => (first(v, "nullable") === undefined ? "type" : "nullable");
+        if (!bt.nullable && at.nullable) add("nullable-added", "can now be null", key(av));
+        else if (bt.nullable && !at.nullable) add("nullable-removed", "can no longer be null", key(bv));
       }
     }
 
     // Enums (3.1 `const` is a one-value enum)
     const enumOf = (v: View): string[] | undefined => {
-      const e = first(v, "enum")?.node;
-      if (e?.kind === "array") return e.items.map((i) => json(toValue(i)));
-      const c = first(v, "const")?.node;
-      return c === undefined ? undefined : [json(toValue(c))];
+      const lists = all(v, "enum").flatMap(({ node }) => (node.kind === "array" ? [node.items.map((i) => json(toValue(i)))] : []));
+      for (const { node } of all(v, "const")) lists.push([json(toValue(node))]);
+      return lists.length === 0 ? undefined : lists.reduce((x, y) => x.filter((value) => y.includes(value)));
     };
     const be = enumOf(bv);
     const ae = enumOf(av);
     if (be !== undefined && ae !== undefined) {
       const as = new Set(ae);
       const bs = new Set(be);
-      for (const v of be) if (!as.has(v)) add("enum-value-removed", `no longer allows the value ${v}`);
-      for (const v of ae) if (!bs.has(v)) add("enum-value-added", `now allows the value ${v}`);
-    } else if (be === undefined && ae !== undefined) add("enum-added", `is now restricted to ${ae.join(", ")}`);
-    else if (be !== undefined && ae === undefined) add("enum-removed", `is no longer restricted to ${be.join(", ")}`);
+      for (const v of be) if (!as.has(v)) add("enum-value-removed", `no longer allows the value ${v}`, "enum");
+      for (const v of ae) if (!bs.has(v)) add("enum-value-added", `now allows the value ${v}`, "enum");
+    } else if (be === undefined && ae !== undefined) add("enum-added", `is now restricted to ${ae.join(", ")}`, "enum");
+    else if (be !== undefined && ae === undefined) add("enum-removed", `is no longer restricted to ${be.join(", ")}`, "enum");
 
     // Constraints
     const num = (v: View, key: string) => {
@@ -434,7 +546,7 @@ export class SchemaDiffer {
       if (x === y) return;
       const tighter = x === undefined || (y !== undefined && (upper ? y < x : y > x));
       const desc = y === undefined ? `${key} ${x} was removed` : x === undefined ? `${key} ${y} was added` : `${key} changed from ${x} to ${y}`;
-      add(tighter ? "constraint-tightened" : "constraint-loosened", desc);
+      add(tighter ? "constraint-tightened" : "constraint-loosened", desc, key);
     };
     for (const key of UPPER) bound(key, true);
     for (const key of LOWER) bound(key, false);
@@ -480,19 +592,16 @@ export class SchemaDiffer {
       else add("format-changed", `format changed from ${json(bf)} to ${json(af)}`);
     }
     for (const [kw, holds] of Object.entries(GENERIC_KEYWORDS)) {
-      const x = first(bv, kw);
-      const y = first(av, kw);
-      if (x === undefined && y === undefined) continue;
-      if (x === undefined) add("constraint-tightened", `${kw} was added`);
-      else if (y === undefined) add("constraint-loosened", `${kw} was removed`);
-      else if (holds === "value") {
-        if (json(toValue(x.node)) !== json(toValue(y.node))) add("constraint-changed", `${kw} changed`);
-      } else {
-        const pairs = schemaPairs(kw, x.loc, y.loc);
+      const m = pairUp(all(bv, kw), all(av, kw), (x) => json(IF_THEN.has(kw) ? [...IF_THEN].map((k) => valueAt(x.layer, k)) : toValue(x.node)));
+      if (m.added.length > 0) add("constraint-tightened", `${kw} was added`, kw);
+      if (m.removed.length > 0) add("constraint-loosened", `${kw} was removed`, kw);
+      for (const [x, y] of m.pairs) {
+        const changed = (detail: string) => out.push({ kind: "constraint-changed", path: [], detail, before: x.layer, after: y.layer });
+        const pairs = holds === "value" ? undefined : schemaPairs(kw, x.loc, y.loc);
         if (pairs === undefined) {
-          if (json(toValue(x.node)) !== json(toValue(y.node))) add("constraint-changed", `${kw} changed`);
+          if (json(toValue(x.node)) !== json(toValue(y.node))) changed(`${kw} changed`);
         } else if (holds === "condition" || holds === "conditions") {
-          if (pairs.some((e) => this.hasChanges(e.b, e.a, dir))) add("constraint-changed", `changed its \`${kw}\` condition`);
+          if (pairs.some((e) => this.hasChanges(e.b, e.a, dir))) changed(`changed its \`${kw}\` condition`);
         } else children.push(...pairs);
       }
     }
@@ -560,30 +669,37 @@ export class SchemaDiffer {
         else out.push({ kind: "optional-property-added", path: [name], detail: `is no longer ${bvis === "read-only" ? "readOnly" : "writeOnly"}`, before: bl, after: al });
       } else if (!breq && areq) out.push({ kind: "property-became-required", path: [name], detail: "became required", before: bl, after: al });
       else if (breq && !areq) out.push({ kind: "property-became-optional", path: [name], detail: "became optional", before: bl, after: al });
-      children.push({ prefix: [name], b: bl, a: al });
-      const bmore = bv.more.get(name) ?? [];
-      const amore = av.more.get(name) ?? [];
-      // With a definition more or less there is no telling which belong together
-      if (bmore.length === amore.length) bmore.forEach((x, i) => children.push({ prefix: [name], b: x, a: amore[i] as Located }));
+      children.push(...this.definitions(name, [bl, ...(bv.more.get(name) ?? [])], [al, ...(av.more.get(name) ?? [])], dir));
     }
     for (const [name, al] of av.properties) {
       if (bv.properties.has(name) || visible(av, name, al) !== "visible") continue;
       const req = av.required.has(name);
       out.push({ kind: req ? "required-property-added" : "optional-property-added", path: [name], detail: req ? "was added as required" : "was added", before: b, after: al });
     }
+    // Names in `required` that neither version describes
+    for (const name of new Set([...bv.required, ...av.required])) {
+      if (name === "" || bv.properties.has(name) || av.properties.has(name) || bv.required.has(name) === av.required.has(name)) continue;
+      const [kind, detail] = av.required.has(name) ? ["property-became-required", "became required"] : ["property-became-optional", "became optional"];
+      const at = (v: View, whole: Located) => changedLayer(v, v === bv ? av : bv, "required") ?? whole;
+      out.push({ kind, path: [name], detail, before: at(bv, b), after: at(av, a) });
+    }
 
     // additionalProperties
-    const apOf = (v: View) => first(v, "additionalProperties");
+    const apOf = (v: View) => all(v, "additionalProperties").find((x) => isFalseNode(x.node)) ?? first(v, "additionalProperties");
     const bap = apOf(bv);
     const aap = apOf(av);
     const isFalse = (x: { node: Node } | undefined) => x?.node.kind === "scalar" && x.node.value === false;
-    if (!isFalse(bap) && isFalse(aap)) add("additional-properties-restricted", "no longer allows additional properties");
-    else if (isFalse(bap) && !isFalse(aap)) add("additional-properties-allowed", "now allows additional properties");
+    if (!isFalse(bap) && isFalse(aap)) add("additional-properties-restricted", "no longer allows additional properties", "additionalProperties");
+    else if (isFalse(bap) && !isFalse(aap)) add("additional-properties-allowed", "now allows additional properties", "additionalProperties");
     else if (bap?.node.kind === "object" && aap?.node.kind === "object") children.push({ prefix: ["*"], b: bap.loc, a: aap.loc });
 
     // Array items
-    const bi = first(bv, "items");
-    const ai = first(av, "items");
+    const itemsOf = (v: View) => {
+      const found = all(v, "items");
+      return found.length > 1 && found.every((x) => x.node.kind === "object") ? { loc: combine(found.map((x) => x.loc)) } : (found.find((x) => isFalseNode(x.node)) ?? found[0]);
+    };
+    const bi = itemsOf(bv);
+    const ai = itemsOf(av);
     if (bi !== undefined || ai !== undefined) {
       // A missing `items` allows anything, like the `true` schema
       const anyB = bi ?? { loc: child(b, ["items"], trueNode(b.node)) };
@@ -596,10 +712,17 @@ export class SchemaDiffer {
     }
 
     // oneOf / anyOf variants, matched by $ref or by position
-    for (const kw of ["oneOf", "anyOf"] as const) {
-      const bo = first(bv, kw);
-      const ao = first(av, kw);
-      if (bo?.node.kind !== "array" || ao?.node.kind !== "array") continue;
+    const unions = (v: View) => [...all(v, "oneOf"), ...all(v, "anyOf")].filter((x) => x.node.kind === "array");
+    const keyword = (x: { loc: Located }) => String(x.loc.pointer[x.loc.pointer.length - 1]);
+    const same = pairUp(unions(bv), unions(av), (x) => `${keyword(x)} ${json(toValue(x.node))}`, keyword);
+    // When the types changed too, that has been reported
+    if (!out.some((c) => c.path.length === 0 && c.kind.startsWith("type-"))) {
+      for (const x of same.added) out.push({ kind: "constraint-tightened", path: [], detail: `must now also match its ${keyword(x)}`, before: b, after: x.layer });
+      for (const x of same.removed) out.push({ kind: "constraint-loosened", path: [], detail: `no longer has to match its ${keyword(x)}`, before: x.layer, after: a });
+    }
+    for (const [bo, ao] of same.pairs) {
+      const kw = keyword(ao);
+      if (bo.node.kind !== "array" || ao.node.kind !== "array") continue;
       const keyed = (arr: readonly Node[]) =>
         arr.map((n, i) => {
           const title = get(n, "title");
