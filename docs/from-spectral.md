@@ -20,7 +20,7 @@ The import writes your rules to `spectral-rules/apiward-pack.yaml`, which is you
 **Not imported:**
 
 - rules that call your own JavaScript functions: rewrite them as [TypeScript rules](rules.md#rules-in-typescript)
-- rules for Swagger 2.0 or AsyncAPI
+- rules only for Swagger 2.0 (Apiward checks 2.0 itself, but an imported rule would run on OpenAPI 3 as well), and rules for AsyncAPI
 - `overrides`: use `rules:` under an API, or [waivers](configuration.md#waivers)
 - rulesets from npm or a URL, and rulesets written in JavaScript
 

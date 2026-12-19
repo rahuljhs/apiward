@@ -1,6 +1,6 @@
 # Getting started
 
-Apiward checks API descriptions: OpenAPI 3.0, 3.1 and 3.2, and GraphQL schemas. It answers two questions:
+Apiward checks API descriptions: Swagger 2.0, OpenAPI 3.0, 3.1 and 3.2, and GraphQL schemas. It answers two questions:
 
 - **Is the description correct and complete?** `apiward check`
 - **Does this change break the people who use the API?** `apiward diff`
@@ -164,7 +164,7 @@ It runs both checks and writes one comment, as on this [example pull request](ht
 | You see | What to do |
 |---|---|
 | `no .apiward.yaml found here or in a parent folder` | Run `npx apiward init`, or name a file: `npx apiward check openapi.yaml` |
-| An API is missing after `init` | Add it under `apis:`. Swagger 2.0 and AsyncAPI aren't supported yet |
+| An API is missing after `init` | Add it under `apis:`. AsyncAPI isn't supported yet |
 | `diff` can't find the base in CI | The checkout has no history. Fetch the base branch first: see [CI](ci.md) |
 | Custom rules in TypeScript are refused | They need Node 26 or later. Rules in YAML work on Node 24 |
 | Exit code 3 | Nothing was checked: the configuration or a file is wrong. The message says where |
