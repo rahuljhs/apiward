@@ -15,6 +15,10 @@ _None._
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.13.1 | `check --fix` added `required: true` to a path parameter that had it misspelled (`requred: true`), and then left both. The playground's Fix all did the same with `operationId`, `parameters`, tags and path parameters. Now mistakes are corrected first, and nothing is added where a mistake remains | Putting mistakes in correct files and repairing them: the file has to be what it was (`packages/cli/test/repairs.test.ts` keeps doing it) |
+| 0.13.1 | GraphQL: when a type's definition was misspelled, its correct uses were changed to the misspelled name (`check --fix` did so for capitals) | Same |
+| 0.13.1 | OpenAPI: Fix all changed a correct name in `required` to match a misspelled property. It is now only a suggestion | Same |
+| 0.13.1 | A fix could put quotes around a value that had none and needs none (`urn:a:b`) | Same |
 | 0.13.0 | OpenAPI: a `$ref` that no longer leads anywhere (a typo, a deleted file) was compared as "parameter removed" or "allows any type", which passes `apiward diff` for requests; now `reference-lost`. Repairing one could look breaking | Making the same known changes to split and single-file versions of real specs (`packages/cli/test/split.test.ts` keeps doing it) |
 | 0.13.0 | OpenAPI: moving `oneOf`/`anyOf` variants to files and changing one in the same edit was reported as a variant removed and another added, not as the change itself | Same |
 | 0.13.0 | OpenAPI: moving schemas that a discriminator's `mapping` points to into files was reported as `discriminator-changed` | Same |

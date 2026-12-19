@@ -291,7 +291,7 @@ function lineEnd(doc: Document, offset: number): number {
 // Writing values
 
 /** Plain where every YAML tool, 1.1 or 1.2, reads the same string. */
-const PLAIN = /^(?:[A-Za-z_/$][\w./$-]*(?: [\w./$-]+)*|https?:\/\/[\w./-]+)$/;
+const PLAIN = /^(?:[A-Za-z_/$][\w./$-]*(?: [\w./$-]+)*|[A-Za-z][\w.-]*(?::[\w./-]+)+|https?:\/\/[\w./-]+)$/;
 const SPECIAL = /^(?:true|false|null|yes|no|on|off|y|n)$/i;
 
 function yamlScalar(v: unknown): string {

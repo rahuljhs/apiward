@@ -113,11 +113,14 @@ export function pathParamsDeclared(family: Family): Rule {
                   () => {
                     const parameter = { name, in: "path", required: true, schema: { type: "string" } };
                     const at = [...item.pointer, ...op.path];
+                    // One that can't be read may be this one
+                    const unclear = [item.node, op.node].some((owner) => hasUnclear(ctx, item.doc, owner));
+                    const decision = unclear ? { decision: true } : {};
                     const title = `Declare the path parameter "${name}"`;
                     return [
                       get(op.node, "parameters") === undefined
-                        ? { title, doc: item.doc, change: { add: "parameters", value: [parameter], at, after: ["description", "summary", "operationId", "tags"] } }
-                        : { title, doc: item.doc, change: { append: parameter, at: [...at, "parameters"] } },
+                        ? { title, doc: item.doc, change: { add: "parameters", value: [parameter], at, after: ["description", "summary", "operationId", "tags"] }, ...decision }
+                        : { title, doc: item.doc, change: { append: parameter, at: [...at, "parameters"] }, ...decision },
                     ];
                   },
                 );
@@ -130,4 +133,15 @@ export function pathParamsDeclared(family: Family): Rule {
       };
     },
   };
+}
+
+/** Whether a list of parameters has one without a usable name and place: misspelled, or a `$ref` that leads nowhere. */
+function hasUnclear(ctx: RuleContext, doc: Document, owner: Node): boolean {
+  const list = get(owner, "parameters");
+  if (!isArray(list)) return false;
+  return list.items.some((item) => {
+    const p = isString(get(item, "$ref")) ? ctx.resolve(doc, item)?.node : item;
+    const where = get(p, "in");
+    return !isString(get(p, "name")) || !isString(where) || !["path", "query", "header", "cookie", "querystring"].includes(where.value);
+  });
 }
