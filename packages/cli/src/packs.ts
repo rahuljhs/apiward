@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import { existsSync, glob, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { loadPackManifest, PACK_FILE, parseNpmRef, parseYaml, satisfies, toValue, viewPointer, type ConfigError, type Document, type PackManifest, type ProjectConfig } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
+import { BUILT_IN } from "./spectral/builtin.ts";
+import { convertRuleset, namespaceOf, RulesetError, type Conversion } from "./spectral/convert.ts";
 
 const globAsync = promisify(glob) as (pattern: string | string[], options: { cwd: string }) => Promise<string[]>;
 
@@ -39,6 +41,10 @@ export interface PackSet {
   readonly layers: RuleLayer[];
   /** Tier 3 module files from packs (`rules: rules/*.ts`). */
   readonly modules: string[];
+  /** What of a Spectral ruleset could not be used. */
+  readonly notes: string[];
+  /** Other files that were read: rulesets that a Spectral ruleset extends. */
+  readonly files: string[];
   readonly errors: ConfigError[];
 }
 
@@ -49,12 +55,14 @@ export const LOCK_FILE = "apiward.lock";
 
 /** Resolve `extends` (FR-RU-8, D5): apiward:recommended, local folders, npm packages. */
 export async function resolvePacks(config: ProjectConfig, engineVersion: string): Promise<PackSet> {
-  const set: { recommended: boolean; optional: string[]; packs: ResolvedPack[]; layers: RuleLayer[]; modules: string[]; errors: ConfigError[] } = {
+  const set: { recommended: boolean; optional: string[]; packs: ResolvedPack[]; layers: RuleLayer[]; modules: string[]; notes: string[]; files: string[]; errors: ConfigError[] } = {
     recommended: false,
     optional: [],
     packs: [],
     layers: [],
     modules: [],
+    notes: [],
+    files: [],
     errors: [],
   };
   const done = new Set<string>();
@@ -75,6 +83,9 @@ export async function resolvePacks(config: ProjectConfig, engineVersion: string)
     }
     if (/^(github:|gitlab:|git\+|https?:)/.test(ref)) return void fail(`"${ref}": git and URL packs come after v1.0 (D5); use npm:<package>@<range> or a local path`);
 
+    const file = /^(\.{1,2}[\\/]|\/)/.test(ref) && /\.(?:ya?ml|json)$/i.test(ref) ? resolve(fromDir, ref) : undefined;
+    if (file !== undefined && basename(file) !== PACK_FILE) return spectral(file, fail);
+
     let dir: string;
     let source: ResolvedPack["source"];
     const npm = parseNpmRef(ref);
@@ -86,7 +97,7 @@ export async function resolvePacks(config: ProjectConfig, engineVersion: string)
       dir = found;
       source = "npm";
     } else if (/^(\.{1,2}[\\/]|\/)/.test(ref)) {
-      dir = resolve(fromDir, ref);
+      dir = file === undefined ? resolve(fromDir, ref) : dirname(file);
       source = "local";
     } else {
       return void fail(`"${ref}" is not a pack reference; use apiward:recommended, npm:<package>@<range> or a path starting with ./`);
@@ -137,10 +148,49 @@ export async function resolvePacks(config: ProjectConfig, engineVersion: string)
     set.packs.push({ ref, manifest, dir, source, integrity: integrity(dir, hashed) });
   };
 
+  /** A Spectral ruleset, used as it is. */
+  const namespaces = new Map<string, string>();
+  const spectral = (file: string, fail: (message: string) => void): void => {
+    if (done.has(file)) return;
+    done.add(file);
+    const name = relative(configDir, file).split(sep).join("/");
+    const namespace = namespaceOf(file);
+    const other = namespaces.get(namespace);
+    if (other !== undefined) return fail(`the rules of ${other} and ${name} would both be called "${namespace}/…"; rename one of the files`);
+    namespaces.set(namespace, name);
+    const uri = pathToFileURL(file).href;
+    let found: Conversion;
+    try {
+      const doc = existsSync(file) ? parseYaml(readFileSync(file, "utf8"), uri).doc : undefined;
+      const ids = entriesOf(doc);
+      if (ids.length > 0 && ids.every((id) => id.includes("/"))) return fail(`${name} has Apiward rules; put it in a folder with an ${PACK_FILE}, and extend the folder`);
+      const recommendedRules = (openapiPack.recommended?.("3.1.0") ?? []).map((r) => r.meta.id);
+      found = convertRuleset(file, { namespace, recommendedRules });
+      // Rules that only Apiward has are off for the same result as in Spectral, unless the config asks for them
+      const off = new Set(config.extends.includes("apiward:recommended") ? found.extra : []);
+      const defs = Object.fromEntries([...found.rules].filter(([id]) => !off.has(id)));
+      set.layers.push({ defs, doc: doc as Document, uri, pointer: ["rules"], baseUri: uri });
+    } catch (err) {
+      if (!(err instanceof RulesetError)) throw err;
+      return fail(err.message.replaceAll(`${configDir.replace(/[\\/]$/, "")}${sep}`, ""));
+    }
+    if (found.recommended) set.recommended = true;
+    set.files.push(...found.files.filter((f) => f !== file).map((f) => pathToFileURL(f).href));
+    const theirs = found.skipped.filter((s) => Object.hasOwn(BUILT_IN, s.rule)).map((s) => s.rule);
+    if (theirs.length > 0) set.notes.push(`${name}: Apiward has no equivalent for ${theirs.length} of Spectral's own rules: ${theirs.join(", ")}`);
+    for (const s of found.skipped) if (!theirs.includes(s.rule)) set.notes.push(`${name}: ${s.rule} is not checked: ${s.reason}`);
+    for (const n of found.notes) set.notes.push(`${name}: ${n}`);
+  };
+
   for (let i = 0; i < config.extends.length; i++) {
     await visit(config.extends[i] as string, configDir, { uri: config.uri, pointer: [...viewPointer(config), "extends", i].map((s) => `/${s}`).join("") });
   }
   return set;
+}
+
+function entriesOf(doc: Document | undefined): string[] {
+  const rules = doc?.root.kind === "object" ? doc.root.entries.find((e) => e.key === "rules")?.value : undefined;
+  return rules?.kind === "object" ? rules.entries.map((e) => e.key) : [];
 }
 
 /** Find node_modules/<name> from `dir` upwards, like Node's resolution. */

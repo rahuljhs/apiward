@@ -94,7 +94,7 @@ export async function prepareProject(
   packIds: readonly string[] = [],
   packSet?: PackSet,
 ): Promise<ProjectRun> {
-  const notes: string[] = [];
+  const notes: string[] = [...(packSet?.notes ?? [])];
   const errors: ConfigError[] = [...(packSet?.errors ?? [])];
   const unknown = only.filter((id) => !config.apis.some((a) => a.id === id));
   if (unknown.length > 0) {
@@ -170,7 +170,7 @@ export async function prepareProject(
     rules: [...byId.values()],
     overrides,
     modules,
-    packFiles: [...new Set((packSet?.layers ?? []).map((l) => l.uri))],
+    packFiles: [...new Set([...(packSet?.layers ?? []).map((l) => l.uri), ...(packSet?.files ?? [])])],
   };
 }
 

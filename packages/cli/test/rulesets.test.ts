@@ -119,6 +119,52 @@ describe("rule sets in a project", () => {
     assert.match(run(dir, "check").err, /beta changed since apiward\.lock/);
   });
 
+  const SPECTRAL = `extends: [./base.yaml]
+functions: [own]
+rules:
+  must-have-owner: { severity: error, given: $.info, then: { field: x-owner, function: truthy } }
+  scripted: { given: $, then: { function: own } }
+`;
+  const BASE = "rules:\n  paths-kebab: { severity: warn, message: '{{property}}', given: '$.paths[*]~', then: { function: pattern, functionOptions: { match: '^[a-z/-]+$' } } }\n";
+  const spectral = (extend: string, more: Record<string, string> = {}, gate = "") =>
+    project({
+      ".apiward.yaml": `extends: []\nrulesets:\n  pay: { extends: ${extend}${gate} }\napis:\n  backend: { entry: openapi.yaml }\n  gateway: { entry: gateway.yaml, ruleset: pay }\n`,
+      "openapi.yaml": SPEC(),
+      "gateway.yaml": SPEC().replace("/a:", "/A_b:"),
+      "rules/payments.spectral.yaml": SPECTRAL,
+      "rules/base.yaml": BASE,
+      ...more,
+    });
+
+  it("uses a Spectral ruleset as it is, with what it extends, and names what it can't use", () => {
+    const dir = spectral("[./rules/payments.spectral.yaml]");
+    const all = found(dir);
+    assert.deepEqual([all.backend, all.gateway], [[], ["payments/must-have-owner", "payments/paths-kebab"]]);
+    assert.match(run(dir, "check").err, /rules\/payments\.spectral\.yaml: scripted is not checked: /);
+    writeFileSync(join(dir, "rules/base.yaml"), BASE.replace("[a-z/-]", "[A-Za-z/_-]"));
+    assert.deepEqual(found(dir).gateway, ["payments/must-have-owner"], "nothing is copied");
+    // A mandatory rule that can't be checked must not pass
+    assert.match(run(spectral("[./rules/payments.spectral.yaml]", {}, ", gate: { mandatory: [payments/scripted] }"), "check").err, /there is no rule "payments\/scripted"/);
+  });
+
+  it("a Spectral ruleset with spectral:oas doesn't turn off what apiward:recommended adds", () => {
+    const files = { "rules/.spectral.yaml": "extends: spectral:oas\nrules: { operation-description: error, own: { given: $, then: { field: x-a, function: truthy } } }\n" };
+    const alone = found(spectral("[./rules/.spectral.yaml]", files)).gateway;
+    const both = found(spectral("[apiward:recommended, ./rules/.spectral.yaml]", files)).gateway;
+    assert.ok(alone.includes("spectral/own") && alone.includes("spectral/operation-description") && alone.includes("apiward/info-contact"));
+    assert.match(run(spectral("[./rules/.spectral.yaml]", files), "check").err, /^apiward: rules\/\.spectral\.yaml: Apiward has no equivalent for \d+ of Spectral's own rules: [^\n]+\n$/);
+    assert.ok(!alone.includes("apiward/error-responses") && both.includes("apiward/error-responses"), `${alone} / ${both}`);
+  });
+
+  it("says what is wrong with a Spectral ruleset", () => {
+    const err = (extend: string, files: Record<string, string> = {}) => run(spectral(extend, files), "check").err;
+    assert.match(err("[./rules/none.yaml]"), /ruleset not found: rules\/none\.yaml/);
+    assert.match(err("[./rules/x.yaml]", { "rules/x.yaml": "rules: [" }), /rules\/x\.yaml/);
+    assert.match(err("[./rules/x.yaml]", { "rules/x.yaml": "rules:\n  acme/one: warn\n" }), /has Apiward rules; put it in a folder/);
+    assert.match(err("[./rules/payments.spectral.yaml, ./payments.yaml]", { "payments.yaml": BASE }), /would both be called "payments\/…"; rename one/);
+    assert.equal(run(spectral("[./pack/apiward-pack.yaml]", { "pack/apiward-pack.yaml": "name: p\nversion: 1.0.0\nrules: {}\n" }), "check", "--api", "gateway").status, 0);
+  });
+
   it("without rule sets, everything stays as it was", () => {
     const dir = project({ ".apiward.yaml": `extends: []\napis: { backend: { entry: openapi.yaml } }\n`, "openapi.yaml": SPEC() });
     assert.equal(run(dir, "check").status, 0);
@@ -185,6 +231,17 @@ describe("rule sets in the service", () => {
     assert.ok(kong.body.rules.some((r: Json) => r.id === "kong/server") && !kong.body.rules.some((r: Json) => r.id === "acme/summary"));
     for (const r of [general, kong]) follows("RuleList", r.body);
     assert.equal((await call("/v1/rules?ruleset=king")).status, 404);
+  });
+
+  it("takes a Spectral ruleset, and says what it leaves out", async () => {
+    const call = await serve({
+      ".apiward.yaml": "extends: []\nrulesets:\n  pay: { extends: [./pay.spectral.yaml] }\n",
+      "pay.spectral.yaml": "extends: ./base.yaml\nfunctions: [own]\nrules:\n  scripted: { given: $, then: { function: own } }\n",
+      "base.yaml": "rules:\n  owner: { severity: error, given: $.info, then: { field: x-owner, function: truthy } }\n",
+    });
+    const r = await call("/v1/precheck", { spec: SPEC(), ruleset: "pay" });
+    assert.deepEqual([r.body.pass, rules(r.body)], [false, ["pay/owner"]]);
+    assert.match((await call("/v1/rules")).body.notes[0], /^pay\.spectral\.yaml: scripted is not checked/);
   });
 
   it("runs TypeScript rules of a rule set", { skip: Number(process.versions.node.split(".")[0]) < 26 }, async () => {
