@@ -9,7 +9,8 @@ import { parseYaml } from "../src/syntax/yaml/index.ts";
  * yaml-test-suite (vendor/yaml-test-suite, see SOURCE.md there).
  *
  * For every case:
- * - `error` present → parsing must fail with a `yaml/syntax` diagnostic and no document.
+ * - `error` present → parsing must fail with a `yaml/syntax` diagnostic and no document
+ *   (or, for UNDER_INDENTED, warn).
  * - otherwise → no fatal diagnostic, and when `in.json` exists, toValue(root) must
  *   deep-equal its first JSON value.
  *
@@ -28,6 +29,9 @@ const root = fileURLToPath(new URL("../../../vendor/yaml-test-suite/tests/", imp
 
 /** Cases skipped on purpose, with the reason. Currently none. */
 const EXCLUSIONS: Record<string, string> = {};
+
+/** Indentation errors that widely used parsers read anyway (real files have them): read here too, with a warning. */
+const UNDER_INDENTED = new Set(["9C9N", "QB6E", "VJP3/00"]);
 
 const NON_FATAL = new Set(["yaml/complex-key", "yaml/unknown-tag", "yaml/duplicate-key", "yaml/multiple-documents"]);
 
@@ -77,6 +81,11 @@ describe("yaml-test-suite", () => {
     it(`${id}: ${name}`, { skip }, () => {
       const text = readFileSync(`${dir}in.yaml`, "utf8");
       const result = parseYaml(text, `file:///${id}/in.yaml`);
+      if (UNDER_INDENTED.has(id)) {
+        assert.ok(existsSync(`${dir}error`));
+        assert.deepEqual(result.diagnostics.map((d) => [d.ruleId, d.severity]), [["yaml/under-indented", "warn"]]);
+        return;
+      }
       if (existsSync(`${dir}error`)) {
         assert.equal(result.doc, undefined, "expected a syntax error");
         assert.ok(result.diagnostics.some((d) => d.ruleId === "yaml/syntax"));

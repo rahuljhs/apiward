@@ -179,6 +179,13 @@ export class Scanner {
   private lineStart = 0;
 
   private flowLevel = 0;
+  /**
+   * Lines of a quoted string or flow collection that aren't indented as YAML requires.
+   * Widely used parsers read them, so they don't stop the file being read. One entry per string or collection.
+   */
+  readonly underIndented: { readonly what: "string" | "collection"; readonly pos: number; end: number }[] = [];
+  /** Where the outermost open flow collection starts. */
+  private flowStart = -1;
   private indent = -1;
   private readonly indents: number[] = [];
   private allowSimpleKey = true;
@@ -436,8 +443,13 @@ export class Scanner {
       if (this.text.charCodeAt(this.lineStart + this.firstNonSpaceColumn()) === TAB) {
         throw this.error("Tabs can't be used for indentation");
       }
-      throw this.error("Lines inside a flow collection must be indented more than the surrounding block");
+      this.underIndentedFlow();
     }
+  }
+
+  private underIndentedFlow(): void {
+    if (this.underIndented.some((u) => u.what === "collection" && u.pos >= this.flowStart)) return;
+    this.underIndented.push({ what: "collection", pos: this.pos, end: Number.POSITIVE_INFINITY });
   }
 
   private onlyWhitespaceBefore(): boolean {
@@ -542,6 +554,7 @@ export class Scanner {
 
   private fetchFlowStart(type: TokenType): void {
     this.saveSimpleKey(false);
+    if (this.flowLevel === 0) this.flowStart = this.pos;
     this.flowLevel++;
     this.keys.push(null);
     this.flowIsMap.push(type === T.FlowMapStart);
@@ -559,6 +572,7 @@ export class Scanner {
     this.keys.pop();
     this.flowIsMap.pop();
     this.flowLevel--;
+    if (this.flowLevel === 0) for (const u of this.underIndented) if (u.what === "collection" && u.pos >= this.flowStart) u.end = this.pos + 1;
     this.allowSimpleKey = false;
     const t = new Token(type, this.pos, this.pos + 1);
     this.pos++;
@@ -893,11 +907,7 @@ export class Scanner {
       break;
     }
     if (this.flowLevel > 0 && c === c && this.column <= this.indent && !isBreakZ(c)) {
-      throw new YamlError(
-        "Lines inside a flow collection must be indented more than the surrounding block",
-        this.pos,
-        this.pos + 1,
-      );
+      this.underIndentedFlow();
     }
     void scalarStart;
     return breaks === 0 ? " " : "\n".repeat(breaks);
@@ -914,6 +924,7 @@ export class Scanner {
     const quote = double ? DQUOTE : SQUOTE;
     this.pos++;
     let out = "";
+    let underIndented: { what: "string"; pos: number; end: number } | undefined;
     for (;;) {
       // Non-whitespace run
       let seg = this.pos;
@@ -972,7 +983,8 @@ export class Scanner {
           throw new YamlError(double ? "Unclosed double-quoted string" : "Unclosed single-quoted string", start, start + 1);
         }
         if (this.flowLevel === 0 && this.firstNonSpaceColumn() <= this.indent) {
-          throw this.error("Continuation lines of a quoted string must be indented more than its parent");
+          if (text.charCodeAt(this.lineStart + this.firstNonSpaceColumn()) === TAB) throw this.error("Tabs can't be used for indentation");
+          if (underIndented === undefined) this.underIndented.push((underIndented = { what: "string", pos: this.pos, end: Number.POSITIVE_INFINITY }));
         }
         out += breaks === 0 ? " " : "\n".repeat(breaks);
       } else if (c !== c) {
@@ -981,6 +993,7 @@ export class Scanner {
         out += text.slice(wsStart, this.pos);
       }
     }
+    if (underIndented !== undefined) underIndented.end = this.pos;
     const t = new Token(T.Scalar, start, this.pos);
     t.value = out;
     t.style = double ? S.Double : S.Single;
