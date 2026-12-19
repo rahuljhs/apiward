@@ -15,6 +15,11 @@ _None._
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.12.0 | OpenAPI: `apiward diff` missed changes in `allOf` when an earlier member set the same keyword: `type`, `enum`, limits, `items`, `additionalProperties`, `oneOf`/`anyOf`, `if`/`then`. Reordering members could look like a change | Making known changes to real specs, one at a time (`packages/cli/test/changes.test.ts` keeps doing it) |
+| 0.12.0 | OpenAPI: `apiward diff` missed `oneOf`/`anyOf` being added or removed, changes in variants when `oneOf` became `anyOf`, and names in `required` that no property describes. GitHub's own API had 3 such breaking changes | Same |
+| 0.12.0 | GraphQL: `apiward diff` missed changed types of directive arguments, a directive that is no longer `repeatable`, an input that became `@oneOf`, and defaults that were added or removed | Same |
+| 0.12.0 | `apiward diff` reported changes at the line where a value starts (in YAML, often the line below the name; in GraphQL, the description above it), and removed `$ref`ed parameters, bodies and responses at the shared definition | Same |
+| 0.12.0 | When `apiward diff` couldn't read a file, it didn't say why and ended with "✔ No breaking changes" (exit code 3 was right). A broken referenced file was compared as "allows anything", which could pass | Same |
 | 0.11.0 | Every syntax error was reported at line 1 (YAML, JSON and GraphQL) | Putting typos in real specs (`packages/cli/test/typos.test.ts` keeps doing it) |
 | 0.11.0 | OpenAPI: a misspelled field was marked at its value, which often starts on the next line | Same |
 | 0.11.0 | OpenAPI: misspelled keywords in 3.1 schemas, names in `required` and formats passed without a message, because the specification allows any word there; now `apiward/likely-typo` | Same |
