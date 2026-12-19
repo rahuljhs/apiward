@@ -11,7 +11,7 @@ import {
 } from "@apiward/engine";
 import { operationsOf } from "../types.ts";
 import { OPENAPI_CHANGE_KINDS } from "./kinds.ts";
-import { derefPure, plainProperties, SchemaDiffer, shapeOf, type Dir, type SchemaChange } from "./schema.ts";
+import { derefPure, lostRef, plainProperties, SchemaDiffer, shapeOf, type Dir, type SchemaChange } from "./schema.ts";
 
 /** Media type without parameters, lower-cased: "application/json; charset=utf-8" → "application/json". */
 function essence(mediaType: string): string {
@@ -83,7 +83,14 @@ class OpenApiDiff {
     const bOps = [...this.operations(this.before, "paths"), ...this.operations(this.before, "webhooks")];
     const aOps = [...this.operations(this.after, "paths"), ...this.operations(this.after, "webhooks")];
     const m = matchBy(bOps, aOps, (o) => `${o.method} ${o.key}`);
+    const lostBefore = this.lostPaths(this.before);
+    const lostAfter = this.lostPaths(this.after);
+    for (const [key, { template, at }] of lostAfter) {
+      const had = bOps.find((o) => o.key === key);
+      if (had !== undefined) this.push({ kind: "reference-lost", direction: "both", message: `${template} ${at.detail}`, subject: template, group: template, before: had.pathItem, after: at.loc });
+    }
     for (const op of m.removed) {
+      if (lostAfter.has(op.key)) continue;
       const deprecated = get(op.loc.node, "deprecated");
       const wasDeprecated = deprecated?.kind === "scalar" && deprecated.value === true;
       this.push({
@@ -96,6 +103,7 @@ class OpenApiDiff {
       });
     }
     for (const op of m.added) {
+      if (lostBefore.has(op.key)) continue;
       this.push({ kind: op.webhook ? "webhook-added" : "operation-added", direction: "none", message: `${label(op)} was added`, subject: subjectOf(op), group: label(op), after: op.loc });
     }
     for (const [bo, ao] of m.matched) this.operation(bo, ao);
@@ -105,6 +113,29 @@ class OpenApiDiff {
 
   private push(c: RawChange): void {
     this.out.push(c);
+  }
+
+  /** Paths and webhooks whose `$ref` can't be followed, by the key of their operations. */
+  private lostPaths(graph: ApiGraph): Map<string, { template: string; at: NonNullable<ReturnType<typeof lostRef>> }> {
+    const out = new Map<string, { template: string; at: NonNullable<ReturnType<typeof lostRef>> }>();
+    const root = graph.entry;
+    for (const section of ["paths", "webhooks"] as const) {
+      const paths = root && get(root.root, section);
+      if (root === undefined || paths?.kind !== "object") continue;
+      for (const e of paths.entries) {
+        const at = lostRef(graph, derefPure(graph, { doc: root, pointer: [section, e.key], node: e.value }));
+        if (at !== undefined) out.set(section === "webhooks" ? `webhook ${e.key}` : normalizeTemplate(e.key), { template: e.key, at });
+      }
+    }
+    return out;
+  }
+
+  /** True if one of the two can't be compared, as its `$ref` can't be followed. Says so if that is new. */
+  private lost(b: Located, a: Located, dir: Dir, what: string, group: string, subject: string): boolean {
+    const was = lostRef(this.before, b);
+    const is = lostRef(this.after, a);
+    if (is !== undefined && was === undefined) this.push({ kind: "reference-lost", direction: dir, message: `${what} of ${group} ${is.detail}`, subject, group, before: b, after: is.loc });
+    return is !== undefined || was !== undefined;
   }
 
   private operations(graph: ApiGraph, section: "paths" | "webhooks"): Operation[] {
@@ -147,7 +178,7 @@ class OpenApiDiff {
       // The API sends webhook requests and receives the responses: compare content with directions flipped
       const bb = this.body(this.before, bo.loc);
       const ab = this.body(this.after, ao.loc);
-      if (bb !== undefined && ab !== undefined) this.content(bb, ab, "output", "webhook payload", group, `${subject} request`);
+      if (bb !== undefined && ab !== undefined && !this.lost(bb, ab, "output", "The webhook payload", group, `${subject} request`)) this.content(bb, ab, "output", "webhook payload", group, `${subject} request`);
       return;
     }
     this.parameters(bo, ao, group, subject);
@@ -208,16 +239,29 @@ class OpenApiDiff {
     return bq !== undefined ? [[...others(b), ...form], a] : [b, [...others(a), ...form]];
   }
 
+  private lostParams(graph: ApiGraph, op: Operation): NonNullable<ReturnType<typeof lostRef>>[] {
+    return [op.pathItem, op.loc].flatMap((owner) => {
+      const list = get(owner.node, "parameters");
+      return list?.kind === "array" ? list.items.flatMap((item, i) => lostRef(graph, derefPure(graph, loc(owner, ["parameters", i], item))) ?? []) : [];
+    });
+  }
+
   private parameters(bo: Operation, ao: Operation, group: string, opSubject: string): void {
     const [bps, aps] = this.alignQuery(this.params(this.before, bo), this.params(this.after, ao));
     const m = matchBy(bps, aps, (p) => p.key);
+    // A parameter whose `$ref` can't be followed has no name: there is no telling which one it is
+    const lostBefore = this.lostParams(this.before, bo);
+    const lostAfter = this.lostParams(this.after, ao);
+    if (lostBefore.length === 0) {
+      for (const at of lostAfter) this.push({ kind: "reference-lost", direction: "input", message: `A parameter of ${group} ${at.detail}`, subject: `${opSubject} parameters`, group, before: bo.loc, after: at.loc });
+    }
     const required = (p: Param) => p.property?.required ?? (p.in === "path" || isTrue(get(p.loc.node, "required")));
     const desc = (p: Param) => `${p.in} parameter "${p.name}"`;
     const subj = (p: Param) => `${opSubject} ${p.in} ${p.in === "path" ? p.key.slice(5) : p.name}`;
-    for (const p of m.removed) {
+    for (const p of lostAfter.length > 0 ? [] : m.removed) {
       this.push({ kind: "request-parameter-removed", direction: "input", message: `${cap(desc(p))} was removed from ${group}`, subject: subj(p), group, before: p.use, after: ao.loc });
     }
-    for (const p of m.added) {
+    for (const p of lostBefore.length > 0 ? [] : m.added) {
       const req = required(p);
       this.push({
         kind: req ? "request-parameter-required-added" : "request-parameter-added",
@@ -266,7 +310,7 @@ class OpenApiDiff {
       this.push({ kind: "request-body-removed", direction: "input", message: `The request body was removed from ${group}`, subject, group, before: loc(bo.loc, ["requestBody"], get(bo.loc.node, "requestBody") as Node), after: ao.loc });
       return;
     }
-    if (bb === undefined || ab === undefined) return;
+    if (bb === undefined || ab === undefined || this.lost(bb, ab, "input", "The request body", group, subject)) return;
     const br = isTrue(get(bb.node, "required"));
     const ar = isTrue(get(ab.node, "required"));
     if (!br && ar) this.push({ kind: "request-body-became-required", direction: "input", message: `The request body of ${group} became required`, subject, group, before: bb, after: ab });
@@ -301,6 +345,7 @@ class OpenApiDiff {
       this.push({ kind: "media-type-added", direction: dir, message: `Media type ${x.label} was added to the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: b, after: x.loc });
     }
     for (const [x, y] of m.matched) {
+      if (this.lost(x.loc, y.loc, dir, `Media type ${y.label} in the ${what}`, group, `${subject} ${y.key}`)) continue;
       if (full(x.label) !== full(y.label)) {
         this.push({ kind: "media-type-parameters-changed", direction: dir, message: `Media type ${x.label} changed to ${y.label} in the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: x.loc, after: y.loc });
       }
@@ -351,6 +396,7 @@ class OpenApiDiff {
     }
     for (const [x, y] of m.matched) {
       const subject = `${opSubject} response ${y.key}`;
+      if (this.lost(x.loc, y.loc, "output", `The ${y.label} response`, group, subject)) continue;
       this.headers(x.loc, y.loc, y.label, group, subject);
       this.content(x.loc, y.loc, "output", `${y.label} response`, group, subject);
     }
@@ -383,6 +429,7 @@ class OpenApiDiff {
     }
     for (const [x, y] of m.matched) {
       const hs = `${subject} header ${y.key}`;
+      if (this.lost(x.loc, y.loc, "output", `Response header ${y.label}`, group, hs)) continue;
       if (isTrue(get(x.loc.node, "required")) && !isTrue(get(y.loc.node, "required"))) {
         this.push({ kind: "response-header-became-optional", direction: "output", message: `Response header ${y.label} of the ${status} response of ${group} is no longer required`, subject: hs, group, before: x.loc, after: y.loc });
       }
