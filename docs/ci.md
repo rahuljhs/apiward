@@ -29,8 +29,8 @@ apiward:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   script:
     - git fetch --depth=1 origin "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
-    - npx --yes apiward@0.26 check --context ci
-    - npx --yes apiward@0.26 diff --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+    - npx --yes apiward@0.27 check --context ci
+    - npx --yes apiward@0.27 diff --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
 ```
 
 Name the version, so that a new release doesn't change the result. If Apiward is in your `package.json`, run `npm ci` and leave it out: `npx apiward` then uses that one.
