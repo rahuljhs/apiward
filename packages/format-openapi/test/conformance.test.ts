@@ -189,16 +189,17 @@ describe("conformance: spec rules beyond the official schema", () => {
 
 describe("conformance: citations", () => {
   const anchors = {
+    "v2.0": new Set(readFileSync(new URL("anchors/v2.0.ids", OAI), "utf8").split("\n")),
     "v3.0.4": new Set(readFileSync(new URL("anchors/v3.0.4.ids", OAI), "utf8").split("\n")),
     "v3.2.1": new Set(readFileSync(new URL("anchors/v3.2.1.ids", OAI), "utf8").split("\n")),
     "v3.1.1": new Set(readFileSync(new URL("anchors/v3.1.1.ids", OAI), "utf8").split("\n")),
   };
-  for (const version of ["3.0.4", "3.1.1", "3.2.1"] as const) {
+  for (const version of ["2.0", "3.0.4", "3.1.1", "3.2.1"] as const) {
     it(`every rule's docs link points to an existing section of OpenAPI ${version}`, () => {
-      const rules = openapiPack.compliance(version).filter((r) => r.meta.id.startsWith("oas"));
-      assert.ok(rules.length >= 20);
+      const rules = openapiPack.compliance(version).filter((r) => /^(oas|swagger2)/.test(r.meta.id));
+      assert.ok(rules.length >= (version === "2.0" ? 12 : 20));
       for (const r of rules) {
-        const m = /^https:\/\/spec\.openapis\.org\/oas\/(v3\.[012]\.\d)#(.+)$/.exec(r.meta.docs);
+        const m = /^https:\/\/spec\.openapis\.org\/oas\/(v2\.0|v3\.[012]\.\d)#(.+)$/.exec(r.meta.docs);
         assert.ok(m, `${r.meta.id}: ${r.meta.docs}`);
         assert.equal(m[1], `v${version}`, r.meta.id);
         assert.ok(anchors[`v${version}`].has(m[2] as string), `${r.meta.id}: #${m[2]} is not an anchor in ${m[1]}`);

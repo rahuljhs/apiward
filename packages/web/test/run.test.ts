@@ -41,7 +41,7 @@ describe("playground samples", () => {
     const shown = new Set<string>();
     for (const source of sets.values()) for (const r of rules(await check(files(source)))) shown.add(r.split("/")[0] as string);
     const versions = Array.from({ length: 10 }, (_, i) => `3.${i}`).filter((v) => openapiPack.supports(`${v}.0`));
-    for (const prefix of [...versions.map((v) => `oas${v}`), "graphql"]) assert.ok(shown.has(prefix), `no playground sample shows ${prefix}`);
+    for (const prefix of [...versions.map((v) => `oas${v}`), ...(openapiPack.supports("2.0") ? ["swagger2"] : []), "graphql"]) assert.ok(shown.has(prefix), `no playground sample shows ${prefix}`);
   });
 });
 

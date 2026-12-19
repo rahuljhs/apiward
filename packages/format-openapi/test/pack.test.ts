@@ -147,9 +147,13 @@ describe("openapi pack: multi-file APIs", () => {
 });
 
 describe("openapi pack: versions and formats", () => {
-  it("recognizes Swagger 2.0 and reports it as unsupported", async () => {
-    const { result, issues } = await run("swagger-2.0.json");
-    assert.deepEqual(issues, [["apiward/unsupported-version", "swagger-2.0.json", ""]]);
+  it("reads Swagger 2.0", async () => {
+    assert.deepEqual((await run("swagger-2.0.json")).issues, []);
+  });
+
+  it("reports a version it doesn't know as unsupported", async () => {
+    const { result, issues } = await run("openapi-3.9.json");
+    assert.deepEqual(issues, [["apiward/unsupported-version", "openapi-3.9.json", ""]]);
     assert.equal(exitCode(result), 1);
   });
 
@@ -178,19 +182,21 @@ describe("openapi pack: versions and formats", () => {
     assert.equal(yamlIssue?.location.range.start.line, 7, "line of the `get:` key in the YAML file");
   });
 
-  it("detects OpenAPI 3 in JSON and YAML, Swagger 2 with lower confidence", () => {
+  it("detects OpenAPI 3 and Swagger 2.0 in JSON and YAML", () => {
     assert.equal(openapiPack.detect("a.json", '{ "openapi" : "3.1.0" }'), 1);
     assert.equal(openapiPack.detect("a.yaml", "info: {}\nopenapi: '3.0.3'\n"), 1);
-    assert.equal(openapiPack.detect("a.json", '{"swagger":"2.0"}'), 0.9);
+    assert.equal(openapiPack.detect("a.json", '{"swagger":"2.0"}'), 1);
+    assert.equal(openapiPack.detect("a.yaml", "swagger: 2.0\n"), 1);
     assert.equal(openapiPack.detect("a.json", '{"asyncapi":"3.0.0"}'), 0);
   });
 
-  it("supports 3.0.x, 3.1.x and 3.2.x", () => {
+  it("supports 2.0, 3.0.x, 3.1.x and 3.2.x", () => {
     assert.equal(familyOf("3.0.3"), "3.0");
     assert.equal(familyOf("3.1.1"), "3.1");
     assert.equal(familyOf("3.2.1"), "3.2");
     assert.equal(openapiPack.supports("3.3.0"), false);
-    assert.equal(openapiPack.supports("2.0"), false);
+    assert.equal(openapiPack.supports("2.0"), true);
+    assert.equal(openapiPack.supports("1.2"), false);
   });
 
   it("uses version-prefixed, locked compliance rules with spec citations", () => {
