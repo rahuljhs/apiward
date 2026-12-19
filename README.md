@@ -75,7 +75,8 @@ Exit codes: `0` clean, `1` rule violations, `2` breaking changes, `3` tool or co
 ## Documentation
 
 - **[Getting started](docs/getting-started.md)**: your first check, existing APIs, CI
-- [Breaking changes](docs/breaking-changes.md) · [Upgrading OpenAPI](docs/upgrading.md) · [Writing rules](docs/rules.md) · [CI](docs/ci.md) · [Moving from Spectral](docs/from-spectral.md)
+- **[Flows](docs/flows.md)**: which command, when, from the first draft to the gateway
+- [Breaking changes](docs/breaking-changes.md) · [Upgrading OpenAPI](docs/upgrading.md) · [Writing rules](docs/rules.md) · [CI](docs/ci.md) · [Service](docs/service.md) · [Gateways](docs/gateways.md) · [Moving from Spectral](docs/from-spectral.md)
 - Reference: [configuration](docs/configuration.md), [built-in rules and change kinds](docs/reference.md), [GitHub Action](action/README.md)
 
 [All documentation](docs/README.md), including the design and decision records.
