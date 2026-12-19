@@ -1,5 +1,5 @@
 import type { CheckResult } from "./engine.ts";
-import { applyChanges, fixesFor, type Fix } from "./fix.ts";
+import { applyChanges, fixesFor, type Fix, type FixChange } from "./fix.ts";
 import type { Host } from "./host.ts";
 import { at, encodePointer, getEntry, positionAt, type Document } from "./model.ts";
 
@@ -36,6 +36,18 @@ export const safeFix = (fixes: readonly Fix[]): Fix | undefined => fixes.find((f
 /** Also one that is most likely right: for someone who sees what changes and can undo it. */
 export const likelyFix = (fixes: readonly Fix[]): Fix | undefined => safeFix(fixes) ?? (fixes.length === 1 && fixes[0]?.decision !== true ? fixes[0] : undefined);
 
+/** Adds something that isn't there, rather than correcting what is. */
+const adds = (c: FixChange): boolean => ("edit" in c ? c.edit.start === c.edit.end : "add" in c || "append" in c);
+
+/**
+ * What seems to be missing may be there, misspelled: `requred: true`, or a path parameter with
+ * `in: pah`. So nothing is added while something in the same place can still be corrected.
+ */
+function mayBeThere({ doc, change }: Fix, corrections: readonly Fix[]): boolean {
+  const owner = change.at;
+  return corrections.some((c) => c.doc === doc && c.change.at.length > owner.length && c.change.at.length <= owner.length + 3 && owner.every((seg, i) => String(seg) === String(c.change.at[i])));
+}
+
 export async function fixAll(disk: Host, run: (host: Host) => Promise<CheckResult>, mayChange: (uri: string) => boolean, pick: (fixes: readonly Fix[]) => Fix | undefined = safeFix): Promise<FixRun> {
   const files = new Map<string, { before: string; after: string }>();
   const host: Host = { readText: async (uri) => files.get(uri)?.after ?? disk.readText(uri) };
@@ -43,11 +55,17 @@ export async function fixAll(disk: Host, run: (host: Host) => Promise<CheckResul
   const skipped = new Set<string>();
   let result = await run(host);
   for (let round = 0; round < MAX_ROUNDS; round++) {
+    const open = result.issues.filter((i) => i.suppressed === undefined).map((issue) => ({ issue, fixes: fixesFor(issue) })); // the others are accepted on purpose
+    const corrections = open.flatMap((o) => o.fixes.filter((f) => !adds(f.change)));
+    const picked = open.flatMap(({ issue, fixes }) => {
+      const fix = pick(fixes);
+      return fix === undefined || (adds(fix.change) && mayBeThere(fix, corrections)) ? [] : [{ issue, fix }];
+    });
+    // Corrections first: what else is missing is clear only after them, also in other files
+    const correcting = picked.some(({ fix }) => !adds(fix.change) && mayChange(fix.doc.uri));
     const byDoc = new Map<string, { doc: Document; fixes: Map<string, { fix: Fix; ruleId: string }> }>();
-    for (const issue of result.issues) {
-      if (issue.suppressed !== undefined) continue; // accepted on purpose
-      const fix = pick(fixesFor(issue));
-      if (fix === undefined) continue;
+    for (const { issue, fix } of picked) {
+      if (correcting && adds(fix.change)) continue;
       if (!mayChange(fix.doc.uri)) {
         skipped.add(fix.doc.uri);
         continue;
