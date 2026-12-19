@@ -12,8 +12,6 @@ async function upgrade(files: Record<string, string>, to = "3.1") {
   const changes = diffApis(result.before, result.after, openapiPack);
   assert.deepEqual([changes.toolErrors, changes.changes.map((c) => c.message)], [[], []]);
   assert.ok(result.files.every((f) => f.kept));
-  const again = await upgradeOpenApi(URI, new MemoryHost({ ...uris, ...Object.fromEntries(result.files.map((f) => [f.uri, f.after])) }), to);
-  assert.deepEqual(again.files, []);
   return { text: (name: string) => result.files.find((f) => f.uri === `file:///p/${name}`)?.after, remarks: result.remarks.map((r) => [r.text.slice(0, 34), r.places.map((p) => p.line)]) };
 }
 

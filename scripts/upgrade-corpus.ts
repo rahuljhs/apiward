@@ -1,5 +1,5 @@
 // Upgrades every real spec of the corpus and checks the result: no new errors, nothing that
-// changes for clients, comments kept, and a second upgrade with nothing left to do.
+// changes for clients, and comments kept.
 //
 //   node scripts/upgrade-corpus.ts [--only <name>] [--part 1/4]
 import { existsSync, readFileSync } from "node:fs";
