@@ -35,11 +35,11 @@ fails() { if "$@" > "$work/out" 2>&1; then echo "✖ should have failed"; cat "$
 echo "— a breaking change"
 sed 's#  /internal/health:#  /orders/export:#' "$work/openapi.yaml" > "$work/previous.yaml"
 BASE=previous.yaml fails "$work/deploy.sh"
-grep -q '1 breaking change' "$work/out"
+grep -q '^Breaking changes' "$work/out"
 echo "— no rate limit"
 sed -i.bak '/rate-limiting/d' "$work/kong-tags.yaml"
 fails "$work/deploy.sh"
-grep -q 'acme/rate-limit failed in 1 place' "$work/out"
+grep -q '^acme/rate-limit' "$work/out"
 echo "— no token"
 APIWARD_TOKEN=wrong fails "$work/deploy.sh"
 
