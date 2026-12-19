@@ -147,6 +147,22 @@ describe("apiward serve: without a config", () => {
     assert.equal((await s.call("/v1/upgrade", { spec: spec(), to: "3.0" })).status, 422);
   });
 
+  it("compares a backend with its gateway", async () => {
+    const gateway = spec("", 20).replace("/orders:", "/shop/orders:") + "  /shop/old:\n    get: { responses: { '200': { description: OK } } }\n";
+    const r = await s.call("/v1/compare", { backend: spec("", 10), gateway });
+    assert.deepEqual([r.status, r.body.pass, r.body.gatewayPrefix, r.body.summary], [200, false, "/shop", { shared: 1, withoutBackend: 1, notPublished: 0, breaking: 1, outsidePrefix: 0 }]);
+    assert.equal(r.body.withoutBackend[0].operation, "GET /shop/old");
+    const fine = await s.call("/v1/compare", { backend: spec(), gateway: spec().replace("/orders:", "/shop/orders:"), gatewayPrefix: "/shop" });
+    assert.equal(fine.body.pass, true);
+    const apart = await s.call("/v1/compare", { backend: spec(), gateway: spec().replace("/orders:", "/bills:") });
+    assert.equal(apart.body.pass, false);
+    assert.match(apart.body.problems[0], /no operation in common/);
+    for (const x of [r, fine, apart]) follows("GatewayResult", x.body);
+    assert.equal((await s.call("/v1/compare", { backend: spec(), gateway, gatewayPrefix: "shop/" })).status, 400);
+    assert.equal((await s.call("/v1/compare", { backend: spec() })).status, 400);
+    assert.equal((await s.call("/v1/compare", { backend: "type Query { a: Int }", gateway: "type Query { a: Int }" })).status, 422);
+  });
+
   it("takes several files, finds where to start, and names them as they were sent", async () => {
     const files = { "my specs/api.yaml": spec('components: { schemas: { A: { $ref: "../shared/a.yaml#/A" } } }\n'), "shared/a.yaml": "A: { type: strng }\n" };
     const r = await s.call("/v1/check", { spec: { files } });

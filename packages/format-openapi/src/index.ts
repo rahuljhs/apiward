@@ -11,3 +11,4 @@ export { openapiChangeCatalog } from "./diff/catalog.ts";
 export { OPENAPI_CHANGE_KINDS } from "./diff/kinds.ts";
 export { upgradeOpenApi, upgradesFrom, type Upgrade, type UpgradedFile, type UpgradeRemark } from "./upgrade/index.ts";
 export { planUpgrade, type NoUpgrade, type UpgradePlan } from "./upgrade/plan.ts";
+export { compareWithGateway, findPrefixes, type GatewayComparison, type PlacedOperation } from "./compare.ts";
