@@ -372,7 +372,7 @@ function covered(type: string, by: Set<string>): boolean {
 }
 
 /** JSON text that is the same whatever order an object's keys are written in. */
-const json = (v: unknown) =>
+export const json = (v: unknown) =>
   JSON.stringify(v, (_key, x: unknown) =>
     typeof x === "object" && x !== null && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x,
   );
@@ -688,6 +688,8 @@ export class SchemaDiffer {
     // Enums (3.1 `const` is a one-value enum)
     const enumOf = (v: View): string[] | undefined => {
       const lists = all(v, "enum").flatMap(({ node }) => (node.kind === "array" ? [node.items.map((i) => json(toValue(i)))] : []));
+      // Only null
+      for (const { node } of all(v, "type")) if (JSON.stringify(toValue(node)).replace(/^\[(.*)\]$/, "$1") === '"null"') lists.push(["null"]);
       for (const { node } of all(v, "const")) lists.push([json(toValue(node))]);
       return lists.length === 0 ? undefined : lists.reduce((x, y) => x.filter((value) => y.includes(value)));
     };
