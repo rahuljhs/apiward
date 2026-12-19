@@ -5,6 +5,7 @@ export * from "./format.ts";
 export * from "./rules.ts";
 export { applyChanges, closest, editFor, fixesFor, isClearTypo, type FixChange, type Fix, type TextChange, type TextEdit } from "./fix.ts";
 export { fixAll, likelyFix, safeFix, type Fixed, type FixedFile, type FixRun } from "./fix-all.ts";
+export { isMade, planValue, rewrite, type Made, type Plan, type PlanEntry, type PlanItem, type Rewritten } from "./rewrite.ts";
 export * from "./engine.ts";
 export * from "./schema.ts";
 export { parseJson } from "./syntax/json.ts";

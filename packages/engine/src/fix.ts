@@ -138,11 +138,11 @@ function applyTexts(doc: Document, changes: readonly TextChange[]): { text: stri
   return { text, made };
 }
 
-function isYamlUri(uri: string): boolean {
+export function isYamlUri(uri: string): boolean {
   return /\.ya?ml$/i.test(uri.replace(/[?#].*$/, ""));
 }
 
-function isSound(result: ParseResult): result is ParseResult & { readonly doc: Document } {
+export function isSound(result: ParseResult): result is ParseResult & { readonly doc: Document } {
   return result.doc !== undefined && !result.diagnostics.some((d) => (d.severity ?? "error") === "error");
 }
 
@@ -176,7 +176,7 @@ function applied(root: unknown, change: ValueChange): unknown {
 }
 
 /** Equal whatever the order of keys. */
-function sameValue(a: unknown, b: unknown): boolean {
+export function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
   const keys = Object.keys(a);
@@ -275,12 +275,12 @@ function nodeAt(node: Node | undefined, path: readonly PointerSegment[]): Node |
   return node;
 }
 
-function column(doc: Document, offset: number): number {
+export function column(doc: Document, offset: number): number {
   return offset - (doc.text.lastIndexOf("\n", offset - 1) + 1);
 }
 
 /** The end of the line this offset is on, after any comment. */
-function lineEnd(doc: Document, offset: number): number {
+export function lineEnd(doc: Document, offset: number): number {
   const from = doc.text[offset - 1] === "\n" ? offset - 1 : offset;
   const next = doc.text.indexOf("\n", from);
   const end = next === -1 ? doc.text.length : next;
@@ -291,14 +291,14 @@ function lineEnd(doc: Document, offset: number): number {
 // Writing values
 
 /** Plain where every YAML tool, 1.1 or 1.2, reads the same string. */
-const PLAIN = /^(?:[A-Za-z_/$][\w./$-]*(?: [\w./$-]+)*|[A-Za-z][\w.-]*(?::[\w./-]+)+|https?:\/\/[\w./-]+)$/;
+const PLAIN = /^(?:[A-Za-z_/$][\w./$-]*(?: [\w./$-]+)*|[A-Za-z][\w.-]*(?::[\w./-]+)+|https?:\/\/[\w./-]+|\d+\.\d+\.\d+)$/;
 const SPECIAL = /^(?:true|false|null|yes|no|on|off|y|n)$/i;
 
-function yamlScalar(v: unknown): string {
+export function yamlScalar(v: unknown): string {
   return typeof v === "string" && PLAIN.test(v) && !SPECIAL.test(v) ? v : JSON.stringify(v);
 }
 
-function yamlFlow(v: unknown): string {
+export function yamlFlow(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(yamlFlow).join(", ")}]`;
   if (typeof v !== "object" || v === null) return yamlScalar(v);
   const entries = Object.entries(v);
@@ -313,14 +313,14 @@ function isSimple(v: unknown): boolean {
   return typeof v !== "object" || v === null || Object.keys(v).length === 0;
 }
 
-function blockLines(v: unknown, key: string): string[] {
+export function blockLines(v: unknown, key: string): string[] {
   const head = `${yamlScalar(key)}:`;
   if (isSimple(v)) return [`${head} ${yamlFlow(v)}`];
   if (Array.isArray(v)) return [head, ...v.flatMap(blockItem).map((l) => `  ${l}`)];
   return [head, ...Object.entries(v as object).flatMap(([k, x]) => blockLines(x, k)).map((l) => `  ${l}`)];
 }
 
-function blockItem(v: unknown): string[] {
+export function blockItem(v: unknown): string[] {
   if (isSimple(v) || Array.isArray(v)) return [`- ${yamlFlow(v)}`];
   return Object.entries(v as object).flatMap(([k, x]) => blockLines(x, k)).map((l, i) => (i === 0 ? `- ${l}` : `  ${l}`));
 }
