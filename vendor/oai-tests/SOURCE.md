@@ -17,6 +17,7 @@ pass documents (with a documented list of semantic findings in excerpts) and at
 least one error for fail documents. There are no 3.0 fail documents upstream;
 3.0 negative cases live in `packages/format-openapi/test/fixtures/conformance/`.
 
+`anchors/v2.0.ids` (from https://spec.openapis.org/oas/v2.0.html, 2026-12-19),
 `anchors/v3.0.4.ids`, `anchors/v3.1.1.ids` and `anchors/v3.2.1.ids` list the `id` attributes of
 https://spec.openapis.org/oas/v3.0.4.html, v3.1.1.html (retrieved 2026-12-17) and v3.2.1.html (2026-12-18),
 used to check that every rule's citation points to an existing section.

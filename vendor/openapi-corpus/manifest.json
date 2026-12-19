@@ -1232,6 +1232,206 @@
       "sha256": "6470b92eeb35457745f653494a75d7c4fd09e1709f8e49cfd94bd68d1b72a739",
       "openapi": "3.0.1",
       "bytes": 515880
+    },
+    {
+      "name": "swagger2-1forge.com-0.0.1",
+      "file": "swagger2-1forge.com-0.0.1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/1forge.com/0.0.1/swagger.yaml",
+      "sha256": "66f7b3337053011fa1cf39af503ccef595dc78501eecac0482cc66c29d5c8e81",
+      "openapi": "2.0",
+      "bytes": 1446
+    },
+    {
+      "name": "swagger2-amadeus.com-amadeus-flight-most-traveled-destinations-1.1.1",
+      "file": "swagger2-amadeus.com-amadeus-flight-most-traveled-destinations-1.1.1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/amadeus.com/amadeus-flight-most-traveled-destinations/1.1.1/swagger.yaml",
+      "sha256": "d603ebe7eed7fece6f8e39dc15d58386cce2e3694dc147f43d4ef7eed3e57a39",
+      "openapi": "2.0",
+      "bytes": 11324
+    },
+    {
+      "name": "swagger2-azure.com-apimanagement-apimauthorizationservers-2018-06-01-preview",
+      "file": "swagger2-azure.com-apimanagement-apimauthorizationservers-2018-06-01-preview.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/azure.com/apimanagement-apimauthorizationservers/2018-06-01-preview/swagger.yaml",
+      "sha256": "6d634133adcc971fc8cfd8f8b8478189322f87a40d2893d5acc33376b5f913c6",
+      "openapi": "2.0",
+      "bytes": 84368
+    },
+    {
+      "name": "swagger2-azure.com-azsadmin-Deployment-2019-01-01",
+      "file": "swagger2-azure.com-azsadmin-Deployment-2019-01-01.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/azure.com/azsadmin-Deployment/2019-01-01/swagger.yaml",
+      "sha256": "f9beea20b9fab3c21aaa64744c79e0432df50ff2fc6434edf5a5cdaf7f70ac32",
+      "openapi": "2.0",
+      "bytes": 11638
+    },
+    {
+      "name": "swagger2-azure.com-containerservices-containerService-2016-09-30",
+      "file": "swagger2-azure.com-containerservices-containerService-2016-09-30.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/azure.com/containerservices-containerService/2016-09-30/swagger.yaml",
+      "sha256": "3d2d5cd988b130dc7e029b9d2cde66c19a61d1c094332d51c8312857080abc39",
+      "openapi": "2.0",
+      "bytes": 16113
+    },
+    {
+      "name": "swagger2-azure.com-mediaservices-AssetsAndAssetFilters-2018-07-01",
+      "file": "swagger2-azure.com-mediaservices-AssetsAndAssetFilters-2018-07-01.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/azure.com/mediaservices-AssetsAndAssetFilters/2018-07-01/swagger.yaml",
+      "sha256": "ce577530b7c3244d656c0376e4db3b74834296125d465204a7d780c0ba1c7d64",
+      "openapi": "2.0",
+      "bytes": 60965
+    },
+    {
+      "name": "swagger2-azure.com-network-expressRouteCircuit-2019-07-01",
+      "file": "swagger2-azure.com-network-expressRouteCircuit-2019-07-01.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/azure.com/network-expressRouteCircuit/2019-07-01/swagger.yaml",
+      "sha256": "a95b47d5e75aef45f44ca6668ce380ee28345ad02e68cbc99e0062ecbb7a6dfe",
+      "openapi": "2.0",
+      "bytes": 112039
+    },
+    {
+      "name": "swagger2-azure.com-network-serviceCommunity-2016-12-01",
+      "file": "swagger2-azure.com-network-serviceCommunity-2016-12-01.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/azure.com/network-serviceCommunity/2016-12-01/swagger.yaml",
+      "sha256": "ed06181369c5038c351ba76c966c14212dc8ca209e5ad5a0e374f78c1572b006",
+      "openapi": "2.0",
+      "bytes": 6146
+    },
+    {
+      "name": "swagger2-azure.com-resources-policyDefinitions-2018-03-01",
+      "file": "swagger2-azure.com-resources-policyDefinitions-2018-03-01.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/azure.com/resources-policyDefinitions/2018-03-01/swagger.yaml",
+      "sha256": "f7dd8d177117d09dfc4d9dcfd17b5e8406c6426de6610c8a46281d254c924f82",
+      "openapi": "2.0",
+      "bytes": 31150
+    },
+    {
+      "name": "swagger2-azure.com-storage-blob-2019-04-01",
+      "file": "swagger2-azure.com-storage-blob-2019-04-01.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/azure.com/storage-blob/2019-04-01/swagger.yaml",
+      "sha256": "a31f12ab78f72156a8d8b50bce54b64d941b9eb4b38df623cdefb6c9b6b4abb2",
+      "openapi": "2.0",
+      "bytes": 78269
+    },
+    {
+      "name": "swagger2-cambase.io-1.0",
+      "file": "swagger2-cambase.io-1.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/cambase.io/1.0/swagger.yaml",
+      "sha256": "6f2b15f5314f03fa6650d599170d1455eb70b2dc17917ef626136e6312e4b7c2",
+      "openapi": "2.0",
+      "bytes": 35992
+    },
+    {
+      "name": "swagger2-dataatwork.org-1.0",
+      "file": "swagger2-dataatwork.org-1.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/dataatwork.org/1.0/swagger.yaml",
+      "sha256": "3c864a7b06dcb8d82994a38e87285f7d07b86cffb9bb90fc56f33cf0c081b3d1",
+      "openapi": "2.0",
+      "bytes": 14608
+    },
+    {
+      "name": "swagger2-epa.gov-rcra-2019.10.15",
+      "file": "swagger2-epa.gov-rcra-2019.10.15.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/epa.gov/rcra/2019.10.15/swagger.yaml",
+      "sha256": "5d867a6eaa4feb45e506260e347cef9053bd6459975e17fed783bc0f02fff94c",
+      "openapi": "2.0",
+      "bytes": 192091
+    },
+    {
+      "name": "swagger2-funtranslations.com-index-2.3",
+      "file": "swagger2-funtranslations.com-index-2.3.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/funtranslations.com/index/2.3/swagger.yaml",
+      "sha256": "0e6d50d67b80b6a99755946f03aef2eedd48e781d12e42255508ded7135e1a39",
+      "openapi": "2.0",
+      "bytes": 60279
+    },
+    {
+      "name": "swagger2-hsbc.com-branches-2.2.1",
+      "file": "swagger2-hsbc.com-branches-2.2.1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/hsbc.com/branches/2.2.1/swagger.yaml",
+      "sha256": "550231dcccb842372f7948e7eaae2ea801332dcfd4edac66eaaa281c5619fd93",
+      "openapi": "2.0",
+      "bytes": 45031
+    },
+    {
+      "name": "swagger2-jira.local-1.0.0",
+      "file": "swagger2-jira.local-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/jira.local/1.0.0/swagger.yaml",
+      "sha256": "56b26630d101639e065c3340408a79b92d6857d9102ceb5d3452ba2a9a207c58",
+      "openapi": "2.0",
+      "bytes": 185830
+    },
+    {
+      "name": "swagger2-mashape.com-geodb-1.0.0",
+      "file": "swagger2-mashape.com-geodb-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/mashape.com/geodb/1.0.0/swagger.yaml",
+      "sha256": "20e7f0b73d5375818526c4a676d7c5c644292f2237e92fd2c2e378fd5e122df9",
+      "openapi": "2.0",
+      "bytes": 65471
+    },
+    {
+      "name": "swagger2-miataru.com-1.0.0",
+      "file": "swagger2-miataru.com-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/miataru.com/1.0.0/swagger.yaml",
+      "sha256": "6a60382c69f837cbb40478d1c96804f3bbcaab0688bf5693ae281c318c34f406",
+      "openapi": "2.0",
+      "bytes": 14371
+    },
+    {
+      "name": "swagger2-nba.com-version",
+      "file": "swagger2-nba.com-version.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/nba.com/version/swagger.yaml",
+      "sha256": "83ba0a00ad66ba30c11463ad65298e4b3f3ff58f2ceb83e19964475cee1d867b",
+      "openapi": "2.0",
+      "bytes": 130450
+    },
+    {
+      "name": "swagger2-opto22.com-pac-R1.0a",
+      "file": "swagger2-opto22.com-pac-R1.0a.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/opto22.com/pac/R1.0a/swagger.yaml",
+      "sha256": "aab4fb2cf768526717862054574f57add3fe5393fbec08e99ae3e127790f8cf0",
+      "openapi": "2.0",
+      "bytes": 70310
+    },
+    {
+      "name": "swagger2-quarantine.country-1.0",
+      "file": "swagger2-quarantine.country-1.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/quarantine.country/1.0/swagger.yaml",
+      "sha256": "b9c151dfc5b6eb315a0bc7d103498f0eca31522c6ce7e2d2d494175fdfc51f5e",
+      "openapi": "2.0",
+      "bytes": 7397
+    },
+    {
+      "name": "swagger2-sheetlabs.com-rig-veda-1.2",
+      "file": "swagger2-sheetlabs.com-rig-veda-1.2.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/sheetlabs.com/rig-veda/1.2/swagger.yaml",
+      "sha256": "7da450aad9b16e65c38635f6c2c0f40585ffa0e984f23b48dcfec6521f7d90b9",
+      "openapi": "2.0",
+      "bytes": 2094
+    },
+    {
+      "name": "swagger2-thenounproject.com-1.0.0",
+      "file": "swagger2-thenounproject.com-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/thenounproject.com/1.0.0/swagger.yaml",
+      "sha256": "ea185c11abae576c4660620f22b857caea20f68e29e3c7127bbb6bf25c37f473",
+      "openapi": "2.0",
+      "bytes": 9790
+    },
+    {
+      "name": "swagger2-walmart.com-item-3.0.1",
+      "file": "swagger2-walmart.com-item-3.0.1.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/walmart.com/item/3.0.1/swagger.yaml",
+      "sha256": "40f9310cb34bb388c98fd753fd0de25d9c6324f4c2ea0e09ccb925dd7d576f51",
+      "openapi": "2.0",
+      "bytes": 14753
+    },
+    {
+      "name": "swagger2-winsms.co.za-1.0.0",
+      "file": "swagger2-winsms.co.za-1.0.0.yaml",
+      "url": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49/APIs/winsms.co.za/1.0.0/swagger.yaml",
+      "sha256": "c0fbc4f2a76b5cbee521e791f5a56a9d38259f4ed840fd190e2263135a3fba3e",
+      "openapi": "2.0",
+      "bytes": 86634
     }
   ]
 }
