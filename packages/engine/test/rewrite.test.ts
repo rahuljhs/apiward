@@ -73,6 +73,7 @@ describe("rewrite", () => {
     };
     assert.equal(of("o:\n    a: 1\n"), 'o:\n    a: 1\n    new:\n      list:\n        - x\n        - z: "yes"\n');
     assert.equal(of("o: { a: 1 }\n"), 'o: { a: 1, new: { list: [x, { z: "yes" }] } }\n');
+    assert.equal(of('{"o":{"a":1}}'), '{"o":{"a":1,"new":{"list":["x",{"z":"yes"}]}}}'); // JSON in a .yaml file
     assert.equal(of('{"o":{"a":1}}', "file:///a.json"), '{"o":{"a":1,"new":{"list":["x",{"z":"yes"}]}}}');
     assert.equal(of('{\n\t"a": 1\n}', "file:///a.json"), '{\n\t"a": 1,\n\t"new": {\n\t\t"list": [\n\t\t\t"x",\n\t\t\t{\n\t\t\t\t"z": "yes"\n\t\t\t}\n\t\t]\n\t}\n}');
   });

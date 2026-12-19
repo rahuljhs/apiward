@@ -50,9 +50,19 @@ export function planValue(plan: Plan): unknown {
   return out;
 }
 
+function isJson(text: string): boolean {
+  if (!/^\s*\{/.test(text)) return false;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function rewrite(doc: Document, plan: Plan): Rewritten {
   if (plan === doc.root) return { text: doc.text, kept: true };
-  const yaml = isYamlUri(doc.uri);
+  const yaml = isYamlUri(doc.uri) && !isJson(doc.text); // JSON in a .yaml file stays JSON
   const wanted = planValue(plan);
   const text = new Writer(doc, yaml).document(plan);
   const result = (yaml ? parseYaml : parseJson)(text, doc.uri);
