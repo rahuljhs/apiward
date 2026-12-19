@@ -154,7 +154,7 @@ Found by comparing the project's config with the base revision's. Allowed when t
 |---|---|---|---|---|
 | `api-removed` | breaking | An API was removed from the project | Nothing checks or publishes this contract any more, so its clients can lose every operation at once. | Set `status: retired` on the API and merge that first. Remove it later, when nobody uses it any more. |
 
-## OpenAPI breaking-change kinds (73)
+## OpenAPI breaking-change kinds (74)
 
 Directions: `input` is data clients send (requests), `output` is data clients receive (responses). Inputs may widen but not narrow; outputs may grow but not shrink.
 
@@ -197,6 +197,7 @@ Directions: `input` is data clients send (requests), `output` is data clients re
 | `property-became-read-only` | input: risky, output: safe, both: risky | A property became readOnly | Clients that send it will have it ignored or rejected. | Keep accepting it in requests and ignore the value, instead of rejecting the request. |
 | `property-became-required` | input: breaking, output: safe, both: breaking | A property became required | Requests that omit it will be rejected. | Keep it optional, and document the value used without it as its `default`. |
 | `property-became-write-only` | input: safe, output: breaking, both: breaking | A property became writeOnly | Responses no longer include it. | Keep returning it. If it is secret, announce that it goes away, or return it masked. |
+| `reference-lost` | breaking | A `$ref` no longer leads anywhere | Nothing describes this part of the API any more, so changes in it can't be found. | Correct the `$ref`, or restore the file or definition it leads to. `apiward check` suggests similar names. For a remote file, turn on remote references. |
 | `request-body-added` | safe | An optional request body was added | Existing requests remain valid. |  |
 | `request-body-became-optional` | safe | The request body became optional | Existing requests remain valid. |  |
 | `request-body-became-required` | breaking | The request body became required | Requests without a body will be rejected. | Keep `required: false`, and document what happens without a body. |

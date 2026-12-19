@@ -1,5 +1,7 @@
 import { get, PairGuard, PairMemo, toValue, type ApiGraph, type Located, type Node } from "@apiward/engine";
 
+import { isUnchecked, splitRef } from "../assemble.ts";
+
 export type Dir = "input" | "output";
 
 /** A schema change relative to the schema being compared (memoized per pair). */
@@ -48,6 +50,14 @@ export function refOf(node: Node | undefined): string | undefined {
   return r?.kind === "scalar" && typeof r.value === "string" ? r.value : undefined;
 }
 
+/** The `$ref` of `loc` if it leads nowhere, or to a remote file that wasn't loaded. What is behind it can't be compared. */
+export function lostRef(graph: ApiGraph, loc: Located): { loc: Located; detail: string } | undefined {
+  const ref = refOf(loc.node);
+  if (ref === undefined || graph.resolve(loc.doc, ref) !== undefined) return undefined;
+  const remote = isUnchecked(graph, loc.doc, splitRef(ref).uriPart);
+  return { loc: child(loc, ["$ref"], get(loc.node, "$ref") as Node), detail: remote ? `can't be compared: its $ref "${ref}" is remote and wasn't loaded` : `can't be compared: its $ref "${ref}" doesn't lead anywhere` };
+}
+
 /** Follow `$ref`s whose object has nothing else that matters (a "pure" reference). */
 export function derefPure(graph: ApiGraph, loc: Located): Located {
   let current = loc;
@@ -75,6 +85,8 @@ interface View {
   /** Further definitions of a property by other `allOf` members; they apply as well. */
   readonly more: Map<string, Located[]>;
   readonly required: Set<string>;
+  /** The first of its references that can't be followed. */
+  readonly lost: ReturnType<typeof lostRef>;
 }
 
 /** Definitions of one property by several `allOf` members, as one schema that all of them apply to. */
@@ -140,7 +152,9 @@ function viewOf(graph: ApiGraph, loc: Located): View {
     const req = get(l.node, "required");
     if (req?.kind === "array") for (const r of req.items) if (r.kind === "scalar" && typeof r.value === "string") required.add(r.value);
   }
-  return { layers, properties, more, required };
+  let lost: View["lost"];
+  for (const l of layers) lost ??= lostRef(graph, l);
+  return { layers, properties, more, required, lost };
 }
 
 export type Shape = "primitive" | "array" | "object";
@@ -402,7 +416,14 @@ export class SchemaDiffer {
       else if (!aFalse) local.push({ kind: "type-widened", path: [], detail: "accepts values again (schema was false)", before: b, after: a });
       return result;
     }
-    this.compareViews(this.view(this.before, b), this.view(this.after, a), b, a, dir, local, children);
+    const bv = this.view(this.before, b);
+    const av = this.view(this.after, a);
+    if ((bv.lost === undefined) !== (av.lost === undefined)) {
+      // Comparing would report everything behind the reference as removed, or as new once it is repaired
+      if (av.lost !== undefined) local.push({ kind: "reference-lost", path: [], detail: av.lost.detail, before: b, after: av.lost.loc });
+      return result;
+    }
+    this.compareViews(bv, av, b, a, dir, local, children);
     return result;
   }
 
@@ -620,7 +641,11 @@ export class SchemaDiffer {
     if (scalar(bv, "deprecated") !== true && scalar(av, "deprecated") === true) add("schema-deprecated", "was marked deprecated");
     // `defaultMapping` (3.2) on one side only documents what was undefined before
     const discriminator = (v: View, other: View) => {
-      const { defaultMapping, ...rest } = (scalar(v, "discriminator") ?? {}) as Record<string, unknown>;
+      const { defaultMapping: fallback, mapping, ...others } = (scalar(v, "discriminator") ?? {}) as Record<string, unknown>;
+      // By name: the address is another one when a component moves to a file
+      const name = (x: unknown) => (typeof x === "string" ? baseName(x) : x);
+      const defaultMapping = name(fallback);
+      const rest = typeof mapping === "object" && mapping !== null ? { ...others, mapping: Object.fromEntries(Object.entries(mapping).map(([k, x]) => [k, name(x)])) } : { ...others, mapping };
       const both = defaultMapping !== undefined && get(first(other, "discriminator")?.node, "defaultMapping") !== undefined;
       return first(v, "discriminator") === undefined ? undefined : json(both ? { ...rest, defaultMapping } : rest);
     };
@@ -801,6 +826,8 @@ function matchVariants<T extends Variant>(bl: readonly T[], al: readonly T[], sa
   pass((x, y) => isRef(x) && x.key === y.key);
   pass((x, y) => x.key === y.key && same(x, y));
   pass(same);
+  // The same component, moved to or from a file of its own
+  pass((x, y) => isRef(x) && isRef(y) && baseName(x.key) === baseName(y.key));
   pass((x, y) => x.key === y.key);
   return { matched, removed, added };
 }
@@ -811,6 +838,11 @@ function trueNode(at: Node): Node {
 
 function isFalseNode(n: Node): boolean {
   return n.kind === "scalar" && n.value === false;
+}
+
+/** The name a reference ends with: `Pet` for `#/components/schemas/Pet` and for `./schemas/Pet.yaml`. */
+function baseName(ref: string): string {
+  return (ref.replace(/#?\/?$/, "").split("/").pop() ?? ref).replace(/\.(json|ya?ml)$/i, "");
 }
 
 function refName(key: string): string | undefined {
