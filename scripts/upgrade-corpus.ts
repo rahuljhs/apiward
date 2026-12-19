@@ -5,8 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { MemoryHost } from "@apiward/engine";
-import { upgradesFrom } from "@apiward/format-openapi";
-import { planUpgrade } from "../packages/cli/src/upgrade.ts";
+import { planUpgrade, upgradesFrom } from "@apiward/format-openapi";
 
 const dir = fileURLToPath(new URL("../vendor/openapi-corpus/", import.meta.url));
 const { specs } = JSON.parse(readFileSync(`${dir}manifest.json`, "utf8")) as { specs: { name: string; file: string; openapi: string; bytes: number }[] };
