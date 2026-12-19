@@ -15,6 +15,9 @@ _None._
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.13.0 | OpenAPI: a `$ref` that no longer leads anywhere (a typo, a deleted file) was compared as "parameter removed" or "allows any type", which passes `apiward diff` for requests; now `reference-lost`. Repairing one could look breaking | Making the same known changes to split and single-file versions of real specs (`packages/cli/test/split.test.ts` keeps doing it) |
+| 0.13.0 | OpenAPI: moving `oneOf`/`anyOf` variants to files and changing one in the same edit was reported as a variant removed and another added, not as the change itself | Same |
+| 0.13.0 | OpenAPI: moving schemas that a discriminator's `mapping` points to into files was reported as `discriminator-changed` | Same |
 | 0.12.0 | OpenAPI: `apiward diff` missed changes in `allOf` when an earlier member set the same keyword: `type`, `enum`, limits, `items`, `additionalProperties`, `oneOf`/`anyOf`, `if`/`then`. Reordering members could look like a change | Making known changes to real specs, one at a time (`packages/cli/test/changes.test.ts` keeps doing it) |
 | 0.12.0 | OpenAPI: `apiward diff` missed `oneOf`/`anyOf` being added or removed, changes in variants when `oneOf` became `anyOf`, and names in `required` that no property describes. GitHub's own API had 3 such breaking changes | Same |
 | 0.12.0 | GraphQL: `apiward diff` missed changed types of directive arguments, a directive that is no longer `repeatable`, an input that became `@oneOf`, and defaults that were added or removed | Same |
