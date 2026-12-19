@@ -37,6 +37,7 @@ export const OPENAPI_CHANGE_KINDS: readonly ChangeKind[] = [
   k("request-parameter-removed", "risky", "A request parameter was removed", "Clients that still send it may see it ignored or rejected."),
   k("request-parameter-became-required", "breaking", "A request parameter became required", "Requests that omit it will be rejected."),
   k("request-parameter-became-optional", "safe", "A request parameter became optional", "Existing requests remain valid."),
+  k("request-parameter-style-changed", "breaking", "The way a parameter's value is written changed (style, explode or collectionFormat)", "Clients write it the old way, so the server reads the list or object wrongly or rejects it."),
   k("request-parameter-deprecated", "safe", "A request parameter was marked deprecated", "Nothing breaks yet."),
 
   // Request bodies

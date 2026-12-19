@@ -12,6 +12,7 @@ import {
 import { operationsOf } from "../types.ts";
 import { OPENAPI_CHANGE_KINDS } from "./kinds.ts";
 import { derefPure, lostRef, plainProperties, SchemaDiffer, shapeOf, type Dir, type SchemaChange } from "./schema.ts";
+import { asOpenApi3, UNKNOWN_MEDIA_TYPE } from "./swagger.ts";
 
 /** Media type without parameters, lower-cased: "application/json; charset=utf-8" → "application/json". */
 function essence(mediaType: string): string {
@@ -21,7 +22,17 @@ function essence(mediaType: string): string {
 /** OpenAPI change catalog: what changed between two revisions of one API. */
 export const openapiChangeCatalog: ChangeCatalog = {
   kinds: OPENAPI_CHANGE_KINDS,
-  diff: (input) => new OpenApiDiff(input).run(),
+  diff: (input) => {
+    const before = input.beforeVersion === "2.0" ? asOpenApi3(input.before) : undefined;
+    const after = input.afterVersion === "2.0" ? asOpenApi3(input.after) : undefined;
+    const changes = new OpenApiDiff({ ...input, before: before?.graph ?? input.before, after: after?.graph ?? input.after }).run();
+    if (before === undefined && after === undefined) return changes;
+    return changes.map((c) => ({
+      ...c,
+      ...(c.before && before && { before: before.origin(c.before) }),
+      ...(c.after && after && { after: after.origin(c.after) }),
+    }));
+  },
 };
 
 const IGNORED_HEADERS = new Set(["accept", "content-type", "authorization"]);
@@ -107,6 +118,7 @@ class OpenApiDiff {
       this.push({ kind: op.webhook ? "webhook-added" : "operation-added", direction: "none", message: `${label(op)} was added`, subject: subjectOf(op), group: label(op), after: op.loc });
     }
     for (const [bo, ao] of m.matched) this.operation(bo, ao);
+    for (const { dir, changes } of this.schemas.extensions()) this.schemaChanges(changes, dir, "", "", "", ""); // all about a named schema
     this.securitySchemes();
     return this.out;
   }
@@ -289,6 +301,11 @@ class OpenApiDiff {
       const as = ap.property?.schema ?? paramSchema(this.after, ap.loc);
       if (bs !== undefined && as !== undefined) {
         this.schemaChanges(this.schemas.compare(bs, as, "input"), "input", desc(ap), "", group, subj(ap));
+        const was = bp.property === undefined && bp.in === ap.in ? sentAs(this.before, bp, bs) : undefined;
+        const is = ap.property === undefined ? sentAs(this.after, ap, as) : undefined;
+        if (was !== undefined && is !== undefined && was.shape === is.shape && was.text !== is.text) {
+          this.push({ kind: "request-parameter-style-changed", direction: "input", message: `${cap(desc(ap))} of ${group} is now sent as ${is.text} instead of ${was.text}`, ...sides });
+        }
       }
     }
   }
@@ -330,7 +347,14 @@ class OpenApiDiff {
       n?.kind === "object" ? n.entries.map((e) => ({ key: essence(e.key), label: e.key, loc: derefPure(graph, loc(parent, ["content", e.key], e.value)) })) : [];
     const full = (t: string) => t.replace(/\s+/g, "").toLowerCase();
     // Exact names first: `application/json` and `application/json;stream=watch` can both be there
-    const exact = matchBy(entries(this.before, b, bc), entries(this.after, a, ac), (x) => full(x.label));
+    const [was, is] = [entries(this.before, b, bc), entries(this.after, a, ac)];
+    const unknown = (all: typeof was) => all[0]?.label === UNKNOWN_MEDIA_TYPE;
+    if (unknown(was) !== unknown(is) && was.length > 0 && is.length > 0) {
+      // Swagger 2.0 without `consumes` or `produces`: naming the media types isn't a change, only the schema can be
+      const [x, y] = [was[0], is[0]] as [(typeof was)[0], (typeof was)[0]];
+      return this.mediaTypeSchemas(x.loc, y.loc, dir, what, group, `${subject} ${(unknown(is) ? x : y).key}`);
+    }
+    const exact = matchBy(was, is, (x) => full(x.label));
     const rest = matchBy(exact.removed, exact.added, (x) => x.key);
     const left = (all: typeof exact.removed, used: typeof exact.removed) => all.filter((x) => !used.includes(x));
     const m = {
@@ -349,26 +373,22 @@ class OpenApiDiff {
       if (full(x.label) !== full(y.label)) {
         this.push({ kind: "media-type-parameters-changed", direction: dir, message: `Media type ${x.label} changed to ${y.label} in the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: x.loc, after: y.loc });
       }
-      const [bs, as] = contentSchemas(this.before, x.loc, this.after, y.loc);
-      const label = m.matched.length > 1 ? `${what} (${y.label})` : what;
-      if (bs === undefined && as === undefined) continue;
-      if (bs === undefined || as === undefined) {
-        const change: SchemaChange =
-          bs === undefined
-            ? { kind: "type-narrowed", path: [], detail: "now has a schema (any value was allowed)", before: x.loc, after: y.loc }
-            : { kind: "type-widened", path: [], detail: "no longer has a schema (any value is allowed)", before: x.loc, after: y.loc };
-        this.schemaChanges([change], dir, label, "", group, `${subject} ${y.key}`);
-        continue;
-      }
-      this.schemaChanges(
-        this.schemas.compare(bs, as, dir),
-        dir,
-        label,
-        `${dir === "input" ? "request" : "response"} property`,
-        group,
-        `${subject} ${y.key}`,
-      );
+      this.mediaTypeSchemas(x.loc, y.loc, dir, m.matched.length > 1 ? `${what} (${y.label})` : what, group, `${subject} ${y.key}`);
     }
+  }
+
+  private mediaTypeSchemas(b: Located, a: Located, dir: Dir, label: string, group: string, subject: string): void {
+    const [bs, as] = contentSchemas(this.before, b, this.after, a);
+    if (bs === undefined && as === undefined) return;
+    if (bs === undefined || as === undefined) {
+      const change: SchemaChange =
+        bs === undefined
+          ? { kind: "type-narrowed", path: [], detail: "now has a schema (any value was allowed)", before: b, after: a }
+          : { kind: "type-widened", path: [], detail: "no longer has a schema (any value is allowed)", before: b, after: a };
+      this.schemaChanges([change], dir, label, "", group, subject);
+      return;
+    }
+    this.schemaChanges(this.schemas.compare(bs, as, dir), dir, label, `${dir === "input" ? "request" : "response"} property`, group, subject);
   }
 
   private responses(bo: Operation, ao: Operation, group: string, opSubject: string): void {
@@ -534,6 +554,14 @@ class OpenApiDiff {
         }
         return out;
       };
+      const flows = (n: Node) => {
+        const f = get(n, "flows");
+        return f?.kind === "object" ? f.entries.map((e) => e.key).filter((k) => !k.startsWith("x-")) : [];
+      };
+      const left = flows(y.loc.node);
+      for (const flow of left.length > 0 ? flows(x.loc.node) : []) {
+        if (!left.includes(flow)) this.push({ kind: "security-scheme-changed", direction: "none", message: `${group}: the ${flow} flow was removed`, subject: `${subject} ${flow}`, group, before: x.loc, after: y.loc });
+      }
       const bu = urls(x.loc.node);
       const au = urls(y.loc.node);
       for (const [k, v] of bu) {
@@ -588,6 +616,30 @@ class OpenApiDiff {
 
 function isTrue(n: Node | undefined): boolean {
   return n?.kind === "scalar" && n.value === true;
+}
+
+/** How a parameter's value is written in the request, by example. Undefined when it isn't clear. */
+function sentAs(graph: ApiGraph, p: Param, schema: Located): { readonly shape: string; readonly text: string } | undefined {
+  const shape = shapeOf(graph, schema);
+  if (shape === undefined || get(p.loc.node, "schema") === undefined) return undefined;
+  const inName = p.in === "query" || p.in === "cookie";
+  const style = getString(p.loc.node, "style") ?? (inName ? "form" : "simple");
+  const explode = flag(get(p.loc.node, "explode")) ?? style === "form";
+  const given = inName ? `${p.name}=` : "";
+  const text = (() => {
+    if (shape === "primitive") return style === "label" ? ".a" : style === "matrix" ? `;${p.name}=a` : `${given}a`;
+    if (shape === "object") return style === "simple" || style === "form" ? (explode ? "x=1" + (inName ? "&" : ",") + "y=2" : `${given}x,1,y,2`) : `${style}${explode ? " (explode)" : ""}`;
+    if (inName && explode) return `${given}a&${given}b`; // the delimited styles are the same then
+    switch (style) {
+      case "label": return explode ? ".a.b" : ".a,b";
+      case "matrix": return explode ? `;${p.name}=a;${p.name}=b` : `;${p.name}=a,b`;
+      case "spaceDelimited": return `${given}a%20b`;
+      case "tabDelimited": return `${given}a%09b`; // only in Swagger 2.0
+      case "pipeDelimited": return `${given}a|b`;
+      default: return `${given}a,b`;
+    }
+  })();
+  return { shape, text: `\`${text}\`` };
 }
 
 /** How a value looks in a query string, e.g. "a=1&a=2" for an exploded array. Undefined when it isn't clear. */
