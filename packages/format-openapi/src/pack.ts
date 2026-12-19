@@ -1,6 +1,7 @@
 import { get, getEntry, isString, parseJson, parseYaml, type ApiGraph, type FormatPack, type ParseResult, type Target } from "@apiward/engine";
 import { assemble } from "./assemble.ts";
 import { openapiChangeCatalog } from "./diff/catalog.ts";
+import { kongRules } from "./kong/index.ts";
 import { recommendedRules } from "./recommended/index.ts";
 import { complianceRules } from "./rules/index.ts";
 import { familyOf, typesFor } from "./types.ts";
@@ -71,6 +72,7 @@ export const openapiPack: FormatPack = {
   },
   compliance: (version) => complianceRules(family(version)),
   recommended: (version) => recommendedRules(family(version)),
+  optional: { kong: (version) => kongRules(family(version)) },
   diff: openapiChangeCatalog,
   resolveName,
 };

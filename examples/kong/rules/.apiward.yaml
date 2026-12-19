@@ -1,4 +1,4 @@
-extends: [apiward:recommended]
+extends: [apiward:recommended, apiward:kong]
 rules:
   acme/rate-limit:
     severity: error
@@ -8,4 +8,4 @@ rules:
 gate: { mandatory: [specification, breaking-changes] }
 apis:
   orders-gateway:
-    gate: { mandatory: [specification, acme/rate-limit] }
+    gate: { mandatory: [specification, kong/*, acme/rate-limit] }

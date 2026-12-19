@@ -43,6 +43,7 @@ const oas30 = openapiPack.compliance("3.0.0");
 const oas31 = openapiPack.compliance("3.1.0");
 const oas32 = openapiPack.compliance("3.2.0");
 const recommended = [...(openapiPack.recommended?.("3.0.0") ?? []), ...(openapiPack.recommended?.("3.1.0") ?? [])];
+const kong = [...(openapiPack.optional?.["kong"]?.("2.0") ?? []), ...(openapiPack.optional?.["kong"]?.("3.0.0") ?? [])];
 const gql = graphqlPack.compliance(GRAPHQL_EDITION);
 const count = (rs: readonly Rule[]) => new Set(rs.map((r) => r.meta.id)).size;
 
@@ -72,6 +73,12 @@ const text = [
   `## \`apiward:recommended\` for OpenAPI (${count(recommended)} rules)`,
   "",
   ...rulesTable(recommended),
+  "",
+  `## \`apiward:kong\` (${count(kong)} rules)`,
+  "",
+  "For APIs that go to Kong, with `extends: [apiward:kong]`. See [Kong](kong.md).",
+  "",
+  ...rulesTable(kong),
   "",
   `## GraphQL compliance (${count(gql)} rules)`,
   "",
@@ -109,5 +116,5 @@ if (process.argv.includes("--check")) {
   process.stdout.write("✔ docs/reference.md is up to date\n");
 } else {
   writeFileSync(OUT, text);
-  process.stdout.write(`✔ wrote docs/reference.md (${count(swagger2) + count(oas30) + count(oas31) + count(oas32) + count(recommended) + count(gql)} rules, ${OPENAPI_CHANGE_KINDS.length + GRAPHQL_CHANGE_KINDS.length + 1} change kinds)\n`);
+  process.stdout.write(`✔ wrote docs/reference.md (${count(swagger2) + count(oas30) + count(oas31) + count(oas32) + count(recommended) + count(kong) + count(gql)} rules, ${OPENAPI_CHANGE_KINDS.length + GRAPHQL_CHANGE_KINDS.length + 1} change kinds)\n`);
 }

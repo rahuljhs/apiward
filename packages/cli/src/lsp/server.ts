@@ -296,7 +296,7 @@ export class Server {
     if (apis.length === 0) return;
     await withProjectRules(run, async (rules) => {
       for (const api of apis) {
-        await this.checkApi(unit, api, { packs, context: config.context, root: config.root, rules, overrides: run.overrides, waivers: run.waivers, today: today(), recommended: run.recommended }, config);
+        await this.checkApi(unit, api, { packs, context: config.context, root: config.root, rules, overrides: run.overrides, waivers: run.waivers, today: today(), recommended: run.recommended, optional: run.optional }, config);
         // Let newer edits in between two APIs
         await new Promise((resolve) => setImmediate(resolve));
       }

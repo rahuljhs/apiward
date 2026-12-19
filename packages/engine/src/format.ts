@@ -129,6 +129,8 @@ export interface FormatPack {
   fileRole?(text: string): "root" | "part" | "other";
   /** Rules in the `apiward:recommended` pack for this format (FR-CP-1); not locked. */
   recommended?(version: string): readonly Rule[];
+  /** More built-in rules, by the name that comes after `apiward:` in `extends`, such as "kong". Not locked. */
+  readonly optional?: Readonly<Record<string, (version: string) => readonly Rule[]>>;
   /** Breaking-change detection (FR-BC, FR-FMT-7). */
   readonly diff?: ChangeCatalog;
   /**

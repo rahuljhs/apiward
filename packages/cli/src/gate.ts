@@ -4,7 +4,8 @@
  */
 import { severityFor, type CheckResult, type ConfigError, type DiffResult, type Gate, type Issue, type ProjectConfig, type Rule } from "@apiward/engine";
 import { ConfigProblem, type ProjectRun } from "./project.ts";
-import { complianceRules, recommendedRules } from "./runner.ts";
+import { OPTIONAL_PACKS } from "./packs.ts";
+import { complianceRules, optionalRules, recommendedRules } from "./runner.ts";
 
 /** Names for the list that aren't rules. */
 export const SPECIFICATION = "specification";
@@ -67,7 +68,8 @@ export function verifyGates(config: ProjectConfig, run: ProjectRun, custom: read
   const errors: ConfigError[] = [];
   const compliance = complianceRules();
   const recommended = recommendedRules();
-  const settings = new Map([...compliance, ...(options.recommended ? recommended : []), ...custom.map((r) => [r.meta.id, r.meta] as const)].map(([id, meta]) => [id, meta.severity]));
+  const packs = new Map<string, ReadonlyMap<string, unknown>>([["recommended", recommended], ...OPTIONAL_PACKS.map((name) => [name, optionalRules(name)] as const)]);
+  const settings = new Map([...compliance, ...(options.recommended ? recommended : []), ...run.optional.flatMap((name) => [...optionalRules(name)]), ...custom.map((r) => [r.meta.id, r.meta] as const)].map(([id, meta]) => [id, meta.severity]));
   const verify = (gate: Gate, at: readonly string[], api?: ProjectRun["apis"][number]) => {
     const known = new Map(settings);
     for (const r of api?.rules ?? []) known.set(r.meta.id, r.meta.severity);
@@ -76,8 +78,9 @@ export function verifyGates(config: ProjectConfig, run: ProjectRun, custom: read
       const say = (message: string) => errors.push({ uri: config.uri, pointer: [...at, "mandatory", String(i)].map((s) => `/${s}`).join(""), message: `${[...at, "mandatory"].join(".")}: ${message}` });
       const found = [...known.keys()].filter((id) => covers(entry, id));
       if (found.length === 0) {
+        const pack = [...packs].find(([, rules]) => [...rules.keys()].some((id) => covers(entry, id)))?.[0];
         return void say(
-          [...recommended.keys()].some((id) => covers(entry, id)) ? `"${entry}" isn't in use; add apiward:recommended to extends` : `there is no rule "${entry}"; see apiward explain for the built-in ones, or use ${SPECIFICATION} or ${BREAKING_CHANGES}`,
+          pack !== undefined ? `"${entry}" isn't in use; add apiward:${pack} to extends` : `there is no rule "${entry}"; see apiward explain for the built-in ones, or use ${SPECIFICATION} or ${BREAKING_CHANGES}`,
         );
       }
       const off = found.find((id) => !compliance.has(id) && severityFor(api?.overrides?.get(id) ?? run.overrides.get(id) ?? known.get(id) ?? "error", options.context) === "off");

@@ -177,6 +177,8 @@ try {
   await shot("2-orders");
 
   // 5. OpenAPI 3.2 and GraphQL.
+  await evaluate("document.querySelector('[data-sample=kong]').click()");
+  await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent === 'kong/security-enforced')`, "the Kong sample");
   await evaluate("document.querySelector('[data-sample=cinema]').click()");
   await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent.startsWith('oas3.2/'))`, "the 3.2 sample");
   p = await page();

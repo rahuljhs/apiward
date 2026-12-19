@@ -31,6 +31,8 @@ export interface CheckOptions {
   readonly rules?: readonly Rule[];
   /** Also run each pack's `apiward:recommended` rules (FR-CP-1). Default false. */
   readonly recommended?: boolean;
+  /** Also run these optional built-in packs, such as "kong" for `apiward:kong`. */
+  readonly optional?: readonly string[];
   /** Project root URI; fingerprints use paths relative to it so they are portable. */
   readonly root?: string;
   /** Severity overrides by rule ID; locked rules can't be turned off (FR-SC-5). */
@@ -147,7 +149,8 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
   }
 
   const recommended = options.recommended === true ? (pack.recommended?.(version) ?? []) : [];
-  const rules = [...pack.compliance(version), ...recommended, ...(options.rules ?? []), ...(api.rules ?? [])].filter(
+  const optional = [...new Set(options.optional ?? [])].flatMap((name) => pack.optional?.[name]?.(version) ?? []);
+  const rules = [...pack.compliance(version), ...recommended, ...optional, ...(options.rules ?? []), ...(api.rules ?? [])].filter(
     (r) => r.meta.formats === undefined || r.meta.formats.includes(pack.id),
   );
   const overrides = mergeOverrides(options.overrides, api.overrides);

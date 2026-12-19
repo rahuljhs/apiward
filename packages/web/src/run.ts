@@ -285,6 +285,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
   let waivers: Waiver[] = [];
   let accepted: ChangeWaiver[] = [];
   let recommended = input.recommended;
+  let optional: string[] = [];
   let context = "dev";
   let configUsed = false;
 
@@ -299,8 +300,10 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
     if (config !== undefined) {
       context = config.context;
       recommended = config.extends.includes("apiward:recommended");
-      for (const e of config.extends.filter((x) => x !== "apiward:recommended")) {
-        notes.push(`extends: ${e} is skipped: the playground only has apiward:recommended (rule packs work in the CLI)`);
+      const builtIn = new Map(Object.keys(openapiPack.optional ?? {}).map((name) => [`apiward:${name}`, name]));
+      optional = config.extends.flatMap((x) => builtIn.get(x) ?? []);
+      for (const e of config.extends.filter((x) => x !== "apiward:recommended" && !builtIn.has(x))) {
+        notes.push(`extends: ${e} is skipped: the playground only has ${["apiward:recommended", ...builtIn.keys()].join(" and ")} (rule packs work in the CLI)`);
       }
       const compileLayer = (defs: Readonly<Record<string, unknown>>, pointer: PointerSegment[]) => {
         const plain: Record<string, unknown> = {};
@@ -380,7 +383,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
       assemble: async (entry, from) => keep({ entry }, pack, await pack.assemble(entry, from)),
       ...(pack.assembleFiles !== undefined ? { assembleFiles: async (files: readonly string[], from: Host) => keep({ files }, pack, await (pack.assembleFiles as NonNullable<FormatPack["assembleFiles"]>)(files, from)) } : {}),
     }));
-    result = await check(apis, { host, packs: old === undefined ? packs : noting, rules, recommended, overrides, waivers, context, root: ROOT, today: input.today });
+    result = await check(apis, { host, packs: old === undefined ? packs : noting, rules, recommended, optional, overrides, waivers, context, root: ROOT, today: input.today });
     if (old !== undefined) comparison = await compare(old, apis, graphs, accepted, configUsed, input.today);
   }
 
