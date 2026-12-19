@@ -39,6 +39,7 @@ import {
   type SeveritySetting,
   type Waiver,
 } from "@apiward/engine";
+import { openapiPack, planUpgrade, upgradesFrom } from "@apiward/format-openapi";
 
 /** Files are addressed by these URIs; paths shown to people are relative to it. */
 export const ROOT = "mem:///project/";
@@ -119,6 +120,8 @@ export interface ApiSummary {
   readonly format?: string;
   readonly version?: string;
   readonly entry?: string;
+  /** Later versions that it can be upgraded to. */
+  readonly upgrades?: readonly string[];
   readonly toolErrors: readonly string[];
 }
 
@@ -404,6 +407,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
       id: a.api,
       ...(a.format ? { format: a.format } : {}),
       ...(a.version ? { version: a.version } : {}),
+      ...(a.format === "openapi" && a.version ? { upgrades: upgradesFrom(a.version) } : {}),
       ...(spec?.entry ? { entry: pathOf(spec.entry) } : {}),
       toolErrors: a.toolErrors,
     };
@@ -440,6 +444,72 @@ export async function fixEverything(input: RunInput, packs: readonly FormatPack[
     likelyFix,
   );
   return { files: Object.fromEntries(files.map((f) => [pathOf(f.uri), f.after])), fixed: fixed.map((f) => ({ path: pathOf(f.uri), line: f.line, title: f.title })) };
+}
+
+/** Something to look at after an upgrade. */
+export interface UpgradeNote {
+  readonly text: string;
+  readonly places: readonly { readonly path: string; readonly line: number }[];
+}
+
+export interface Upgraded {
+  /** All files, also those that stay the same. */
+  readonly files: Record<string, string>;
+  readonly entry?: string;
+  readonly done: readonly { readonly api: string; readonly from: string; readonly to: string }[];
+  readonly notes: readonly UpgradeNote[];
+  /** Nothing changes for clients. */
+  readonly same: boolean;
+}
+
+/** Write every OpenAPI description that is older than `to` in that version. */
+export async function upgradeEverything(input: RunInput, apis: readonly ApiSummary[], to: string): Promise<Upgraded> {
+  const source = hostFor(input);
+  const changed = new Map<string, string>(); // APIs can share files
+  const host: Host = { readText: async (uri) => changed.get(uri) ?? source.host.readText(uri) };
+  const done: { api: string; from: string; to: string }[] = [];
+  const found = new Map<string, UpgradeNote["places"][number][]>();
+  const note = (text: string, places: readonly { uri: string; line: number }[]) => found.set(text, [...(found.get(text) ?? []), ...places.map((p) => ({ path: nameIn(p.uri), line: p.line }))]);
+  let same = true;
+
+  // Fetched files become files of their own, named as they are next to each other
+  let base = ROOT;
+  const nameIn = (uri: string) => (uri.startsWith(base) ? decodeURIComponent(uri.slice(base.length).replace(/[?#].*$/, "")) : pathOf(uri));
+  if (input.url !== undefined) {
+    for (const a of apis) if (a.entry !== undefined) await openapiPack.assemble(a.entry, host);
+    const folders = Object.keys(source.fetched).map((u) => u.replace(/[?#].*$/, "").replace(/[^/]*$/, ""));
+    base = folders.reduce((x, y) => {
+      while (!y.startsWith(x)) x = x.replace(/[^/]*\/$/, "");
+      return x;
+    }, folders[0] ?? ROOT);
+  }
+
+  for (const a of apis) {
+    if (a.entry === undefined || !a.upgrades?.includes(to)) continue;
+    const plan = await planUpgrade(input.url !== undefined ? a.entry : uriOf(a.entry), host, to);
+    if ("reason" in plan) throw new Error(`${a.id} ${plan.reason.replace(" (apiward check shows where)", "")}`);
+    for (const f of plan.upgrade.files) {
+      changed.set(f.uri, f.after);
+      if (!f.kept) note("The comments could not be kept", [{ uri: f.uri, line: 1 }]);
+    }
+    done.push({ api: a.id, from: plan.from, to: plan.to });
+    for (const r of plan.upgrade.remarks) note(r.text, r.places);
+    for (const i of plan.newErrors) note(`OpenAPI ${to} is stricter: ${i.message}`, [{ uri: i.location.uri, line: i.location.range.start.line }]);
+    for (const c of plan.diff.changes) {
+      if (c.class === "safe") continue;
+      same = false;
+      note(`This changes for clients: ${c.message}`, c.after === undefined ? [] : [{ uri: c.after.uri, line: c.after.start.line }]);
+    }
+  }
+  const all = [...source.memory, ...Object.entries(source.fetched)];
+  const files = Object.fromEntries(all.map(([uri, text]) => [nameIn(uri), changed.get(uri) ?? text]));
+  for (const [path, text] of Object.entries(files)) {
+    if (!/^\.apiward/.test(path) && !/waivers|baseline/.test(path)) continue;
+    const at = text.search(/\b(?:swagger2|oas3\.[01])\//);
+    if (at !== -1) note("Rule IDs start with the OpenAPI version. Change the ones in this file to the new version", [{ uri: uriOf(path), line: text.slice(0, at).split("\n").length }]);
+  }
+  const entry = apis.find((a) => a.entry !== undefined && a.upgrades?.includes(to))?.entry;
+  return { files, ...(entry !== undefined ? { entry: input.url !== undefined ? nameIn(entry) : entry } : {}), done, notes: [...found].map(([text, places]) => ({ text, places })), same };
 }
 
 const checked = new WeakMap<RunOutput, readonly Issue[]>();

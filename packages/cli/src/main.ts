@@ -27,14 +27,14 @@ import {
   type Host,
   type ProjectConfig,
 } from "@apiward/engine";
-import { openapiPack } from "@apiward/format-openapi";
+import { openapiPack, planUpgrade } from "@apiward/format-openapi";
 import { runServer } from "./lsp/server.ts";
 import { builtInRules, host, packs, prepare, today, VERSION, withProjectRules } from "./runner.ts";
 import { convertRuleset, displaySource, findRuleset, renderPack, RulesetError } from "./spectral/convert.ts";
 import { checkLock, LOCK_FILE, resolvePacks } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
 import { writeFixed } from "./fix.ts";
-import { canMove, formatUpgrade, planUpgrade } from "./upgrade.ts";
+import { canMove, formatUpgrade } from "./upgrade.ts";
 import { Inputs, nextChange } from "./watch.ts";
 import { ConfigProblem, discover, displayPath, findConfig, readConfig, starterConfig } from "./project.ts";
 

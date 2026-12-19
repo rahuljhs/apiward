@@ -2,7 +2,7 @@
  * Playground UI. Everything that touches the page lives here; checks run in
  * worker.ts. User content is only ever put on the page with textContent.
  */
-import type { FixEdit, OldVersion, PlainChange, PlainIssue, RunInput, RunOutput } from "./run.ts";
+import type { FixEdit, OldVersion, PlainChange, PlainIssue, RunInput, RunOutput, Upgraded } from "./run.ts";
 
 const VERSION = document.querySelector<HTMLMetaElement>('meta[name="apiward-version"]')?.content ?? "dev";
 const LINE = 20; // px, must match --line in app.css
@@ -34,6 +34,8 @@ interface State {
   tab: "problems" | "changes";
   /** What "Fix all" did, until the files change again. */
   fixed?: { before: Record<string, string>; list: FixedAll["fixed"] };
+  /** What an upgrade did. `undo` is gone once the files are edited, as it would take that back too. */
+  upgraded?: { result: Upgraded; undo?: { files: Record<string, string>; url?: string; selected?: string } };
   /** The files differ from the ones that `output` is about. */
   edited: boolean;
 }
@@ -94,6 +96,11 @@ const el = {
   issueFilters: $("issue-filters"),
   fixAll: $("fix-all"),
   fixed: $("fixed"),
+  upgrade: $("upgrade"),
+  upgradeTo: $<HTMLSelectElement>("upgrade-to"),
+  upgradeGo: $<HTMLButtonElement>("upgrade-go"),
+  upgraded: $("upgraded"),
+  download: $<HTMLButtonElement>("download"),
 };
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, string> = {}, ...children: (Node | string | undefined | false)[]) {
@@ -119,7 +126,7 @@ let nextId = 1;
 let latest = 0;
 let ready = false;
 let sentOld = 0;
-interface Reply { ok: boolean; output?: RunOutput; oldError?: string; error?: string; edit?: FixEdit; all?: FixedAll }
+interface Reply { ok: boolean; output?: RunOutput; oldError?: string; error?: string; edit?: FixEdit; all?: FixedAll; upgraded?: Upgraded }
 const pending = new Map<number, (r: Reply) => void>();
 worker.onmessage = (e: MessageEvent<Partial<Reply> & { ready?: boolean; functions?: string[]; id?: number }>) => {
   if (e.data.ready) {
@@ -196,6 +203,7 @@ async function runCheck() {
 function load(files: Record<string, string>, options: { url?: string; select?: string } = {}) {
   state.edited = true;
   delete state.fixed;
+  delete state.upgraded;
   state.files = stripCommonFolder(files);
   if (options.url !== undefined) state.url = options.url;
   else delete state.url;
@@ -577,6 +585,7 @@ function renderIssueList() {
   el.fixAll.hidden = (state.output?.fixable ?? 0) === 0;
   el.fixAll.textContent = `Fix all (${state.output?.fixable ?? 0})`;
   renderFixed();
+  renderUpgrade();
   if (onChanges) return renderChangeList();
   const shown = visibleIssues(true);
   if (state.output && shown.length === 0) {
@@ -694,6 +703,7 @@ function replaceFiles(files: Record<string, string>) {
   state.edited = true;
   state.focus = undefined;
   delete state.fixed;
+  delete state.upgraded?.undo;
   const top = el.text.scrollTop;
   renderEditor();
   el.text.scrollTop = top;
@@ -714,6 +724,85 @@ function renderFixed() {
     undo,
     h("details", {}, h("summary", {}, "What changed"), h("ul", {}, ...fixed.list.map((f) => h("li", {}, `${display(f.path)}, line ${f.line}: ${f.title}`)))),
   );
+}
+
+// ---------- upgrade ----------
+/** Offered while checking. Most tools know 3.1 by now, and not many know 3.2. */
+function renderUpgrade() {
+  const versions = [...new Set((state.output?.apis ?? []).flatMap((a) => a.upgrades ?? []))].sort();
+  el.upgrade.hidden = versions.length === 0 || state.mode === "compare" || Object.keys(state.files).length === 0;
+  if (el.upgradeTo.options.length !== versions.length || versions.some((v, i) => el.upgradeTo.options[i]?.value !== v)) {
+    el.upgradeTo.replaceChildren(...versions.map((v) => h("option", { value: v }, v)));
+    if (versions.length > 0) el.upgradeTo.value = versions.includes("3.1") ? "3.1" : (versions[0] as string);
+  }
+  const { upgraded } = state;
+  el.upgraded.hidden = upgraded === undefined || state.tab === "changes";
+  if (upgraded === undefined) return;
+  const { result, undo } = upgraded;
+  const button = undo && h("button", { class: "btn small", type: "button" }, "Undo");
+  button?.addEventListener("click", () => {
+    delete state.upgraded;
+    state.files = undo?.files ?? {};
+    if (undo?.url !== undefined) state.url = undo.url;
+    if (undo?.selected !== undefined) state.selected = undo.selected;
+    restart();
+  });
+  const one = result.done.length === 1 ? result.done[0] : undefined;
+  el.upgraded.replaceChildren(
+    h("strong", {}, one ? `✔ Upgraded from ${one.from} to ${one.to}` : `✔ Upgraded ${plural(result.done.length, "API")} to ${result.done[0]?.to ?? ""}`),
+    ...(button ? [button] : []),
+    h("span", {}, result.same ? "Nothing changes for clients." : "Something changes for clients, see below."),
+    ...(result.notes.length > 0 ? [h("span", {}, "Have a look at these:"), h("ul", { class: "look" }, ...result.notes.map(upgradeNote))] : []),
+  );
+}
+
+function upgradeNote(note: Upgraded["notes"][number]): HTMLElement {
+  const MAX = 8;
+  const links = note.places.slice(0, MAX).flatMap((p) => {
+    const b = h("button", { class: "link mono", type: "button", title: p.path }, Object.keys(state.files).length > 1 ? `${p.path.split("/").at(-1)}:${p.line}` : `line ${p.line}`);
+    b.addEventListener("click", () => (state.selected === p.path ? jumpTo(p.line) : select(p.path, p.line)));
+    return [" ", b];
+  });
+  return h("li", {}, ...inlineCode(`${note.text}.`), ...links, note.places.length > MAX ? ` and ${note.places.length - MAX} more` : undefined);
+}
+
+/** Show other files, and check them. */
+function restart() {
+  state.edited = true;
+  state.focus = undefined;
+  delete state.fixed;
+  history.replaceState(null, "", location.pathname + (state.url ? `?url=${encodeURIComponent(state.url)}` : ""));
+  renderTree();
+  renderEditor();
+  renderFixed();
+  renderUpgrade();
+  schedule(0);
+}
+
+async function upgradeAll() {
+  if (state.edited || state.output === undefined) return; // newer text is being checked now
+  el.upgradeGo.disabled = true;
+  el.status.textContent = "Upgrading…";
+  const id = nextId++;
+  const reply = await new Promise<Reply>((resolve) => {
+    pending.set(id, resolve);
+    worker.postMessage({ id, upgrade: { input: currentInput(), apis: state.output?.apis ?? [], to: el.upgradeTo.value } });
+  });
+  el.upgradeGo.disabled = false;
+  if (state.edited) return; // typed in meanwhile: that counts
+  const { upgraded } = reply;
+  if (upgraded === undefined) {
+    el.status.textContent = "Not upgraded";
+    return toast(`This can't be upgraded: ${reply.error ?? "unknown reason"}`);
+  }
+  state.upgraded = { result: upgraded, undo: { files: state.files, ...(state.url !== undefined ? { url: state.url } : {}), ...(state.selected !== undefined ? { selected: state.selected } : {}) } };
+  state.files = upgraded.files;
+  if (state.url !== undefined) {
+    // What was fetched is now a set of files that can be edited
+    delete state.url;
+    state.selected = upgraded.entry ?? pickEntry(Object.keys(state.files)) ?? "openapi.yaml";
+  }
+  restart();
 }
 
 async function applyFix(issue: number, fix: number) {
@@ -741,6 +830,7 @@ async function applyFix(issue: number, fix: number) {
     // Windows line endings: the text box has others
     state.files[edit.path] = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
     state.edited = true;
+    delete state.upgraded?.undo;
     renderEditor(line);
     schedule(0);
   } else jumpTo(line);
@@ -811,7 +901,9 @@ el.text.addEventListener("input", () => {
   state.files[path] = el.text.value;
   state.edited = true;
   delete state.fixed;
+  delete state.upgraded?.undo;
   renderFixed();
+  renderUpgrade();
   state.focus = undefined;
   renderGutter();
   schedule();
@@ -852,6 +944,13 @@ el.ruleset.addEventListener("change", () => {
   schedule(0);
 });
 el.fixAll.addEventListener("click", () => void applyAll());
+el.upgradeGo.addEventListener("click", () => void upgradeAll());
+el.download.addEventListener("click", () => {
+  const { selected } = state;
+  if (selected === undefined) return toast("Load some files first");
+  const name = (selected.replace(/[?#].*$/, "").split("/").at(-1) || "openapi.yaml").replace(/^\./, "");
+  download(name, state.files[selected] ?? "", /\.json$/i.test(name) ? "application/json" : "text/plain");
+});
 el.search.addEventListener("input", () => renderIssueList());
 for (const box of document.querySelectorAll<HTMLInputElement>(".filters input[data-sev]")) box.addEventListener("change", () => renderIssueList());
 

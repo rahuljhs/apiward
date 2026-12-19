@@ -91,6 +91,7 @@
         <h2 id="editor-title" class="mono">—</h2>
         <span class="spacer"></span>
         <span class="small muted" id="cursor"></span>
+        <button id="download" class="btn small" type="button" title="Save the file as it is in the editor">Download</button>
       </div>
       <div class="editor" id="editor">
         <div class="gutter" id="gutter" aria-hidden="true"><div id="gutter-lines"></div></div>
@@ -124,8 +125,14 @@
         <button id="fix-all" class="btn small" type="button" title="Makes the fixes that are most likely right. Choices such as whether an operation is public stay with you." hidden>Fix all</button>
         <input id="search" class="search" type="search" placeholder="Filter by rule or text">
       </div>
+      <div id="upgraded" class="pane-b fixed" role="status" hidden></div>
       <div id="fixed" class="pane-b fixed" role="status" hidden></div>
       <div id="problems" class="pane-b problems-top"></div>
+      <div id="upgrade" class="pane-b upgrade" hidden>
+        <label for="upgrade-to">Upgrade to OpenAPI</label>
+        <select id="upgrade-to" class="select small"></select>
+        <button id="upgrade-go" class="btn small" type="button" title="Keeps your comments. You can undo it.">Upgrade</button>
+      </div>
       <div id="issues" class="issues"></div>
       <details class="card try" id="try">
         <summary><h2>Try a rule</h2><span class="small muted">Tier 1 YAML, same syntax as <code>.apiward.yaml</code></span></summary>

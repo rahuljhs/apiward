@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
-import { fixEdit, fixEverything, globRegex, idFor, prepareOld, run, type OldVersion, type RunInput } from "../src/run.ts";
+import { fixEdit, fixEverything, globRegex, idFor, prepareOld, run, upgradeEverything, type OldVersion, type RunInput } from "../src/run.ts";
 
 const SAMPLES = fileURLToPath(new URL("../samples/", import.meta.url));
 const packs = [openapiPack, graphqlPack];
@@ -257,4 +257,57 @@ it("playground: a mistake in a duplicate GraphQL field is shown and can be fixed
   const line = text.split("\n").findIndex((l) => l.includes("tring") && !l.includes("Strng")) + 1;
   assert.ok(out.issues.some((i) => i.line === line && /Unknown type "tring"/.test(i.message) && i.fixes?.includes('Change to "String"')));
   assert.equal(out.fixable, 2);
+});
+
+describe("playground upgrade", () => {
+  const input = (files: Record<string, string>, extra: Partial<RunInput> = {}): RunInput => ({ files, recommended: false, useConfig: true, today: "2026-12-18", ...extra });
+  const parcels = readFileSync(join(SAMPLES, "parcels-2.0.yaml"), "utf8");
+  const upgrade = async (i: RunInput, to: string) => upgradeEverything(i, (await run(i, packs, "test")).apis, to);
+
+  it("offers the versions that come after the one of the file", async () => {
+    const offered = async (files: Record<string, string>) => (await check(files)).apis.map((a) => a.upgrades);
+    assert.deepEqual(await offered({ "a.yaml": parcels }), [["3.0", "3.1", "3.2"]]);
+    assert.deepEqual(await offered({ "a.yaml": pets }), [["3.1", "3.2"]]);
+    assert.deepEqual(await offered({ "a.graphql": "type Query { a: Int }" }), [undefined]);
+  });
+
+  it("upgrades the samples, and says what to look at", async () => {
+    for (const [name, text] of [["parcels-2.0.yaml", parcels], ["petstore-3.0.yaml", pets]] as const) {
+      const r = await upgrade(input({ [name]: text }), "3.1");
+      assert.deepEqual([r.same, r.entry, r.done.length], [true, name, 1]);
+      const now = await check(r.files);
+      assert.equal(now.apis[0]?.version, "3.1.0");
+      for (const n of r.notes) for (const p of n.places) assert.ok(p.path === name && p.line >= 1 && p.line <= (r.files[name] as string).split("\n").length);
+    }
+  });
+
+  it("keeps pasted JSON as JSON, whatever the tab is called", async () => {
+    const json = JSON.stringify({ swagger: "2.0", info: { title: "T", version: "1" }, host: "a.test", schemes: ["https"], paths: {}, definitions: { A: { type: "string", "x-nullable": true } } }, null, 2);
+    const r = await upgrade(input({ "openapi.yaml": json }), "3.1");
+    assert.deepEqual(JSON.parse(r.files["openapi.yaml"] as string), { openapi: "3.1.0", info: { title: "T", version: "1" }, servers: [{ url: "https://a.test" }], paths: {}, components: { schemas: { A: { type: ["string", "null"] } } } });
+  });
+
+  it("upgrades every API of a project once, and keeps the other files", async () => {
+    const api = (v: string) => `openapi: ${v}\ninfo: { title: T, version: "1" }\npaths: {}\ncomponents: { schemas: { A: { $ref: "shared.yaml#/S" } } }\n`;
+    const files = { ".apiward.yaml": "apis:\n  a: { entry: a.yaml }\n  b: { entry: b.yaml }\nrules:\n  oas3.0/examples-valid: warn\n", "a.yaml": api("3.0.0"), "b.yaml": api("3.1.0"), "shared.yaml": "S: { type: string, nullable: true }\n" };
+    const r = await upgrade(input(files), "3.1");
+    assert.deepEqual(r.files, { ...files, "a.yaml": api("3.1.0"), "shared.yaml": 'S: { type: [string, "null"] }\n' });
+    assert.deepEqual(r.notes.map((n) => [n.text.slice(0, 8), n.places]), [["Rule IDs", [{ path: ".apiward.yaml", line: 5 }]]]);
+  });
+
+  it("makes files of what was fetched from a URL", async () => {
+    const site: Record<string, string> = {
+      "https://x.test/api/v1/openapi.yaml?raw=1": 'openapi: 3.0.0\ninfo: { title: T, version: "1" }\npaths: {}\ncomponents: { schemas: { A: { $ref: "../common/s.yaml#/S" } } }\n',
+      "https://x.test/api/common/s.yaml": "S: { type: string, nullable: true }\n",
+    };
+    const url = Object.keys(site)[0] as string;
+    const r = await upgrade(input({}, { url, fetch: async (u) => ({ ok: site[u] !== undefined, status: site[u] === undefined ? 404 : 200, text: async () => site[u] ?? "" }) }), "3.1");
+    assert.deepEqual([Object.keys(r.files).sort(), r.entry], [["common/s.yaml", "v1/openapi.yaml"], "v1/openapi.yaml"]);
+    assert.deepEqual((await check(r.files)).issues.filter((i) => i.severity === "error"), []);
+  });
+
+  it("says why a file can't be upgraded", async () => {
+    const i = input({ "a.yaml": 'openapi: 3.0.0\ninfo: { title: T, version: "1" }\npaths: {}\nx: [1\n' });
+    await assert.rejects(upgradeEverything(i, [{ id: "a", entry: "a.yaml", upgrades: ["3.1"], toolErrors: [] }], "3.1"), /^Error: a can't be read/);
+  });
 });
