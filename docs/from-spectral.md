@@ -39,6 +39,7 @@ The import writes your rules to `spectral-rules/apiward-pack.yaml`, which is you
 
 | In your ruleset | Becomes |
 |---|---|
+| `formats` such as `oas2` and `oas3_1` | The [`versions`](rules.md#all-fields-of-a-rule) of the rule |
 | Rules using Spectral's own functions (`truthy`, `pattern`, `casing`, `schema`, …) | [YAML rules](rules.md) with the same meaning |
 | `extends: spectral:oas`, and changes to those rules | The matching Apiward rules, with the same severities |
 | Built-in Spectral rules that Apiward doesn't have | Written out as rules in the pack, where possible |
@@ -47,7 +48,7 @@ The import writes your rules to `spectral-rules/apiward-pack.yaml`, which is you
 **Not imported:**
 
 - rules that call your own JavaScript functions: rewrite them as [TypeScript rules](rules.md#rules-in-typescript)
-- rules only for Swagger 2.0 (Apiward checks 2.0 itself, but an imported rule would run on OpenAPI 3 as well), and rules for AsyncAPI
+- rules for AsyncAPI
 - `overrides`: use `rules:` under an API, or [waivers](configuration.md#waivers)
 - rulesets from npm or a URL, and rulesets written in JavaScript
 

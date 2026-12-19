@@ -22,10 +22,22 @@ docker run -p 8080:8080 -v ./api-rules:/rules:ro ghcr.io/rahuljhs/apiward
 ```bash
 jq -n --rawfile spec openapi.yaml --rawfile base previous.yaml '{ api: "orders", $spec, $base }' |
   curl -sS --fail-with-body -H 'Content-Type: application/json' -d @- http://localhost:8080/v1/precheck > result.json &&
-  jq -e '.pass' result.json
+  jq -r '.report' result.json && jq -e '.pass' result.json > /dev/null
 ```
 
-The last command fails when the API shouldn't be deployed, or when the service couldn't say. The result has the details:
+The last line prints what was found, and fails when the API shouldn't be deployed, or when the service couldn't say:
+
+```
+✖ orders did not pass
+
+Breaking changes
+  openapi.yaml:17:78  Maximum for query parameter "limit" lowered from 10 to 5
+  If it is intended, deprecate first and remove later, or …
+
+Also found, but not a reason to stop: 2 warnings
+```
+
+`report` names up to 10 places of each rule. The rest of the result has everything:
 
 ```json
 {
@@ -33,6 +45,7 @@ The last command fails when the API shouldn't be deployed, or when the service c
   "pass": false,
   "reasons": ["1 breaking change"],
   "advice": ["If it is intended, deprecate first and remove later, or …"],
+  "report": "✖ orders did not pass\n\n…",
   "notChecked": [],
   "gate": null,
   "check": { "pass": true, "summary": { "errors": 0, "warnings": 2, "infos": 1, "accepted": 0 }, "issues": [] },
