@@ -21,6 +21,8 @@
     "upgrade:corpus": "node scripts/upgrade-corpus.ts",
     "corpus:fetch": "node scripts/corpus.ts fetch",
     "corpus": "node scripts/corpus.ts",
+    "projects:fetch": "node scripts/projects.ts fetch",
+    "projects": "node scripts/projects.ts",
     "history:fetch": "node scripts/history.ts fetch",
     "history": "node scripts/history.ts",
     "build": "node scripts/build.ts",

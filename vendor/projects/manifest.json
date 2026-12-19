@@ -1,0 +1,122 @@
+[
+  {
+    "name": "immich",
+    "repo": "immich-app/immich",
+    "path": "open-api/immich-openapi-specs.json",
+    "commit": "57b42822b1d63d013e46cf47fe9d1dcaf47e54af",
+    "older": [
+      "1494802dc0d4e3fd3be4e74b977a0bdf435bbd04",
+      "8b3d6b320bf7cd6b94306fd6570d75de32c7c46d"
+    ]
+  },
+  {
+    "name": "netbox",
+    "repo": "netbox-community/netbox",
+    "path": "contrib/openapi.json",
+    "commit": "f0529b5687270eae10139d257d7410e8430b69df",
+    "older": [
+      "d2df19790ff1c9e467b23a54faa7d5dc5c19f8e1",
+      "f0ae0da1c74af1c530bce253fa00fe7b6506db96"
+    ]
+  },
+  {
+    "name": "qdrant",
+    "repo": "qdrant/qdrant",
+    "path": "docs/redoc/master/openapi.json",
+    "commit": "f3b7a4fba9f7876d436d11018c106e1f2f14e926",
+    "older": [
+      "5bc372099aa96affdb058435cd0089d77aa0b681",
+      "9855abb1946594da364b2a89c82b540e6fcd439b"
+    ]
+  },
+  {
+    "name": "harbor",
+    "repo": "goharbor/harbor",
+    "path": "api/v2.0/swagger.yaml",
+    "commit": "f962686769fc218146a49fc8cd23f1b218ab7363",
+    "older": [
+      "221037378ad23ceb7a439fa383b1beb86252278e",
+      "90db04e92d82eea018ef60cd0c5d47d94b7c5bb2"
+    ]
+  },
+  {
+    "name": "authentik",
+    "repo": "goauthentik/authentik",
+    "path": "schema.yml",
+    "commit": "e3adcabb1797e3c59a855262bcaacd797835c425",
+    "older": [
+      "363cea56f6f80e3bff891a5c095c8f4eb92e95dc",
+      "9b0360ab9cd6469d8c6898c9d4de7be3fd9fa756"
+    ]
+  },
+  {
+    "name": "argocd",
+    "repo": "argoproj/argo-cd",
+    "path": "assets/swagger.json",
+    "commit": "2b6260dad93ac7ac7b007c7a77c92e705b1efaf8",
+    "older": [
+      "69afa575a24fbb9ca778c686635e0661e13d9116",
+      "0e800341bbb002cff6c4d83a0936a59b646abb02"
+    ]
+  },
+  {
+    "name": "langfuse",
+    "repo": "langfuse/langfuse",
+    "path": "web/public/generated/api/openapi.yml",
+    "commit": "8c2cdc7bff426524d636f3081d38ab3bcb3bf10a",
+    "older": [
+      "179b739115b1a73fa8be4733147d8f0e2ba4a67d",
+      "619dbe32b940779034b83ab11a6a42cdbcfa20f0"
+    ]
+  },
+  {
+    "name": "chatwoot",
+    "repo": "chatwoot/chatwoot",
+    "path": "swagger/swagger.json",
+    "commit": "d372548ec7fdbe71ca9a31fa50513a2578a28e39",
+    "older": [
+      "6efffc895e8d6ce1d5cb1a3b42ad78e738d84357",
+      "b6831d464e6b20ff6bf69e8ceafecd1e8077ed85"
+    ]
+  },
+  {
+    "name": "moby",
+    "repo": "moby/moby",
+    "path": "api/swagger.yaml",
+    "commit": "a59bf47e8f118800c6bb0b71b5e7872f64f5da6b",
+    "older": [
+      "235d2876f80fff1ee13378646a4d41a4c670a052",
+      "bae45f766d30ecad2772e2681ca4d63a8f62ba2b"
+    ]
+  },
+  {
+    "name": "saleor",
+    "repo": "saleor/saleor",
+    "path": "saleor/graphql/schema.graphql",
+    "commit": "32422bc0e03eb6f099eaa327feba817a6a549190",
+    "older": [
+      "6fcdad6e5fe597fb3f6673701146fc04f17ad57a",
+      "9f4f15846add92f05c8799a9e8e83a5ff6c4f5fd"
+    ]
+  },
+  {
+    "name": "calcom",
+    "repo": "calcom/cal.com",
+    "path": "docs/api-reference/v2/openapi.json",
+    "commit": "ae027bb70e694e2d2c44569f398d6cbcee0389b1",
+    "older": [
+      "1f28504db12ab74fce923bffadd78aa3cc5f17a3",
+      "adf50b241953469ee7addf82447a19d096dd3c62"
+    ]
+  },
+  {
+    "name": "medusa",
+    "repo": "medusajs/medusa",
+    "path": "www/apps/api-reference/specs/admin/openapi.full.yaml",
+    "commit": "2f8579b67864da49ca9d0e5fbaf3510b5ce01315",
+    "older": [
+      "ad66e234b7a45b167804b3194098576aeb12d3a6",
+      "3028425a861293b6a9967a753c64251a00e0e7ab"
+    ]
+  }
+]

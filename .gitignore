@@ -18,3 +18,5 @@ build/
 
 # Real API histories (npm run history:fetch); pinned in vendor/openapi-history/manifest.json
 vendor/openapi-history/specs/
+# Real projects for the new-user test (npm run projects:fetch); pinned in vendor/projects/manifest.json
+vendor/projects/repos/
