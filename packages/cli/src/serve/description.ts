@@ -96,6 +96,7 @@ const schemas: Json = {
       pass: boolean("Whether the API can be deployed: no mandatory rule fails. Without a `gate` in the config, that is no errors and no breaking changes"),
       reasons: list({ type: "string" }, "Why it did not pass, in short"),
       advice: list({ type: "string" }, "What to do about it"),
+      notChecked: list({ type: "string" }, "What is mandatory but could not be checked: `breaking-changes` when there is no `base`"),
       gate: {
         description: "What decided, from `gate` in the config. Null without one",
         oneOf: [object({ mandatory: list({ type: "string" }, "The mandatory rules"), failed: list({ type: "string" }, "The ones that failed") }, [], "The gate for this API"), { type: "null" }],
@@ -106,6 +107,36 @@ const schemas: Json = {
     },
     [],
     "Both results, and what they mean together",
+  ),
+  GatewayOperation: object({ operation: string("Method and path, as in its file"), ...place }, [], "An operation that only one of the two has"),
+  GatewayDifference: object(
+    {
+      kind: string("Kind of change, as in the reference"),
+      class: { type: "string", enum: ["breaking", "risky", "safe"], description: "What it means for a client that relies on the gateway's description" },
+      message: string("What differs, read from what the gateway says to what the backend does"),
+      subject: string("What it is about"),
+      gateway: ref("Place"),
+      backend: ref("Place"),
+    },
+    ["gateway", "backend"],
+    "Something that the gateway describes differently from the backend",
+  ),
+  GatewayResult: object(
+    {
+      version: { const: 1, description: "Version of this format" },
+      pass: boolean("Whether the backend does what the gateway promises: every published operation exists, without breaking differences"),
+      gatewayPrefix: string("What the gateway has in front of the paths: as given, or found by comparing them"),
+      backendPrefix: string("What the backend has in front of the paths: as given, or found by comparing them"),
+      summary: object({ shared: integer("Operations that both have"), withoutBackend: integer("Published, but not in the backend"), notPublished: integer("In the backend, but not published"), breaking: integer("Breaking differences in the shared ones"), outsidePrefix: integer("Paths of the gateway outside `gatewayPrefix`") }, [], "How many there are"),
+      problems: list({ type: "string" }, "Reasons why they could not be compared"),
+      withoutBackend: list(ref("GatewayOperation"), "Operations that the gateway publishes and the backend doesn't have"),
+      notPublished: list(ref("GatewayOperation"), "Operations of the backend that the gateway doesn't publish. They don't make it fail"),
+      differences: list(ref("GatewayDifference"), "Differences in the operations that both have"),
+      security: list(ref("GatewayDifference"), "Differences in how clients log in. They are usually intended, and don't make it fail"),
+      outsidePrefix: list({ type: "string" }, "Paths of the gateway that aren't below the given `gatewayPrefix`, and weren't compared"),
+    },
+    [],
+    "A backend and what a gateway publishes of it",
   ),
   UpgradeResult: object(
     {
@@ -195,7 +226,7 @@ function operation(open: Json, id: string, summary: string, description: string,
 export function describeService(version: string, needsToken: boolean): Json {
   const open: Json = needsToken ? {} : { security: [] };
   const spec = { spec: ref("Source") };
-  const base = { base: { ...ref("Source"), description: "The version to compare with, such as the one that is live" } };
+  const base = { base: { ...ref("Source"), description: "An earlier version of the same description, such as the last release. Not the one of a gateway: POST /v1/compare is for that" } };
   const api = { api: ref("ApiName") };
   const query = (name: string, schema: Json, description: string): Json => ({ name, in: "query", required: false, description, schema });
   const apiQuery = query("api", ref("ApiName"), "Name of the API, when the body is the description itself");
@@ -218,6 +249,21 @@ export function describeService(version: string, needsToken: boolean): Json {
         content: { "application/sarif+json": { schema: { type: "object", description: "A SARIF 2.1.0 log" } } },
       }),
       "/v1/diff": operation(open, "diff", "Find breaking changes", "Compares two versions of an API.", { ...spec, ...base, ...api }, ["spec", "base"], "DiffResult", { spec: SPEC, base: SPEC }),
+      "/v1/compare": operation(
+        open,
+        "compare",
+        "Compare a backend with its gateway",
+        "Says whether the backend does what the gateway's description promises. Extensions, servers and a path prefix don't count as differences, and security is listed apart.",
+        {
+          backend: { ...ref("Source"), description: "The description of the backend" },
+          gateway: { ...ref("Source"), description: "The description that the gateway publishes" },
+          gatewayPrefix: string("What the gateway puts in front of the paths, such as `/shop`. Found by comparing them, if left out. Other paths are then left out"),
+          backendPrefix: string("What only the backend has in front of the paths, such as `/api/v1`. Found by comparing them, if left out"),
+        },
+        ["backend", "gateway"],
+        "GatewayResult",
+        { backend: SPEC, gateway: SPEC, gatewayPrefix: "/shop" },
+      ),
       "/v1/upgrade": operation(open, "upgrade", "Write it in a later version", "Writes a Swagger 2.0 or OpenAPI description in a later version, with its comments.", { ...spec, to: { type: "string", enum: ["3.0", "3.1", "3.2"], description: "The next version, if left out" } }, ["spec"], "UpgradeResult", { spec: SPEC, to: "3.2" }, {
         parameters: [query("to", { type: "string", enum: ["3.0", "3.1", "3.2"] }, "The version, when the body is the description itself")],
       }),

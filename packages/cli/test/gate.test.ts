@@ -76,7 +76,7 @@ describe("gate: the service", () => {
   it("only fails for mandatory rules, also when they are warnings, and reports the rest", async () => {
     const s = await serve(`${RULES}gate: { mandatory: [acme/summary, specification] }\n`);
     const good = await s.call("/v1/precheck", { spec: spec({ max: 5 }), base: spec() });
-    assert.deepEqual([good.body.pass, good.body.reasons, good.body.advice], [true, [], []]);
+    assert.deepEqual([good.body.pass, good.body.reasons, good.body.advice, good.body.notChecked], [true, [], [], []]);
     assert.equal(good.body.check.summary.errors, 1, "acme/contact is still reported");
     assert.deepEqual([good.body.diff.summary.breaking, good.body.diff.summary.failing, good.body.diff.pass], [1, 0, true]);
     assert.deepEqual(good.body.gate, { mandatory: ["acme/summary", "specification"], failed: [] });
@@ -128,7 +128,9 @@ describe("gate: the service", () => {
     for (const r of [no, yes]) follows("PrecheckResult", r.body);
     assert.equal((await open.call("/v1/precheck", { ...change, acceptBreaking: "  " })).status, 400);
     assert.equal((await open.call("/v1/precheck", { ...change, acceptBreaking: true })).status, 400);
-    assert.match((await open.call("/v1/precheck", { spec: spec() })).body.advice[0], /Without "base"/);
+    const first = await open.call("/v1/precheck", { spec: spec() });
+    assert.deepEqual([first.body.pass, first.body.advice, first.body.notChecked, no.body.notChecked], [true, [], ["breaking-changes"], []]);
+    follows("PrecheckResult", first.body);
 
     const strict = await serve(`${RULES}gate: { mandatory: [breaking-changes], acceptBreaking: false }\n`);
     const refused = await strict.call("/v1/precheck", { ...change, acceptBreaking: "Please" });

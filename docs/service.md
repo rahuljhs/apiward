@@ -7,12 +7,20 @@ npx apiward serve                          # http://127.0.0.1:8080, built-in and
 npx apiward serve --config ./api-rules     # with your own rules
 ```
 
-## Check before a deployment
-
-`POST /v1/precheck` runs the rules and looks for breaking changes. Send the new version as `spec`, and the one that is live as `base`:
+Or with Docker, where `./api-rules` has your `.apiward.yaml`:
 
 ```bash
-jq -n --rawfile spec openapi.yaml --rawfile base live.yaml '{ api: "orders", $spec, $base }' |
+docker run -p 8080:8080 -v ./api-rules:/rules:ro ghcr.io/rahuljhs/apiward
+```
+
+[Checking APIs before they reach a gateway](gateways.md) shows a whole pipeline.
+
+## Check before a deployment
+
+`POST /v1/precheck` runs the rules and looks for breaking changes. Send the new version as `spec` and, to look for breaking changes, the previous version of the same file as `base`:
+
+```bash
+jq -n --rawfile spec openapi.yaml --rawfile base previous.yaml '{ api: "orders", $spec, $base }' |
   curl -sS --fail-with-body -H 'Content-Type: application/json' -d @- http://localhost:8080/v1/precheck > result.json &&
   jq -e '.pass' result.json
 ```
@@ -25,6 +33,7 @@ The last command fails when the API shouldn't be deployed, or when the service c
   "pass": false,
   "reasons": ["1 breaking change"],
   "advice": ["If it is intended, deprecate first and remove later, or …"],
+  "notChecked": [],
   "gate": null,
   "check": { "pass": true, "summary": { "errors": 0, "warnings": 2, "infos": 1, "accepted": 0 }, "issues": [] },
   "diff": { "pass": false, "summary": { "breaking": 1, "failing": 1 }, "changes": [] },
@@ -33,7 +42,7 @@ The last command fails when the API shouldn't be deployed, or when the service c
 ```
 
 - The HTTP status is 200 whenever there is a result, also when `pass` is false. Other statuses mean that nothing was checked, so **treat everything except 200 with `"pass": true` as a no**.
-- Without `base`, such as for a new API, only the rules count and `diff` is null.
+- `base` is optional. Without it only the rules count, `diff` is null, and `notChecked` has `breaking-changes` if that is mandatory. Take it from git, such as `git show v1.4.0:openapi.yaml`, and not from a gateway.
 - What fails is up to you: see [Decide what is mandatory](#decide-what-is-mandatory).
 - With `api`, the settings of that API in `.apiward.yaml` apply: its own rules, accepted breaking changes, waivers and baseline.
 
@@ -74,7 +83,22 @@ Removing a deprecated operation doesn't fail, so the normal way is to deprecate 
 
 The changes are then listed with `"accepted": { "by": "request", "reason": "…" }`. They are not remembered, and don't have to be: after the deployment, `base` is the new version. To refuse this, set `acceptBreaking: false` in the `gate`.
 
-Always send the version that is live as `base`. Without it nothing is compared, and the `advice` says so.
+## Compare a backend with its gateway
+
+What a gateway publishes differs from the backend on purpose, so `diff` isn't made for it. `POST /v1/compare` asks whether the backend does what the gateway promises to clients:
+
+```json
+{ "backend": "…", "gateway": "…", "gatewayPrefix": "/shop" }
+```
+
+| In the result | Meaning | Fails |
+|---|---|---|
+| `withoutBackend` | The gateway publishes it, but the backend doesn't have it | Yes |
+| `differences` | The two describe a shared operation differently | If clients of the gateway would break |
+| `notPublished` | The backend has it, but the gateway doesn't publish it | No |
+| `security` | Clients log in differently | No |
+
+Extensions such as `x-kong-…` or `x-amazon-apigateway-…`, and servers, don't count. A path prefix is found by comparing the paths, and is in the result. If it is wrong, or the gateway's description has several backends, give it as `gatewayPrefix`, or as `backendPrefix` when only the backend has one.
 
 ## Endpoints
 
@@ -83,6 +107,7 @@ Always send the version that is live as `base`. Without it nothing is compared, 
 | `POST /v1/precheck` | Rules and breaking changes, with one answer |
 | `POST /v1/check` | Rules. With `Accept: application/sarif+json` the result is SARIF |
 | `POST /v1/diff` | Changes from `base` to `spec` |
+| `POST /v1/compare` | A backend, and what a gateway publishes of it |
 | `POST /v1/upgrade` | The description in a later OpenAPI version (`to`: 3.0, 3.1 or 3.2) |
 | `GET /v1/rules` | The rules in use, yours included, and their revision |
 | `GET /healthz` | For load balancers and containers |

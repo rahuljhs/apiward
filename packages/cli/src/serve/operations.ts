@@ -13,7 +13,7 @@ import {
   type ProjectConfig,
   type Rule,
 } from "@apiward/engine";
-import { planUpgrade } from "@apiward/format-openapi";
+import { compareWithGateway, planUpgrade } from "@apiward/format-openapi";
 import { loadGraph } from "../diff.ts";
 import { allowBreaking, BREAKING_CHANGES, comparesMandatory, failedRules, gatedExitCode, gateFor } from "../gate.ts";
 import type { ProjectRun } from "../project.ts";
@@ -40,11 +40,12 @@ interface Source {
   readonly files?: readonly string[];
 }
 
-export type Operation = "check" | "diff" | "precheck" | "upgrade";
+export type Operation = "check" | "diff" | "precheck" | "compare" | "upgrade";
 export const OPERATIONS: Readonly<Record<Operation, readonly string[]>> = {
   check: ["spec", "api"],
   diff: ["spec", "base", "api"],
   precheck: ["spec", "base", "api", "acceptBreaking"],
+  compare: ["backend", "gateway", "gatewayPrefix", "backendPrefix"],
   upgrade: ["spec", "to"],
 };
 
@@ -63,6 +64,15 @@ export async function perform(operation: Operation, request: unknown, rules: Rul
     if (typeof value !== "string" || value === "") throw bad(`"${key}" must be a text`);
     return value;
   };
+  if (operation === "compare") {
+    const prefix = (key: string) => {
+      const value = request[key];
+      if (value === undefined || value === null) return undefined;
+      if (typeof value !== "string" || !/^(?:\/.*[^/])?$/s.test(value)) throw bad(`"${key}" must be a path such as "/shop", or "" for none`);
+      return value;
+    };
+    return compare(await readSource(request["backend"], "backend"), await readSource(request["gateway"], "gateway"), prefix("gatewayPrefix"), prefix("backendPrefix"));
+  }
   const spec = await readSource(request["spec"], "spec");
   const name = text("api");
   const given = request["base"] === undefined || request["base"] === null ? undefined : await readSource(request["base"], "base");
@@ -103,11 +113,10 @@ export async function perform(operation: Operation, request: unknown, rules: Rul
       const advice = [
         ...(breaking > 0 && reason !== undefined ? ["This service doesn't accept breaking changes on request"] : []),
         ...(breaking > 0 ? [`If it is intended, deprecate first and remove later, or publish a new version${allowed ? ', or send the reason as "acceptBreaking"' : ""}`] : []),
-        ...(given === undefined && comparesMandatory(gate) ? ['Without "base", nothing was compared. Send the version that is live, unless this API is new'] : []),
       ];
       const pass = checked.pass && (compared?.pass ?? true);
       const decided = gate === undefined ? null : { mandatory: gate.mandatory, failed: [...(failed ?? []).map((f) => f.rule), ...(breaking > 0 ? [BREAKING_CHANGES] : [])] };
-      return { body: { version: 1, pass, reasons, advice, gate: decided, check: checked, diff: compared ?? null, rules: { revision: rules.revision } }, pass };
+      return { body: { version: 1, pass, reasons, advice, notChecked: given === undefined && comparesMandatory(gate) ? [BREAKING_CHANGES] : [], gate: decided, check: checked, diff: compared ?? null, rules: { revision: rules.revision } }, pass };
     }
     case "upgrade":
       return { body: await upgrade(spec, text("to")) };
@@ -257,6 +266,43 @@ function diffReport(result: DiffResult, found: DiffResult = result) {
       ...(c.after !== undefined ? { after: at(c.after) } : {}),
       ...(c.acknowledged !== undefined ? { accepted: { by: found.changes[i]?.acknowledged === undefined ? "request" : "waiver", reason: c.acknowledged.reason } } : {}),
     })),
+  };
+}
+
+async function compare(backend: Source, gateway: Source, gatewayPrefix: string | undefined, backendPrefix: string | undefined) {
+  if (backend.entry === undefined || gateway.entry === undefined) throw new RequestProblem(422, "only OpenAPI and Swagger descriptions can be compared with a gateway");
+  const r = compareWithGateway(await loadGraph(backend.pack, backend.host, backend.entry, undefined), await loadGraph(gateway.pack, gateway.host, gateway.entry, undefined), {
+    ...(gatewayPrefix !== undefined ? { gatewayPrefix } : {}),
+    ...(backendPrefix !== undefined ? { backendPrefix } : {}),
+    root: ROOT,
+  });
+  const at = (l: Place) => ({ file: pathOf(l.uri), line: l.start.line, column: l.start.column, pointer: l.pointer });
+  const difference = (c: DiffResult["changes"][number]) => ({
+    kind: c.kind,
+    class: c.class,
+    message: clean(c.message),
+    subject: c.subject,
+    ...(c.before !== undefined ? { gateway: at(c.before) } : {}),
+    ...(c.after !== undefined ? { backend: at(c.after) } : {}),
+  });
+  const operations = (list: typeof r.withoutBackend) => list.map((o) => ({ operation: o.operation, ...at(o.place) }));
+  const breaking = r.differences.filter((c) => c.class === "breaking").length;
+  const pass = r.problems.length === 0 && r.shared > 0 && r.withoutBackend.length === 0 && breaking === 0;
+  return {
+    pass,
+    body: {
+      version: 1,
+      pass,
+      gatewayPrefix: r.gatewayPrefix,
+      backendPrefix: r.backendPrefix,
+      summary: { shared: r.shared, withoutBackend: r.withoutBackend.length, notPublished: r.notPublished.length, breaking, outsidePrefix: r.outside.length },
+      problems: [...r.problems.map(clean), ...(r.problems.length === 0 && r.shared === 0 ? ['the two have no operation in common; if the gateway publishes them below another path, name it in "gatewayPrefix" or "backendPrefix"'] : [])],
+      withoutBackend: operations(r.withoutBackend),
+      notPublished: operations(r.notPublished),
+      differences: r.differences.map(difference),
+      security: r.security.map(difference),
+      outsidePrefix: r.outside,
+    },
   };
 }
 
