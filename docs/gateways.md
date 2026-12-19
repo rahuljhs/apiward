@@ -4,12 +4,12 @@ How to put [the service](service.md) in front of an API gateway, with Kong as th
 
 ```
 backend description ─► precheck ─► add the gateway's tags ─► precheck ─► compare ─► deploy
-                          ▲                                 (as another    (optional)
-                          └─ optional: its previous version  API)
+                          ▲                                 (with the      (optional)
+                          └─ optional: its previous version  gateway's rules)
 ```
 
 - **The backend's description is the source.** Compare it with an earlier version of itself, such as the last release. Don't compare it with the gateway's: paths, servers and security differ there on purpose.
-- **The gateway's description is an API of its own**, with a name of its own such as `orders-gateway`. So it can have other mandatory rules.
+- **The gateway's description has rules of its own**, in a rule set.
 - **Comparing the two** is another question: does the backend do what the gateway promises? That is what [`POST /v1/compare`](service.md#compare-a-backend-with-its-gateway) answers.
 
 ## Run the service
@@ -31,20 +31,24 @@ The rules say what is mandatory for the backend, and for what goes to Kong:
 
 ```yaml
 # rules/.apiward.yaml
-extends: [apiward:recommended, apiward:kong]
-rules:
-  acme/rate-limit:
-    severity: error
-    message: "Every published API needs a rate limit"
-    given: $
-    then: { field: x-kong-plugin-rate-limiting, function: truthy }
+# For every description
+extends: [apiward:recommended]
 gate: { mandatory: [specification, breaking-changes] }
-apis:
-  orders-gateway:
+
+# For what goes to Kong: a request asks for it with "ruleset": "kong"
+rulesets:
+  kong:
+    extends: [apiward:kong]
+    rules:
+      acme/rate-limit:
+        severity: error
+        message: "Every published API needs a rate limit"
+        given: $
+        then: { field: x-kong-plugin-rate-limiting, function: truthy }
     gate: { mandatory: [specification, kong/*, acme/rate-limit] }
 ```
 
-`apiward:kong` finds [what Kong refuses, and what it ignores without a message](kong.md). The rules run on the backend's description too, but there they aren't mandatory.
+`kong` is a [rule set](configuration.md#rule-sets): a request that names it gets these rules, and not the ones above. `apiward:kong` finds [what Kong refuses, and what it ignores without a message](kong.md).
 
 ## In the pipeline, with Kong
 
@@ -75,7 +79,7 @@ apis:
    deck file patch -s openapi.yaml -o gateway.yaml kong-tags.yaml
    ```
 
-3. **Check the result** with `POST /v1/precheck` as `orders-gateway`. This is where [the Kong rules](kong.md) count.
+3. **Check the result** with `POST /v1/precheck` and `"ruleset": "kong"`.
 4. **Compare the two**, if you want, with `POST /v1/compare`. It lists `/internal/health` as not published.
 5. **Deploy:**
 

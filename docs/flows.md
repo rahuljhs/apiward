@@ -110,7 +110,8 @@ sequenceDiagram
 1. The central team keeps `.apiward.yaml` in a repository, and says there what is mandatory: `gate: { mandatory: [specification, breaking-changes, acme/*] }`.
 2. It runs [the container image](service.md) with that folder.
 3. Each pipeline sends its description, and goes on only if `pass` is true. Other findings are in the answer, but don't stop it.
-4. A breaking change that is intended is sent again with `acceptBreaking: "the reason"`, if the central team allows that.
+4. Descriptions that need other rules, such as the ones for a gateway, name a [rule set](configuration.md#rule-sets): `"ruleset": "kong"`.
+5. A breaking change that is intended is sent again with `acceptBreaking: "the reason"`, if the central team allows that.
 
 More: [Service](service.md)
 
@@ -120,12 +121,12 @@ More: [Service](service.md)
 flowchart LR
   backend["Backend's<br/>description"] --> p1["precheck<br/>your rules"]
   p1 --> tags["Add the<br/>gateway's tags"]
-  tags --> p2["precheck<br/>kong/* as well"]
+  tags --> p2["precheck<br/>the gateway's rule set"]
   p2 --> compare["compare<br/>(optional)"]
   compare --> deploy["deck gateway sync"]
 ```
 
-The gateway's version of a description has other paths, servers and security on purpose. So it is checked as an API of its own, with other mandatory rules, and `POST /v1/compare` says whether the backend does what it promises.
+The gateway's version of a description has other paths, servers and security on purpose. So it is checked with a rule set of its own, and `POST /v1/compare` says whether the backend does what it promises.
 
 More: [Gateways](gateways.md), [the rules for Kong](kong.md)
 

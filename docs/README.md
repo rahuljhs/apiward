@@ -18,7 +18,7 @@
 
 ## Reference
 
-- [Configuration](configuration.md): every field of `.apiward.yaml`, waivers and baselines
+- [Configuration](configuration.md): every field of `.apiward.yaml`, rule sets, waivers and baselines
 - [Built-in rules and breaking-change kinds](reference.md), generated from the code
 - [GitHub Action inputs and outputs](../action/README.md)
 - [Known issues](known-issues.md)

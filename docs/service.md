@@ -73,6 +73,16 @@ apis:
 
 The teams that send their APIs need no settings and no files. They send the description and the name of the API. An API that isn't listed under `apis:` uses the common gate.
 
+### Rule sets
+
+If some descriptions need other rules, such as the ones that go to a gateway, give those rules [a name](configuration.md#rule-sets) under `rulesets`, with a `gate` of their own. The request says which one it wants:
+
+```json
+{ "api": "orders", "ruleset": "kong", "spec": "…" }
+```
+
+Without `ruleset`, the general rules apply. The result has the name in `rules.ruleset`, so you can see in a log what an API was checked with. To decide it yourself for an API, list it: `apis: { orders-gateway: { ruleset: kong } }`. A request for that API then can't ask for another one.
+
 ### Intended breaking changes
 
 Removing a deprecated operation doesn't fail, so the normal way is to deprecate first and remove later, or to publish a new version next to the old one. If neither is possible, the request can give a reason:
@@ -109,7 +119,7 @@ Extensions such as `x-kong-…` or `x-amazon-apigateway-…`, and servers, don't
 | `POST /v1/diff` | Changes from `base` to `spec` |
 | `POST /v1/compare` | A backend, and what a gateway publishes of it |
 | `POST /v1/upgrade` | The description in a later OpenAPI version (`to`: 3.0, 3.1 or 3.2) |
-| `GET /v1/rules` | The rules in use, yours included, and their revision |
+| `GET /v1/rules` | The rules in use, yours included, and their revision. `?ruleset=kong` lists those of a rule set |
 | `GET /healthz` | For load balancers and containers |
 | `GET /openapi.json` | All of this in OpenAPI 3.1, to generate a client from |
 
