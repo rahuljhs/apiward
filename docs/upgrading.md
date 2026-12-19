@@ -1,11 +1,11 @@
 # Upgrading to a later OpenAPI version
 
-`apiward upgrade` writes an OpenAPI 3.0 file in 3.1, or a 3.1 file in 3.2. Your comments, blank lines, quotes and order stay, so the change is small enough to review.
+`apiward upgrade` writes a Swagger 2.0 file in OpenAPI 3.0, a 3.0 file in 3.1, or a 3.1 file in 3.2. Your comments, blank lines, quotes and order stay, so you can review the change. (From 2.0, parts of the file move. Their comments move with them.)
 
 ```bash
 npx apiward upgrade openapi.yaml --dry-run           # what would happen; nothing is written
 npx apiward upgrade openapi.yaml                     # to the next version, in place
-npx apiward upgrade openapi.yaml --to 3.2            # further, in one go
+npx apiward upgrade swagger.yaml --to 3.1            # further, in one go
 npx apiward upgrade openapi.yaml --output new.yaml   # to another file
 npx apiward upgrade                                  # every API in .apiward.yaml
 ```
@@ -19,6 +19,29 @@ After the upgrade, the API is compared with what it was, as `apiward diff` does,
 - whether anything changes for clients (nothing should),
 - errors that weren't there before, because the new version is stricter. The exit code is then 1,
 - places that a person should look at, with their lines.
+
+## From 2.0 to 3.0
+
+| Swagger 2.0 | OpenAPI 3.0 |
+|---|---|
+| `host`, `basePath`, `schemes` | `servers` |
+| `definitions`, `parameters`, `responses`, `securityDefinitions` | Under `components`. All references follow |
+| `in: body` parameter, `consumes` | `requestBody` with its media types |
+| `in: formData` parameters | `requestBody` with one schema, and `encoding` for lists |
+| `schema` and `examples` of a response, `produces` | `content` with its media types |
+| `type`, `enum` and so on in a parameter or header | In its `schema` |
+| `collectionFormat` | `style` and `explode` |
+| `type: basic`, `flow` | `type: http`, `flows` |
+| `discriminator: kind`, `type: file`, `x-nullable` | `discriminator: { propertyName: kind }`, `format: binary`, `nullable` |
+
+You are asked to look at these:
+
+- **No `consumes` or `produces`.** Swagger 2.0 doesn't ask for them and OpenAPI 3.0 needs a media type, so it becomes `application/json`.
+- **No `schemes`.** The server then starts with `//`, as nobody knows if it is http or https.
+- **Names such as `List«Pet»`.** OpenAPI 3.0 doesn't allow them for components. They get a new name, also where they are used. Generated code may have other class names then.
+- **What 3.0 can't say**, such as lists separated by tabs.
+
+The name of a body parameter is gone afterwards: OpenAPI 3.0 has no place for it, and clients never sent it.
 
 ## From 3.0 to 3.1
 
@@ -43,4 +66,4 @@ What is valid in 3.1 means the same in 3.2, so only the version changes, and the
 
 ## Afterwards
 
-Rule IDs start with the version, such as `oas3.0/schema-valid`. If your `.apiward.yaml` or your waivers name some, change them to `oas3.1/…`. Baselines are written again with `npx apiward baseline`. The command tells you which files this is about.
+Rule IDs start with the version, such as `swagger2/schema-valid` or `oas3.0/schema-valid`. If your `.apiward.yaml` or your waivers name some, change them to the new one. Baselines are written again with `npx apiward baseline`. The command tells you which files this is about.

@@ -55,8 +55,7 @@ Prove the architecture end to end on real data before building the remaining par
 - [ ] Waivers with expiry and approval
 - [x] OpenAPI 3.2
 - [x] Swagger 2.0: its own rules, breaking changes, also between 2.0 and 3.x
-- [x] `apiward upgrade`: 3.0 → 3.1 → 3.2
-- [ ] `apiward upgrade`: 2.0 → 3.0
+- [x] `apiward upgrade`: 2.0 → 3.0 → 3.1 → 3.2
 - [ ] Cross-API and lifecycle rules
 
 ## Phase 6: v1.3, more API formats

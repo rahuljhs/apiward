@@ -35,7 +35,7 @@ The [reference](reference.md#openapi-breaking-change-kinds-75) lists every kind 
 
 An API can be split into several files. Moving a part to another file, or renaming a file together with the references to it, isn't a change. When a `$ref` no longer leads anywhere, nobody can tell what changed behind it, so that is reported as breaking (`reference-lost`).
 
-The two versions of the API don't need the same version of OpenAPI. Only what clients send and receive counts, so a Swagger 2.0 file can be compared with the OpenAPI 3 file that replaces it, to see whether the conversion changed the API:
+The two versions of the API don't need the same version of OpenAPI. Only what clients send and receive counts, so a Swagger 2.0 file can be compared with the OpenAPI 3 file that replaces it, to see whether the conversion changed the API. ([`apiward upgrade`](upgrading.md) does both.)
 
 ```bash
 npx apiward diff swagger.yaml openapi.yaml

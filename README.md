@@ -47,7 +47,7 @@ npx apiward check --format sarif          # for GitHub code scanning (also: json
 npx apiward check --fix                   # correct misspelled fields and other clear mistakes
 npx apiward baseline                      # accept today's issues; CI fails only on new ones
 npx apiward diff --base origin/main       # breaking changes since main (exit 2)
-npx apiward upgrade openapi.yaml          # OpenAPI 3.0 → 3.1 → 3.2, with your comments
+npx apiward upgrade openapi.yaml          # Swagger 2.0 → OpenAPI 3.0 → 3.1 → 3.2, with your comments
 npx apiward explain oas3.1/path-params-declared   # why a rule exists
 npx apiward rules test                    # run your custom rules' tests
 npx apiward import spectral               # coming from Spectral? convert your .spectral.yaml
