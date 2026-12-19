@@ -1,7 +1,7 @@
 {
   "name": "apiward-vscode",
   "displayName": "Apiward: OpenAPI and GraphQL checks",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "private": true,
   "publisher": "apiward",
   "description": "Checks OpenAPI and GraphQL contracts as you type, with the same rules, baselines and waivers as your CI",
