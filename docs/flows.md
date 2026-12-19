@@ -12,7 +12,7 @@ Which part of Apiward to use, and when. All of them use the same rules and the s
 | Check APIs of many teams in one place | `serve` | [6](#6-check-centrally-before-a-deployment) |
 | Publish an API with a gateway | `serve`, `apiward:kong` | [7](#7-publish-with-a-gateway) |
 | Get to a newer OpenAPI version | `upgrade` | [8](#8-move-to-a-newer-openapi-version) |
-| Replace Spectral | `import spectral` | [9](#9-move-from-spectral) |
+| Use your Spectral ruleset, or replace Spectral | `extends`, `import spectral` | [9](#9-use-a-spectral-ruleset) |
 
 ```mermaid
 flowchart LR
@@ -138,13 +138,13 @@ More: [Gateways](gateways.md), [the rules for Kong](kong.md)
 
 More: [Upgrading OpenAPI](upgrading.md)
 
-## 9. Move from Spectral
+## 9. Use a Spectral ruleset
 
-1. `npx apiward import spectral` converts the ruleset, and lists what it couldn't convert.
+1. Use your ruleset as it is with `extends: [./.spectral.yaml]`, or convert it with `npx apiward import spectral`. Both list what can't be used.
 2. `npx apiward check`, and compare with what Spectral said.
 3. Add `diff`, which Spectral has no counterpart for.
 
-More: [Moving from Spectral](from-spectral.md)
+More: [Spectral rulesets](from-spectral.md)
 
 ## GraphQL
 

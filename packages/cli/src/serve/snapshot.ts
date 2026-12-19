@@ -44,6 +44,11 @@ export async function takeSnapshot(options: { readonly config?: string; readonly
   const layers = [...new Map(views.flatMap((v) => v.packSet.layers).map((l) => [l.uri, l])).values()];
   for (const p of packsOf(views).packs) if (p.source === "local") inputs.addFolder(p.dir); // its rule files are found with a pattern
   for (const l of layers) inputs.addFile(l.uri);
+  const more = new Map<string, string>();
+  for (const uri of views.flatMap((v) => v.packSet.files)) {
+    inputs.addFile(uri);
+    if (!more.has(uri)) more.set(uri, await host.readText(uri));
+  }
 
   const files = new Map<string, string>();
   const recording: Host = {
@@ -63,7 +68,7 @@ export async function takeSnapshot(options: { readonly config?: string; readonly
   }
 
   const context = options.context ?? config.context;
-  const used = [[config.uri, config.doc.text], ...layers.map((l) => [l.uri, l.doc.text]), ...files, ...sources] as [string, string][];
+  const used = [[config.uri, config.doc.text], ...layers.map((l) => [l.uri, l.doc.text]), ...files, ...more, ...sources] as [string, string][];
   hash.update(context);
   for (const [uri, text] of used.map(([u, t]) => [u.startsWith(config.root) ? u.slice(config.root.length) : u.replace(/^.*\/node_modules\//, ""), t]).sort()) hash.update(`\0${uri}\0${text}`);
   const done = finish();

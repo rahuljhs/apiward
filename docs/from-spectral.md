@@ -1,4 +1,31 @@
-# Moving from Spectral
+# Spectral rulesets
+
+There are two ways to use one:
+
+| | Use it as it is | Convert it |
+|---|---|---|
+| How | `extends: [./.spectral.yaml]` | `npx apiward import spectral` |
+| The rules are | in the Spectral file, for Spectral too if you want | in an Apiward pack, which is yours to edit |
+| Good for | a ruleset that others maintain, or that stays in use | moving for good |
+
+## Use it as it is
+
+Name the file where you would name a rule pack, also in a [rule set](configuration.md#rule-sets):
+
+```yaml
+# .apiward.yaml
+rulesets:
+  payments:
+    extends: [./payments.spectral.yaml]
+    gate: { mandatory: [specification, payments/*] }
+```
+
+- The name of the file comes before the names of the rules: `must-have-owner` in `payments.spectral.yaml` is `payments/must-have-owner`. In a plain `.spectral.yaml` it is `spectral/must-have-owner`. Use these names in `gate`, `rules` and waivers.
+- Nothing is copied, so a change of the file counts at the next check. `serve` picks it up without a restart.
+- A rule that [can't be used](#what-happens-to-each-rule) is named at every check, and in the `notes` of `GET /v1/rules`. If it is mandatory, that is an error and not a gap.
+- The [playground](https://rahuljhs.github.io/apiward/) doesn't read Spectral files yet.
+
+## Convert it
 
 ```bash
 npx apiward import spectral                      # reads .spectral.yaml in this folder

@@ -157,7 +157,7 @@ It runs both checks and writes one comment, as on this [example pull request](ht
 
 - See [the flows](flows.md) for everything else: many teams, a gateway, old versions
 - Turn your API style guide into [rules](rules.md)
-- [Convert a Spectral ruleset](from-spectral.md)
+- [Use or convert a Spectral ruleset](from-spectral.md)
 - Look up a field in the [configuration reference](configuration.md)
 
 ## If something goes wrong

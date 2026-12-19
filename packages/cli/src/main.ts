@@ -34,7 +34,7 @@ import { runServer } from "./lsp/server.ts";
 import { allowBreaking, comparesMandatory, failedRules, gatedExitCode, gateFor, verifyGates } from "./gate.ts";
 import { builtInRules, checkViews, host, notesOf, packs, packsOf, prepare, resolveViews, today, VERSION } from "./runner.ts";
 import { serve, ServeProblem } from "./serve/index.ts";
-import { convertRuleset, displaySource, findRuleset, renderPack, RulesetError } from "./spectral/convert.ts";
+import { convertRuleset, displaySource, findRuleset, isNamespace, renderPack, RulesetError } from "./spectral/convert.ts";
 import { checkLock, LOCK_FILE } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
 import { writeFixed } from "./fix.ts";
@@ -281,7 +281,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
     throw new UsageError('no .apiward.yaml found here or in a parent folder; pass files to check, or run "apiward init"');
   }
   for (const uri of [config.uri, config.waivers, `${config.root}${LOCK_FILE}`, ...config.apis.map((a) => a.baseline)]) inputs?.addFile(uri);
-  for (const ref of viewsOf(config).flatMap((v) => v.extends)) if (/^\.\.?\//.test(ref)) inputs?.addFile(resolveUri(config.uri, `${ref.replace(/\/$/, "")}/${PACK_FILE}`));
+  for (const ref of viewsOf(config).flatMap((v) => v.extends)) if (/^\.\.?\//.test(ref)) inputs?.addFile(resolveUri(config.uri, /\.(?:ya?ml|json)$/i.test(ref) ? ref : `${ref.replace(/\/$/, "")}/${PACK_FILE}`));
   for (const pattern of config.apis.flatMap((a) => a.files ?? [])) inputs?.addFolder(resolve(fileURLToPath(config.root), /^(?:[^*?[{]*\/)?/.exec(pattern)?.[0] ?? ""));
   const views = await prepare(config, opts.api ?? []);
   for (const { run } of views) for (const uri of [...run.packFiles, ...run.modules.map((m) => m.module)]) inputs?.addFile(uri);
@@ -638,7 +638,7 @@ function filesOf(paths: readonly string[]): string {
 async function runImport(file: string | undefined, opts: CheckFlags): Promise<number> {
   const cwd = process.cwd();
   const namespace = opts.namespace ?? "spectral";
-  if (!/^[a-z][a-z0-9-]*$/.test(namespace) || /^(?:oas\d*|swagger2|asyncapi\d*|graphql|arazzo\d*|proto|apiward|json|yaml|diff)$/.test(namespace)) {
+  if (!isNamespace(namespace)) {
     throw new UsageError(`"${namespace}" can't be used as a namespace; use lower-case letters, e.g. --namespace acme`);
   }
   const source = file !== undefined ? resolve(cwd, file) : findRuleset(cwd);

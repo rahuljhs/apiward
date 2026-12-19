@@ -3,7 +3,7 @@
 ## Start here
 
 - **[Getting started](getting-started.md)**: check your first API, adopt it on an existing one, and add it to CI
-- [Moving from Spectral](from-spectral.md): convert your ruleset
+- [Spectral rulesets](from-spectral.md): use yours as it is, or convert it
 
 ## Guides
 

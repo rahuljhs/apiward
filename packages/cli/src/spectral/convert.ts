@@ -26,6 +26,24 @@ export interface Conversion {
   readonly recommended: boolean;
   /** Recommended rules without a Spectral counterpart, turned off to keep the same checks. */
   readonly extra: readonly string[];
+  /** Every file that was read. */
+  readonly files: readonly string[];
+}
+
+/** Names that Apiward's own rules have, or that would look like it. */
+const RESERVED = /^(?:oas\d*|swagger2|asyncapi\d*|graphql|arazzo\d*|proto|apiward|kong|json|yaml|diff)$/;
+
+export const isNamespace = (name: string): boolean => /^[a-z][a-z0-9-]*$/.test(name) && !RESERVED.test(name);
+
+/** What comes before the names of a ruleset's rules: "payments" for payments.spectral.yaml, "spectral" for .spectral.yaml. */
+export function namespaceOf(file: string): string {
+  const name = basename(file)
+    .replace(/\.[^.]+$/, "")
+    .toLowerCase()
+    .replace(/(^|[^a-z0-9])spectral(?=[^a-z0-9]|$)/g, "$1")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  return isNamespace(name) ? name : "spectral";
 }
 
 type Json = Record<string, unknown>;
@@ -47,6 +65,7 @@ interface State {
   oas: boolean;
   readonly skipped: Map<string, string>;
   readonly notes: Set<string>;
+  readonly files: Set<string>;
 }
 
 const SEVERITIES: readonly Severity[] = ["error", "warn", "info", "hint"];
@@ -67,7 +86,7 @@ function severityOf(x: unknown): Severity | undefined {
 }
 
 export function convertRuleset(file: string, options: { readonly namespace: string; readonly recommendedRules: readonly string[] }): Conversion {
-  const state: State = { rules: new Map(), builtIn: new Map(), oas: false, skipped: new Map(), notes: new Set() };
+  const state: State = { rules: new Map(), builtIn: new Map(), oas: false, skipped: new Map(), notes: new Set(), files: new Set() };
   load(resolve(file), "recommended", state, [], {});
 
   const rules = new Map<string, unknown>();
@@ -116,7 +135,7 @@ export function convertRuleset(file: string, options: { readonly namespace: stri
       skip(name, err.message);
     }
   }
-  return { rules: new Map([...severities, ...rules]), converted, builtIn, skipped, notes: [...notes], recommended, extra };
+  return { rules: new Map([...severities, ...rules]), converted, builtIn, skipped, notes: [...notes], recommended, extra, files: [...state.files] };
 }
 
 // ---------------------------------------------------------------------------
@@ -126,6 +145,7 @@ function load(path: string, mode: Mode, state: State, from: readonly string[], i
   if (from.includes(path)) throw new RulesetError(`rulesets extend each other in a cycle: ${[...from, path].map((p) => basename(p)).join(" → ")}`);
   if (/\.(?:[cm]?[jt]s)$/.test(path)) throw new RulesetError(`${basename(path)} is a program, not data, and the importer never runs a ruleset's code; import a YAML or JSON version of it`);
   if (!existsSync(path)) throw new RulesetError(`ruleset not found: ${path}`);
+  state.files.add(path);
   const uri = pathToFileURL(path).href;
   const text = readFileSync(path, "utf8");
   const parsed = parseYaml(text, uri);

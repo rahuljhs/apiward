@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const MAIN = join(ROOT, "packages/cli/src/main.ts");
 const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
-const USER_DOCS = ["README.md", "action/README.md", ...readdirSync(join(ROOT, "docs")).filter((f) => /^(README|getting-started|breaking-changes|rules|ci|from-spectral|configuration|editors)\.md$/.test(f)).map((f) => `docs/${f}`)];
+const USER_DOCS = ["README.md", "action/README.md", ...readdirSync(join(ROOT, "docs")).filter((f) => /^(README|getting-started|breaking-changes|rules|ci|from-spectral|configuration|editors|service|gateways|kong|flows|upgrading)\.md$/.test(f)).map((f) => `docs/${f}`)];
 const ALL_DOCS = [...new Set([...USER_DOCS, "CONTRIBUTING.md", "ROADMAP.md", "docs/design/rules.md", "docs/known-issues.md"])];
 
 const dir = mkdtempSync(join(tmpdir(), "apiward-docs-"));
@@ -79,6 +79,7 @@ describe("docs: examples", () => {
         put("fixtures/good.yaml", spec("summary: s"));
         put("fixtures/bad.yaml", spec("tags: [x]"));
         put("standards/apiward-pack.yaml", pack);
+        for (const [, ruleset] of block.matchAll(/\.\/([\w.-]*\.?spectral\.yaml)/g)) put(ruleset as string, "rules:\n  must-have-owner: { given: $.info, then: { field: x-owner, function: truthy } }\n");
         put("node_modules/@acme/api-standards/apiward-pack.yaml", pack);
         put("node_modules/@acme/api-standards/package.json", '{ "name": "@acme/api-standards", "version": "1.0.0" }');
         for (const [path, code] of modules) put(path, code);
