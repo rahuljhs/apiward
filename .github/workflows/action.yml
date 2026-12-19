@@ -52,7 +52,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: rahuljhs/apiward/action@v0.15
+      - uses: rahuljhs/apiward/action@v0.16
         with:
           working-directory: action/example
           comment: false
