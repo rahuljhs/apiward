@@ -110,6 +110,49 @@ const schemas: Json = {
     [],
     "Both results, and what they mean together",
   ),
+  Verdict: object({ pass: boolean("Whether the description passes"), reasons: list({ type: "string" }, "Why it doesn't, in short") }, [], "The result of one description with one version of the rules"),
+  RulesTestResult: object(
+    {
+      version: { const: 1, description: "Version of this format" },
+      pass: boolean("No description fails that passed before"),
+      report: string("The result as a text to print"),
+      summary: object({ apis: integer("Descriptions"), newlyFailing: integer("Pass now, and wouldn't with the changed rules"), newlyPassing: integer("Fail now, and wouldn't with the changed rules"), failing: integer("All that fail with the changed rules") }, [], "How many there are"),
+      revision: string("The rules in use that the changed ones were compared with"),
+      rules: list(
+        object(
+          {
+            ruleset: { type: ["string", "null"], description: "The rule set. Null for the general rules" },
+            added: list({ type: "string" }, "Rules that are new or were turned on"),
+            removed: list({ type: "string" }, "Rules that are gone or were turned off"),
+            mandatory: object({ added: list({ type: "string" }, "Entries that are new"), removed: list({ type: "string" }, "Entries that are gone") }, [], "What changed in `gate.mandatory`"),
+            severity: list(object({ rule: string("ID of the rule"), from: { description: "Severity now" }, to: { description: "Severity with the changed rules" } }, [], "A rule with another severity"), "Rules with another severity"),
+          },
+          [],
+          "What changed in one set of rules",
+        ),
+        "What changed in the rules. A rule that only looks for something else isn't listed",
+      ),
+      notes: list({ type: "string" }, "What could not be used of the changed rules"),
+      apis: list(
+        object(
+          {
+            api: string("Name of the API, or its place in the request"),
+            ruleset: { type: ["string", "null"], description: "The rule set that the request named" },
+            result: { type: "string", enum: ["newly-fails", "newly-passes", "still-fails", "still-passes", "fails", "passes"], description: "`fails` and `passes` are for a rule set that is new" },
+            before: { description: "With the rules in use. Null for a rule set that is new", oneOf: [ref("Verdict"), { type: "null" }] },
+            after: ref("Verdict"),
+            newIssueCount: integer("Places that only the changed rules find"),
+            newIssues: list(ref("Issue"), "The first 100 of them"),
+          },
+          [],
+          "What the changed rules mean for one description",
+        ),
+        "Each description, in the order of the request",
+      ),
+    },
+    [],
+    "What changed rules would mean",
+  ),
   GatewayOperation: object({ operation: string("Method and path, as in its file"), ...place }, [], "An operation that only one of the two has"),
   GatewayDifference: object(
     {
@@ -286,6 +329,30 @@ export function describeService(version: string, auth: boolean | OAuthInfo): Jso
       "/v1/upgrade": operation(open, "upgrade", "Write it in a later version", "Writes a Swagger 2.0 or OpenAPI description in a later version, with its comments.", { ...spec, to: { type: "string", enum: ["3.0", "3.1", "3.2"], description: "The next version, if left out" } }, ["spec"], "UpgradeResult", { spec: SPEC, to: "3.2" }, {
         parameters: [query("to", { type: "string", enum: ["3.0", "3.1", "3.2"] }, "The version, when the body is the description itself")],
       }),
+      "/v1/rules/test": operation(
+        open,
+        "testRules",
+        "Try changed rules",
+        "Says which APIs would start to fail, before the changed rules are in use. They are used for this request only: it changes nothing in the service. Breaking changes aren't looked for, as rules have no part in them.",
+        {
+          rules: {
+            description: "The changed rules: the text of `.apiward.yaml`, or that file and the others it uses",
+            oneOf: [
+              { type: "string", minLength: 1, description: "The text of .apiward.yaml" },
+              { type: "object", required: ["files"], additionalProperties: false, properties: { files: { type: "object", minProperties: 1, additionalProperties: { type: "string" }, description: "The text of each file, by its path in the folder of the rules. Waivers and baselines that are left out are those of the service" } } },
+            ],
+          },
+          specs: {
+            type: "array",
+            minItems: 1,
+            description: "The descriptions to try them on",
+            items: { type: "object", required: ["spec"], additionalProperties: false, properties: { ...api, spec: ref("Source") } },
+          },
+        },
+        ["rules", "specs"],
+        "RulesTestResult",
+        { rules: "extends: [apiward:recommended]\ngate: { mandatory: [apiward/operation-description] }\n", specs: [{ api: "orders", spec: SPEC }] },
+      ),
       "/v1/rules": {
         get: { ...open, operationId: "listRules", tags: ["Service"], summary: "List the rules", description: "The rules in use. They come from files, so there is no way to change them here.", parameters: [rulesetQuery], responses: { "200": { description: "The rules", content: body("RuleList") }, ...problems("401", "403", "404") } },
       },

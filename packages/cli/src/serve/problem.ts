@@ -17,7 +17,7 @@ const TITLES: Readonly<Record<number, string>> = {
   405: "Method not allowed",
   413: "The request is too large",
   415: "Unsupported content type",
-  422: "The API description can't be used",
+  422: "What was sent can't be used",
   500: "Something went wrong in the service",
   503: "Not possible at the moment",
   504: "It took too long",

@@ -4,7 +4,7 @@ import { check, mergeResults, satisfies, tier3Rules, viewsOf, type CheckResult, 
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
-import { checkLock, LOCK_FILE, OPTIONAL_PACKS, resolvePacks, type PackSet } from "./packs.ts";
+import { checkLock, LOCK_FILE, OPTIONAL_PACKS, resolvePacks, type PackFiles, type PackSet } from "./packs.ts";
 import { ConfigProblem, prepareProject, type ProjectRun } from "./project.ts";
 import { createSandbox, sandboxUnsupported } from "./sandbox/index.ts";
 
@@ -72,19 +72,23 @@ export async function checkViews(
 }
 
 /** The packs of each rule set, without a look at the lock file. */
-export async function resolveViews(config: ProjectConfig): Promise<{ config: ProjectConfig; packSet: PackSet }[]> {
+export async function resolveViews(config: ProjectConfig, files?: PackFiles): Promise<{ config: ProjectConfig; packSet: PackSet }[]> {
   const views: { config: ProjectConfig; packSet: PackSet }[] = [];
-  for (const view of viewsOf(config)) views.push({ config: view, packSet: await resolvePacks(view, VERSION) });
+  for (const view of viewsOf(config)) views.push({ config: view, packSet: await resolvePacks(view, VERSION, files) });
   return views;
 }
 
 /** Every pack once: rule sets can share them, and the lock file is for the whole project. */
 export const packsOf = (views: readonly { readonly packSet: PackSet }[]) => ({ packs: [...new Map(views.flatMap((v) => v.packSet.packs).map((p) => [p.ref, p])).values()] });
 
-export async function loadPacks(config: ProjectConfig, options: { readonly readOnly?: boolean } = {}): Promise<{ config: ProjectConfig; packSet: PackSet }[]> {
+export function verifyEngine(config: ProjectConfig): void {
   if (config.engine !== undefined && !satisfies(VERSION, config.engine)) {
     throw new ConfigProblem([{ uri: config.uri, pointer: "/apiward", message: `this project needs Apiward ${config.engine}; this is Apiward ${VERSION}` }]);
   }
+}
+
+export async function loadPacks(config: ProjectConfig, options: { readonly readOnly?: boolean } = {}): Promise<{ config: ProjectConfig; packSet: PackSet }[]> {
+  verifyEngine(config);
   const views = await resolveViews(config);
   if (views.every((v) => v.packSet.errors.length === 0)) {
     const all = packsOf(views);

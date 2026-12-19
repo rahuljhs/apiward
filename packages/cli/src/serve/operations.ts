@@ -16,52 +16,36 @@ import {
 import { compareWithGateway, planUpgrade } from "@apiward/format-openapi";
 import { loadGraph } from "../diff.ts";
 import { allowBreaking, BREAKING_CHANGES, comparesMandatory, failedRules, gatedExitCode, gateFor } from "../gate.ts";
-import type { ProjectRun } from "../project.ts";
 import { packs, today, VERSION, withProjectRules } from "../runner.ts";
 import { RequestProblem } from "./problem.ts";
+import type { Rules, Service } from "./rules.ts";
 
 /** Where the files of a request seem to be. */
 const ROOT = "mem:///request/";
 
-export interface Rules {
-  readonly run: ProjectRun;
-  readonly config?: ProjectConfig;
-  /** Name of the rule set; the project's own rules have none. */
-  readonly ruleset?: string;
-  readonly context: string;
-  readonly revision: string;
-  /** Time limit for rules in TypeScript or JavaScript. */
-  readonly ruleTimeoutMs: number;
-}
-
-export interface Service {
-  readonly sets: ReadonlyMap<string | undefined, Rules>;
-  /** The APIs of the config that name a rule set. */
-  readonly rulesetOf: ReadonlyMap<string, string>;
-}
-
 /** A description as it was sent: one file, or several by name. */
-interface Source {
+export interface Source {
   readonly host: Host;
   readonly pack: FormatPack;
   readonly entry?: string;
   readonly files?: readonly string[];
 }
 
-export type Operation = "check" | "diff" | "precheck" | "compare" | "upgrade";
+export type Operation = "check" | "diff" | "precheck" | "compare" | "upgrade" | "rules/test";
 export const OPERATIONS: Readonly<Record<Operation, readonly string[]>> = {
   check: ["spec", "api", "ruleset"],
   diff: ["spec", "base", "api", "ruleset"],
   precheck: ["spec", "base", "api", "ruleset", "acceptBreaking"],
   compare: ["backend", "gateway", "gatewayPrefix", "backendPrefix"],
   upgrade: ["spec", "to"],
+  "rules/test": ["rules", "specs"],
 };
 
-const bad = (detail: string) => new RequestProblem(400, detail);
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+export const bad = (detail: string) => new RequestProblem(400, detail);
+export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** `request` is the parsed JSON body. */
-export async function perform(operation: Operation, request: unknown, service: Service, options: { readonly sarif?: boolean } = {}): Promise<{ readonly body: unknown; readonly pass?: boolean }> {
+export async function perform(operation: Exclude<Operation, "rules/test">, request: unknown, service: Service, options: { readonly sarif?: boolean } = {}): Promise<{ readonly body: unknown; readonly pass?: boolean }> {
   if (!isRecord(request)) throw bad('send a JSON object, such as { "spec": "…" }');
   const known = OPERATIONS[operation];
   // A typo in "base" must not skip the comparison
@@ -113,10 +97,9 @@ export async function perform(operation: Operation, request: unknown, service: S
       const accepting = reason !== undefined && allowed;
       const compared = found && diffReport(!comparesMandatory(gate) ? allowBreaking(found) : accepting ? allowBreaking(found, reason) : found, found);
       const failed = gate === undefined ? undefined : failedRules(result.issues, gate);
-      const count = (n: number, what: string) => (n === 0 ? [] : [`${n} ${what}${n === 1 ? "" : "s"}`]);
       const breaking = compared?.summary.failing ?? 0;
       const reasons = [
-        ...(failed === undefined ? count(checked.summary.errors, "error") : failed.map((f) => `${f.rule} failed in ${count(f.places, "place")[0]}`)),
+        ...ruleReasons(checked, failed),
         ...count(breaking, "breaking change"),
         ...new Set([...checked.problems, ...(compared?.problems ?? [])]),
       ];
@@ -134,7 +117,12 @@ export async function perform(operation: Operation, request: unknown, service: S
   }
 }
 
-function rulesFor(service: Service, api: string | undefined, wanted: string | undefined): Rules {
+const count = (n: number, what: string) => (n === 0 ? [] : [`${n} ${what}${n === 1 ? "" : "s"}`]);
+
+export const ruleReasons = (checked: ReturnType<typeof checkReport>, failed: ReturnType<typeof failedRules> | undefined): string[] =>
+  failed === undefined ? count(checked.summary.errors, "error") : failed.map((f) => `${f.rule} failed in ${count(f.places, "place")[0]}`);
+
+export function rulesFor(service: Service, api: string | undefined, wanted: string | undefined): Rules {
   const listed = api === undefined ? undefined : service.rulesetOf.get(api);
   // A request can't get around what the owner of the rules decided for an API
   if (listed !== undefined && wanted !== undefined && wanted !== listed) throw bad(`the API "${api}" uses the rule set "${listed}" here; leave "ruleset" out`);
@@ -150,7 +138,7 @@ function rulesFor(service: Service, api: string | undefined, wanted: string | un
 const uriOf = (path: string) => new URL(path.split("/").map(encodeURIComponent).join("/"), ROOT).href;
 const DEFINITION = /^\s*(?:extend\s+)?(?:type|schema|interface|enum|input|scalar|union|directive)\b[^:]*$/m;
 
-async function readSource(value: unknown, field: string): Promise<Source> {
+export async function readSource(value: unknown, field: string): Promise<Source> {
   if (value === undefined || value === null) throw bad(`"${field}" is missing: the API description`);
   const shape = `"${field}" must be the text of the description, or { "files": { "openapi.yaml": "…" }, "entry": "openapi.yaml" }`;
   let files: Record<string, string>;
@@ -220,18 +208,18 @@ function clean(text: string): string {
 const pathOf = (uri: string) => (uri.startsWith(ROOT) ? decodeURIComponent(uri.slice(ROOT.length)) : decodeURIComponent(uri));
 
 async function checkSource(source: Source, name: string | undefined, rules: Rules): Promise<CheckResult> {
+  return withProjectRules(rules.run, (all) => checkWith(source, name, rules, all), { timeoutMs: rules.ruleTimeoutMs });
+}
+
+/** `all`: the rules of the project, with the ones in TypeScript started. */
+export async function checkWith(source: Source, name: string | undefined, rules: Rules, all: readonly Rule[]): Promise<CheckResult> {
   const { run } = rules;
   const own = run.apis.find((a) => a.id === name);
   const api: ApiSpec = { ...own, id: name ?? "api", format: source.pack.id, ...(source.files !== undefined ? { files: source.files } : { entry: source.entry as string }) };
-  return withProjectRules(
-    run,
-    (all: readonly Rule[]) =>
-      check([api], { host: source.host, packs, context: rules.context, root: ROOT, rules: all, overrides: run.overrides, waivers: run.waivers, today: today(), recommended: run.recommended, optional: run.optional }),
-    { timeoutMs: rules.ruleTimeoutMs },
-  );
+  return check([api], { host: source.host, packs, context: rules.context, root: ROOT, rules: all, overrides: run.overrides, waivers: run.waivers, today: today(), recommended: run.recommended, optional: run.optional });
 }
 
-function checkReport(result: CheckResult, config: ProjectConfig | undefined) {
+export function checkReport(result: CheckResult, config: ProjectConfig | undefined) {
   const [api] = result.apis;
   const open = result.issues.filter((i) => i.suppressed === undefined);
   const count = (...severities: string[]) => open.filter((i) => severities.includes(i.severity)).length;
