@@ -54,6 +54,8 @@ export const INSTEAD: Readonly<Record<string, string>> = {
   "pattern-changed": "Make sure that the new pattern matches everything the old one did, in requests, and nothing more, in responses.",
   "pattern-removed": "Keep sending values that match the old pattern, or put the new ones in a new property.",
   "format-changed": "Keep the old format, and add a new property for the new one.",
+  "number-format-widened": "Keep the smaller format, and add a new property for larger numbers.",
+  "number-format-narrowed": "Keep accepting larger numbers.",
   "format-added": "Keep accepting values in other formats, and describe the one you prefer.",
   "format-removed": "Keep sending values in the old format, and say so in the description.",
   "variant-removed": "Keep accepting the old variant, and convert it on the server.",

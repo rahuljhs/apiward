@@ -358,6 +358,31 @@ function limitOf(view: View, upper: boolean): { readonly value: number; readonly
   return (upper ? b.value <= a.value : b.value >= a.value) ? b : a;
 }
 
+/** The limits of a 64-bit integer, written down (as numbers, 2^63 - 1 and 2^63 are the same). */
+function beyondInteger(view: View, key: string, limit: number): boolean {
+  const { types } = typesOf(view);
+  if (types?.size !== 1 || !types.has("integer")) return false;
+  return (/^(?:exclusiveM|m)aximum$/.test(key) && limit >= 2 ** 63) || (/^(?:exclusiveM|m)inimum$/.test(key) && limit <= -(2 ** 63));
+}
+
+/** How many values a number format leaves. No format says nothing new over the widest one. */
+const NUMBER_FORMATS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  integer: { int8: 8, int16: 16, int32: 32, int64: 64 },
+  number: { float: 32, double: 64 },
+};
+
+/** Compares two formats of the same number type; undefined if a format was only added or removed, or isn't about size. */
+function numberRange(bt: ReadonlySet<string> | undefined, at: ReadonlySet<string> | undefined, bf: unknown, af: unknown): "same" | "number-format-widened" | "number-format-narrowed" | undefined {
+  const type = bt?.size === 1 ? [...bt][0] : undefined;
+  const sizes = type !== undefined && at?.size === 1 && at.has(type) ? NUMBER_FORMATS[type] : undefined;
+  const size = (f: unknown) => (f === undefined ? 64 : typeof f === "string" ? sizes?.[f] : undefined);
+  const b = size(bf);
+  const a = size(af);
+  if (b === undefined || a === undefined) return undefined;
+  if (b === a) return "same";
+  return bf === undefined || af === undefined ? undefined : a > b ? "number-format-widened" : "number-format-narrowed";
+}
+
 /** Declared types without "null"; undefined means any type, none that the layers contradict each other. */
 function typesOf(view: View): { types: Set<string> | undefined; nullable: boolean } {
   let types: Set<string> | undefined;
@@ -715,7 +740,7 @@ export class SchemaDiffer {
     // Constraints
     const num = (v: View, key: string) => {
       const x = scalar(v, key);
-      return typeof x === "number" ? x : undefined;
+      return typeof x === "number" && !beyondInteger(v, key, x) ? x : undefined;
     };
     const bound = (key: string, upper: boolean) => {
       const x = num(bv, key);
@@ -765,8 +790,13 @@ export class SchemaDiffer {
     }
     const bf = scalar(bv, "format");
     const af = scalar(av, "format");
-    if (bf !== af) {
-      if (bf === undefined) add("format-added", `now has format ${json(af)}`);
+    // The old and the new type have nothing in common: that is reported, and the format belongs to the type
+    const otherType = bt.types !== undefined && at.types !== undefined && ![...bt.types].some((t) => covered(t, at.types as Set<string>)) && ![...at.types].some((t) => covered(t, bt.types as Set<string>));
+    if (bf !== af && !otherType) {
+      const range = numberRange(bt.types, at.types, bf, af);
+      if (range === "same") add("number-format-described", bf === undefined ? `now has format ${json(af)}` : af === undefined ? `no longer has format ${json(bf)}` : `format changed from ${json(bf)} to ${json(af)}`, "format");
+      else if (range !== undefined) add(range, `format changed from ${json(bf)} to ${json(af)}`, "format");
+      else if (bf === undefined) add("format-added", `now has format ${json(af)}`);
       else if (af === undefined) add("format-removed", `no longer has format ${json(bf)}`);
       else add("format-changed", `format changed from ${json(bf)} to ${json(af)}`);
     }
