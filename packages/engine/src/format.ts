@@ -122,6 +122,11 @@ export interface FormatPack {
   compliance(version: string): readonly Rule[];
   /** Load an API that is a set of files rather than an entry plus references (GraphQL). */
   assembleFiles?(uris: readonly string[], host: Host): Promise<ApiGraph>;
+  /**
+   * For such formats: whether a file defines the API's entry point ("root"), other definitions ("part"), or
+   * none at all ("other": GraphQL queries of a client). Used to find the APIs in a project.
+   */
+  fileRole?(text: string): "root" | "part" | "other";
   /** Rules in the `apiward:recommended` pack for this format (FR-CP-1); not locked. */
   recommended?(version: string): readonly Rule[];
   /** Breaking-change detection (FR-BC, FR-FMT-7). */

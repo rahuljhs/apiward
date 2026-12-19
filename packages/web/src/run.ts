@@ -21,6 +21,8 @@ import {
   newErrors,
   placeOf,
   removedApi,
+  apiIdFor,
+  discoverApis,
   parseBaseline,
   parseWaivers,
   parseYaml,
@@ -530,55 +532,17 @@ export function fixEdit(output: RunOutput, issue: number, fix: number): FixEdit 
   return chosen && edit && { path: pathOf(chosen.doc.uri), start: edit.start, end: edit.end, text: edit.text };
 }
 
-/** APIs in a set of loose files: specs no other spec references, plus all GraphQL files as one API. */
+/** APIs in a set of loose files, found as `apiward init` does. All that was put in is checked. */
 async function discover(files: Readonly<Record<string, string>>, packs: readonly FormatPack[], host: Host): Promise<ApiSpec[]> {
-  const candidates: { path: string; uri: string; pack: FormatPack }[] = [];
-  const graphql: string[] = [];
-  for (const path of Object.keys(files).sort()) {
-    if (path.split("/").some((seg) => seg.startsWith(".") && seg.length > 1) || path.startsWith("node_modules/")) continue;
-    const uri = uriOf(path);
-    const pack = packs.find((p) => p.detect(uri, files[path] ?? "") > 0.5);
-    if (pack === undefined) continue;
-    if (pack.assembleFiles !== undefined) graphql.push(uri);
-    else candidates.push({ path, uri, pack });
-  }
-  const referenced = new Set<string>();
-  for (const c of candidates) {
-    const graph = await c.pack.assemble(c.uri, host);
-    for (const uri of graph.documents.keys()) if (uri !== c.uri) referenced.add(uri);
-  }
-  const ids = new Set<string>();
-  const unique = (id: string) => {
-    let out = id;
-    for (let n = 2; ids.has(out); n++) out = `${id}-${n}`;
-    ids.add(out);
-    return out;
-  };
-  const apis: ApiSpec[] = candidates.filter((c) => !referenced.has(c.uri)).map((c) => ({ id: unique(idFor(c.path)), entry: c.uri, format: c.pack.id }));
-  if (graphql.length > 0) apis.push({ id: unique(graphql.length === 1 ? idFor(pathOf(graphql[0] ?? "")) : "graphql"), files: graphql, format: "graphql" });
-  return apis;
+  const paths = Object.keys(files).filter((path) => !path.split("/").some((seg) => seg.startsWith(".") && seg.length > 1) && !path.startsWith("node_modules/"));
+  const { apis } = await discoverApis(paths, { packs, host, uriOf, keepAll: true });
+  return apis.map((a) => ({ id: a.id, format: a.format, ...(a.entry !== undefined ? { entry: uriOf(a.entry) } : { files: (a.files ?? []).map(uriOf) }) }));
 }
 
 function idForUrl(url: string): string {
   // Branch names in raw-file URLs (…/acme/orders/main/openapi.yaml) make poor API names.
   const path = new URL(url).pathname.split("/").filter((seg) => seg !== "" && !/^(main|master|HEAD|refs|heads|raw|blob)$/.test(seg));
-  return idFor(path.join("/"));
-}
-
-/** specs/orders/v2/openapi.yaml → orders-v2; petstore.json → petstore (same rules as `apiward init`). */
-export function idFor(rel: string): string {
-  const parts = rel.split("/");
-  const file = (parts.pop() ?? "api").replace(/\.(json|ya?ml|graphqls?|gql)$/i, "");
-  const generic = /^(openapi|swagger|api|spec|schema|index|main)([.-].*)?$/i.test(file);
-  const dirs = parts.filter((p) => !/^(specs?|apis?|openapi|docs?|contracts?|src|resources?)$/i.test(p));
-  const words = generic ? dirs.slice(-2) : [...dirs.slice(-1).filter((d) => /^v\d+/i.test(d) === false), file];
-  if (generic && words.length === 2 && !/^v\d+/i.test(words[1] ?? "")) words.shift();
-  const id = (words.length > 0 ? words : [file])
-    .join("-")
-    .toLowerCase()
-    .replace(/[^a-z0-9.-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return id === "" ? "api" : id;
+  return apiIdFor(path.join("/"));
 }
 
 /** Glob (`*`, `**`, `?`) → regex over "/"-separated relative paths. */

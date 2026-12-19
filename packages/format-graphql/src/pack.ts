@@ -10,7 +10,7 @@ import { graphqlTypes } from "./types.ts";
 export const GRAPHQL_EDITION = "2025";
 
 const EXTENSIONS = /\.(?:graphql|graphqls|gql)$/i;
-const SDL_START = /^\s*(?:"""[\s\S]*?"""\s*|"[^"\n]*"\s*|#[^\n]*\n\s*)*(?:extend\s+)?(?:type|interface|input|enum|union|scalar|schema|directive)\b/;
+const SDL_START = /^\s*(?:"""[\s\S]*?"""\s*|"[^"\n]*"\s*|#[^\n]*\n\s*)*(?:extend\s+)?(?:(?:type|interface|input|enum|union|scalar)\s+[_A-Za-z]|schema\s*[{@]|directive\s*@)/;
 
 export const graphqlPack: FormatPack = {
   id: "graphql",
@@ -26,6 +26,11 @@ export const graphqlPack: FormatPack = {
   supports: (version) => version === GRAPHQL_EDITION,
   types: () => graphqlTypes,
   refOf: () => undefined,
+  fileRole(text) {
+    const code = text.replace(/"""[\s\S]*?"""|"(?:[^"\\\n]|\\.)*"|#[^\n]*/g, "");
+    if (/^\s*(?:type\s+Query\b|schema\s*[{@])/m.test(code)) return "root";
+    return /^\s*(?:\{|(?:query|mutation|subscription|fragment)\b)/.test(code) ? "other" : "part";
+  },
   compliance: () => complianceRules,
   diff: graphqlDiff,
   concepts: graphqlConcepts,

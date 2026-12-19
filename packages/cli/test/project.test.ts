@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { idFor } from "../src/project.ts";
+import { apiIdFor } from "@apiward/engine";
 import { sandboxUnsupported } from "../src/sandbox/index.ts";
 
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -40,30 +40,30 @@ const run = (...args: string[]) =>
 
 describe("apiward project workflow (init → check → baseline → waivers)", () => {
   before(() => {
-    dir = mkdtempSync(join(tmpdir(), "apiward-project-"));
+    dir = join(mkdtempSync(join(tmpdir(), "apiward-project-")), "shop");
     for (const d of ["specs/v1", "specs/v2", "specs/common", "node_modules/x"]) mkdirSync(join(dir, d), { recursive: true });
     writeFileSync(join(dir, "specs/v1/openapi.json"), spec("1.0"));
     writeFileSync(join(dir, "specs/v2/openapi.json"), spec("2.0"));
     writeFileSync(join(dir, "specs/common/order.json"), JSON.stringify({ type: "object", properties: { id: { type: "string" } } }));
     writeFileSync(join(dir, "node_modules/x/openapi.json"), spec("9.0")); // never discovered
   });
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  after(() => rmSync(join(dir, ".."), { recursive: true, force: true }));
 
   it("init discovers root specs only and writes a config", () => {
     const r = run("init");
     assert.equal(r.status, 0, r.stderr);
     const cfg = readFileSync(join(dir, ".apiward.yaml"), "utf8");
-    assert.match(cfg, /^ {2}v1:\n {4}entry: specs\/v1\/openapi.json/m);
-    assert.match(cfg, /^ {2}v2:\n {4}entry: specs\/v2\/openapi.json/m);
+    assert.match(cfg, /^ {2}shop-v1:\n {4}entry: specs\/v1\/openapi.json/m);
+    assert.match(cfg, /^ {2}shop-v2:\n {4}entry: specs\/v2\/openapi.json/m);
     assert.doesNotMatch(cfg, /node_modules|common/);
     assert.equal(run("init").status, 3, "refuses to overwrite");
   });
 
   it("check runs every configured API; --api selects", () => {
     const all = run("check", "--format", "json");
-    assert.deepEqual(JSON.parse(all.stdout).apis.map((a: { api: string }) => a.api), ["v1", "v2"]);
-    const one = run("check", "--api", "v2", "--format", "json");
-    assert.deepEqual(JSON.parse(one.stdout).apis.map((a: { api: string }) => a.api), ["v2"]);
+    assert.deepEqual(JSON.parse(all.stdout).apis.map((a: { api: string }) => a.api), ["shop-v1", "shop-v2"]);
+    const one = run("check", "--api", "shop-v2", "--format", "json");
+    assert.deepEqual(JSON.parse(one.stdout).apis.map((a: { api: string }) => a.api), ["shop-v2"]);
     assert.equal(run("check", "--api", "nope").status, 3);
   });
 
@@ -72,7 +72,7 @@ describe("apiward project workflow (init → check → baseline → waivers)", (
     assert.equal(run("check").status, 1);
     const b = run("baseline");
     assert.equal(b.status, 0, b.stderr);
-    assert.ok(existsSync(join(dir, ".apiward/baselines/v2.json")));
+    assert.ok(existsSync(join(dir, ".apiward/baselines/shop-v2.json")));
     const after = run("check");
     assert.equal(after.status, 0, after.stdout);
     assert.match(after.stdout, /baselined\)/);
@@ -90,7 +90,7 @@ describe("apiward project workflow (init → check → baseline → waivers)", (
     writeFileSync(
       join(dir, ".apiward/waivers.yaml"),
       `- rule: oas3.1/schema-valid
-  api: v2
+  api: shop-v2
   pointer: /servers
   reason: Being migrated
   owner: "@team"
@@ -199,9 +199,9 @@ rules:
 
 describe("init API IDs", () => {
   it("derives readable IDs from paths", () => {
-    assert.equal(idFor("specs/orders/v2/openapi.yaml"), "orders-v2");
-    assert.equal(idFor("api/petstore.json"), "petstore");
-    assert.equal(idFor("openapi.yaml"), "openapi");
-    assert.equal(idFor("services/billing/openapi.json"), "billing");
+    assert.equal(apiIdFor("specs/orders/v2/openapi.yaml"), "orders-v2");
+    assert.equal(apiIdFor("api/petstore.json"), "petstore");
+    assert.equal(apiIdFor("openapi.yaml"), "openapi");
+    assert.equal(apiIdFor("services/billing/openapi.json"), "billing");
   });
 });
