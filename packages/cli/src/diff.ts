@@ -18,6 +18,7 @@ import {
   type Lineage,
   type ProjectConfig,
 } from "@apiward/engine";
+import { GitFiles } from "./git-files.ts";
 import { expandGlobs } from "./project.ts";
 
 const execFileAsync = promisify(execFile);
@@ -29,6 +30,7 @@ const execFileAsync = promisify(execFile);
 export class GitRevisionHost implements Host {
   readonly rev: string;
   readonly repoRoot: string;
+  private readonly files: GitFiles;
   constructor(rev: string, cwd: string) {
     this.rev = rev;
     try {
@@ -40,11 +42,19 @@ export class GitRevisionHost implements Host {
     } catch {
       throw new Error(`"${rev}" is not a git revision here (is this a git repository, and has the ref been fetched?)`);
     }
+    this.files = new GitFiles(this.repoRoot);
   }
 
   async readText(uri: string): Promise<string> {
     const rel = this.relPath(uri);
     if (rel === undefined) throw new HostError("denied", uri, `outside the git repository: ${uri}`);
+    try {
+      const text = await this.files.read(`${this.rev}:${rel}`);
+      if (text === undefined) throw new HostError("not-found", uri);
+      return text;
+    } catch (err) {
+      if (err instanceof HostError) throw err;
+    }
     try {
       return (await execFileAsync("git", ["show", `${this.rev}:${rel}`], { cwd: this.repoRoot, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 })).stdout;
     } catch {
