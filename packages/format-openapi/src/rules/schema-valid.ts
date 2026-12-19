@@ -119,7 +119,12 @@ export function schemaValid(family: Family): Rule {
         for (const err of errors) {
           const path = [...base, ...err.instancePointer];
           if (coveredElsewhere(err, family, fragment === undefined ? err.instancePointer : [fragment, ...err.instancePointer])) continue;
-          ctx.reportAt(doc, path, err.instance, describe(path, plainMessage(err) ?? err.message), undefined, () => spellingFixes(err, doc, path));
+          const message = describe(path, plainMessage(err) ?? err.message);
+          const last = path.at(-1);
+          const owner = isUnknownField(err) && typeof last === "string" ? at(doc.root, path.slice(0, -1)) : undefined;
+          // A field that doesn't belong here is marked itself, not its value, which can start on the next line
+          if (owner !== undefined) ctx.reportAt(doc, path.slice(0, -1), owner, message, last as string, () => spellingFixes(err, doc, path));
+          else ctx.reportAt(doc, path, err.instance, message, undefined, () => spellingFixes(err, doc, path));
         }
       };
       return {
@@ -144,10 +149,12 @@ export function schemaValid(family: Family): Rule {
   };
 }
 
+const isUnknownField = (err: SchemaError) => err.keyword === "additionalProperties" || err.keyword === "unevaluatedProperties";
+
 /** A field or value that is a typo away from one the schema knows. */
 function spellingFixes(err: SchemaError, doc: Document, path: readonly PointerSegment[]): Fix[] {
   const last = path[path.length - 1];
-  if ((err.keyword === "additionalProperties" || err.keyword === "unevaluatedProperties") && typeof last === "string") {
+  if (isUnknownField(err) && typeof last === "string") {
     const owner = at(doc.root, path.slice(0, -1));
     const taken = new Set(isObject(owner) ? owner.entries.map((e) => e.key) : []);
     const known = new Set<string>();
@@ -171,7 +178,7 @@ function spellingFixes(err: SchemaError, doc: Document, path: readonly PointerSe
 
 let fields: Set<string> | undefined;
 /** Every field of every OpenAPI version: `examples` in a 3.0 schema is misplaced, not a typo of `example`. */
-function everyField(): Set<string> {
+export function everyField(): Set<string> {
   if (fields !== undefined) return fields;
   const out = new Set<string>();
   const visit = (s: unknown): void => {
@@ -186,6 +193,11 @@ function everyField(): Set<string> {
   for (const k of ["swagger", "host", "basePath", "schemes", "consumes", "produces", "definitions", "securityDefinitions", "collectionFormat"]) out.add(k);
   return (fields = out);
 }
+
+/** The words with a meaning in a Schema Object of OpenAPI 3.1 and later. */
+export const SCHEMA_KEYWORDS: ReadonlySet<string> = new Set(
+  [js2020core, js2020applicator, js2020unevaluated, js2020validation, js2020metadata, js2020format, js2020content, oas31meta, oas32meta].flatMap((s) => Object.keys((s as { properties?: object }).properties ?? {})),
+);
 
 function splitOnce(schemaPointer: string): [string, string] {
   const i = schemaPointer.indexOf("#");

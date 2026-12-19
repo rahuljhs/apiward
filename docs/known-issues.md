@@ -15,6 +15,9 @@ _None._
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.11.0 | Every syntax error was reported at line 1 (YAML, JSON and GraphQL) | Putting typos in real specs (`packages/cli/test/typos.test.ts` keeps doing it) |
+| 0.11.0 | OpenAPI: a misspelled field was marked at its value, which often starts on the next line | Same |
+| 0.11.0 | OpenAPI: misspelled keywords in 3.1 schemas, names in `required` and formats passed without a message, because the specification allows any word there; now `apiward/likely-typo` | Same |
 | 0.10.0 | GraphQL: when a field, argument or type was defined twice, mistakes inside the second one weren't reported, and the duplicate was marked at the first one's line | The user, editing the playground's sample |
 | Playground, until 2026-12-18 | For some minutes after an update, a browser that had been there before could mix old and new files. The engine then didn't load and no spec showed any problems, with only a small message at the bottom | The user, after 0.9.0; now each version has its own folder, and a load failure is shown in the results |
 | Playground, until 2026-12-18 | The page had no styling in light mode | The first Linux run of a check that needs the layout; now both modes are tested, on pull requests too |
