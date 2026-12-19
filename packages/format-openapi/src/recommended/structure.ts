@@ -318,7 +318,7 @@ export const requestBodyContent: Rule = {
 };
 
 /** Media types where a schema adds nothing: the body is opaque bytes or text by definition. */
-const OPAQUE = /^(?:application\/octet-stream|\*\/\*|image\/|audio\/|video\/|font\/|text\/plain|application\/pdf|application\/zip)/i;
+const OPAQUE = /^(?:application\/octet-stream|\*\/\*|image\/|audio\/|video\/|font\/|text\/plain|application\/pdf|application\/zip|application\/vnd\.[\w.+-]*\b(?:raw|multiplexed)-stream)/i;
 
 export const mediaTypeSchema: Rule = {
   meta: recommendedMeta(
@@ -357,8 +357,11 @@ export const pathTrailingSlash: Rule = {
     visit: {
       Paths: (paths, visit) => {
         if (!isObject(paths)) return;
-        for (const { key } of paths.entries) {
-          if (key.length > 1 && key.endsWith("/")) ctx.report(visit, { message: `Path "${key}" ends with a slash`, onKey: key });
+        const keys = paths.entries.map((e) => e.key).filter((key) => key.length > 1 && key.startsWith("/"));
+        // Most paths end with a slash: that is the convention of this API (Django's default), not a slip
+        if (keys.length > 2 && keys.filter((key) => key.endsWith("/")).length > keys.length / 2) return;
+        for (const key of keys) {
+          if (key.endsWith("/")) ctx.report(visit, { message: `Path "${key}" ends with a slash`, onKey: key });
         }
       },
     },
