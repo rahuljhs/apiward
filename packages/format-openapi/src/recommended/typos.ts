@@ -29,7 +29,7 @@ export function likelyTypo(family: Family): Rule {
       visit: {
         Schema: (schema, visit) => {
           if (!isObject(schema)) return;
-          if (family !== "3.0") keywords(ctx, visit, schema); // 3.0 has no unknown keywords: schema-valid reports them
+          if (family !== "2.0" && family !== "3.0") keywords(ctx, visit, schema); // 2.0 and 3.0 have no unknown keywords: schema-valid reports them
           required(ctx, visit, schema);
           word(ctx, visit, get(schema, "format"), "format", FORMATS, "a known format");
         },

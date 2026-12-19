@@ -1,6 +1,7 @@
 import { get, isArray, isObject, isString, type Document, type Node, type Rule, type RuleContext, type Visit } from "@apiward/engine";
 import type { Family } from "../types.ts";
 import { complianceMeta } from "./meta.ts";
+import { discriminatorMessage } from "./swagger2.ts";
 import { mediaTypeName, str } from "./util.ts";
 
 /**
@@ -169,12 +170,12 @@ export function discriminatorPropertyRequired(family: Family): Rule {
       "discriminator-property-required",
       "discriminator-object",
       "If the discriminating property can be missing from the payload, the spec leaves behavior undefined and clients deserialize it differently.",
-      { severity: "warn" },
+      family === "2.0" ? {} : { severity: "warn" }, // 2.0 says MUST
     ),
     create: (ctx) => ({
       visit: {
         Schema: (schema, visit) => {
-          const name = str(get(schema, "discriminator"), "propertyName");
+          const name = family === "2.0" ? str(schema, "discriminator") : str(get(schema, "discriminator"), "propertyName");
           if (name === undefined) return;
           // 3.2 allows an optional property with a defaultMapping; discriminator-default-mapping reports a missing one.
           if (family === "3.2" && (get(get(schema, "discriminator"), "defaultMapping") !== undefined || definesOptional(ctx, visit.doc, schema, name))) return;
@@ -185,9 +186,9 @@ export function discriminatorPropertyRequired(family: Family): Rule {
             if (isArray(list) && list.items.length > 0 && list.items.every((b) => requiresProperty(ctx, visit.doc, b, name, 0))) return;
           }
           ctx.report(visit, {
-            node: get(get(schema, "discriminator"), "propertyName"),
-            path: ["discriminator", "propertyName"],
-            message: `Discriminator property "${name}" should be listed in "required"`,
+            node: family === "2.0" ? get(schema, "discriminator") : get(get(schema, "discriminator"), "propertyName"),
+            path: family === "2.0" ? ["discriminator"] : ["discriminator", "propertyName"],
+            message: family === "2.0" ? discriminatorMessage(schema, name, definesProperty(ctx, visit.doc, schema, name, 0)) : `Discriminator property "${name}" should be listed in "required"`,
             fixes: () => {
               if (get(get(schema, "properties"), name) === undefined) return []; // in the schemas that it chooses from
               const title = `Add "${name}" to "required"`;

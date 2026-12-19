@@ -9,12 +9,16 @@ the fix probably goes.
 
 ## Open
 
-_None._
+| Issue | Impact | Repro and where to fix |
+|---|---|---|
+| `apiward diff` doesn't compare how a property of a form is written (`encoding` in OpenAPI 3, `collectionFormat` of an `in: formData` parameter in 2.0). Found while adding `request-parameter-style-changed` | A list in a form that changes from `a,b` to `a=1&a=2` isn't reported | Change `collectionFormat: csv` to `multi` on a `formData` parameter. `content` in `packages/format-openapi/src/diff/catalog.ts` |
 
 ## Fixed
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.14.0 | OpenAPI: `apiward diff` missed changes in a schema that is only used through its parent's `discriminator` (`Cat` extends `Pet` with `allOf`, and operations refer to `Pet`), and `apiward/unused-components` called such a schema unused | Writing the tests for Swagger 2.0, where this is the only way to have variants |
+| 0.14.0 | OpenAPI: `apiward diff` missed changes in how a list or object is written in a parameter (`style`, `explode`), and an OAuth flow that was removed | Same |
 | 0.13.1 | `check --fix` added `required: true` to a path parameter that had it misspelled (`requred: true`), and then left both. The playground's Fix all did the same with `operationId`, `parameters`, tags and path parameters. Now mistakes are corrected first, and nothing is added where a mistake remains | Putting mistakes in correct files and repairing them: the file has to be what it was (`packages/cli/test/repairs.test.ts` keeps doing it) |
 | 0.13.1 | GraphQL: when a type's definition was misspelled, its correct uses were changed to the misspelled name (`check --fix` did so for capitals) | Same |
 | 0.13.1 | OpenAPI: Fix all changed a correct name in `required` to match a misspelled property. It is now only a suggestion | Same |

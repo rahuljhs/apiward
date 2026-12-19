@@ -1,4 +1,4 @@
-import { get, PairGuard, PairMemo, toValue, type ApiGraph, type Located, type Node } from "@apiward/engine";
+import { at, get, PairGuard, PairMemo, toValue, type ApiGraph, type Located, type Node } from "@apiward/engine";
 
 import { isUnchecked, splitRef } from "../assemble.ts";
 
@@ -273,7 +273,7 @@ function typesOf(view: View): { types: Set<string> | undefined; nullable: boolea
     const before = types;
     types = before === undefined ? own : new Set([...[...before].filter((x) => covered(x, own)), ...[...own].filter((x) => covered(x, before))]);
   }
-  return { types, nullable: scalar(view, "nullable") === true || nullType === true };
+  return { types, nullable: scalar(view, "nullable") === true || scalar(view, "x-nullable") === true || nullType === true };
 }
 
 function covered(type: string, by: Set<string>): boolean {
@@ -316,6 +316,8 @@ export class SchemaDiffer {
   /** Nested shared components already reported, per direction, across all operations. */
   private readonly anchored = new PairGuard();
   private readonly views = new WeakMap<Node, View>();
+  /** Compared components with a `discriminator`: a value can be any schema that extends them with `allOf`. */
+  private readonly parents: { readonly b: Located; readonly a: Located; readonly dir: Dir }[] = [];
   private readonly before: ApiGraph;
   private readonly after: ApiGraph;
 
@@ -338,6 +340,57 @@ export class SchemaDiffer {
       return true;
     });
     return out;
+  }
+
+  /**
+   * Changes in schemas that extend a compared one with `allOf`, where its `discriminator` chooses
+   * between them. Nothing has to refer to such a schema, so `compare` doesn't get there.
+   */
+  extensions(): { readonly dir: Dir; readonly changes: readonly SchemaChange[] }[] {
+    const out: { dir: Dir; changes: SchemaChange[] }[] = [];
+    const done = new PairGuard();
+    const key = (c: SchemaChange) => JSON.stringify([c.kind, c.path, c.detail]);
+    for (let parent = this.parents.pop(); parent !== undefined; parent = this.parents.pop()) {
+      const { b, a, dir } = parent;
+      if (!done.enter(b.node, a.node, dir)) continue;
+      const after = namedNextTo(a);
+      const own = this.extending(b).flatMap(({ name, loc }) => {
+        const now = after.get(name);
+        return now === undefined ? [] : [{ name, b: loc, a: now }];
+      });
+      if (own.length === 0) continue;
+      // What changed in the parent has been reported there
+      const known = new Set(this.compare(b, a, dir).map(key));
+      for (const child of own) {
+        this.parents.push({ b: child.b, a: child.a, dir }); // those that extend this one in turn
+        if (!this.anchored.enter(child.b.node, child.a.node, dir)) continue;
+        const changes = this.compare(child.b, child.a, dir).filter((c) => c.anchor !== undefined || !known.has(key(c)));
+        if (changes.length > 0) out.push({ dir, changes: changes.map((c) => ({ ...c, anchor: c.anchor ?? child.name })) });
+      }
+    }
+    return out;
+  }
+
+  private readonly families = new WeakMap<Node, Map<Node, { readonly name: string; readonly loc: Located }[]>>();
+
+  /** The schemas next to a named one, in the base revision, that have it in their `allOf`. */
+  private extending(parent: Located): readonly { readonly name: string; readonly loc: Located }[] {
+    const container = at(parent.doc.root, parent.pointer.slice(0, -1));
+    if (container === undefined || parent.pointer.length === 0) return [];
+    let family = this.families.get(container);
+    if (family === undefined) {
+      this.families.set(container, (family = new Map()));
+      for (const [name, loc] of namedNextTo(parent)) {
+        const allOf = get(loc.node, "allOf");
+        if (allOf?.kind !== "array") continue;
+        for (const [i, item] of allOf.items.entries()) {
+          if (refOf(item) === undefined) continue;
+          const base = derefPure(this.before, child(loc, ["allOf", i], item)).node;
+          family.set(base, [...(family.get(base) ?? []), { name, loc }]);
+        }
+      }
+    }
+    return family.get(parent.node) ?? [];
   }
 
   /** True if anything below this pair changed. */
@@ -365,6 +418,7 @@ export class SchemaDiffer {
       for (const item of queue) {
         const r = this.pair(item.b, item.a, dir);
         if (!seen.enter(r.b.node, r.a.node)) continue;
+        if (anchoring && get(r.b.node, "discriminator") !== undefined) this.parents.push({ b: r.b, a: r.a, dir });
         let { prefix, anchor } = item;
         const name = anchoring && item.depth > 0 ? this.componentName(r.a, this.after) : undefined;
         if (name !== undefined) {
@@ -534,7 +588,7 @@ export class SchemaDiffer {
         else if (added.length > 0) add("type-widened", `now also allows ${added.join(" or ")}`, "type");
       }
       if (bt.types !== undefined && at.types !== undefined) {
-        const key = (v: View) => (first(v, "nullable") === undefined ? "type" : "nullable");
+        const key = (v: View) => ["nullable", "x-nullable"].find((k) => first(v, k) !== undefined) ?? "type";
         if (!bt.nullable && at.nullable) add("nullable-added", "can now be null", key(av));
         else if (bt.nullable && !at.nullable) add("nullable-removed", "can no longer be null", key(bv));
       }
@@ -641,7 +695,7 @@ export class SchemaDiffer {
     if (scalar(bv, "deprecated") !== true && scalar(av, "deprecated") === true) add("schema-deprecated", "was marked deprecated");
     // `defaultMapping` (3.2) on one side only documents what was undefined before
     const discriminator = (v: View, other: View) => {
-      const { defaultMapping: fallback, mapping, ...others } = (scalar(v, "discriminator") ?? {}) as Record<string, unknown>;
+      const { defaultMapping: fallback, mapping, ...others } = named(scalar(v, "discriminator"));
       // By name: the address is another one when a component moves to a file
       const name = (x: unknown) => (typeof x === "string" ? baseName(x) : x);
       const defaultMapping = name(fallback);
@@ -830,6 +884,19 @@ function matchVariants<T extends Variant>(bl: readonly T[], al: readonly T[], sa
   pass((x, y) => isRef(x) && isRef(y) && baseName(x.key) === baseName(y.key));
   pass((x, y) => x.key === y.key);
   return { matched, removed, added };
+}
+
+/** The schemas in the same place as a named one: `components/schemas`, or a file of them. */
+function namedNextTo({ doc, pointer }: Located): Map<string, Located> {
+  const place = pointer.slice(0, -1);
+  const container = pointer.length === 0 ? undefined : at(doc.root, place);
+  if (container?.kind !== "object") return new Map();
+  return new Map(container.entries.map((e) => [e.key, { doc, pointer: [...place, e.key], node: e.value }]));
+}
+
+/** A discriminator as an object. Swagger 2.0 gives only the name of the property. */
+function named(discriminator: unknown): Record<string, unknown> {
+  return typeof discriminator === "string" ? { propertyName: discriminator } : ((discriminator ?? {}) as Record<string, unknown>);
 }
 
 function trueNode(at: Node): Node {

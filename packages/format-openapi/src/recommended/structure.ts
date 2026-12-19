@@ -13,6 +13,8 @@ function scanRefs(node: Node, onRef: (ref: string) => void): void {
   }
 }
 
+/** Swagger 2.0 keeps its components at the top of the document. */
+const SWAGGER_KINDS = ["definitions", "parameters", "responses"];
 const COMPONENT_KINDS = ["schemas", "responses", "parameters", "examples", "requestBodies", "headers", "links", "callbacks", "pathItems", "mediaTypes"];
 
 /**
@@ -35,8 +37,11 @@ export const unusedComponents: Rule = {
       if (set === undefined) edges.set(from, (set = new Set()));
       set.add(to);
     };
+    const swagger = get(entry?.root, "swagger") !== undefined;
     const componentKey = (doc: Document, pointer: readonly (string | number)[]): string | undefined => {
-      if (doc !== entry || pointer[0] !== "components" || pointer.length < 3) return undefined;
+      if (doc !== entry) return undefined;
+      if (swagger) return pointer.length >= 2 && SWAGGER_KINDS.includes(String(pointer[0])) ? `${String(pointer[0])}/${String(pointer[1])}` : undefined;
+      if (pointer[0] !== "components" || pointer.length < 3) return undefined;
       const kind = String(pointer[1]);
       return COMPONENT_KINDS.includes(kind) ? `${kind}/${String(pointer[2])}` : undefined;
     };
@@ -50,6 +55,15 @@ export const unusedComponents: Rule = {
           const values = [...(isObject(mapping) ? mapping.entries.map((e) => e.value) : []), ...(fallback === undefined ? [] : [fallback])];
           if (entry === undefined) return;
           const from = componentKey(visit.doc, visit.pointer) ?? "#root";
+          // A schema that extends one with a discriminator can come wherever that one is used, though nothing names it
+          const allOf = get(schema, "allOf");
+          if (from !== "#root" && isArray(allOf)) {
+            for (const member of allOf.items) {
+              const parent = ctx.resolve(visit.doc, member);
+              const key = parent && get(parent.node, "discriminator") !== undefined ? componentKey(parent.doc, parent.pointer) : undefined;
+              if (key !== undefined) addEdge(key, from);
+            }
+          }
           for (const value of values) {
             if (!isString(value)) continue;
             const target = value.value.includes("/") || value.value.includes("#") ? ctx.graph.resolve(visit.doc, value.value) : undefined;
@@ -85,14 +99,15 @@ export const unusedComponents: Rule = {
           const k = queue.pop() as string;
           for (const to of edges.get(k) ?? []) if (!reached.has(to)) { reached.add(to); queue.push(to); }
         }
-        const components = get(root, "components");
+        const components = swagger ? root : get(root, "components");
         if (!isObject(components)) return;
-        for (const kind of COMPONENT_KINDS) {
+        const at = swagger ? [] : ["components"];
+        for (const kind of swagger ? SWAGGER_KINDS : COMPONENT_KINDS) {
           const map = get(components, kind);
           if (!isObject(map)) continue;
           for (const { key } of map.entries) {
             if (key.startsWith("x-") || reached.has(`${kind}/${key}`)) continue;
-            ctx.reportAt(entry, ["components", kind], map, `components.${kind}.${key} is not used by any operation`, key);
+            ctx.reportAt(entry, [...at, kind], map, `${[...at, kind, key].join(".")} is not used by any operation`, key);
           }
         }
       },
@@ -158,14 +173,16 @@ export const schemaExample: Rule = {
     visit: {
       Schema: (schema, visit) => {
         const p = visit.pointer;
-        if (visit.doc !== ctx.graph.entry || p.length !== 3 || p[0] !== "components" || p[1] !== "schemas") return;
+        const named = (p.length === 3 && p[0] === "components" && p[1] === "schemas") || (p.length === 2 && p[0] === "definitions");
+        if (visit.doc !== ctx.graph.entry || !named) return;
         if (!isObject(schema) || getEntry(schema, "$ref") !== undefined) return;
         if (get(schema, "example") !== undefined || get(schema, "examples") !== undefined) return;
         const type = get(schema, "type");
         const isObjectSchema = get(schema, "properties") !== undefined || (isString(type) && type.value === "object");
         if (!isObjectSchema) return; // enums and scalars are usually self-explanatory
         const map = visit.ancestors[visit.ancestors.length - 1]?.node ?? schema;
-        ctx.reportAt(visit.doc, ["components", "schemas"], map, `Schema "${String(p[2])}" has no example`, String(p[2]));
+        const name = String(p.at(-1));
+        ctx.reportAt(visit.doc, p.slice(0, -1), map, `Schema "${name}" has no example`, name);
       },
     },
   }),
@@ -216,6 +233,10 @@ export const serversDefined: Rule = {
   create: (ctx) => ({
     visit: {
       Root: (root, visit) => {
+        if (get(root, "swagger") !== undefined) {
+          if (!hasText(get(root, "host"))) ctx.report(visit, { message: 'The API declares no "host"' });
+          return;
+        }
         const servers = get(root, "servers");
         if (isArray(servers) && servers.items.length > 0) return;
         ctx.report(visit, { message: "The API declares no servers" });
@@ -237,6 +258,18 @@ export const serverHttps: Rule = {
   ),
   create: (ctx) => ({
     visit: {
+      Root: (root, visit) => {
+        // 2.0: `schemes` for the one `host`. An operation can have its own, which is rare.
+        const schemes = get(root, "schemes");
+        const host = get(root, "host");
+        if (get(root, "swagger") === undefined || !isArray(schemes) || (isString(host) && LOCAL_HOST.test(`http://${host.value}`))) return;
+        const secure = schemes.items.some((s) => isString(s) && s.value === "https");
+        schemes.items.forEach((s, i) => {
+          if (!isString(s) || s.value !== "http") return;
+          const fixes = () => (secure ? [] : [{ title: "Use https", doc: visit.doc, change: { set: "https", at: ["schemes", i] }, decision: true }]);
+          ctx.report(visit, { message: 'The API can be called with http, not only with https', node: s, path: ["schemes", i], fixes });
+        });
+      },
       Server: (server, visit) => {
         const url = get(server, "url");
         if (!isString(url) || !/^http:\/\//i.test(url.value) || LOCAL_HOST.test(url.value)) return;

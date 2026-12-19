@@ -1,0 +1,94 @@
+swagger: "2.0"
+info:
+  title: Parcels
+  version: 2.3.0
+  description: An older API that is still described with Swagger 2.0.
+host: api.parcels.test
+basePath: /v2
+schemes: [https]
+produces:
+  - application/json
+securityDefinitions:
+  token:
+    type: oauth2
+    flow: accesCode
+    authorizationUrl: https://login.parcels.test/authorize
+    tokenUrl: https://login.parcels.test/token
+    scopes:
+      parcels: Send and follow parcels
+security:
+  - token: [parcels]
+paths:
+  /parcels:
+    get:
+      summary: List parcels
+      operationId: listParcels
+      parameters:
+        - name: status
+          in: query
+          description: Only parcels with one of these statuses
+          type: array
+          collectionFormat: csv
+      responses:
+        "200":
+          description: The parcels
+          schema:
+            type: array
+            items:
+              $ref: "#/definitions/Parcel"
+        4XX:
+          description: The request was not right
+    post:
+      summary: Send a parcel
+      operationId: sendParcel
+      parameters:
+        - name: parcel
+          in: body
+          required: true
+          description: What to send
+          schema:
+            $ref: "#/definitions/Parcel"
+        - name: label
+          in: formData
+          description: The label, as a picture
+          type: file
+      responses:
+        "201":
+          description: The parcel was sent
+          schema:
+            $ref: "#/definitions/Parcel"
+  /parcels/{parcelId}:
+    get:
+      summary: Follow a parcel
+      operationId: getParcel
+      responses:
+        "200":
+          description: The parcel
+          schema:
+            $ref: "#/definitions/Parcel"
+          examples:
+            application/json:
+              kind: express
+              weight: heavy
+definitions:
+  Parcel:
+    type: object
+    discriminator: kind
+    required: [weight]
+    properties:
+      kind:
+        type: string
+      weight:
+        type: number
+        description: In kilograms
+      note:
+        type: string
+        nullable: true
+  Express:
+    allOf:
+      - $ref: "#/definitions/Parcel"
+      - type: object
+        properties:
+          before:
+            type: string
+            format: date-time

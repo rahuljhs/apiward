@@ -1,6 +1,6 @@
 # Apiward for VS Code
 
-Checks OpenAPI 3.0, 3.1 and 3.2 and GraphQL contracts as you type, with the same rules, baselines and waivers as `apiward check` in your CI.
+Checks Swagger 2.0, OpenAPI 3.0, 3.1 and 3.2 and GraphQL contracts as you type, with the same rules, baselines and waivers as `apiward check` in your CI.
 
 - **In a project** (a folder with `.apiward.yaml`), you see exactly what CI reports, across every file of the API, including unsaved edits.
 - **Without one**, an OpenAPI file is checked against the specification and the recommended rules. Other YAML and JSON files are left alone.

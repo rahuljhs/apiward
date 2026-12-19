@@ -12,7 +12,9 @@ export function securitySchemesDefined(family: Family): Rule {
       "A security requirement must name a scheme declared in components.securitySchemes; otherwise clients can't know how to authenticate.",
     ),
     create: (ctx) => {
-      const schemes = get(get(ctx.graph.entry?.root, "components"), "securitySchemes");
+      const root = ctx.graph.entry?.root;
+      const schemes = family === "2.0" ? get(root, "securityDefinitions") : get(get(root, "components"), "securitySchemes");
+      const place = family === "2.0" ? "securityDefinitions" : "components.securitySchemes";
       return {
         visit: {
           SecurityRequirement: (req, visit) => {
@@ -26,7 +28,7 @@ export function securitySchemesDefined(family: Family): Rule {
                 ctx.report(visit, { message: `Security scheme "${key}" is not defined in components.securitySchemes, and can't be resolved as a URI`, onKey: key });
                 continue;
               }
-              ctx.report(visit, { message: `Security scheme "${key}" is not defined in components.securitySchemes`, onKey: key, fixes: () => {
+              ctx.report(visit, { message: `Security scheme "${key}" is not defined in ${place}`, onKey: key, fixes: () => {
                 const names = isObject(schemes) ? schemes.entries.map((e) => e.key).filter((k) => getEntry(req, k) === undefined) : [];
                 return closest(key, names).map((k) => ({ title: `Rename to "${k}"`, doc: visit.doc, change: { rename: k, at: [...visit.pointer, key] } }));
               } });

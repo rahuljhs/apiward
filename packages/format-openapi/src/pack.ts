@@ -28,6 +28,12 @@ function resolveName(graph: ApiGraph, name: string): Target | undefined {
   const slash = name.indexOf("/");
   const section = slash === -1 ? "schemas" : name.slice(0, slash);
   const key = slash === -1 ? name : name.slice(slash + 1);
+  if (get(doc.root, "swagger") !== undefined) {
+    // Swagger 2.0 has them at the top; both versions' names work, so that rules can be written for both
+    const top = { schemas: "definitions", securitySchemes: "securityDefinitions" }[section] ?? section;
+    const found = getEntry(get(doc.root, top), key);
+    return found === undefined ? undefined : { doc, node: found.value, pointer: [top, key] };
+  }
   const entry = getEntry(get(get(doc.root, "components"), section), key);
   return entry === undefined ? undefined : { doc, node: entry.value, pointer: ["components", section, key] };
 }
@@ -42,7 +48,7 @@ export const openapiPack: FormatPack = {
   id: "openapi",
   detect(_uri, text) {
     if (OPENAPI_3.test(text)) return 1;
-    if (SWAGGER_2.test(text)) return 0.9; // recognized, so the engine reports "unsupported version"
+    if (SWAGGER_2.test(text)) return 1;
     return 0;
   },
   parse,
@@ -53,6 +59,7 @@ export const openapiPack: FormatPack = {
     if (isString(openapi)) return openapi.value;
     const swagger = get(root, "swagger");
     if (isString(swagger)) return swagger.value;
+    if (swagger?.kind === "scalar" && swagger.value === 2) return "2.0"; // no quotes in YAML: required-fields says so
     return undefined;
   },
   supports: (version) => familyOf(version) !== undefined,

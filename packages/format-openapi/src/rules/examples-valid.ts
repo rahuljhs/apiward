@@ -36,14 +36,14 @@ export function examplesValid(family: Family): Rule {
       locked: false,
     },
     create: (ctx) => {
-      const dialect = family === "3.0" ? "oas3.0" : "2020-12";
+      const dialect = family === "2.0" || family === "3.0" ? "oas3.0" : "2020-12"; // 2.0 differs only in what `asThree` changes
       const docValues = new Map<string, unknown>();
       const validators = new Map<string, CompiledSchema>();
 
       const retrieve = (uri: string): unknown => {
         if (!docValues.has(uri)) {
           const doc = ctx.graph.documents.get(uri) ?? (isOpenApiGraph(ctx.graph) ? ctx.graph.bySelf.get(uri) : undefined);
-          docValues.set(uri, doc === undefined ? undefined : toValue(doc.root));
+          docValues.set(uri, doc === undefined ? undefined : family === "2.0" ? asThree(toValue(doc.root)) : toValue(doc.root));
         }
         return docValues.get(uri);
       };
@@ -101,7 +101,7 @@ export function examplesValid(family: Family): Rule {
         };
         // Non-JSON media types (forms, text, XML) may give examples as the serialized string.
         const mediaType = visit.type === "MediaType" ? (mediaTypeName(visit) ?? "") : undefined; // "": a shared one, its media type isn't known here
-        const serialized = mediaType !== undefined && !/(^|[/+])json(;|$)|^\*\/\*$/i.test(mediaType.trim());
+        const serialized = mediaType !== undefined && !isJson(mediaType);
         const skip = (n: Node) => serialized && n.kind === "scalar" && typeof n.value === "string";
         const example = get(owner, "example");
         if (example !== undefined && !skip(example)) checkValue(visit.doc, [...visit.pointer, "example"], example, "Example");
@@ -129,12 +129,27 @@ export function examplesValid(family: Family): Rule {
           MediaType: checkOwner,
           Parameter: checkOwner,
           Header: checkOwner,
+          // 2.0: one example for each media type, next to the schema
+          Response: (response, visit) => {
+            const examples = get(response, "examples");
+            const schemaAt = family === "2.0" ? schemaLocation(visit, response, "schema") : undefined;
+            if (schemaAt === undefined || !isObject(examples)) return;
+            const stray = examples.entries.find((e) => !e.key.includes("/") && !e.key.startsWith("x-"));
+            if (stray !== undefined) {
+              ctx.reportAt(visit.doc, [...visit.pointer, "examples"], examples, `"${stray.key}" is not a media type: "examples" has one example for each media type, such as "application/json"`, stray.key);
+              return;
+            }
+            for (const { key, value } of examples.entries) {
+              if (key.startsWith("x-") || (!isJson(key) && value.kind === "scalar" && typeof value.value === "string")) continue;
+              check(schemaAt, visit.doc, [...visit.pointer, "examples", key], value, "output", `Example "${key}"`);
+            }
+          },
           Schema: (schema, visit) => {
             const here = { doc: visit.doc, pointer: visit.pointer };
             const example = get(schema, "example");
             if (example !== undefined) check(here, visit.doc, [...visit.pointer, "example"], example, undefined, "Schema example");
             const examples = get(schema, "examples");
-            if (family !== "3.0" && examples?.kind === "array") {
+            if (family !== "2.0" && family !== "3.0" && examples?.kind === "array") {
               examples.items.forEach((item, i) =>
                 check(here, visit.doc, [...visit.pointer, "examples", i], item, undefined, `Schema example ${i + 1}`),
               );
@@ -144,6 +159,18 @@ export function examplesValid(family: Family): Rule {
       };
     },
   };
+}
+
+const isJson = (mediaType: string) => /(^|[/+])json(;|$)|^\*\/\*$/i.test(mediaType.trim());
+
+/** A Swagger 2.0 document whose schemas can be read as OpenAPI 3.0 ones: `x-nullable` is what people used before `nullable`. */
+function asThree(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(asThree);
+  if (typeof value !== "object" || value === null) return value;
+  const out = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, asThree(v)]));
+  if (out["x-nullable"] === true) out["nullable"] = true;
+  if (out["type"] === "file") out["type"] = "string";
+  return out;
 }
 
 /** Request side (parameters, request bodies) vs response side (responses, headers). */

@@ -184,6 +184,8 @@ try {
     expect(p.issues.some((i) => i.startsWith(`oas3.2/${rule}`)), `the 3.2 sample shows ${rule}`, p.issues.join("\n    "));
   }
   await shot("3-cinema");
+  await evaluate("document.querySelector('[data-sample=swagger]').click()");
+  await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent.startsWith('swagger2/'))`, "the Swagger 2.0 sample");
   await evaluate("document.querySelector('[data-sample=graphql]').click()");
   await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent.startsWith('graphql/'))`, "the GraphQL sample");
   p = await page();

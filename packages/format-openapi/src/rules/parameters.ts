@@ -18,7 +18,7 @@ export function parametersUnique(family: Family): Rule {
         for (const p of listItems(ctx, owner, "parameters")) {
           const name = str(p.node, "name");
           const where = str(p.node, "in");
-          if (name === undefined || where === undefined) continue;
+          if (name === undefined || where === undefined || where === "body") continue; // 2.0: body-parameter-unique
           // Header names are case-insensitive (RFC 9110); others are case-sensitive.
           const key = `${where}:${where === "header" ? name.toLowerCase() : name}`;
           const first = seen.get(key);

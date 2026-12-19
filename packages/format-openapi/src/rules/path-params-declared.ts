@@ -63,11 +63,12 @@ export function pathParamsDeclared(family: Family): Rule {
       };
       return {
       visit: {
-        // The official 3.2 schema misses an unused shared parameter that has "content"
+        // Shared parameters that no path may use. The official 3.2 schema misses an unused shared parameter that has "content"
         Parameter: (p, visit) => {
           const name = get(p, "name");
           const where = get(p, "in");
-          if (family === "3.2" && visit.pointer[0] === "components" && isString(name) && isString(where) && where.value === "path" && get(p, "schema") === undefined) {
+          const unseen = family === "2.0" ? visit.pointer[0] === "parameters" : family === "3.2" && visit.pointer[0] === "components" && get(p, "schema") === undefined;
+          if (unseen && isString(name) && isString(where) && where.value === "path") {
             shared.push({ doc: visit.doc, node: p, pointer: visit.pointer, name: name.value });
           }
         },
@@ -111,7 +112,7 @@ export function pathParamsDeclared(family: Family): Rule {
                   `${op.method} ${template} uses {${name}} but declares no "in: path" parameter named "${name}"`,
                   op.path[op.path.length - 1] as string,
                   () => {
-                    const parameter = { name, in: "path", required: true, schema: { type: "string" } };
+                    const parameter = { name, in: "path", required: true, ...(family === "2.0" ? { type: "string" } : { schema: { type: "string" } }) };
                     const at = [...item.pointer, ...op.path];
                     // One that can't be read may be this one
                     const unclear = [item.node, op.node].some((owner) => hasUnclear(ctx, item.doc, owner));
@@ -142,6 +143,6 @@ function hasUnclear(ctx: RuleContext, doc: Document, owner: Node): boolean {
   return list.items.some((item) => {
     const p = isString(get(item, "$ref")) ? ctx.resolve(doc, item)?.node : item;
     const where = get(p, "in");
-    return !isString(get(p, "name")) || !isString(where) || !["path", "query", "header", "cookie", "querystring"].includes(where.value);
+    return !isString(get(p, "name")) || !isString(where) || !["path", "query", "header", "cookie", "querystring", "body", "formData"].includes(where.value);
   });
 }

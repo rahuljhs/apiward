@@ -1,6 +1,7 @@
 import { get, isObject, type Node, type SemanticTypeTree, type TypeDef } from "@apiward/engine";
 
-export type Family = "3.0" | "3.1" | "3.2";
+/** Minor versions that are checked alike. "2.0" is Swagger 2.0. */
+export type Family = "2.0" | "3.0" | "3.1" | "3.2";
 
 export const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"] as const;
 
@@ -32,6 +33,79 @@ export function isOperationKey(pointer: readonly (string | number)[], family: Fa
 
 /** Keys of maps that hold Responses, Callbacks etc. skip `x-` extensions. */
 const NOT_EXTENSION = /^(?!x-)/;
+
+/** Concepts shared by every version: descriptions, deprecation flags and enum values. */
+const SHARED: Readonly<Record<string, TypeDef>> = {
+  EnumList: { items: "EnumEntry" },
+  EnumEntry: { concepts: ["EnumValue"] },
+  // Only `deprecated: true` is a Deprecation: the scalar's own value picks the type.
+  DeprecatedFlag: { select: { types: { true: "Deprecation" } } },
+  Deprecation: { concepts: ["Deprecation"] },
+  Description: { concepts: ["Description"] },
+};
+
+/** Swagger 2.0. Types that mean the same as in OpenAPI 3 have the same name, so that rules work for both. */
+function buildSwagger(): SemanticTypeTree {
+  const operations = Object.fromEntries(HTTP_METHODS.filter((m) => m !== "trace").map((m) => [m, "Operation"]));
+  const types: Record<string, TypeDef> = {
+    Root: {
+      properties: {
+        info: "Info",
+        paths: "Paths",
+        definitions: "ComponentSchemaMap",
+        parameters: "ParameterMap",
+        responses: "ResponseMap",
+        securityDefinitions: "SecuritySchemeMap",
+        security: "SecurityRequirementList",
+        tags: "TagList",
+        externalDocs: "ExternalDocs",
+      },
+    },
+    Info: { properties: { contact: "Contact", license: "License" } },
+    Contact: {},
+    License: {},
+    ExternalDocs: {},
+    Paths: { additionalProperties: "PathItem", keyPattern: /^\// },
+    PathItem: { properties: { ...operations, parameters: "ParameterList" } },
+    Operation: {
+      concepts: ["Operation"],
+      properties: { externalDocs: "ExternalDocs", parameters: "ParameterList", responses: "Responses", security: "SecurityRequirementList" },
+    },
+    ParameterList: { items: "Parameter" },
+    ParameterMap: { additionalProperties: "Parameter" },
+    Parameter: { properties: { schema: "Schema", items: "Items", enum: "EnumList" }, concepts: ["Argument"] },
+    /** The limited schema of array items in a parameter or header. */
+    Items: { properties: { items: "Items", enum: "EnumList" } },
+    Responses: { additionalProperties: "Response", keyPattern: NOT_EXTENSION },
+    ResponseMap: { additionalProperties: "Response" },
+    Response: { properties: { schema: "Schema", headers: "HeaderMap" } },
+    HeaderMap: { additionalProperties: "Header" },
+    Header: { properties: { items: "Items", enum: "EnumList" } },
+    SecurityRequirementList: { items: "SecurityRequirement" },
+    SecurityRequirement: {},
+    SecuritySchemeMap: { additionalProperties: "SecurityScheme" },
+    SecurityScheme: {},
+    TagList: { items: "Tag" },
+    Tag: { properties: { externalDocs: "ExternalDocs" } },
+    ComponentSchemaMap: { additionalProperties: "Schema", childConcepts: ["Type"] },
+    PropertyMap: { additionalProperties: "Schema", childConcepts: ["Field"] },
+    ...SHARED,
+    SchemaList: { items: "Schema" },
+    Schema: {
+      properties: {
+        properties: "PropertyMap",
+        enum: "EnumList",
+        items: "Schema",
+        allOf: "SchemaList",
+        additionalProperties: "Schema",
+        externalDocs: "ExternalDocs",
+      },
+    },
+  };
+  for (const name of ["Info", "Operation", "Parameter", "Response", "Header", "SecurityScheme", "Tag", "ExternalDocs", "Schema"]) addProperty(types, name, "description", "Description");
+  addProperty(types, "Operation", "deprecated", "DeprecatedFlag");
+  return { root: "Root", types };
+}
 
 function build(family: Family): SemanticTypeTree {
   const is31 = family !== "3.0"; // and later
@@ -139,12 +213,7 @@ function build(family: Family): SemanticTypeTree {
     // Named schemas are the format's types; schemas under `properties` are its fields.
     ComponentSchemaMap: { additionalProperties: "Schema", childConcepts: ["Type"] },
     PropertyMap: { additionalProperties: "Schema", childConcepts: ["Field"] },
-    EnumList: { items: "EnumEntry" },
-    EnumEntry: { concepts: ["EnumValue"] },
-    // Only `deprecated: true` is a Deprecation: the scalar's own value picks the type.
-    DeprecatedFlag: { select: { types: { true: "Deprecation" } } },
-    Deprecation: { concepts: ["Deprecation"] },
-    Description: { concepts: ["Description"] },
+    ...SHARED,
     SchemaList: { items: "Schema" },
     Schema: {
       properties: {
@@ -187,9 +256,10 @@ function addProperty(types: Record<string, TypeDef>, name: string, key: string, 
   types[name] = { ...def, properties: { ...def.properties, [key]: type } };
 }
 
-const trees: Record<Family, SemanticTypeTree> = { "3.0": build("3.0"), "3.1": build("3.1"), "3.2": build("3.2") };
+const trees: Record<Family, SemanticTypeTree> = { "2.0": buildSwagger(), "3.0": build("3.0"), "3.1": build("3.1"), "3.2": build("3.2") };
 
 export function familyOf(version: string): Family | undefined {
+  if (version === "2.0") return "2.0";
   if (/^3\.0\.\d+$/.test(version)) return "3.0";
   if (/^3\.1\.\d+$/.test(version)) return "3.1";
   if (/^3\.2\.\d+$/.test(version)) return "3.2";
