@@ -47,6 +47,7 @@ function family(version: string) {
 
 export const openapiPack: FormatPack = {
   id: "openapi",
+  versionNamespaces: ["swagger2", "oas3.0", "oas3.1", "oas3.2"],
   detect(_uri, text) {
     if (OPENAPI_3.test(text)) return 1;
     if (SWAGGER_2.test(text)) return 1;

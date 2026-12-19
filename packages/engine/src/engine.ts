@@ -3,7 +3,7 @@ import { HostError, type Host } from "./host.ts";
 import { setFixes, type Fix } from "./fix.ts";
 import { compareIssues, fingerprint, type Category, type Issue, type Severity } from "./issue.ts";
 import { encodePointer, getEntry, positionAt, type Document, type Node, type PointerSegment } from "./model.ts";
-import { applyBaseline, applyWaivers, inlineWaivers, type Baseline, type BaselineEntry, type Waiver, type WaiverProblem } from "./project/suppress.ts";
+import { applyBaseline, applyWaivers, inlineWaivers, versionless, type Baseline, type BaselineEntry, type Waiver, type WaiverProblem } from "./project/suppress.ts";
 import { severityFor, type SeveritySetting, type Rule, type RuleContext, type RuleVisitors, type Visit } from "./rules.ts";
 
 export interface ApiSpec {
@@ -167,19 +167,20 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
   const nodesVisited = walked.count;
 
   // Waivers first (explicit decisions), then the baseline (FR-WV-1, FR-BL-2).
+  const nameOf = versionless(pack.versionNamespaces);
   const inline = inlineWaivers(graph.documents.values(), api.id);
   // The project's own first: they count where one in the description does not (a gate's mandatory rules)
   const waivers = [...(options.waivers ?? []), ...inline.waivers];
   let issues = reporter.issues();
   let expiredWaivers: Waiver[] = [];
   if (waivers.length > 0) {
-    const w = applyWaivers(issues, waivers, options.today ?? "0000-00-00");
+    const w = applyWaivers(issues, waivers, options.today ?? "0000-00-00", nameOf);
     issues = w.issues;
     expiredWaivers = w.expired;
   }
   let fixed: BaselineEntry[] | undefined;
   if (api.baseline !== undefined) {
-    const b = applyBaseline(issues, api.baseline);
+    const b = applyBaseline(issues, api.baseline, nameOf);
     issues = b.issues;
     fixed = b.fixed;
   }

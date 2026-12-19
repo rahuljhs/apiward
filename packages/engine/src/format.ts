@@ -120,6 +120,8 @@ export interface FormatPack {
   refOf(node: Node): string | undefined;
   /** Built-in, locked spec-compliance rules. */
   compliance(version: string): readonly Rule[];
+  /** Namespaces of specification rules, one for each version: `oas3.0/x` and `oas3.1/x` are the same rule to a baseline or waiver. */
+  readonly versionNamespaces?: readonly string[];
   /** Load an API that is a set of files rather than an entry plus references (GraphQL). */
   assembleFiles?(uris: readonly string[], host: Host): Promise<ApiGraph>;
   /**
