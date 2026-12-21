@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveBase, type PullEvent } from "./base.ts";
+import { npmCommand } from "./npm.ts";
 import { GitHub, GitHubError } from "./github.ts";
 import { annotations, command, renderReport, sarifForCodeScanning, toolErrors, totals, worthCommenting, type CheckReport, type DiffReport, type ReportInput } from "./report.ts";
 
@@ -28,13 +29,6 @@ function flag(name: string): boolean {
 }
 
 /** Install the CLI in a folder of its own; returns its entry point. */
-/** npm is a .cmd file on Windows, which can't be started without a shell; run its script with Node instead. */
-export function npmCommand(): [string, string[]] {
-  if (process.platform !== "win32") return ["npm", []];
-  const bundled = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
-  return [process.execPath, [existsSync(bundled) ? bundled : (process.env["npm_execpath"] ?? bundled)]];
-}
-
 function install(version: string, temp: string): string {
   let spec: string;
   if (version.endsWith(".tgz")) spec = resolve(version);
