@@ -89,7 +89,7 @@ function operations(graph: ApiGraph): number {
 
 /** The prefix that makes the most paths equal. */
 export function findPrefixes(gateway: readonly string[], backend: readonly string[]): { gatewayPrefix?: string; backendPrefix?: string } {
-  const plain = (paths: readonly string[]) => [...new Set(paths.map((p) => p.replace(/\{[^}]*\}/g, "{}")))];
+  const plain = (paths: readonly string[]) => [...new Set(paths.map((p) => p.replace(/\{[^{}]*\}/g, "{}")))];
   const votes = new Map<string, number>();
   const backends = plain(backend).filter((p) => p !== "/");
   for (const g of plain(gateway)) {

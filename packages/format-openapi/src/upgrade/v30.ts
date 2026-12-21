@@ -216,7 +216,8 @@ function isUsed(c: Conversion, form: Node | undefined): boolean {
 
 function serversOf(node: Node | undefined, c: Conversion, schemes: readonly string[]): Plan | undefined {
   const host = getString(node, "host");
-  const path = (getString(node, "basePath") ?? "").replace(/\/+$/, "");
+  let path = getString(node, "basePath") ?? "";
+  while (path.endsWith("/")) path = path.slice(0, -1);
   if (host === undefined) return path === "" ? undefined : made([{ url: path }]);
   if (schemes.length === 0 && node !== undefined) c.note(NO_SCHEME, node, "servers");
   return made((schemes.length > 0 ? schemes.map((s) => `${s}:`) : [""]).map((s) => ({ url: `${s}//${host}${path === "" || path.startsWith("/") ? path : `/${path}`}` })));

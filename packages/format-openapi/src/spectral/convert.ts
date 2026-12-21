@@ -357,7 +357,7 @@ export function renderPack(c: Conversion, options: { readonly source: string; re
   if (c.recommended) lines.push("extends:", "  - apiward:recommended");
   if (c.skipped.length > 0) {
     lines.push("", "# Not imported:");
-    for (const s of c.skipped) lines.push(`#   ${s.rule}: ${s.reason}`.replace(/\s*\n\s*/g, " "));
+    for (const s of c.skipped) lines.push(`#   ${s.rule}: ${s.reason}`.split("\n").map((l) => l.trim()).filter((l) => l !== "").join(" "));
   }
   lines.push("", c.rules.size === 0 ? "rules: {}" : "rules:");
   const extra = new Set(c.extra);

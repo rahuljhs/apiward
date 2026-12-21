@@ -122,8 +122,9 @@ function test(c: Comparator, x: SemVer): boolean {
 export function parseRange(range: string): Comparator[][] | undefined {
   const sets: Comparator[][] = [];
   for (const alt of range.split("||")) {
-    const text = alt.trim().replace(/\s+-\s+/, " - ");
-    const hyphen = /^(\S+) - (\S+)$/.exec(text);
+    const text = alt.trim();
+    const words = text.split(/\s+/);
+    const hyphen = words.length === 3 && words[1] === "-" ? [text, words[0], words[2]] : null;
     const tokens = hyphen ? [`>=${hyphen[1]}`, `<=${hyphen[2]}`] : text === "" ? ["*"] : text.replace(/(\^|~|>=|<=|>|<|=)\s+/g, "$1").split(/\s+/);
     const set: Comparator[] = [];
     for (const t of tokens) {
