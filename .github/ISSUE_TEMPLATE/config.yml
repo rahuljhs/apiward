@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: A security problem
+    url: https://github.com/rahuljhs/apiward/security/advisories/new
+    about: Report it privately, please
+  - name: Try it in the browser
+    url: https://rahuljhs.github.io/apiward/
+    about: The playground, to make a small example
