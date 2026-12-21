@@ -179,7 +179,7 @@ describe("OAuth 2 access tokens", () => {
 describe("apiward serve: OAuth 2", () => {
   const dir = mkdtempSync(join(tmpdir(), "apiward-oauth-"));
   const procs: ChildProcess[] = [];
-  after(() => (procs.forEach((p) => p.kill("SIGKILL")), rmSync(dir, { recursive: true, force: true })));
+  after(() => (procs.forEach((p) => p.kill("SIGKILL")), rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })));
   let n = 0;
   const start = async (oauth2: string, env: Record<string, string> = {}) => {
     const at = join(dir, String(n++));

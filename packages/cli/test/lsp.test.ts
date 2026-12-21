@@ -15,7 +15,7 @@ after(() => cleanup.forEach((f) => f()));
 
 function folder(files: Record<string, string>): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "apiward lsp-"))); // a space: editors escape it
-  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true });
     writeFileSync(join(dir, name), text);
@@ -251,7 +251,7 @@ test("closing a file while it is being checked leaves nothing behind", async () 
   for (let turns = 0; !finished(); turns = Math.ceil(turns * 1.1) + 1) {
     assert.ok(Date.now() < limit, "no check finished");
     await server.handle({ method: "textDocument/didOpen", params: { textDocument: { uri: spec, text } } });
-    for (let i = 0; i < turns && !finished(); i++) await new Promise((r) => setImmediate(r));
+    for (let i = 0; i < turns && !finished(); i++) await new Promise((r) => (i % 8 === 7 ? setTimeout(r, 1) : setImmediate(r)));
     await server.handle({ method: "textDocument/didClose", params: { textDocument: { uri: spec } } });
     do await new Promise((r) => setTimeout(r, 10)); while ((server as unknown as { running: boolean }).running);
     assert.deepEqual(last(), [], `closed after ${turns} turns`);

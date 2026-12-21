@@ -15,7 +15,7 @@ const temp = mkdtempSync(join(tmpdir(), "apiward-rulesets-"));
 const running: ChildProcess[] = [];
 after(() => {
   for (const p of running) p.kill("SIGKILL");
-  rmSync(temp, { recursive: true, force: true });
+  rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 type Json = any;
 const env = { ...process.env, NO_COLOR: "1" };

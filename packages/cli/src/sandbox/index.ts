@@ -1,5 +1,5 @@
 import { fork, type ChildProcess } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Tier3Job, Tier3Module, Tier3RunResult, Tier3Runner } from "@apiward/engine";
 import { validateTier3Definition } from "@apiward/engine";
 
@@ -39,7 +39,7 @@ export function createSandbox(options: SandboxOptions): Tier3Runner {
   const unsupported = sandboxUnsupported();
   if (unsupported !== undefined) throw new Error(`TypeScript/JavaScript rules can't run safely: ${unsupported}`);
   const files = options.modules.map((m) => (m.startsWith("file:") ? fileURLToPath(m) : m));
-  const uris = files.map((f) => new URL(`file://${f}`).href);
+  const uris = files.map((f) => pathToFileURL(f).href);
   const timeoutMs = options.timeoutMs ?? 30_000;
   let child: ChildProcess | undefined;
   let ready: Promise<void> | undefined;
@@ -99,7 +99,7 @@ export function createSandbox(options: SandboxOptions): Tier3Runner {
 
   return {
     async describe(modules) {
-      const wanted = modules.length > 0 ? modules.map((m) => (m.startsWith("file:") ? m : new URL(`file://${m}`).href)) : uris;
+      const wanted = modules.length > 0 ? modules.map((m) => (m.startsWith("file:") ? m : pathToFileURL(m).href)) : uris;
       const unknown = wanted.filter((m) => !uris.includes(m));
       const res = await request<{ modules: Tier3Module[]; errors: { module: string; message: string }[] }>("describe", {
         modules: wanted.filter((m) => uris.includes(m)),

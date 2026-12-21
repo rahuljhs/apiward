@@ -5,7 +5,7 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { check, compileSchema, MemoryHost, parseJson } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 import { describeService } from "../src/serve/description.ts";
@@ -17,7 +17,7 @@ const temp = realpathSync(mkdtempSync(join(tmpdir(), "apiward-serve-test-")));
 const running: ChildProcess[] = [];
 after(() => {
   for (const p of running) p.kill("SIGKILL");
-  rmSync(temp, { recursive: true, force: true });
+  rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 type Json = any;
@@ -181,7 +181,7 @@ describe("apiward serve: without a config", () => {
   });
 
   it("never reads files or addresses that a description names", async () => {
-    const r = await s.call("/v1/check", spec(`components: { schemas: { A: { $ref: "file://${MAIN}" }, B: { $ref: "../../../../etc/hosts" }, C: { $ref: "${s.url}/openapi.json" } } }\n`));
+    const r = await s.call("/v1/check", spec(`components: { schemas: { A: { $ref: "${pathToFileURL(MAIN).href}" }, B: { $ref: "../../../../etc/hosts" }, C: { $ref: "${s.url}/openapi.json" } } }\n`));
     assert.equal(r.status, 200);
     assert.ok(r.body.issues.filter((i: Json) => i.rule === "oas3.1/ref-resolvable").length >= 2, JSON.stringify(r.body.issues));
     assert.doesNotMatch(s.output(), /GET \/openapi\.json/);
@@ -233,7 +233,8 @@ describe("apiward serve: without a config", () => {
     answers.forEach((a, i) => assert.match(a.body.changes[0].message, new RegExp(`from ${i + 2} to ${i + 1}$`)));
   });
 
-  it("finishes what it is doing when it is told to stop", async () => {
+  // Windows has no signal to ask a process to stop: kill() ends it at once, and Ctrl-C is the way there
+  it("finishes what it is doing when it is told to stop", { skip: process.platform === "win32" }, async () => {
     const last = s.call("/v1/check", spec());
     await new Promise((r) => setTimeout(r, 5));
     s.proc.kill("SIGTERM");

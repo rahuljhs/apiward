@@ -47,7 +47,7 @@ describe("apiward project workflow (init → check → baseline → waivers)", (
     writeFileSync(join(dir, "specs/common/order.json"), JSON.stringify({ type: "object", properties: { id: { type: "string" } } }));
     writeFileSync(join(dir, "node_modules/x/openapi.json"), spec("9.0")); // never discovered
   });
-  after(() => rmSync(join(dir, ".."), { recursive: true, force: true }));
+  after(() => rmSync(join(dir, ".."), { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 
   it("init discovers root specs only and writes a config", () => {
     const r = run("init");
@@ -105,7 +105,7 @@ describe("apiward project workflow (init → check → baseline → waivers)", (
       writeFileSync(join(at, "api.yaml"), api("3.2.0", '  /c/{id}: { get: { responses: { "200": { description: OK } } } }\n'));
       assert.equal(go("check").status, 1, "a new one still fails");
     } finally {
-      rmSync(at, { recursive: true, force: true });
+      rmSync(at, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     }
   });
 
@@ -152,7 +152,7 @@ describe("GraphQL file-set APIs", () => {
       assert.match(r.stdout, /schema\/order\.graphql:3:\d+ +error +Unknown type "Money"/);
       assert.match(r.stdout, /1 error in 1 API/);
     } finally {
-      rmSync(g, { recursive: true, force: true });
+      rmSync(g, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     }
   });
 });
@@ -216,7 +216,7 @@ rules:
       assert.equal(tests.status, 0, tests.stdout);
       assert.match(tests.stdout, /All rule tests passed/);
     } finally {
-      rmSync(c, { recursive: true, force: true });
+      rmSync(c, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     }
   });
 });

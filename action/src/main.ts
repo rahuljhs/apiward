@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveBase, type PullEvent } from "./base.ts";
+import { npmCommand } from "./npm.ts";
 import { GitHub, GitHubError } from "./github.ts";
 import { annotations, command, renderReport, sarifForCodeScanning, toolErrors, totals, worthCommenting, type CheckReport, type DiffReport, type ReportInput } from "./report.ts";
 
@@ -36,7 +37,8 @@ function install(version: string, temp: string): string {
   const dir = join(temp, "cli");
   mkdirSync(dir);
   writeFileSync(join(dir, "package.json"), '{ "private": true }\n');
-  execFileSync("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", "--loglevel=error", spec], { cwd: dir, stdio: ["ignore", "ignore", "inherit"] });
+  const [npm, first] = npmCommand();
+  execFileSync(npm, [...first, "install", "--no-audit", "--no-fund", "--ignore-scripts", "--loglevel=error", spec], { cwd: dir, stdio: ["ignore", "ignore", "inherit"] });
   const root = join(dir, "node_modules", "apiward");
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { bin: { apiward: string } };
   return join(root, manifest.bin.apiward);
@@ -80,7 +82,10 @@ async function main(): Promise<number> {
   const temp = mkdtempSync(join(env("RUNNER_TEMP") || "/tmp", "apiward-"));
 
   const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-  const repoRoot = realpathSync(git("rev-parse", "--show-toplevel"));
+  // Git gives the root with links resolved, and on Windows long names (RUNNER~1 is runneradmin). Use the folder as it was given.
+  const prefix = git("rev-parse", "--show-prefix").replace(/\/$/, "");
+  const here = resolve(cwd);
+  const repoRoot = prefix === "" ? here : here.split(sep).join("/").endsWith(`/${prefix}`) ? here.slice(0, here.length - prefix.length - 1) : realpathSync(git("rev-parse", "--show-toplevel"));
   const projectRoot = configFolder(cwd, config);
   const path = (uri: string): string => {
     if (/^https?:/.test(uri)) return uri;

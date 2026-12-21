@@ -34,7 +34,7 @@ describe("apiward CLI", () => {
     writeFileSync(join(dir, "clean.json"), spec(true));
     writeFileSync(join(dir, "bad.json"), spec(false));
   });
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 
   it("exits 0 on a clean spec", () => {
     const r = run("check", "clean.json", "--no-recommended");

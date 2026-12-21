@@ -38,6 +38,14 @@ export class GitFiles {
     });
   }
 
+  /** Ends git now, instead of after a while without reads. Windows can't delete a folder that it still works in. */
+  close(): void {
+    clearTimeout(this.idle);
+    const child = this.child;
+    this.child = undefined;
+    child?.stdin.end();
+  }
+
   private start(): ChildProcessWithoutNullStreams {
     if (this.child !== undefined) return this.child;
     const child = spawn("git", ["cat-file", "--batch"], { cwd: this.cwd, stdio: "pipe" });

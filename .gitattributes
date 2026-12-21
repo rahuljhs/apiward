@@ -1,0 +1,5 @@
+# Text files keep LF on every system, so tests see the same bytes. Apiward itself reads CRLF too (crlf.test.ts).
+* text=auto eol=lf
+*.png binary
+*.vsix binary
+*.tgz binary
