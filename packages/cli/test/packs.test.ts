@@ -41,7 +41,7 @@ describe("rule packs (extends: local paths and npm, apiward.lock)", () => {
     write("team/apiward-pack.yaml", 'name: team\nversion: 1.0.0\nextends: ["npm:@acme/standards@^2"]\nrules:\n  team/info-description:\n    message: "info needs a description"\n    given: $.info\n    then: { field: description, function: truthy }\n');
     write(".apiward.yaml", "extends: [./team]\napis:\n  pets: { entry: openapi.json }\nrules:\n  acme/kebab-paths: error\n");
   });
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 
   it("runs rules from a local pack and the npm pack it extends; project overrides win; lock is written", () => {
     const r = run("check");

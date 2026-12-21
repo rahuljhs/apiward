@@ -14,7 +14,7 @@ import { translatePath, Unsupported } from "../../format-openapi/src/spectral/js
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const VENDOR = fileURLToPath(new URL("../../../vendor/", import.meta.url));
 const dirs: string[] = [];
-after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })));
 
 function project(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "apiward-spectral-"));

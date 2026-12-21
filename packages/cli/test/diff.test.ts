@@ -48,7 +48,7 @@ describe("apiward diff", () => {
     git("add", "-A");
     git("commit", "-qm", "base");
   });
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 
   it("--base finds breaking changes in the same API version and exits 2", () => {
     writeFileSync(join(dir, "specs/v1.json"), spec({ withList: false, requiredParam: true }));
@@ -87,14 +87,14 @@ describe("apiward diff", () => {
     assert.match(accepted.stdout, /GET \/orders was removed \(acknowledged: Moved to \/v2\/orders\)/);
     ack("2000-01-01");
     assert.equal(run("diff", "--base", "HEAD").status, 2, "expired acknowledgements no longer apply");
-    rmSync(join(dir, ".apiward"), { recursive: true, force: true });
+    rmSync(join(dir, ".apiward"), { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
 
   describe("APIs matched with the base revision's config", () => {
     const v1 = spec({ withList: true, requiredParam: false });
     const broken = spec({ withList: false, requiredParam: false });
     const config = (text: string) => writeFileSync(join(dir, ".apiward.yaml"), text);
-    const remove = (...files: string[]) => files.forEach((f) => rmSync(join(dir, f), { recursive: true, force: true }));
+    const remove = (...files: string[]) => files.forEach((f) => rmSync(join(dir, f), { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
     /** Commit a project with APIs v1 and v2, then start the "PR" from it. */
     const commitBase = (v2 = "{ entry: specs/v2.json }") => {
       remove("moved", ".apiward");

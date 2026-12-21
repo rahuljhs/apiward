@@ -11,7 +11,7 @@ const temp = realpathSync(mkdtempSync(join(tmpdir(), "apiward-watch-")));
 const running: ChildProcess[] = [];
 after(() => {
   for (const p of running) p.kill();
-  rmSync(temp, { recursive: true, force: true });
+  rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 let n = 0;
 

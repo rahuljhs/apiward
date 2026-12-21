@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), "apiward-new-user-"));
-after(() => rmSync(temp, { recursive: true, force: true }));
+after(() => rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 
 function project(name: string, files: Readonly<Record<string, string>>) {
   const dir = join(temp, name);

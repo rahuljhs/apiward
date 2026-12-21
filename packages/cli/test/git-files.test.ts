@@ -23,7 +23,7 @@ describe("reading files of a revision", () => {
     git("commit", "-qm", "first");
     writeFileSync(join(dir, "many/1.yaml"), "changed\n");
   });
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 
   it("gives each file its own text, read together or one after the other", async () => {
     const host = new GitRevisionHost("HEAD", dir);

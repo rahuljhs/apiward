@@ -16,7 +16,7 @@ const temp = mkdtempSync(join(tmpdir(), "apiward-rules-test-"));
 const running: ChildProcess[] = [];
 after(() => {
   for (const p of running) p.kill("SIGKILL");
-  rmSync(temp, { recursive: true, force: true });
+  rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 type Json = any;
 
@@ -133,12 +133,13 @@ describe("POST /v1/rules/test", () => {
     mkdirSync(join(temp, "pack"));
     writeFileSync(join(temp, "pack/apiward-pack.yaml"), `name: top-secret\nversion: 1.0.0\nrules:\n${rule("summary")}`);
     const up = "../".repeat(12);
-    for (const ref of [secret, `${up}${secret.slice(1)}`, "./secret.yaml", join(temp, "pack"), `${up}${join(temp, "pack").slice(1)}`]) {
-      const r = await call("/v1/rules/test", { rules: `extends: ["${ref}"]\n`, specs: [{ spec: both }] });
+    const rooted = (path: string) => path.replaceAll("\\", "/").replace(/^[A-Za-z]:/, "").slice(1);
+    for (const ref of [secret, `${up}${rooted(secret)}`, "./secret.yaml", join(temp, "pack"), `${up}${rooted(join(temp, "pack"))}`]) {
+      const r = await call("/v1/rules/test", { rules: `extends: [${JSON.stringify(ref)}]\n`, specs: [{ spec: both }] });
       assert.equal(r.status, 422, ref);
       assert.match(r.body.detail, /not found|no apiward-pack\.yaml/);
     }
-    const files = { ".apiward.yaml": "extends: [./a.spectral.yaml, ./p]\n", "a.spectral.yaml": `extends: ${secret}\nrules: {}\n`, "p/apiward-pack.yaml": `name: p\nversion: 1.0.0\nrules: ["${temp}/*.yaml", "${up}*/*.yaml"]\n` };
+    const files = { ".apiward.yaml": "extends: [./a.spectral.yaml, ./p]\n", "a.spectral.yaml": `extends: ${JSON.stringify(secret)}\nrules: {}\n`, "p/apiward-pack.yaml": `name: p\nversion: 1.0.0\nrules: [${JSON.stringify(`${temp.replaceAll("\\", "/")}/*.yaml`)}, "${up}*/*.yaml"]\n` };
     const r = await call("/v1/rules/test", { rules: { files }, specs: [{ spec: both }] });
     assert.equal(r.status, 422);
     assert.ok(!JSON.stringify(r.body).includes("top-secret"));

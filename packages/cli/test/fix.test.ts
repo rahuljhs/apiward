@@ -11,7 +11,7 @@ import { writeFixed } from "../src/fix.ts";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const temp = realpathSync(mkdtempSync(join(tmpdir(), "apiward-fix-")));
-after(() => rmSync(temp, { recursive: true, force: true }));
+after(() => rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 let n = 0;
 function project(files: Record<string, string>) {
   const dir = join(temp, String(n++));

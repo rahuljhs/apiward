@@ -14,7 +14,7 @@ const USER_DOCS = ["README.md", "action/README.md", ...readdirSync(join(ROOT, "d
 const ALL_DOCS = [...new Set([...USER_DOCS, "CONTRIBUTING.md", "ROADMAP.md", "docs/design/rules.md", "docs/known-issues.md"])];
 
 const dir = mkdtempSync(join(tmpdir(), "apiward-docs-"));
-after(() => rmSync(dir, { recursive: true, force: true }));
+after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 const cli = (cwd: string, ...args: string[]) => {
   const r = spawnSync(process.execPath, [MAIN, ...args], { cwd, encoding: "utf8" });
   return { code: r.status, out: r.stdout + r.stderr };
