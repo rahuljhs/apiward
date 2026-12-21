@@ -123,7 +123,11 @@ export async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly 
     const modules: Tier3Module[] = [];
     for (const m of run.modules) {
       const loaded = byUri.get(m.module);
-      if (loaded === undefined) continue; // reported in described.errors
+      if (loaded === undefined) {
+        // Never run without a rule silently: one that didn't load is an error, also if the sandbox didn't say why
+        if (!described.errors.some((e) => e.module === m.module)) problems.push({ uri: m.module, pointer: "", message: "the rule sandbox didn't load this module" });
+        continue;
+      }
       if (m.id !== undefined && loaded.definition.id !== m.id) {
         problems.push({ uri: m.module, pointer: "", message: `the module defines rule "${loaded.definition.id}", but the config names it "${m.id}"` });
         continue;
