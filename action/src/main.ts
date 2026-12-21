@@ -82,7 +82,10 @@ async function main(): Promise<number> {
   const temp = mkdtempSync(join(env("RUNNER_TEMP") || "/tmp", "apiward-"));
 
   const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-  const repoRoot = realpathSync(git("rev-parse", "--show-toplevel"));
+  // Git gives the root with links resolved, and on Windows long names (RUNNER~1 is runneradmin). Use the folder as it was given.
+  const prefix = git("rev-parse", "--show-prefix").replace(/\/$/, "");
+  const here = resolve(cwd);
+  const repoRoot = prefix === "" ? here : here.split(sep).join("/").endsWith(`/${prefix}`) ? here.slice(0, here.length - prefix.length - 1) : realpathSync(git("rev-parse", "--show-toplevel"));
   const projectRoot = configFolder(cwd, config);
   const path = (uri: string): string => {
     if (/^https?:/.test(uri)) return uri;
