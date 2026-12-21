@@ -141,7 +141,8 @@ describe("POST /v1/rules/test", () => {
     }
     const files = { ".apiward.yaml": "extends: [./a.spectral.yaml, ./p]\n", "a.spectral.yaml": `extends: ${JSON.stringify(secret)}\nrules: {}\n`, "p/apiward-pack.yaml": `name: p\nversion: 1.0.0\nrules: [${JSON.stringify(`${temp.replaceAll("\\", "/")}/*.yaml`)}, "${up}*/*.yaml"]\n` };
     const r = await call("/v1/rules/test", { rules: { files }, specs: [{ spec: both }] });
-    assert.equal(r.status, 422);
+    // Not found (422), or on Windows, where C:\ looks like the scheme of a URL, left out with a note (200)
+    assert.ok(r.status === 422 || r.body.notes.some((n: string) => /is not checked: rulesets from npm or a URL/.test(n)), JSON.stringify(r.body));
     assert.ok(!JSON.stringify(r.body).includes("top-secret"));
   });
 
