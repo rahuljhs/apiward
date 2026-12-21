@@ -45,6 +45,10 @@ export class GitRevisionHost implements Host {
     this.files = new GitFiles(this.repoRoot);
   }
 
+  close(): void {
+    this.files.close();
+  }
+
   async readText(uri: string): Promise<string> {
     const rel = this.relPath(uri);
     if (rel === undefined) throw new HostError("denied", uri, `outside the git repository: ${uri}`);
