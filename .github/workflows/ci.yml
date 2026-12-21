@@ -35,6 +35,8 @@ jobs:
   platforms:
     name: Tests on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    # Windows isn't supported yet (docs/known-issues.md): its result is shown, but doesn't block
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:

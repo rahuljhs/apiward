@@ -9,6 +9,13 @@ the fix probably goes.
 
 ## Open
 
+### Windows isn't supported yet
+
+- **Found by:** the first test run on Windows (the new `Tests on windows-latest` job in CI, 2026-12-21). macOS and Linux pass.
+- **What fails:** rules in TypeScript, reading files of a git revision (`diff --base`), and the GitHub Action's scripts. Paths in text output use `\`, so `check` and `diff` print `schema\order.graphql`. Many tests also fail only because of the test itself: they put Windows paths into YAML strings, where `\` starts an escape, expect `/`, or can't delete a temporary folder that Windows still holds open.
+- **Impact:** the command line mostly works for checking files. The sandbox for TypeScript rules and `diff --base` don't. Nobody has reported it.
+- **Fix:** make the tests portable first, then look at what is left: `packages/cli/src/sandbox`, `packages/cli/src/git-files.ts` (or wherever revisions are read) and `displayPath`. When the job passes, remove `continue-on-error` from it in `ci.yml` and make it a required check.
+
 ### `kong/circular-schemas` misses a few circles that decK refuses
 
 - **Found by:** comparing it with decK 1.71.0 on 420 generated sets of schemas: 412 agree, 8 are missed, and there are no false alarms. All 154 real descriptions agree.

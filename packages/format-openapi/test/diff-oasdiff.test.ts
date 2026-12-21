@@ -47,8 +47,8 @@ describe("oasdiff case registry (breaking or not)", () => {
     const spec = toValue(parseYaml(readFileSync(new URL("case.yaml", dir), "utf8"), "mem:///case.yaml").doc!.root) as CaseFile;
     if (spec.options !== undefined) continue; // needs oasdiff options or several files per side
     it(id, async () => {
-      const before = await pack.assemble(pathToFileURL(new URL("base.yaml", dir).pathname).href, host);
-      const after = await pack.assemble(pathToFileURL(new URL("revision.yaml", dir).pathname).href, host);
+      const before = await pack.assemble(new URL("base.yaml", dir).href, host);
+      const after = await pack.assemble(new URL("revision.yaml", dir).href, host);
       const result = diffApis(before, after, pack);
       assert.deepEqual(result.toolErrors, []);
       const theirs = (spec.changes ?? []).some((c) => c.level === "error");
