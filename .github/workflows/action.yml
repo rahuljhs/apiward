@@ -32,9 +32,11 @@ jobs:
 
   released:
     name: Wait for the release
+    # A release's own pull request names a tag that only its merge creates
+    if: ${{ !startsWith(github.head_ref, 'release-') }}
     runs-on: ubuntu-latest
     steps:
-      # A release commit names its tag a few minutes before the release workflow creates it
+      # After a release, its tag comes a few minutes after the commit that names it
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: |
           TAG="$(sed -n 's|^ *- uses: rahuljhs/apiward/action@||p' .github/workflows/action.yml)"
