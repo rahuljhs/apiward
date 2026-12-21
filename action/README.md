@@ -70,4 +70,4 @@ Use the Action once per project with a different `working-directory` or `config`
 
 ## Limits
 
-- Tested on GitHub's Linux runners.
+- Runs end to end on GitHub's Linux runners. Its tests also run on Windows and macOS, so it works on those runners too, but that isn't tried on GitHub itself.

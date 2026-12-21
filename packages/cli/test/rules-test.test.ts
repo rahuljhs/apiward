@@ -137,7 +137,7 @@ describe("POST /v1/rules/test", () => {
     for (const ref of [secret, `${up}${rooted(secret)}`, "./secret.yaml", join(temp, "pack"), `${up}${rooted(join(temp, "pack"))}`]) {
       const r = await call("/v1/rules/test", { rules: `extends: [${JSON.stringify(ref)}]\n`, specs: [{ spec: both }] });
       assert.equal(r.status, 422, ref);
-      assert.match(r.body.detail, /not found|no apiward-pack\.yaml/);
+      assert.match(r.body.detail, /not found|no apiward-pack\.yaml|is not a pack reference/);
     }
     const files = { ".apiward.yaml": "extends: [./a.spectral.yaml, ./p]\n", "a.spectral.yaml": `extends: ${JSON.stringify(secret)}\nrules: {}\n`, "p/apiward-pack.yaml": `name: p\nversion: 1.0.0\nrules: [${JSON.stringify(`${temp.replaceAll("\\", "/")}/*.yaml`)}, "${up}*/*.yaml"]\n` };
     const r = await call("/v1/rules/test", { rules: { files }, specs: [{ spec: both }] });

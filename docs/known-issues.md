@@ -9,13 +9,6 @@ the fix probably goes.
 
 ## Open
 
-### Windows isn't supported yet
-
-- **Found by:** the first test run on Windows (the new `Tests on windows-latest` job in CI, 2026-12-21). macOS and Linux pass.
-- **What fails:** rules in TypeScript, reading files of a git revision (`diff --base`), and the GitHub Action's scripts. Paths in text output use `\`, so `check` and `diff` print `schema\order.graphql`. Many tests also fail only because of the test itself: they put Windows paths into YAML strings, where `\` starts an escape, expect `/`, or can't delete a temporary folder that Windows still holds open.
-- **Impact:** the command line mostly works for checking files. The sandbox for TypeScript rules and `diff --base` don't. Nobody has reported it.
-- **Fix:** make the tests portable first, then look at what is left: `packages/cli/src/sandbox`, `packages/cli/src/git-files.ts` (or wherever revisions are read) and `displayPath`. When the job passes, remove `continue-on-error` from it in `ci.yml` and make it a required check.
-
 ### `kong/circular-schemas` misses a few circles that decK refuses
 
 - **Found by:** comparing it with decK 1.71.0 on 420 generated sets of schemas: 412 agree, 8 are missed, and there are no false alarms. All 154 real descriptions agree.
@@ -27,6 +20,7 @@ the fix probably goes.
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.28.0 | Windows: rules in TypeScript ran without reporting anything (the sandbox made file URLs that are wrong there, and skipped a module it didn't load without an error); the GitHub Action couldn't install Apiward on a Windows runner; links in its comment could have absolute paths; output had `\` in paths | The first test run on Windows in CI |
 | 0.25.0 | Spectral rules for OpenAPI 3 only (`formats: [oas3]`) also ran on Swagger 2.0, and those for 2.0 only were left out | Trial run of the service with the rulesets of Azure and Adidas |
 | 0.25.0 | `apiward:kong` passed descriptions that decK refuses: circular schemas (Stripe), a `$ref` in an extension, and an address that can't be read in the second server | Trial run: 154 real descriptions through decK and Kong |
 | 0.19.0 | `apiward init` took schema files in YAML for GraphQL APIs (652 "APIs" in medusa), listed test data and a copy of every old release, and didn't find GraphQL schemas | Running it in 12 open-source projects (`scripts/projects.ts`) |
