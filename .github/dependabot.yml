@@ -1,0 +1,16 @@
+# Keeps the actions, the two dev dependencies and the base image current. Each update is a pull request that CI checks.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ["/", "/action"]
+    schedule: { interval: weekly, day: monday }
+    groups: { actions: { patterns: ["*"] } }
+    ignore:
+      - dependency-name: rahuljhs/apiward/action # the release moves it
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    groups: { dev: { patterns: ["*"] } }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly, day: monday }

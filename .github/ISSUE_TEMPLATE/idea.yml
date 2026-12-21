@@ -1,0 +1,10 @@
+name: An idea
+description: Something Apiward should do, or do differently
+body:
+  - type: textarea
+    id: need
+    attributes: { label: What you are trying to do, description: "The situation, not only the feature: that helps most" }
+    validations: { required: true }
+  - type: textarea
+    id: now
+    attributes: { label: How you do it today }

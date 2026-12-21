@@ -1,0 +1,21 @@
+name: Something is wrong
+description: A false alarm, a problem or breaking change that was missed, a crash, or a step in the docs that didn't work
+body:
+  - type: input
+    id: version
+    attributes: { label: Version, description: "npx apiward --version, or the playground", placeholder: "0.27.0" }
+    validations: { required: true }
+  - type: dropdown
+    id: where
+    attributes: { label: Where, options: [Command line, GitHub Action, VS Code, Playground, Service (serve), Other] }
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes: { label: What happened, and what you expected }
+    validations: { required: true }
+  - type: textarea
+    id: example
+    attributes:
+      label: A small example
+      description: The smallest description (and .apiward.yaml) that shows it. Remove anything private.
+      render: yaml

@@ -73,9 +73,16 @@ function main(args: readonly string[]): void {
     git("restore", ".");
     throw new Error("the checks failed, so nothing was released and the version is unchanged");
   }
+  // main takes changes only through pull requests that passed CI: the release too
+  const branch = `release-${version}`;
+  git("switch", "--quiet", "-c", branch);
   git("commit", "--quiet", "--all", "-m", `Release ${version}`, ...(trailer !== undefined ? [trailer] : []));
-  git("push", "--quiet", "origin", "main");
-  console.log(`\n✔ Pushed the release commit for ${version}. GitHub now publishes and tags it:\n  https://github.com/rahuljhs/apiward/actions/workflows/release.yml`);
+  git("push", "--quiet", "-u", "origin", branch);
+  const gh = (...a: string[]) => execFileSync("gh", a, { cwd: ROOT, encoding: "utf8" }).trim();
+  const url = gh("pr", "create", "--base", "main", "--head", branch, "--title", `Release ${version}`, "--body", `Publishes ${version} once CI has passed and this is merged.`);
+  gh("pr", "merge", url, "--auto", "--merge", "--delete-branch");
+  git("switch", "--quiet", "main");
+  console.log(`\n✔ ${url}\n  merges itself when CI passes. Then GitHub publishes and tags ${version}:\n  https://github.com/rahuljhs/apiward/actions/workflows/release.yml`);
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
