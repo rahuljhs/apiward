@@ -69,7 +69,7 @@ const loc = (parent: Located, segs: readonly (string | number)[], node: Node): L
 });
 
 export function normalizeTemplate(template: string): string {
-  return template.replace(/\{[^}]*\}/g, "{}");
+  return template.replace(/\{[^{}]*\}/g, "{}"); // [^{}]: linear time, also for "{{{{…"
 }
 
 function templateParams(template: string): string[] {

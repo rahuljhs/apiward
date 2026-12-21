@@ -20,6 +20,7 @@ the fix probably goes.
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.28.1 | A file of a few kilobytes made of `""` stopped Apiward: recognising GraphQL took exponential time, so `apiward serve`, the editor and the playground hung on it. Four other patterns took quadratic time on long input | Code scanning (CodeQL) |
 | 0.28.0 | Windows: rules in TypeScript ran without reporting anything (the sandbox made file URLs that are wrong there, and skipped a module it didn't load without an error); the GitHub Action couldn't install Apiward on a Windows runner; links in its comment could have absolute paths; output had `\` in paths | The first test run on Windows in CI |
 | 0.25.0 | Spectral rules for OpenAPI 3 only (`formats: [oas3]`) also ran on Swagger 2.0, and those for 2.0 only were left out | Trial run of the service with the rulesets of Azure and Adidas |
 | 0.25.0 | `apiward:kong` passed descriptions that decK refuses: circular schemas (Stripe), a `$ref` in an extension, and an address that can't be read in the second server | Trial run: 154 real descriptions through decK and Kong |
