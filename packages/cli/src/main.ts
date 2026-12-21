@@ -5,7 +5,7 @@
 import { existsSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
-import { dirname, relative, resolve } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import {
@@ -267,7 +267,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
     const root = pathToFileURL(cwd).href.replace(/\/?$/, "/");
     const apis: ApiSpec[] = files.map((f) => {
       const abs = resolve(cwd, f);
-      return { id: relative(cwd, abs) || f, entry: pathToFileURL(abs).href };
+      return { id: relative(cwd, abs).split(sep).join("/") || f, entry: pathToFileURL(abs).href };
     });
     const options: CheckOptions = {
       host: from,

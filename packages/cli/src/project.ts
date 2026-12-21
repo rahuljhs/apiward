@@ -267,5 +267,6 @@ function yamlString(s: string): string {
 }
 
 export function displayPath(uri: string, cwd: string): string {
-  return uri.startsWith("file:") ? relative(cwd, fileURLToPath(uri)) || "." : uri;
+  // The same text on every system, as tsc and git print it
+  return uri.startsWith("file:") ? relative(cwd, fileURLToPath(uri)).split(sep).join("/") || "." : uri;
 }

@@ -222,7 +222,7 @@ export async function diffFiles(packs: readonly FormatPack[], host: Host, a: str
   const pack = await pickPack(packs, host, undefined, b);
   if (pack === undefined) return { api: b, note: "not a recognized API description", failed: true };
   const result = diffApis(await pack.assemble(a, host), await pack.assemble(b, host), pack, { lineage, today, root });
-  return { api: relative(fileURLToPath(root), fileURLToPath(b)) || b, result };
+  return { api: relative(fileURLToPath(root), fileURLToPath(b)).split(sep).join("/") || b, result };
 }
 
 async function pickPack(packs: readonly FormatPack[], host: Host, format: string | undefined, uri: string | undefined): Promise<FormatPack | undefined> {
