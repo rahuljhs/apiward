@@ -40,13 +40,23 @@ npm run release patch               # or minor, major, or a version such as 1.0.
 npm run release patch -- --dry-run  # only show what would change
 ```
 
-This sets the version everywhere, runs the checks, commits and pushes. [`release.yml`](.github/workflows/release.yml) then tests and builds again, publishes to npm, creates the GitHub release and its tag, and moves the `v0.2`-style tag that GitHub Action users follow. Versions with a suffix (`-rc.1`) go to npm's `next` tag and don't move it.
+This sets the version everywhere, runs the checks, and opens a pull request that merges itself when CI passes. [`release.yml`](.github/workflows/release.yml) then tests and builds again, publishes to npm, creates the GitHub release and its tag, and moves the `v0.2`-style tag that GitHub Action users follow. Versions with a suffix (`-rc.1`) go to npm's `next` tag and don't move it.
 
 npm trusts that workflow file by name ([trusted publishing](https://docs.npmjs.com/trusted-publishers)), so there is no token to store. If a step fails, use "Re-run failed jobs". Renaming the file, the repository or the `npm` environment means setting up the trust again:
 
 ```bash
 npm trust github apiward --file release.yml --repo rahuljhs/apiward --env npm --allow-publish
 ```
+
+## Automation
+
+| What | Where |
+|---|---|
+| Tests on Linux (Node 24 and 26), Windows and macOS, the npm package, the image, the playground in Chrome, the extension in VS Code, performance | `ci.yml`, on every pull request. `main` only takes pull requests that passed it |
+| Real projects and histories, the newest VS Code and Node | `weekly.yml`. A failure opens an issue |
+| Updates of actions, dev dependencies and the base image | Dependabot, as pull requests |
+| Publishing, release notes, the `v0.x` tag, then installing what was published | `release.yml` |
+| Code scanning, secret scanning | GitHub's settings for the repository |
 
 ## Decisions
 
