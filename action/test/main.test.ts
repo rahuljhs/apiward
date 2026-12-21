@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
+import { npmCommand } from "../src/main.ts";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const entry = fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -91,7 +92,8 @@ describe("GitHub Action", () => {
     mkdirSync(pkg);
     writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "apiward", version: "0.0.0", type: "module", bin: { apiward: "./main.js" } }));
     writeFileSync(join(pkg, "main.js"), `import ${JSON.stringify(pathToFileURL(cliMain).href)};\n`);
-    execFileSync("npm", ["pack", "--silent", "--pack-destination", dir], { cwd: pkg, stdio: "ignore" });
+    const [npm, first] = npmCommand();
+    execFileSync(npm, [...first, "pack", "--silent", "--pack-destination", dir], { cwd: pkg, stdio: "ignore" });
     tgz = join(dir, "apiward-0.0.0.tgz");
 
     // base:  start ── main gains /added-on-main
@@ -135,7 +137,7 @@ describe("GitHub Action", () => {
   });
   after(() => {
     server.close();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
   beforeEach(() => {
     comments = [];

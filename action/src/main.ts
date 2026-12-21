@@ -28,6 +28,13 @@ function flag(name: string): boolean {
 }
 
 /** Install the CLI in a folder of its own; returns its entry point. */
+/** npm is a .cmd file on Windows, which can't be started without a shell; run its script with Node instead. */
+export function npmCommand(): [string, string[]] {
+  if (process.platform !== "win32") return ["npm", []];
+  const bundled = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+  return [process.execPath, [existsSync(bundled) ? bundled : (process.env["npm_execpath"] ?? bundled)]];
+}
+
 function install(version: string, temp: string): string {
   let spec: string;
   if (version.endsWith(".tgz")) spec = resolve(version);
@@ -36,7 +43,8 @@ function install(version: string, temp: string): string {
   const dir = join(temp, "cli");
   mkdirSync(dir);
   writeFileSync(join(dir, "package.json"), '{ "private": true }\n');
-  execFileSync("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", "--loglevel=error", spec], { cwd: dir, stdio: ["ignore", "ignore", "inherit"] });
+  const [npm, first] = npmCommand();
+  execFileSync(npm, [...first, "install", "--no-audit", "--no-fund", "--ignore-scripts", "--loglevel=error", spec], { cwd: dir, stdio: ["ignore", "ignore", "inherit"] });
   const root = join(dir, "node_modules", "apiward");
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { bin: { apiward: string } };
   return join(root, manifest.bin.apiward);
