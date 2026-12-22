@@ -4,7 +4,7 @@ import { check, mergeResults, satisfies, tier3Rules, viewsOf, type CheckResult, 
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
-import { checkLock, LOCK_FILE, OPTIONAL_PACKS, resolvePacks, type PackFiles, type PackSet } from "./packs.ts";
+import { checkLock, LOCK_FILE, OPTIONAL_PACKS, resolvePacks, type PackFiles, type PackSet, type ResolvedPack } from "./packs.ts";
 import { ConfigProblem, prepareProject, type ProjectRun } from "./project.ts";
 import { createSandbox, sandboxUnsupported } from "./sandbox/index.ts";
 
@@ -23,6 +23,7 @@ export function today(): string {
 export interface View {
   readonly config: ProjectConfig;
   readonly run: ProjectRun;
+  readonly packs: readonly ResolvedPack[];
 }
 
 /** Packs (extends), the lock file, the engine pin, then rules, baselines and waivers. `readOnly` never writes a lock file. */
@@ -33,7 +34,7 @@ export async function prepare(config: ProjectConfig, only: readonly string[], op
   for (const { config: view, packSet } of await loadPacks(config, options)) {
     const mine = only.filter((id) => view.apis.some((a) => a.id === id));
     if (only.length > 0 && mine.length === 0) continue;
-    views.push({ config: view, run: await prepareProject(view, host, mine, packs.map((p) => p.id), packSet) });
+    views.push({ config: view, run: await prepareProject(view, host, mine, packs.map((p) => p.id), packSet), packs: packSet.packs });
   }
   return views;
 }

@@ -49,6 +49,16 @@ npx apiward diff --base FETCH_HEAD
 
 If a system can't run Node, it can ask [Apiward as a service](service.md).
 
+## Projects with many APIs
+
+```bash
+npx apiward check --base origin/main
+```
+
+This checks only the APIs that changed since `origin/main`, and names the others. An API counts as changed when any file it uses did, also one that it refers to, its baseline, or its decK files. A change to the config, the waivers or the rules counts for every API, and so does anything that git can't compare.
+
+Run `check` without `--base` on the main branch. Some results change although no file did: a waiver expires, or a new version of Apiward finds more.
+
 ## Reports for other tools
 
 ```bash

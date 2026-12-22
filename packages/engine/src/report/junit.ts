@@ -58,9 +58,9 @@ export function formatJunit(result: CheckResult, options: JunitOptions = {}): st
   );
 }
 
-/** A suite without cases gets one that passed: several systems take a report without tests for a mistake. */
+/** A suite without cases gets one that passed, and so does a report without suites: several systems take a report without tests for a mistake. */
 export function junitXml(name: string, suites: readonly JunitSuite[]): string {
-  const all = suites.map((s) => ({ name: s.name, cases: s.cases.length > 0 ? s.cases : [{ name: "no problems" } as JunitCase] }));
+  const all = (suites.length > 0 ? suites : [{ name, cases: [] }]).map((s) => ({ name: s.name, cases: s.cases.length > 0 ? s.cases : [{ name: "no problems" } as JunitCase] }));
   const counts = (cases: readonly JunitCase[]) => {
     const n = (outcome: JunitCase["outcome"]) => String(cases.filter((c) => c.outcome === outcome).length);
     return attributes({ tests: String(cases.length), failures: n("failure"), errors: n("error"), skipped: n("skipped") });

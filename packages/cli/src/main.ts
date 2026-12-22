@@ -35,6 +35,7 @@ import { allowBreaking, comparesMandatory, failedRules, gatedExitCode, gateFor, 
 import { builtInRules, checkViews, host, notesOf, packs, packsOf, prepare, resolveViews, today, VERSION } from "./runner.ts";
 import { isNamespace, renderPack, RulesetError } from "@apiward/format-openapi";
 import { convertFile, displaySource, findRuleset } from "./spectral.ts";
+import { affectedApis } from "./affected.ts";
 import { checkLock, LOCK_FILE } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffJunit, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
 import { writeFixed } from "./fix.ts";
@@ -63,6 +64,7 @@ Options for check:
   --api <id>                   Only this API from .apiward.yaml (repeatable)
   --format <text|json|sarif|junit>  Output format (default: text)
   --output <file>              Write the report to a file instead of stdout
+  --base <git-ref>             Only the APIs that changed since this revision (e.g. origin/main)
   --context <name>             Severity context, e.g. dev or ci (default: from config, else dev)
   --config <file|folder>       Use this config instead of searching for .apiward.yaml
   --no-recommended             Files named here: only the checks of the specification
@@ -260,6 +262,14 @@ async function runServe(opts: CheckFlags): Promise<number> {
   });
 }
 
+function revision(ref: string): GitRevisionHost {
+  try {
+    return new GitRevisionHost(ref, process.cwd());
+  } catch (err) {
+    throw new UsageError((err as Error).message);
+  }
+}
+
 /** Run the project's APIs (from config) or ad-hoc files. */
 async function runProject(files: string[], opts: CheckFlags, from: Host = host, inputs?: Inputs): Promise<{ result: CheckResult; root: string; notes: string[]; config?: ProjectConfig }> {
   const cwd = process.cwd();
@@ -291,19 +301,28 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
   for (const uri of [config.uri, config.waivers, `${config.root}${LOCK_FILE}`, ...config.apis.map((a) => a.baseline)]) inputs?.addFile(uri);
   for (const ref of viewsOf(config).flatMap((v) => v.extends)) if (/^\.\.?\//.test(ref)) inputs?.addFile(resolveUri(config.uri, /\.(?:ya?ml|json)$/i.test(ref) ? ref : `${ref.replace(/\/$/, "")}/${PACK_FILE}`));
   for (const pattern of config.apis.flatMap((a) => a.files ?? [])) inputs?.addFolder(resolve(fileURLToPath(config.root), /^(?:[^*?[{]*\/)?/.exec(pattern)?.[0] ?? ""));
-  const views = await prepare(config, opts.api ?? []);
+  let views = await prepare(config, opts.api ?? []);
+  const notes = notesOf(views);
+  if (opts.base !== undefined) {
+    const base = revision(opts.base);
+    const affected = await affectedApis(views, config, base).finally(() => base.close());
+    const left = views.flatMap((v) => v.run.apis.map((a) => a.id)).filter((id) => !affected.has(id));
+    if (left.length > 0) notes.push(`${left.length} API${left.length === 1 ? " was" : "s were"} not checked, because nothing changed for ${left.length === 1 ? "it" : "them"} since ${opts.base}: ${left.join(", ")}`);
+    views = views.map((v) => ({ ...v, run: { ...v.run, apis: v.run.apis.filter((a) => affected.has(a.id)) } })).filter((v) => v.run.apis.length > 0);
+  }
   for (const { run } of views) for (const uri of [...run.packFiles, ...run.modules.map((m) => m.module)]) inputs?.addFile(uri);
   const context = opts.context ?? config.context;
   const result = await checkViews(views, { host: from, context, recommended: opts.recommended === true, order: config.apis.map((a) => a.id) }, (view, rules) =>
     verifyGates(view.config, view.run, rules, { context, recommended: view.run.recommended || opts.recommended === true }),
   );
-  return { result, root: config.root, notes: notesOf(views), config };
+  return { result, root: config.root, notes, config };
 }
 
 async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   const format = opts.format ?? "text";
   if (!["text", "json", "sarif", "junit"].includes(format)) throw new UsageError(`unknown format: ${format}`);
   const cwd = process.cwd();
+  if (opts.base !== undefined && (files.length > 0 || opts.fix || opts.watch)) throw new UsageError("check --base chooses from the APIs of the project; it can't be combined with files, --fix or --watch");
   if (opts["dry-run"] && !opts.fix) throw new UsageError("--dry-run shows what --fix would change; use them together");
   if (opts.watch) {
     if (opts.fix || opts.output !== undefined || format !== "text") throw new UsageError("--watch only shows results; it can't be combined with --fix, --output or --format");
@@ -548,12 +567,7 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
     const config = await loadProject(opts);
     gates = config;
     if (config === undefined) throw new UsageError('diff --base needs a project: run "apiward init" first, or pass two files');
-    let base: GitRevisionHost;
-    try {
-      base = new GitRevisionHost(opts.base, cwd);
-    } catch (err) {
-      throw new UsageError((err as Error).message);
-    }
+    const base = revision(opts.base);
     let acknowledgements: ChangeWaiver[] = [];
     try {
       const parsed = parseWaivers(await host.readText(config.waivers), config.waivers);
