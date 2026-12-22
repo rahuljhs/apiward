@@ -220,7 +220,7 @@ interface Lookups {
 const lookups = new WeakMap<ApiGraph, Lookups>();
 const MAX_STEPS = 2_000_000;
 
-function lookup(ctx: RuleContext, doc: Document, schema: Node, what: "defines" | "requires", name: string, own: (s: Node) => boolean): boolean {
+function lookup(ctx: RuleContext, doc: Document, schema: Node, what: "defines" | "requires" | "declares" | "is open", name: string, own: (s: Node) => boolean): boolean {
   let l = lookups.get(ctx.graph);
   if (l === undefined) lookups.set(ctx.graph, (l = { of: new Map(), docs: new Map(), steps: 0 }));
   const { of, docs } = l;
@@ -236,8 +236,8 @@ function lookup(ctx: RuleContext, doc: Document, schema: Node, what: "defines" |
       if (t !== undefined) {
         docs.set(t.node, t.doc);
         parts.push(t.node);
-      }
-      if (what === "requires") return { need: "any", of: parts };
+      } else if (what === "is open") return true;
+      if (what !== "defines") return { need: "any", of: parts };
     }
     if (own(s)) return true;
     const allOf = get(s, "allOf");
@@ -251,7 +251,7 @@ function lookup(ctx: RuleContext, doc: Document, schema: Node, what: "defines" |
   });
   l.steps += known.size - before;
   // Thousands of names, each looked for in thousands of schemas
-  if (l.steps > MAX_STEPS) throw new Error("the description has too many discriminators and schemas to check them all");
+  if (l.steps > MAX_STEPS) throw new Error("the description has too many discriminators, encodings and schemas to check them all");
   return found;
 }
 
@@ -289,10 +289,9 @@ export function encodingValid(family: Family): Rule {
           if (!encodingApplies(family, visit) || mediaType === undefined || !MULTIPART_OR_FORM.test(mediaType)) return;
           const schema = get(media, "schema");
           if (schema === undefined) return;
-          const props = collectProperties(ctx, visit.doc, schema);
-          if (props === undefined) return; // can't tell (e.g. additionalProperties or composition we don't follow)
+          if (isOpenEnded(ctx, visit.doc, schema)) return; // can't tell (e.g. additionalProperties or composition we don't follow)
           for (const e of encoding.entries) {
-            if (props.has(e.key)) continue;
+            if (declaresProperty(ctx, visit.doc, schema, e.key)) continue;
             ctx.reportAt(visit.doc, [...visit.pointer, "encoding"], encoding, `Encoding "${e.key}" is not a property of the media type's schema`, e.key);
           }
         },
@@ -301,37 +300,17 @@ export function encodingValid(family: Family): Rule {
   };
 }
 
-/** Property names a schema declares (through $ref and allOf); undefined when open-ended. */
-function collectProperties(ctx: RuleContext, doc: Document, schema: Node): Set<string> | undefined {
-  const out = new Set<string>();
-  const left = [{ doc, node: schema }];
-  const seen = new Set<Node>();
-  for (let s = left.pop(); s !== undefined; s = left.pop()) {
-    const { doc, node } = s;
-    if (seen.has(node)) continue;
-    seen.add(node);
-    if (seen.size > MAX_PARTS) return undefined;
-    if (isString(get(node, "$ref"))) {
-      const t = ctx.resolve(doc, node);
-      if (t === undefined) return undefined;
-      left.push(t);
-      continue;
-    }
-    if (!isObject(node)) return undefined;
-    for (const k of ["oneOf", "anyOf", "patternProperties", "additionalProperties", "dependentSchemas", "if", "$dynamicRef"]) {
-      const v = get(node, k);
-      if (v !== undefined && !(k === "additionalProperties" && v.kind === "scalar" && v.value === false)) return undefined;
-    }
-    const props = get(node, "properties");
-    if (isObject(props)) for (const e of props.entries) out.add(e.key);
-    const allOf = get(node, "allOf");
-    if (isArray(allOf)) for (const m of allOf.items) left.push({ doc, node: m });
-  }
-  return out;
-}
+/** Whether a schema declares the property (through $ref and allOf). What is beside a $ref doesn't count. */
+const declaresProperty = (ctx: RuleContext, doc: Document, schema: Node, name: string) => lookup(ctx, doc, schema, "declares", name, (s) => get(get(s, "properties"), name) !== undefined);
 
-/** Thousands of media types can share a schema, and each reads all of its parts. */
-const MAX_PARTS = 500;
+const OPEN = ["oneOf", "anyOf", "patternProperties", "additionalProperties", "dependentSchemas", "if", "$dynamicRef"];
+
+/** Whether a schema can have properties that it doesn't declare in a way that we follow. */
+const isOpenEnded = (ctx: RuleContext, doc: Document, schema: Node) =>
+  lookup(ctx, doc, schema, "is open", "", (s) => !isObject(s) || OPEN.some((k) => {
+    const v = get(s, k);
+    return v !== undefined && !(k === "additionalProperties" && v.kind === "scalar" && v.value === false);
+  }));
 
 export function encodingIgnored(family: Family): Rule {
   return {
