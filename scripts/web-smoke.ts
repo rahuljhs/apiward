@@ -186,6 +186,8 @@ try {
   // 5. OpenAPI 3.2 and GraphQL.
   await evaluate("document.querySelector('[data-sample=kong]').click()");
   await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent === 'kong/security-enforced')`, "the Kong sample");
+  p = await page();
+  expect(p.issues.some((i) => i.startsWith("kong/plugin-scope")), "checks the plugin file of the Kong sample", p.issues.join("\n    "));
   await evaluate("document.querySelector('[data-sample=spectral]').click()");
   await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent === 'spectral/paths-kebab-case')`, "the Spectral sample");
   p = await page();

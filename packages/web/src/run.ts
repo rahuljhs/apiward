@@ -19,6 +19,7 @@ import {
   HostError,
   decodePointer,
   loadConfig,
+  unusedCompanions,
   unusedFields,
   mergeResults,
   viewPointer,
@@ -334,6 +335,8 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
         return r;
       };
       groups = views.map((v) => {
+        const optional = v.extends.flatMap((x) => builtIn.get(x) ?? []);
+        notes.push(...unusedCompanions(v, optional));
         let recommended = v.extends.includes("apiward:recommended");
         const rules = new Map<string, Rule>();
         const overrides = new Map<string, SeveritySetting>();
@@ -363,13 +366,14 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
           }
         });
         add(compileLayer(v.rules, [...viewPointer(v), "rules"]));
-        return { rules: [...rules.values()], overrides, recommended, optional: v.extends.flatMap((x) => builtIn.get(x) ?? []), apis: [] };
+        return { rules: [...rules.values()], overrides, recommended, optional, apis: [] };
       });
       for (const api of config.apis) {
         const r = compileLayer(api.rules ?? {}, ["apis", api.id, "rules"]);
         const spec: { -readonly [K in keyof ApiSpec]: ApiSpec[K] } = { id: api.id };
         if (api.format !== undefined) spec.format = api.format;
         if (api.entry !== undefined) spec.entry = api.entry;
+        if (api.kong !== undefined) spec.companions = api.kong;
         if (api.files !== undefined) {
           const base = pathOf(config.root);
           const matchers = api.files.map((g) => globRegex(joinPath(base, g)));

@@ -1,4 +1,4 @@
 # The rules for APIs that go to Kong: what it refuses, and what it ignores without a message
 extends: [apiward:kong]
 apis:
-  orders-gateway: { entry: gateway.yaml }
+  orders-gateway: { entry: gateway.yaml, kong: [kong/plugins.yaml] }

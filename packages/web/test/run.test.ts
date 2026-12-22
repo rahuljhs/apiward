@@ -82,6 +82,17 @@ apis: { gateway: { entry: g.yaml, ruleset: gw }, pets: { entry: p.yaml } }
     assert.ok(of("pets").has("acme") && !of("pets").has("kong"));
   });
 
+  it("checks the plugin files that an API names", async () => {
+    const files = folder(join(SAMPLES, "kong"));
+    const out = await check(files);
+    assert.deepEqual([out.configErrors, out.notes], [[], []]);
+    assert.ok(out.issues.some((i) => i.path === "kong/plugins.yaml" && i.ruleId === "kong/plugin-scope" && i.message.includes('did you mean "orders"?')));
+    const config = files[".apiward.yaml"] as string;
+    assert.deepEqual((await check({ ...files, ".apiward.yaml": config.replace("extends: [apiward:kong]", "extends: []") })).notes, ["apis.orders-gateway.kong does nothing without apiward:kong in extends"]);
+    const { "kong/plugins.yaml": _plugins, ...without } = files;
+    assert.match((await check(without)).apis[0]?.toolErrors.join() ?? "", /file not found: .*kong\/plugins\.yaml/);
+  });
+
   const OWNER = "rules:\n  must-have-owner: { given: $.info, severity: error, then: { field: x-owner, function: truthy } }\n";
 
   it("uses the Spectral ruleset next to the specs", async () => {

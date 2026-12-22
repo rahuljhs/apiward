@@ -1,0 +1,10 @@
+# Plugins that aren't in the description: a decK file, deployed together with it
+_format_version: "3.0"
+plugins:
+  - name: correlation-id
+    config: { header_name: X-Request-Id }
+  - name: key-auth
+    route: orders_createorder
+    config: { key_names: [X-Api-Key] }
+  - name: cors
+    service: order
