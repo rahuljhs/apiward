@@ -20,4 +20,4 @@ Teams use Apiward to decide whether an API change may ship. The worst failures a
 
 - What CI checks already: types, dependency rules, generated docs, performance budgets.
 - Style and naming, unless it misleads. Five of those at most, marked as nits.
-- `vendor/`, which is copied from the official test suites.
+- Files in `vendor/` that are copied from other projects. Do review changes to `expected.json` and `manifest.json` in `vendor/projects` and `vendor/openapi-history`: they record what Apiward should report and on what, and pull request CI doesn't replay them. A count that drops may be a miss.

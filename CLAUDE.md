@@ -20,4 +20,4 @@
 
 ## Review
 
-Before merging a change to product code (`packages/`, `action/`) or to the release workflow, run `/code-review` on the pull request and fix what it confirms. [REVIEW.md](REVIEW.md) says what matters. Merging a release publishes to npm, the Marketplace and the image registry, and a published version can't be taken back.
+Before merging a change to product code (`packages/`, `action/`) or to the release workflow, run `/code-review` on the pull request and fix what it confirms. [REVIEW.md](REVIEW.md) says what matters. Finish reviews before you run `npm run release`: its pull request merges itself when CI passes. That publishes to npm, the Marketplace and the image registry, and a published version can't be taken back.
