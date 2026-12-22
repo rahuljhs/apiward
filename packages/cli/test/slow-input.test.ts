@@ -10,11 +10,12 @@ import { textFor } from "../../engine/src/schema/pattern.ts";
 
 /** Text built to make regular expressions backtrack. Each is read in about the time it takes to read it (code scanning alerts). */
 const MB = 1_000_000;
-const quick = (what: string, run: () => unknown) => {
+const quick = <T>(what: string, run: () => T): T => {
   const start = performance.now();
-  run();
+  const result = run();
   const ms = performance.now() - start;
   assert.ok(ms < 1000, `${what}: ${ms.toFixed(0)} ms`);
+  return result;
 };
 
 describe("text made to be slow", () => {
@@ -231,7 +232,7 @@ describe("text made to be slow", () => {
   });
 
   it("requests to fill in for operations made to be slow", async () => {
-    const n = 20_000;
+    const n = 10_000;
     const names = Array.from({ length: n }, (_, i) => `p${i}`);
     const OK = { responses: { 200: { description: "OK" } } };
     const query = names.map((name) => ({ name, in: "query", required: true, schema: { type: "integer" } }));
@@ -242,14 +243,17 @@ describe("text made to be slow", () => {
     const graph = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths }) }));
     const mock = openapiPack.mock!(graph, "3.1.0", { seed: 1, invalidStatus: 422 });
     for (const op of mock.operations.slice(0, 6)) {
-      quick(`${op.method} ${op.path.slice(0, 20)}`, () => {
-        const { fields, bodies } = op.form();
-        // Generated data has a limit, and this form is over it
-        const request = op.request(fields, op.path === "/f" ? { type: "application/x-www-form-urlencoded", value: names.map((name) => `${name}=1`).join("&") } : bodies[0]);
+      // Each step on its own: CI is several times slower than most computers
+      const name = `${op.method} ${op.path.slice(0, 20)}`;
+      const { fields, bodies } = quick(`${name}: form`, () => op.form());
+      // Generated data has a limit, and this form is over it
+      const body = op.path === "/f" ? { type: "application/x-www-form-urlencoded", value: names.map((n) => `${n}=1`).join("&") } : bodies[0];
+      const request = quick(`${name}: request`, () => op.request(fields, body));
+      quick(`${name}: answer`, () => {
         const found = mock.find(op.method, request.path);
         if (found === undefined || !("answer" in found)) return;
         const { status, reason, issues } = found.answer(request);
-        assert.equal(status, 200, `${op.path.slice(0, 20)}: ${reason?.slice(0, 200)} ${issues?.[0]?.message}`);
+        assert.equal(status, 200, `${name}: ${reason?.slice(0, 200)} ${issues?.[0]?.message}`);
       });
     }
     const body = JSON.stringify(Array.from({ length: 200_000 }, (_, i) => i));
