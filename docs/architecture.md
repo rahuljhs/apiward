@@ -65,7 +65,7 @@ apiward/
 │   ├── format-openapi/  # OpenAPI 2.0/3.0/3.1/3.2: types, $ref resolution, compliance, change catalog
 │   ├── format-asyncapi/ # (later) reuses syntax/ and schema/
 │   ├── format-graphql/  # (later) own SDL parser, types, compliance, change catalog
-│   ├── mock/            # (after v1.2) @apiward/mock: mock server + validation proxy (node:http)
+│   ├── mock/            # @apiward/mock: mock server (node:http); the validation proxy is planned
 │   ├── cli/             # @apiward/cli: NodeHost, commands, watch, single binary
 │   ├── lsp/             # @apiward/lsp: hand-written JSON-RPC + LSP subset
 │   ├── vscode/          # VS Code extension (thin LSP client)
@@ -191,7 +191,7 @@ interface FormatPack {
   compliance(version: string): Rule[];          // locked, cited
   diff: ChangeCatalog;                          // change kinds + direction rules
   printer?: SourceEditor;                       // source-preserving edits for quick fixes
-  mock?: MockCapability;                        // optional: route matching, response selection (ADR 0008)
+  mock?(graph, version, options): ApiMock;      // optional: route matching, response selection (ADR 0008)
 }
 ```
 
@@ -239,21 +239,24 @@ Mocking is a separate package, `@apiward/mock`, that the CLI loads only for `api
 ```
                        ┌──────────────── @apiward/mock ────────────────┐
  client ──request──▶   │ route match (format pack mock capability)      │
-                       │   → validateInstance(request) ── issues ──▶ 422 problem+json
-                       │   → pick response: Prefer header → example → generateExample(seed)
-                       │   → validateInstance(response) ── never serve invalid
+                       │   → validate(request) ── issues ──▶ 422 problem+json
+                       │   → pick response: Prefer header → example → generate(seed)
+                       │   → validate(response) ── never serve invalid
  client ◀─response──   │   + Deprecation / Sunset headers from API lineage │
                        └────────────────────────────────────────────────┘
 
- Proxy mode:  client ──▶ apiward mock --proxy ──▶ real upstream
+ Proxy mode (planned):  client ──▶ apiward mock --proxy ──▶ real upstream
                           validates both directions, reports issues, never alters traffic
 ```
 
-Engine APIs it depends on (public from v1.0, NFR-EXT-4):
+What the engine gives it (`packages/engine/src/schema/generate.ts` and `mock.ts`):
 
 ```ts
-generateExample(schema: SchemaRef, opts: { seed: number; prefer?: "examples" | "generated" }): unknown;
-validateInstance(schema: SchemaRef, value: unknown, opts?: { direction: "input" | "output" }): Issue[];
+class Schemas {                                    // the schemas of one API
+  generate(schema: SchemaAt, options: { seed: number; prefer?: "examples" | "generated"; direction?: "input" | "output" }): { value; errors };
+  validate(schema: SchemaAt, value: unknown, direction?: "input" | "output"): SchemaError[];
+}
+interface FormatPack { mock?(graph, version, options): ApiMock }   // finds the operation for a request, and answers
 ```
 
 `direction` matters because `readOnly` properties are not allowed in requests and `writeOnly` properties are not allowed in responses. The same direction model drives breaking-change classification (§3.6).

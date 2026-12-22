@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-17
+- Built so far: the mock server (FR-MOCK-1 to 8). The proxy and everything after it is planned.
 
 ## Context
 

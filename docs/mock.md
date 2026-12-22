@@ -1,0 +1,71 @@
+# Mocks
+
+`apiward mock` starts an HTTP server that answers as an OpenAPI description says, before the real API exists. It uses the same checks as `apiward check`: what the mock accepts is what the contract allows.
+
+```bash
+npx apiward mock openapi.yaml       # one file
+npx apiward mock                    # all OpenAPI APIs in .apiward.yaml
+npx apiward mock orders-v2          # one of them
+```
+
+```
+Apiward 0.32.0 mocks on http://127.0.0.1:4010
+  openapi: http://127.0.0.1:4010/v1 (12 operations)
+GET /v1/orders 200 4 ms
+POST /v1/orders 422 1 ms: 1 problem in the request for POST /orders
+  ✖ The body at /quantity: must be integer (got string)  mock/body-valid
+```
+
+It works for Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2. When you save a description, the mock uses the new one. If that has a mistake, it says so and keeps the last good one.
+
+## What it answers
+
+1. The first example of the response, if there is one.
+2. Otherwise data made from the schema. The same `--seed` always gives the same data.
+
+Without a wish, it answers with the first `2xx` response. The client can ask for something else:
+
+| Header | In the query | |
+|---|---|---|
+| `Prefer: code=404` | `?__code=404` | This response |
+| `Prefer: example=empty` | `?__example=empty` | The example with this name |
+| `Prefer: dynamic=true` | `?__dynamic=true` | Generated data, also when there is an example |
+
+They can be combined: `Prefer: code=404, example=gone`. If you ask for an error (400 or higher), you get it whatever the request is like.
+
+The `Accept` header chooses the media type.
+
+## When something breaks the contract
+
+- **A request** that doesn't match gets `422` with a list of the problems, as `application/problem+json`. `--invalid-status 400` changes the status. Path, query, header and cookie parameters are checked, and bodies in JSON, plain text and URL-encoded forms.
+- **Missing credentials** get the contract's own `401` or `403` response, or a problem if it has none. The mock can't know whether credentials are right, so any will do.
+- **An example that doesn't match its schema** gets `500` with the reason. A wrong example would teach clients the wrong contract. `apiward check` finds these too (`examples-valid`).
+
+## Several APIs
+
+Each API is at the path of its servers: `https://api.example.com/v1` becomes `/v1`. If two APIs have the same path, both get their name in front: `/orders/v1` and `/billing/v1`. The addresses are shown when the mock starts.
+
+An API with `status: deprecated` in [`.apiward.yaml`](configuration.md) sends a `Deprecation` header, and `Sunset` if it has a `sunset` date. The date in `Deprecation` is always `@0` (1970), because the config doesn't say since when. APIs with `status: retired` are left out unless you name them.
+
+## Options
+
+| Option | |
+|---|---|
+| `--port <number>` | Default: 4010 |
+| `--host <address>` | Default: `127.0.0.1`, which only this computer can reach. In a container, use `0.0.0.0` |
+| `--seed <number>` | Default: 1 |
+| `--invalid-status <400-499>` | Default: 422 |
+| `--max-body <MB>` | Default: 10 |
+| `--config <file\|folder>` | Use this config instead of searching for `.apiward.yaml` |
+
+Web pages from `localhost` can call the mock (CORS). Pages from elsewhere can't read its answers. The log has no queries, headers or bodies, as they can have credentials.
+
+## What it doesn't do
+
+- GraphQL.
+- Remember anything: what you `POST` can't be read back.
+- Look into multipart forms and binary bodies, or XML that it receives.
+- Write XML from a schema. Give the response an example that is the XML text.
+- Make text for patterns with lookaheads, `\b`, `\p{…}` or back references. Give the schema an example.
+- Use the `servers` of a single path or operation.
+- Forward requests to a real API and check them. That is planned.
