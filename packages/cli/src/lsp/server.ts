@@ -6,7 +6,7 @@ import { openapiPack } from "@apiward/format-openapi";
 import { ConfigProblem, findConfig, readConfig, type ProjectRun } from "../project.ts";
 import { builtInRules, host as disk, notesOf, packs, prepare, today, VERSION, withProjectRules, type View } from "../runner.ts";
 import { sandboxUnsupported } from "../sandbox/index.ts";
-import { findBase } from "../base.ts";
+import { baseState, findBase, type Base } from "../base.ts";
 import { accepting } from "./accept.ts";
 import { Baseline } from "./breaking.ts";
 import { readMessages, writeMessage, type Message } from "./rpc.ts";
@@ -45,6 +45,8 @@ interface Unit {
   readonly apis: Map<string, { readonly reads: Set<string>; readonly found: Found; readonly issues: readonly Issue[] }>;
   /** What breaking changes are measured against. */
   baseline?: Baseline;
+  /** Where git's branches were when `baseline` was found. */
+  baseState?: string;
   /** APIs that are gone, shown in the configuration. */
   removed?: Found;
   /** Files with diagnostics in the editor now. */
@@ -285,6 +287,7 @@ export class Server {
       for (const n of notesOf(unit.views)) this.log(2, n);
       unit.apis.clear();
       delete unit.baseline;
+      delete unit.baseState;
       what = "all";
     }
     const { config, views } = unit;
@@ -325,7 +328,18 @@ export class Server {
     // Git runs programs that a repository's own settings name, so not in a folder that isn't trusted
     if (this.compareWith === "off" || !this.trusted) return false;
     const cwd = dirname(fileURLToPath(config.uri));
-    const base = await findBase(cwd, this.compareWith);
+    let base: Base | undefined;
+    try {
+      // Asked before each check, so this must be quick
+      const state = await baseState(cwd, this.compareWith);
+      if (state !== undefined && state === unit.baseState) return false;
+      delete unit.baseState;
+      base = await findBase(cwd, this.compareWith);
+      if (state !== undefined) unit.baseState = state;
+    } catch (err) {
+      this.log(2, `git couldn't be asked what to compare with: ${(err as Error).message}`);
+      return false; // what was known stays, and the next check asks again
+    }
     if (base?.sha === unit.baseline?.base.sha) return false;
     delete unit.baseline;
     delete unit.removed;
@@ -410,6 +424,7 @@ export class Server {
     }
     delete unit.views;
     delete unit.baseline;
+    delete unit.baseState;
     delete unit.removed;
     unit.apis.clear();
     this.publish(unit, found);
