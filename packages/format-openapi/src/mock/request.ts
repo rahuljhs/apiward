@@ -10,7 +10,7 @@ import { decoded } from "./route.ts";
 export const PREFERENCES = ["__code", "__example", "__dynamic"];
 const MOST_ISSUES = 20;
 
-interface Parameter {
+export interface Parameter {
   readonly place: Place;
   readonly name: string;
   readonly in: string;
@@ -25,8 +25,8 @@ export interface Media {
 export class RequestCheck {
   private readonly places: Places;
   private readonly family: Family;
-  private readonly parameters: readonly Parameter[];
-  private readonly body: { readonly required: boolean; readonly media: readonly Media[] } | undefined;
+  readonly parameters: readonly Parameter[];
+  readonly body: { readonly required: boolean; readonly media: readonly Media[] } | undefined;
 
   constructor(places: Places, family: Family, item: Place, operation: Place) {
     this.places = places;
@@ -51,15 +51,19 @@ export class RequestCheck {
   }
 
   issues(request: MockRequest, path: ReadonlyMap<string, string>): MockIssue[] {
+    return [...this.parameterIssues(request, path), ...this.bodyIssues(request.body, mediaType(request.headers["content-type"]))].slice(0, MOST_ISSUES);
+  }
+
+  parameterIssues(request: MockRequest, path: ReadonlyMap<string, string>): MockIssue[] {
     const out: MockIssue[] = [];
-    const query = pairsOf(request.query).filter(([name]) => !PREFERENCES.includes(name));
-    const cookies = pairsOf(request.headers["cookie"] ?? "", ";");
+    const query = new Sent(pairsOf(request.query).filter(([name]) => !PREFERENCES.includes(name)));
+    const cookies = new Sent(pairsOf(request.headers["cookie"] ?? "", ";"));
     const type = mediaType(request.headers["content-type"]);
-    const form = this.family === "2.0" && type === "application/x-www-form-urlencoded" ? pairsOf(request.body) : undefined;
+    const form = this.family === "2.0" && type === "application/x-www-form-urlencoded" ? new Sent(pairsOf(request.body)) : undefined;
     for (const p of this.parameters) {
       if (p.in === "body" || (p.in === "formData" && form === undefined && request.body !== "")) continue; // files and such aren't looked into
       const sent = p.in === "path" ? path.get(p.name) : p.in === "header" ? request.headers[p.name.toLowerCase()] : undefined;
-      const pairs = p.in === "query" ? query : p.in === "cookie" ? cookies : p.in === "formData" ? (form ?? []) : undefined;
+      const pairs = p.in === "query" ? query : p.in === "cookie" ? cookies : p.in === "formData" ? (form ?? NOTHING) : undefined;
       const read = p.in === "querystring" ? this.wholeQuery(p, request.query) : pairs !== undefined ? this.pairs(p, pairs) : sent === undefined ? "missing" : this.single(p, sent);
       const where = { in: p.in, name: p.name };
       const label = p.in === "querystring" ? "The query" : p.in === "formData" ? `Form field "${p.name}"` : p.in === "header" ? `Header "${p.name}"` : p.in === "cookie" ? `Cookie "${p.name}"` : `${p.in === "path" ? "Path" : "Query"} parameter "${p.name}"`;
@@ -68,8 +72,7 @@ export class RequestCheck {
       } else if (read !== "unchecked") for (const e of read.errors) out.push({ ruleId: "mock/parameter-valid", severity: "error", message: about(label, e), ...where, ...at(e) });
       if (out.length >= MOST_ISSUES) return out.slice(0, MOST_ISSUES);
     }
-    out.push(...this.bodyIssues(request.body, type));
-    return out.slice(0, MOST_ISSUES);
+    return out;
   }
 
   private schemaOf(p: Parameter): Place | undefined {
@@ -110,7 +113,10 @@ export class RequestCheck {
     if (style === "label") value = sent.replace(/^\./, "");
     if (style === "matrix") value = sent.startsWith(`;${p.name}=`) ? sent.slice(p.name.length + 2) : sent;
     if (types.has("array")) {
-      const separator = this.family === "2.0" ? this.separator(p) : style === "label" && explode ? "." : style === "matrix" && explode ? `;${p.name}=` : ",";
+      const old = this.family === "2.0" ? this.separator(p) : ",";
+      // Spaces and such can only be there encoded
+      if (old !== ",") return list(schemas, schema, decode(value).split(old));
+      const separator = this.family === "2.0" ? "," : style === "label" && explode ? "." : style === "matrix" && explode ? `;${p.name}=` : ",";
       return list(schemas, schema, value.split(separator).map(decode));
     }
     if (types.has("object")) {
@@ -127,11 +133,11 @@ export class RequestCheck {
   }
 
   /** From the query, cookies or a form. */
-  private pairs(p: Parameter, pairs: Pairs): Read | "missing" | "unchecked" {
+  private pairs(p: Parameter, pairs: Sent): Read | "missing" | "unchecked" {
     const schema = this.schemaOf(p);
     if (schema === undefined) {
-      const first = pairs.find(([name]) => name === p.name);
-      return first === undefined ? "missing" : this.content(p, first[1]);
+      const [first] = pairs.of(p.name);
+      return first === undefined ? "missing" : this.content(p, first);
     }
     const old = this.family === "2.0";
     const style = text(p.place, "style") ?? "form";
@@ -150,20 +156,20 @@ export class RequestCheck {
     );
   }
 
-  private styled({ name, schema, style, explode, separator, empty, decode }: Styled, pairs: Pairs): Read | "missing" | "unchecked" {
+  private styled({ name, schema, style, explode, separator, empty, decode }: Styled, pairs: Sent): Read | "missing" | "unchecked" {
     const { schemas } = this.places;
     const { types, properties } = schemas.shape(schema);
     if (style === "deepObject") {
-      const inside = pairs.filter(([n]) => n.startsWith(`${name}[`) && n.endsWith("]")).map(([n, value]) => [n.slice(name.length + 1, -1), value] as const);
+      const inside = pairs.inside(name).filter(([n]) => n.endsWith("]")).map(([n, value]) => [n.slice(name.length + 1, -1), value] as const);
       // OpenAPI doesn't say how lists and deeper ones are written
       if (inside.length > 0 && (!types.has("object") || inside.some(([n]) => /[[\]]/.test(n)))) return "unchecked";
       if (types.has("object")) return inside.length === 0 ? "missing" : record(schemas, schema, grouped(inside));
     }
     if (types.has("object") && explode) {
-      const fields = pairs.filter(([n]) => properties.has(n));
+      const fields = properties.size < pairs.all.length ? [...properties.keys()].flatMap((n) => pairs.of(n).map((v) => [n, v] as const)) : pairs.all.filter(([n]) => properties.has(n));
       return fields.length === 0 ? (properties.size === 0 ? "unchecked" : "missing") : record(schemas, schema, grouped(fields, decode));
     }
-    const mine = pairs.filter(([n]) => n === name).map(([, value]) => value);
+    const mine = pairs.of(name);
     const [first] = mine;
     if (first === undefined) return "missing";
     if (first === "" && mine.length === 1 && empty) return "unchecked";
@@ -177,7 +183,8 @@ export class RequestCheck {
   }
 
   /** A form, with each field as `encoding` says. Undefined when a field can't be read. */
-  private form(media: Place, schema: Place, pairs: Pairs): Read | undefined {
+  private form(media: Place, schema: Place, all: Pairs): Read | undefined {
+    const pairs = new Sent(all);
     const { schemas } = this.places;
     const { properties } = schemas.shape(schema);
     const encoding = this.places.at(media, "encoding");
@@ -193,22 +200,22 @@ export class RequestCheck {
       const complex = types.has("object") || (types.has("array") && items !== undefined && schemas.shape(items).types.has("object"));
       let read: Read | "missing" | "unchecked";
       if (!styled && (complex || (type !== undefined && isJson(type)))) {
-        const mine = pairs.filter(([n]) => n === name).map(([, v]) => jsonValue(plain(v)));
+        const mine = pairs.of(name).map((v) => jsonValue(plain(v)));
         if (mine.some((v) => v === undefined)) return undefined;
         // A list is several fields, or one with all of it
-        const all = mine.map((v) => (v as { value: unknown }).value);
-        read = all.length === 0 ? "missing" : { value: types.has("array") && !(all.length === 1 && Array.isArray(all[0])) ? all : all[0], errors: [] };
+        const values = mine.map((v) => (v as { value: unknown }).value);
+        read = values.length === 0 ? "missing" : { value: types.has("array") && !(values.length === 1 && Array.isArray(values[0])) ? values : values[0], errors: [] };
       } else {
         const s = style ?? "form";
         read = this.styled({ name, schema: property, style: s, explode: explode ?? s === "form", separator: separatorOf(s), empty: false, decode: plain }, pairs);
-        if (read !== "missing" && types.has("object")) for (const n of s === "deepObject" ? pairs.map(([n]) => n).filter((n) => n.startsWith(`${name}[`)) : inner.keys()) used.add(n);
+        if (read !== "missing" && types.has("object")) for (const n of s === "deepObject" ? pairs.inside(name).map(([n]) => n) : inner.keys()) used.add(n);
       }
       if (read === "unchecked") return undefined;
       if (read === "missing") continue;
       used.add(name);
       value.set(name, read.value);
     }
-    for (const [name, texts] of grouped(pairs)) if (!used.has(name) && !value.has(name)) value.set(name, texts.length === 1 ? texts[0] : texts);
+    for (const [name, texts] of grouped(all)) if (!used.has(name) && !value.has(name)) value.set(name, texts.length === 1 ? texts[0] : texts);
     const whole = Object.fromEntries(value);
     return { value: whole, errors: schemas.validate(schema, whole, "input") };
   }
@@ -232,6 +239,43 @@ export class RequestCheck {
     return (read?.errors ?? []).map((e) => issue("body-valid", about("The body", e), at(e)));
   }
 }
+
+/** What was sent, found by its name: there can be as many parameters as pairs. */
+class Sent {
+  readonly all: Pairs;
+  private readonly named = new Map<string, string[]>();
+  /** By the part before a `[`. */
+  private readonly nested = new Map<string, (readonly [string, string])[]>();
+
+  constructor(all: Pairs) {
+    this.all = all;
+    for (const pair of all) {
+      const [name, value] = pair;
+      const same = this.named.get(name);
+      if (same === undefined) this.named.set(name, [value]);
+      else same.push(value);
+      const at = name.indexOf("[");
+      if (at === -1) continue;
+      const owner = name.slice(0, at);
+      const others = this.nested.get(owner);
+      if (others === undefined) this.nested.set(owner, [pair]);
+      else others.push(pair);
+    }
+  }
+
+  /** Values, not decoded. */
+  of(name: string): readonly string[] {
+    return this.named.get(name) ?? [];
+  }
+
+  /** `name[…]=…` */
+  inside(name: string): Pairs {
+    // A name can have a bracket itself
+    return name.includes("[") ? this.all.filter(([n]) => n.startsWith(`${name}[`)) : (this.nested.get(name) ?? []);
+  }
+}
+
+const NOTHING = new Sent([]);
 
 interface Styled {
   readonly name: string;

@@ -1,8 +1,10 @@
 /** Runs the engine off the main thread. Messages: { id, input, old? } → { id, ok, output | oldError | error }, and { id, fix } → { id, ok, edit? }. A fix is one of the latest output.
- * { id, fixAll: input } → { id, ok, all | error }. { id, upgrade: { input, apis, to } } → { id, ok, upgraded | error }. */
+ * { id, fixAll: input } → { id, ok, all | error }. { id, upgrade: { input, apis, to } } → { id, ok, upgraded | error }.
+ * { id, mock: { list } | { form } | { send } } → { id, ok, apis | form | sent | error }, about what was checked last. */
 import { RULE_FUNCTIONS } from "@apiward/engine";
 import { graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
+import { prepareMocks, type Mocks, type MockSend } from "./mock.ts";
 import { fixEdit, fixEverything, prepareOld, run, upgradeEverything, type ApiSummary, type OldVersion, type PreparedOld, type RunInput, type RunOutput } from "./run.ts";
 
 interface Request {
@@ -24,15 +26,23 @@ interface UpgradeRequest {
   readonly upgrade: { readonly input: RunInput; readonly apis: readonly ApiSummary[]; readonly to: string };
 }
 
+interface MockRequest {
+  readonly id: number;
+  readonly mock: { readonly list?: true; readonly form?: { readonly api: string; readonly operation: number }; readonly send?: MockSend };
+}
+
 const scope = self as unknown as {
   postMessage(message: unknown): void;
-  onmessage: ((event: MessageEvent<Request | FixRequest | UpgradeRequest | { readonly id: number; readonly fixAll: RunInput }>) => void) | null;
+  onmessage: ((event: MessageEvent<Request | FixRequest | UpgradeRequest | MockRequest | { readonly id: number; readonly fixAll: RunInput }>) => void) | null;
 };
 
 const packs = [openapiPack, graphqlPack];
 let kept: { readonly id: number; readonly old: Promise<PreparedOld> } | undefined;
 
 let latest: RunOutput | undefined;
+let latestInput: RunInput | undefined;
+/** Made when they are first needed. */
+let mocks: Promise<Mocks> | undefined;
 
 scope.onmessage = async (event) => {
   if ("fix" in event.data) {
@@ -56,6 +66,16 @@ scope.onmessage = async (event) => {
       return scope.postMessage({ id, ok: false, error: err instanceof Error ? err.message : String(err) });
     }
   }
+  if ("mock" in event.data) {
+    const { id, mock } = event.data;
+    try {
+      if (latest === undefined || latestInput === undefined) throw new Error("Nothing was checked yet");
+      const { apis, form, send } = await (mocks ??= prepareMocks(latestInput, latest.apis, packs, latest.fetched));
+      return scope.postMessage({ id, ok: true, ...(mock.list ? { apis } : {}), ...(mock.form ? { form: form(mock.form.api, mock.form.operation) } : {}), ...(mock.send ? { sent: send(mock.send) } : {}) });
+    } catch (err) {
+      return scope.postMessage({ id, ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
   const { id, input, version, oldId, old } = event.data;
   if (oldId !== undefined && old !== undefined) kept = { id: oldId, old: prepareOld(old, packs) };
   const comparing = oldId !== undefined && kept?.id === oldId ? kept.old : undefined;
@@ -69,6 +89,8 @@ scope.onmessage = async (event) => {
   try {
     const output = await run(input, packs, version, prepared);
     latest = output;
+    latestInput = input;
+    mocks = undefined;
     scope.postMessage({ id, ok: true, output, oldError });
   } catch (err) {
     scope.postMessage({ id, ok: false, error: err instanceof Error ? (err.stack ?? err.message) : String(err) });

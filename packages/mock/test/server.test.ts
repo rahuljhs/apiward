@@ -8,7 +8,7 @@ import { createMockServer, isLocal, mountsOf, type MockApi } from "../src/index.
 const answer = (over: Partial<MockAnswer> = {}): MockAnswer => ({ status: 200, headers: { "content-type": "text/plain" }, body: "hé", ...over });
 /** An API with GET and POST at one path. */
 const api = (id: string, bases: string[], path = "/a", reply: (r: MockRequest) => MockAnswer = () => answer({ body: id }), more: Partial<MockApi> = {}): MockApi => {
-  const mock: ApiMock = { operations: 2, bases, problems: [], find: (method, p) => (p !== path ? undefined : ["GET", "HEAD", "POST"].includes(method) ? { label: `${method} ${p}`, answer: reply } : { allow: ["GET", "HEAD", "POST"] }) };
+  const mock: ApiMock = { operations: [], bases, problems: [], find: (method, p) => (p !== path ? undefined : ["GET", "HEAD", "POST"].includes(method) ? { label: `${method} ${p}`, answer: reply } : { allow: ["GET", "HEAD", "POST"] }) };
   return { id, mock, deprecated: false, ...more };
 };
 const servers: { close(): void; closeAllConnections(): void }[] = [];
@@ -110,7 +110,7 @@ describe("mock server", () => {
 
   it("answers a browser's question before a request itself, not with the API's OPTIONS", async () => {
     const asks = { origin: "http://localhost:3000", "access-control-request-method": "POST" };
-    const mock: ApiMock = { operations: 1, bases: [""], problems: [], find: () => ({ label: "OPTIONS /a", answer: () => answer({ status: 401 }) }) };
+    const mock: ApiMock = { operations: [], bases: [""], problems: [], find: () => ({ label: "OPTIONS /a", answer: () => answer({ status: 401 }) }) };
     const { call } = await start([{ id: "a", mock, deprecated: false }]);
     assert.equal((await call("OPTIONS", "/a", asks)).status, 204);
     assert.equal((await call("OPTIONS", "/a", { ...asks, origin: "https://evil.com" })).status, 401);

@@ -1,8 +1,8 @@
 /** Chooses what an operation answers: its examples, or data made from the schema. */
-import type { MockAnswer, MockIssue, MockRequest, SchemaError } from "@apiward/engine";
+import type { MockAnswer, MockForm, MockIssue, MockRequest, SchemaError } from "@apiward/engine";
 import { isJson } from "../rules/util.ts";
 import type { Family } from "../types.ts";
-import { isObj, pointerText, step, type Place, type Places } from "./place.ts";
+import { isObj, pointerText, step, text, type Place, type Places } from "./place.ts";
 import { pairsOf, plain } from "./read.ts";
 import { covers, mediaType, PREFERENCES, strings, type Media } from "./request.ts";
 
@@ -69,6 +69,26 @@ export class Responses {
 
   has(status: number): boolean {
     return this.all.has(String(status));
+  }
+
+  /** What can be asked for. */
+  choices(): MockForm["responses"] {
+    const taken = new Set(this.all.keys());
+    const free = (from: number) => {
+      let code = from;
+      while (taken.has(String(code)) && code < from + 99) code++;
+      return code;
+    };
+    const good = [...taken].some((k) => k.startsWith("2"));
+    // One that gets this response, and not that of a range
+    const other = (good ? [500, 400, 300, 200] : [200, 500, 400, 300]).filter((c) => !taken.has(`${c / 100}XX`)).map(free)[0];
+    return [...this.all].flatMap(([name, place]) => {
+      const code = /^[2-5]\d\d$/.test(name) ? Number(name) : /^[2-5]XX$/.test(name) ? free(Number(`${name[0]}00`)) : name === "default" ? other : undefined;
+      if (code === undefined) return [];
+      const about = text(place, "description");
+      const examples = this.family === "2.0" ? [] : [...new Set(this.media(place).flatMap((m) => this.examples(m.place).flatMap((e) => e.name ?? [])))];
+      return [{ name, code, ...(about !== undefined ? { about } : {}), examples }];
+    });
   }
 
   answer(request: MockRequest, wanted: Wanted): MockAnswer {
@@ -185,6 +205,8 @@ export class Responses {
       const pointer = pointerText(e.instancePointer);
       return { ruleId: "mock/response-valid", severity: "error", message: `${given ? "The example" : "The generated value"}${pointer === "" ? "" : ` at ${pointer}`}: ${e.message}`, ...where, ...(pointer === "" ? {} : { pointer }) };
     });
+    const lost = errors.find((e) => e.keyword === "$ref");
+    if (lost !== undefined) return problem(500, "The mock can't answer", `the schema of ${what} has a reference that leads nowhere`, { issues });
     return problem(500, "The mock can't answer", given ? `the example for ${what} doesn't match its schema; correct one of them, or ask for generated data with "Prefer: dynamic=true"` : `Apiward can't make data that matches the schema of ${what}; add an example`, { issues });
   }
 }

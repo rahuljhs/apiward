@@ -2,6 +2,8 @@
  * Playground UI. Everything that touches the page lives here; checks run in
  * worker.ts. User content is only ever put on the page with textContent.
  */
+import { h } from "./dom.ts";
+import { MockPanel, type MockAsk } from "./mock-panel.ts";
 import type { FixEdit, OldVersion, PlainChange, PlainIssue, RunInput, RunOutput, Upgraded } from "./run.ts";
 
 const VERSION = document.querySelector<HTMLMetaElement>('meta[name="apiward-version"]')?.content ?? "dev";
@@ -31,7 +33,7 @@ interface State {
   old?: { id: number; name: string; version: OldVersion };
   oldError?: string;
   mode: "check" | "compare";
-  tab: "problems" | "changes";
+  tab: "problems" | "changes" | "mock";
   /** What "Fix all" did, until the files change again. */
   fixed?: { before: Record<string, string>; list: FixedAll["fixed"] };
   /** What an upgrade did. `undo` is gone once the files are edited, as it would take that back too. */
@@ -92,6 +94,8 @@ const el = {
   tabs: $("tabs"),
   tabChanges: $("tab-changes"),
   tabProblems: $("tab-problems"),
+  tabMock: $("tab-mock"),
+  mock: $("mock"),
   changeFilters: $("change-filters"),
   issueFilters: $("issue-filters"),
   fixAll: $("fix-all"),
@@ -102,16 +106,6 @@ const el = {
   upgraded: $("upgraded"),
   download: $<HTMLButtonElement>("download"),
 };
-
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, string> = {}, ...children: (Node | string | undefined | false)[]) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (k === "class") node.className = v;
-    else node.setAttribute(k, v);
-  }
-  for (const c of children) if (c !== undefined && c !== false) node.append(c);
-  return node;
-}
 
 function toast(message: string) {
   el.toast.textContent = message;
@@ -148,6 +142,19 @@ worker.onerror = (e) => {
   reload.addEventListener("click", () => location.reload());
   el.problems.replaceChildren(h("div", { class: "problem err", role: "alert" }, h("strong", {}, "The checker could not start, so nothing was checked. "), "Reload the page to load it again. ", reload, ...(e.message ? [h("pre", {}, e.message)] : [])));
 };
+
+const mockAsk = ((mock: object) =>
+  new Promise((resolve) => {
+    const id = nextId++;
+    pending.set(id, resolve as (r: Reply) => void);
+    worker.postMessage({ id, mock });
+  })) as unknown as MockAsk;
+const mockPanel = new MockPanel(el.mock, mockAsk, (api) => {
+  const entry = state.output?.configUsed ? "" : (state.output?.apis.find((a) => a.format === "openapi" && (api === undefined || a.id === api))?.entry ?? "");
+  return `npx apiward mock${entry === "" ? "" : ` ${/^[\w./-]+$/.test(entry) && !entry.startsWith("-") ? entry : "openapi.yaml"}`}`;
+});
+/** Only what is OpenAPI can be mocked, and a comparison is about something else. */
+const canMock = () => state.mode === "check" && (state.output?.apis.some((a) => a.format === "openapi") ?? false);
 
 let timer = 0;
 function schedule(delay = 250) {
@@ -192,9 +199,11 @@ async function runCheck() {
     renderTree();
     renderEditor();
   }
+  if (state.tab === "mock" && !canMock()) state.tab = "problems";
   renderResults();
   renderTree();
   renderGutter();
+  if (state.tab === "mock") void mockPanel.refresh();
   const total = Object.keys(state.files).length;
   el.status.textContent = total === 0 ? "Load a spec to check it" : `Checked ${plural(total, "file")} in ${result.output.ms} ms${result.output.configUsed ? " · using .apiward.yaml" : ""}`;
 }
@@ -206,6 +215,7 @@ function load(files: Record<string, string>, options: { url?: string; select?: s
   for (const b of document.querySelectorAll<HTMLElement>("[data-sample]")) b.setAttribute("aria-current", String(b.dataset["sample"] === options.sample));
   delete state.fixed;
   delete state.upgraded;
+  mockPanel.reset();
   state.files = stripCommonFolder(files);
   if (options.url !== undefined) state.url = options.url;
   else delete state.url;
@@ -314,7 +324,8 @@ function comparing() {
 
 function setMode(mode: State["mode"]) {
   state.mode = mode;
-  state.tab = mode === "compare" ? "changes" : "problems";
+  if (mode === "compare") state.tab = "changes";
+  else if (state.tab === "changes") state.tab = "problems";
   state.focus = undefined;
   renderMode();
   renderIssueList();
@@ -328,7 +339,7 @@ function renderMode() {
   el.modeCompare.setAttribute("aria-pressed", String(compare));
   el.checkPanel.hidden = compare;
   el.comparePanel.hidden = !compare;
-  el.tabs.hidden = !compare;
+  renderTabs();
   el.oldSet.hidden = state.old === undefined;
   el.oldUnset.hidden = state.old !== undefined;
   el.oldName.textContent = state.old?.name ?? "";
@@ -508,6 +519,7 @@ function focusFirstIssueAt(line: number) {
     return;
   }
   const issue = visibleIssues(true).find(at);
+  if (issue && state.tab === "mock") showTab("problems");
   if (issue) focusSpot(issue, keyOf(issue), true);
 }
 
@@ -583,16 +595,27 @@ function renderResults() {
   renderIssueList();
 }
 
+function renderTabs() {
+  el.tabs.hidden = state.mode === "check" && !canMock();
+  el.tabChanges.hidden = state.mode === "check";
+  el.tabMock.hidden = !canMock();
+  for (const [tab, name] of [[el.tabChanges, "changes"], [el.tabProblems, "problems"], [el.tabMock, "mock"]] as const) tab.setAttribute("aria-selected", String(state.tab === name));
+}
+
 function renderIssueList() {
   const onChanges = state.tab === "changes";
-  el.tabChanges.setAttribute("aria-selected", String(onChanges));
-  el.tabProblems.setAttribute("aria-selected", String(!onChanges));
+  const onMock = state.tab === "mock";
+  renderTabs();
+  el.mock.hidden = !onMock;
+  el.issues.hidden = onMock;
+  $("try").hidden = onMock;
   el.changeFilters.hidden = !onChanges;
-  el.issueFilters.hidden = onChanges;
+  el.issueFilters.hidden = onChanges || onMock;
   el.fixAll.hidden = (state.output?.fixable ?? 0) === 0;
   el.fixAll.textContent = `Fix all (${state.output?.fixable ?? 0})`;
   renderFixed();
   renderUpgrade();
+  if (onMock) return;
   if (onChanges) return renderChangeList();
   const shown = visibleIssues(true);
   if (state.output && shown.length === 0) {
@@ -719,7 +742,7 @@ function replaceFiles(files: Record<string, string>) {
 
 function renderFixed() {
   const { fixed } = state;
-  el.fixed.hidden = fixed === undefined || state.tab === "changes";
+  el.fixed.hidden = fixed === undefined || state.tab !== "problems";
   if (fixed === undefined) return;
   const undo = h("button", { class: "btn small", type: "button" }, "Undo");
   undo.addEventListener("click", () => {
@@ -737,13 +760,13 @@ function renderFixed() {
 /** Offered while checking. Most tools know 3.1 by now, and not many know 3.2. */
 function renderUpgrade() {
   const versions = [...new Set((state.output?.apis ?? []).flatMap((a) => a.upgrades ?? []))].sort();
-  el.upgrade.hidden = versions.length === 0 || state.mode === "compare" || Object.keys(state.files).length === 0;
+  el.upgrade.hidden = versions.length === 0 || state.mode === "compare" || state.tab === "mock" || Object.keys(state.files).length === 0;
   if (el.upgradeTo.options.length !== versions.length || versions.some((v, i) => el.upgradeTo.options[i]?.value !== v)) {
     el.upgradeTo.replaceChildren(...versions.map((v) => h("option", { value: v }, v)));
     if (versions.length > 0) el.upgradeTo.value = versions.includes("3.1") ? "3.1" : (versions[0] as string);
   }
   const { upgraded } = state;
-  el.upgraded.hidden = upgraded === undefined || state.tab === "changes";
+  el.upgraded.hidden = upgraded === undefined || state.tab !== "problems";
   if (upgraded === undefined) return;
   const { result, undo } = upgraded;
   const button = undo && h("button", { class: "btn small", type: "button" }, "Undo");
@@ -1008,6 +1031,10 @@ const showTab = (tab: State["tab"]) => {
 };
 el.tabChanges.addEventListener("click", () => showTab("changes"));
 el.tabProblems.addEventListener("click", () => showTab("problems"));
+el.tabMock.addEventListener("click", () => {
+  showTab("mock");
+  void mockPanel.refresh();
+});
 for (const box of el.changeFilters.querySelectorAll("input")) box.addEventListener("change", () => renderIssueList());
 el.urlDialog.addEventListener("close", () => {
   if (el.urlDialog.returnValue === "ok" && el.urlInput.value) {

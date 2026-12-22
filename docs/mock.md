@@ -18,6 +18,8 @@ POST /v1/orders 422 1 ms: 1 problem in the request for POST /orders
 
 It works for Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2. When you save a description, the mock uses the new one. If that has a mistake, it says so and keeps the last good one. When it starts, it also names references and security schemes that lead nowhere.
 
+To try it without installing anything, open a description in the [playground](https://rahuljhs.github.io/apiward/) and choose **Mock** above the results. It fills in a request to each operation, and answers it in your browser. When you edit the description, the answer changes too. Other programs can't call that mock; for those, use the command.
+
 ## What it answers
 
 1. The first example of the response, if there is one.
@@ -44,6 +46,8 @@ The `Accept` header chooses the media type.
 ## Several APIs
 
 Each API is at the path of its servers: `https://api.example.com/v1` becomes `/v1`. If two APIs have the same path, both get their name in front: `/orders/v1` and `/billing/v1`. The addresses are shown when the mock starts.
+
+Some descriptions, such as those of AWS, have paths that differ only after a `#` or `?`. The first operation whose contract the request fits answers. If it fits none, it is checked against the first one whose parameters are right, or else the first of all.
 
 An API with `status: deprecated` in [`.apiward.yaml`](configuration.md) sends a `Deprecation` header, and `Sunset` if it has a `sunset` date. The date in `Deprecation` is always `@0` (1970), because the config doesn't say since when. APIs with `status: retired` are left out unless you name them.
 
