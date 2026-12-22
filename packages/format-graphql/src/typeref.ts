@@ -16,10 +16,6 @@ export function printTypeRef(t: TypeRef): string {
   return `${printTypeRef(t.of)}!`;
 }
 
-export function unwrapNonNull(t: TypeRef): TypeRef {
-  return t.kind === "nonnull" ? t.of : t;
-}
-
 /**
  * True when every value of `sub` is also a value of `sup` (covariance, as
  * IsValidImplementationFieldType in the spec). `isNamedSubtype` decides

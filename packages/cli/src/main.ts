@@ -30,10 +30,8 @@ import {
   type ProjectConfig,
 } from "@apiward/engine";
 import { openapiPack, planUpgrade } from "@apiward/format-openapi";
-import { runServer } from "./lsp/server.ts";
 import { allowBreaking, comparesMandatory, failedRules, gatedExitCode, gateFor, verifyGates } from "./gate.ts";
 import { builtInRules, checkViews, host, notesOf, packs, packsOf, prepare, resolveViews, today, VERSION } from "./runner.ts";
-import { serve, ServeProblem } from "./serve/index.ts";
 import { isNamespace, renderPack, RulesetError } from "@apiward/format-openapi";
 import { convertFile, displaySource, findRuleset } from "./spectral.ts";
 import { checkLock, LOCK_FILE } from "./packs.ts";
@@ -186,7 +184,8 @@ async function main(argv: string[]): Promise<number> {
       if (rest.length > 0) throw new UsageError("serve takes no files; they come with each request");
       return runServe(values);
     case "lsp":
-      return runServer(process.stdin, process.stdout);
+      // Loaded only here and in `serve`: other commands start faster without them
+      return (await import("./lsp/server.ts")).runServer(process.stdin, process.stdout);
     default:
       throw new UsageError(`unknown command: ${command}`);
   }
@@ -245,6 +244,7 @@ async function runServe(opts: CheckFlags): Promise<number> {
   const token = process.env["APIWARD_TOKEN"];
   if (token !== undefined && token.trim() === "") throw new UsageError("APIWARD_TOKEN is set but empty; give it a value, or unset it");
   delete process.env["APIWARD_TOKEN"]; // nothing else needs it
+  const { serve, ServeProblem } = await import("./serve/index.ts");
   return serve({
     port: number("port", 8080, 0, 65535),
     host: opts.host ?? "127.0.0.1",
