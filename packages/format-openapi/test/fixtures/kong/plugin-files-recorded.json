@@ -62,5 +62,20 @@
   "wordY": "ok",
   "wordUpper": "ok",
   "wordMixed": "deck refuses it",
-  "wordQuoted": "deck refuses it"
+  "wordQuoted": "deck refuses it",
+  "protocolsText": "deck refuses it",
+  "protocolsList": "ok",
+  "instanceNumber": "deck refuses it",
+  "idNumber": "deck refuses it",
+  "conditionNumber": "deck refuses it",
+  "runOnNumber": "deck refuses it",
+  "sharedNumber": "deck refuses it",
+  "partialsObject": "deck refuses it",
+  "partialsText": "deck refuses it",
+  "orderingText": "deck refuses it",
+  "orderingInner": "deck refuses it",
+  "orderingOk": "ok",
+  "mergeKey": "ok",
+  "sharedConfig": "ok",
+  "inConsumer": "ok"
 }

@@ -3,7 +3,7 @@
  * are read as they are after `deck file openapi2kong` and `deck file merge`.
  */
 import { closest, get, isArray, isClearTypo, isObject, type Document, type Fix, type Node, type Rule } from "@apiward/engine";
-import { apiName, child, entries, follow, label, pathService, placeOf, rule, say, text, variantsOf, type Api, type Operation, type Place } from "./api.ts";
+import { apiName, child, entries, follow, label, nameText, pathService, placeOf, rule, say, text, variantsOf, type Api, type Operation, type Place } from "./api.ts";
 import { DECK_FIELDS, isLogin } from "./names.ts";
 
 export interface FilePlugin extends Place {
@@ -16,15 +16,17 @@ export interface FilePlugin extends Place {
 
 interface Route {
   readonly operation: Operation;
-  readonly service: string;
+  /** Undefined when its name isn't known. */
+  readonly service: string | undefined;
   readonly variants: number;
   readonly levels: readonly Place[];
 }
 
+/** Only the names that are known for certain. */
 interface Names {
   readonly services: ReadonlyMap<string, readonly Place[]>;
   readonly routes: ReadonlyMap<string, Route>;
-  /** False when some of decK's names can't be known: no title, or a script that it writes in Latin letters. */
+  /** False when there are more, because some of decK's names can't be known: no title, or characters that it writes in Latin letters. */
   readonly certain: { readonly service: boolean; readonly route: boolean };
 }
 
@@ -75,12 +77,15 @@ function booleanOf(doc: Document, n: Node | undefined): boolean | undefined {
   return doc.text.slice(n.range.start, n.range.start + n.value.length) === n.value ? WORDS.get(n.value.toLowerCase()) : undefined;
 }
 
+/** `<<: *other` takes the fields of another plugin. */
+const isMerged = (plugin: Node): boolean => get(plugin, "<<") !== undefined;
+
 function pluginsIn(root: Place): FilePlugin[] {
   const list = child(root, "plugins");
   if (list === undefined || !isArray(list.node)) return [];
   return list.node.items.flatMap((node, i) => {
     const name = text(get(node, "name"));
-    if (name === undefined || name === "") return [];
+    if (name === undefined || name === "" || isMerged(node)) return [];
     return [{ doc: root.doc, pointer: ["plugins", i], node, name, service: text(get(node, "service")), route: text(get(node, "route")), forSome: get(node, "consumer") !== undefined || get(node, "consumer_group") !== undefined }];
   });
 }
@@ -89,17 +94,16 @@ function namesOf(api: Api): Names {
   const base = apiName(api);
   const services = new Map<string, readonly Place[]>(base === undefined ? [] : [[base, [api.root]]]);
   const routes = new Map<string, Route>();
-  const certain = { service: base !== undefined && ASCII.test(base), route: base !== undefined };
+  const certain = { service: base !== undefined, route: base !== undefined };
   for (const o of api.operations) {
     const p = placeOf(api, o);
-    if (p.route === undefined || p.service === undefined) break;
-    certain.route &&= ASCII.test(p.route);
-    certain.service &&= ASCII.test(p.service);
     // It is there also when each of the operations has its own
     const path = pathService(api, o);
-    if (path !== undefined && !services.has(path)) services.set(path, [api.root, o.item]);
-    if (!services.has(p.service)) services.set(p.service, p.onService);
-    if (!routes.has(p.route)) routes.set(p.route, { operation: o, service: p.service, variants: variantsOf(api, o), levels: p.onRoute });
+    if (p.route === undefined) certain.route = false;
+    if (p.service === undefined || path === undefined) certain.service = false;
+    if (typeof path === "string" && !services.has(path)) services.set(path, [api.root, o.item]);
+    if (p.service !== undefined && !services.has(p.service)) services.set(p.service, p.onService);
+    if (p.route !== undefined && !routes.has(p.route)) routes.set(p.route, { operation: o, service: p.service, variants: variantsOf(api, o), levels: p.onRoute });
   }
   return { services, routes, certain };
 }
@@ -112,8 +116,6 @@ function findRoute({ routes }: Names, name: string): Route | undefined {
   const of = route === undefined ? undefined : routes.get(route);
   return of !== undefined && Number(n) < of.variants ? of : undefined;
 }
-
-const ASCII = /^[\x20-\x7e]*$/;
 
 /** A value that decK fills in later could turn it off, so it doesn't count. */
 function isOn(p: FilePlugin): boolean {
@@ -151,9 +153,9 @@ export function fileLogins(api: Api): (o: Operation) => readonly [string, Place]
     return n;
   };
   return (o) => {
-    const { route = "", service } = placeOf(api, o);
-    const onRoute = routes.get(route);
-    const p = (onRoute !== undefined && variantsOf(api, o) <= covered(route) ? onRoute : undefined) ?? services.get(service ?? "") ?? everywhere;
+    const { route, service } = placeOf(api, o);
+    const onRoute = route === undefined ? undefined : routes.get(route);
+    const p = (route !== undefined && onRoute !== undefined && variantsOf(api, o) <= covered(route) ? onRoute : undefined) ?? (service === undefined ? undefined : services.get(service)) ?? everywhere;
     return p === undefined ? undefined : [p.name, p];
   };
 }
@@ -172,7 +174,10 @@ const TYPES: Readonly<Record<string, readonly [(n: Node, doc: Document) => boole
   ...Object.fromEntries(["service", "route", "consumer", "consumer_group"].map((f) => [f, [(n: Node) => text(n) !== undefined, `must be a name, such as \`${f}: my-${f.replace("_", "-")}\``] as const])),
   enabled: [(n, doc) => booleanOf(doc, n) !== undefined, "must be true or false"],
   config: [isObject, "must be an object"],
-  tags: [(n) => isArray(n) && n.items.every((i) => text(i) !== undefined), "must be a list of texts"],
+  ...Object.fromEntries(["tags", "protocols"].map((f) => [f, [(n: Node) => isArray(n) && n.items.every((i) => text(i) !== undefined), "must be a list of texts"] as const])),
+  ...Object.fromEntries(["instance_name", "id", "condition", "run_on", "_config"].map((f) => [f, [(n: Node) => text(n) !== undefined, "must be a text"] as const])),
+  partials: [(n) => isArray(n) && n.items.every(isObject), "must be a list of objects"],
+  ordering: [(n) => isObject(n) && n.entries.every((e) => isObject(e.value) && e.value.entries.every((p) => isArray(p.value))), "must be written as `before: { access: [other-plugin] }`"],
 };
 
 /** Suggestions compare with every name, so not for thousands of mistakes. */
@@ -216,6 +221,7 @@ const file = rule(
         continue;
       }
       list.node.items.forEach((node, i) => {
+        if (isMerged(node)) return;
         const at: Place = { doc: root.doc, pointer: ["plugins", i], node };
         if (!text(get(node, "name"))) say(ctx, at, "A plugin needs a `name`, such as `name: rate-limiting`");
         for (const [field, [fits, what]] of Object.entries(TYPES)) {
@@ -303,6 +309,18 @@ const unchecked = rule(
         const at = child(root, key);
         if (at !== undefined && isArray(at.node) && at.node.items.length > 0) say(api.ctx, at, `\`${key}\` in this file isn't checked, only \`plugins\``);
       }
+      for (const key of ["consumers", "consumer_groups"]) {
+        const at = child(root, key);
+        if (at !== undefined && isArray(at.node) && at.node.items.some((n) => get(n, "plugins") !== undefined || get(n, "<<") !== undefined)) say(api.ctx, at, `The plugins in \`${key}\` aren't checked, only those in \`plugins\``);
+      }
+      const shared = child(root, "_plugin_configs");
+      if (shared !== undefined) say(api.ctx, shared, "`_plugin_configs` in this file isn't checked, only `plugins`");
+      const list = get(root.node, "plugins");
+      if (isArray(list)) {
+        list.items.forEach((node, i) => {
+          if (isMerged(node)) say(api.ctx, { doc: root.doc, pointer: ["plugins", i], node }, "This plugin takes fields from another one with `<<`, so it isn't checked, and a login doesn't count as one", "<<");
+        });
+      }
     }
     const files = deployed(api);
     for (const p of files?.plugins ?? []) {
@@ -312,7 +330,7 @@ const unchecked = rule(
         if (value === undefined) continue;
         if (isFilledIn(value)) say(api.ctx, at, `decK fills in \`${e.key}\` later, so it isn't checked${["enabled", "service", "route"].includes(e.key) && isLogin(p.name) ? ", and this login doesn't count as one" : ""}`);
         else if ((e.key === "service" || e.key === "route") && files !== undefined && !files.names.certain[e.key] && isUnknown(files, e.key, value)) {
-          say(api.ctx, at, `Apiward can't tell which ${e.key} "${value}" is, so it isn't checked${isLogin(p.name) ? ", and this login doesn't count as one" : ""}: decK ${apiName(api) === undefined ? "makes the names up when there is no title" : "writes some names of this API in Latin letters"}`);
+          say(api.ctx, at, `Apiward can't tell which ${e.key} "${value}" is, so it isn't checked${isLogin(p.name) ? ", and this login doesn't count as one" : ""}: decK ${nameText(api) === undefined ? "makes the names up when there is no title" : "writes some characters in the names of this API as other letters, or they are too long to compare"}`);
         }
       }
     }

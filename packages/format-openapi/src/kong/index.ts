@@ -388,6 +388,7 @@ const routeNames = rule(
     for (const o of api.operations) {
       const own = text(get(o.node, "x-kong-name")) || undefined;
       const name = routeName(o);
+      if (name === undefined) continue;
       const first = seen.get(name);
       if (first === undefined) {
         seen.set(name, o);

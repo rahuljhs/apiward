@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { check, editFor, fixesFor, MemoryHost, parseWaivers } from "@apiward/engine";
 import { openapiPack } from "../src/index.ts";
-import { slug } from "../src/kong/names.ts";
+import { isExact, slug } from "../src/kong/names.ts";
 
 /** apiward:kong against what decK and Kong really did (scripts/kong-cases.ts records it, CI repeats it). */
 
@@ -106,7 +106,7 @@ paths:
     const wrong: string[] = [];
     for (const [name, services] of Object.entries(names)) {
       const all = Object.entries(services);
-      if (name === "titleEmoji" || "<any>" in services) continue; // decK writes it in Latin letters, or makes a name up
+      if (["titleEmoji", "titleSymbols", "characters"].includes(name) || "<any>" in services) continue; // decK writes it in Latin letters, or makes a name up
       // A plugin for each route with its service: a wrong name, or a route of another service, is an error
       const plugins = all.flatMap(([service, routes]) => [{ name: "cors", service }, ...routes.map((route) => ({ name: "cors", service, route }))]);
       const issues = (await run(specs[name], { plugins })).filter((i) => i.ruleId === "kong/plugin-scope");
@@ -129,6 +129,7 @@ paths:
     assert.deepEqual(await messages("security: [{ key: [] }]\nx-kong-plugin-key-auth: {}", op), ['No Kong plugin checks "key", so Kong lets everyone use GET /a'], "with a service of its own, both are for the route");
     assert.deepEqual(await messages("", "security: [{ key: [] }, { basic: [] }]"), ['No Kong plugin checks "key" or "basic", so Kong lets everyone use GET /a']);
     assert.deepEqual(await messages("security: [{ key: [] }, {}]"), [], "optional");
+    for (const off of ["enabled: no", "consumer_group: gold"]) assert.equal((await messages(`security: [{ key: [] }]\nx-kong-plugin-key-auth: { ${off} }`)).length, 1, off);
     assert.deepEqual(await messages("security: [{ key: [] }]\nx-kong-plugin-key-auth: {}", "security: []"), ["Kong asks for a login here (key-auth), but the description doesn't say so for GET /a"]);
   });
 
@@ -168,7 +169,7 @@ paths:
   it("says what it can't compare, and doesn't count it as a login", async () => {
     const found = async (file: string, spec: string) => (await run(spec, file)).map((i) => `${i.ruleId.slice(5)}: ${i.message}`);
     const secured = api("security: [{ key: [] }]");
-    const latin = "decK writes some names of this API in Latin letters";
+    const latin = "decK writes some characters in the names of this API as other letters, or they are too long to compare";
     assert.deepEqual(await found("plugins:\n  - { name: key-auth, service: zhu-wen }\n", secured.replace("title: A", "title: 注文")), [
       'security-enforced: No Kong plugin checks "key", so Kong lets everyone use 2 operations',
       `plugin-file-unchecked: Apiward can't tell which service "zhu-wen" is, so it isn't checked, and this login doesn't count as one: ${latin}`,
@@ -182,6 +183,18 @@ paths:
     assert.deepEqual(await found('plugins:\n  - name: key-auth\n    enabled: ${{ env "DECK_ON" | toBool }}\n', secured), [
       'security-enforced: No Kong plugin checks "key", so Kong lets everyone use 2 operations',
       "plugin-file-unchecked: decK fills in `enabled` later, so it isn't checked, and this login doesn't count as one",
+    ]);
+    const symbol = await found("plugins:\n  - { name: key-auth, service: orders }\n", secured.replace("title: A", "title: Orders™"));
+    assert.deepEqual(symbol.map((m) => m.split(":")[0]), ["security-enforced", "plugin-file-unchecked"]);
+    const path = 'openapi: 3.0.3\ninfo: { title: A, version: "1" }\nservers: [{ url: "https://a.internal" }]\npaths:\n  /注文:\n    servers: [{ url: "https://b.internal" }]\n    get: { operationId: one, servers: [{ url: "https://c.internal" }], responses: { "200": { description: OK } } }\n';
+    assert.deepEqual((await found("plugins:\n  - { name: cors, service: a_zhu-wen }\n", path)).filter((m) => m.startsWith("plugin-")).map((m) => m.split(":")[0]), ["plugin-file-unchecked"]);
+    assert.deepEqual(await found("plugins:\n  - &k { name: cors }\n  - <<: *k\n    name: key-auth\n", secured), [
+      'security-enforced: No Kong plugin checks "key", so Kong lets everyone use 2 operations',
+      "plugin-file-unchecked: This plugin takes fields from another one with `<<`, so it isn't checked, and a login doesn't count as one",
+    ]);
+    assert.deepEqual(await found("consumers: [{ username: u }]\nconsumer_groups: [{ name: g, plugins: [{ name: corss }] }]\n_plugin_configs: { k: {} }\n", api("")), [
+      "plugin-file-unchecked: The plugins in `consumer_groups` aren't checked, only those in `plugins`",
+      "plugin-file-unchecked: `_plugin_configs` in this file isn't checked, only `plugins`",
     ]);
     assert.equal((await found("plugins:\n  - { name: key-auth, enabled: off }\n", secured)).length, 1);
     assert.deepEqual(await found("plugins:\n  - { name: key-auth, enabled: yes }\n", secured), []);
@@ -225,6 +238,18 @@ paths:
 
   it("names things as decK does", () => {
     assert.deepEqual(["List Orders!", "/a/{order_id}/", "größe", "A__B--c_", "v1.list", "/"].map((s) => slug(s)), ["list-orders", "a-order-id", "grosse", "a-b-c", "v1-list", ""]);
+    const wrong: string[] = [];
+    let exact = 0;
+    for (const route of names["characters"]?.["orders"] ?? []) {
+      const [, code = "", rest] = /^orders_([0-9a-f]+)-(.*)$/s.exec(route) ?? [];
+      const id = `x${String.fromCodePoint(Number.parseInt(code, 16))}y`;
+      if (!isExact(id)) continue;
+      exact++;
+      if (slug(id) !== rest) wrong.push(`${id}: ${rest}`);
+    }
+    assert.deepEqual(wrong, []);
+    assert.ok(exact > 400, `${exact} characters`);
+    assert.ok(["Größe – v2", "Crème brûlée"].every(isExact) && !["Orders™", "5 €", "注文", "ı"].some(isExact));
     assert.notEqual(slug("注文"), slug("書籍"), "what can't be compared isn't called the same");
   });
 

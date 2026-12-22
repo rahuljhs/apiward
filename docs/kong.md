@@ -112,7 +112,7 @@ decK refuses the file with plugins: a field it doesn't know, `plugins` that isn'
 
 ### kong/plugin-scope
 
-A plugin in a file is for a `service` or `route` that this API doesn't have. decK then stops. `deck file openapi2kong` shows the names. Names in other scripts than Latin can't be compared, because decK writes them in Latin letters: then `kong/plugin-file-unchecked` says so.
+A plugin in a file is for a `service` or `route` that this API doesn't have. decK then stops. `deck file openapi2kong` shows the names. Names in other scripts than Latin, or with symbols such as ™ and €, can't be compared, because decK writes them in Latin letters: then `kong/plugin-file-unchecked` says so.
 
 ### kong/plugin-twice
 
@@ -142,9 +142,11 @@ Kong doesn't know the name, such as `x-kong-rate-limiting` instead of `x-kong-pl
 
 Something in the file isn't checked:
 
+- Plugins inside `consumers` or `consumer_groups`, and `_plugin_configs`.
+- A plugin that takes its fields from another one with `<<`.
 - `services` or `routes` of its own. Apiward reads only `plugins`, though these can be for such a service or route.
 - A value that decK fills in later from an environment variable.
-- A service or route that Apiward can't compare, because the API has names in other scripts than Latin, or no title.
+- A service or route that Apiward can't compare, because the API has names in other scripts than Latin or with symbols, or no title.
 
 A login with such a value or name doesn't count for `kong/security-enforced`.
 

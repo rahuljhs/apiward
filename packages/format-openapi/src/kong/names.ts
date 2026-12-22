@@ -41,6 +41,15 @@ export const isLogin = (plugin: string): boolean => plugin !== "upstream-oauth" 
 const LETTERS: Readonly<Record<string, string>> = { ß: "ss", æ: "ae", ø: "o", œ: "oe", đ: "d", ł: "l" };
 
 /** How decK makes a name of a text: "List Orders!" → "list-orders". Other scripts than Latin, which it transliterates, stay. */
+/**
+ * Whether `slug` gives what decK does. decK writes other scripts and many symbols in Latin letters, such as
+ * `tm` for ™. Compared for each character of these ranges: ASCII, letters with accents, and punctuation.
+ */
+export function isExact(text: string): boolean {
+  if (!/^[\0-\x7f¡¦¨«¬¯´·¸»¿\xc0-\u024f\u0300-\u036f\u1e00-\u1eff\u2010-\u2027\u2032-\u2044]*$/.test(text)) return false;
+  return !/[^\0-\x7f¡¦¨«¬¯´·¸»¿\u0300-\u036f\u2010-\u2027\u2032-\u2044ßẞæÆøØœŒđĐłŁ]/.test(text.normalize("NFD"));
+}
+
 export function slug(text: string, separator = "-"): string {
   return text
     .normalize("NFD")

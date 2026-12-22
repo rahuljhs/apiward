@@ -64,6 +64,21 @@
     "wordY": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    enabled: y\n"},
     "wordUpper": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    enabled: OFF\n"},
     "wordMixed": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    enabled: nO\n"},
-    "wordQuoted": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    enabled: \"no\"\n"}
+    "wordQuoted": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    enabled: \"no\"\n"},
+    "protocolsText": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    protocols: https\n"},
+    "protocolsList": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    protocols: [http, https]\n"},
+    "instanceNumber": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    instance_name: 5\n"},
+    "idNumber": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    id: 5\n"},
+    "conditionNumber": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    condition: 1\n"},
+    "runOnNumber": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    run_on: 1\n"},
+    "sharedNumber": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    _config: 5\n"},
+    "partialsObject": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    partials: {}\n"},
+    "partialsText": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    partials: [x]\n"},
+    "orderingText": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    ordering: x\n"},
+    "orderingInner": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    ordering: { before: { access: key-auth } }\n"},
+    "orderingOk": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    ordering: { before: { access: [key-auth] } }\n","deckOnly":true},
+    "mergeKey": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - &c\n    name: cors\n    config: { max_age: 5 }\n  - <<: *c\n    service: orders-api\n"},
+    "sharedConfig": {"yaml":"_format_version: \"3.0\"\n_plugin_configs: { k: { max_age: 5 } }\nplugins: [{ name: cors, _config: k }]\n","deckOnly":true},
+    "inConsumer": {"yaml":"_format_version: \"3.0\"\nconsumers: [{ username: u, plugins: [{ name: rate-limiting, config: { minute: 4, policy: local } }] }]\n","deckOnly":true}
   }
 }

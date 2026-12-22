@@ -1,7 +1,7 @@
 /** What the Kong rules share: the description as decK reads it, and what decK makes of it. */
 import { get, isArray, isObject, isString, type ApiGraph, type Category, type Document, type Fix, type Node, type PointerSegment, type Rule, type RuleContext, type Severity } from "@apiward/engine";
 import { operationsOf } from "../types.ts";
-import { isLogin, slug } from "./names.ts";
+import { isExact, isLogin, slug } from "./names.ts";
 
 const DOCS = "https://github.com/rahuljhs/apiward/blob/main/docs/kong.md";
 
@@ -99,7 +99,7 @@ export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" :
 
 /** What `deck file openapi2kong` makes of an operation. Proven with test/fixtures/kong/names.json. */
 export interface Placed {
-  /** Names of the route and its service. Undefined without a title: decK then makes one up. */
+  /** Names of the route and its service. Undefined when they aren't known for certain. */
   readonly route: string | undefined;
   readonly service: string | undefined;
   /** The levels whose plugins end up on the service, and on the route. */
@@ -119,25 +119,43 @@ function once<T>(api: Api, what: string, node: Node, make: () => T): T {
   return of.get(node) as T;
 }
 
-/** The part of a route's name after the API's. */
-export function routeName(o: Operation): string {
-  const own = text(get(o.node, "x-kong-name")) || undefined;
+/** Whether the name that `slug` makes is the one that decK makes. */
+const isKnown = (name: string) => name.length <= MAX_NAME && isExact(name);
+const kongName = (n: Node) => text(get(n, "x-kong-name")) || undefined;
+const pathText = (o: Operation) => kongName(o.item.node) ?? o.path;
+
+/**
+ * Nobody has names this long. One can count for thousands of operations, and together with them it would
+ * become gigabytes of names, so they count as unknown.
+ */
+const MAX_NAME = 1000;
+const slugOf = (name: string) => (name.length > MAX_NAME ? undefined : slug(name));
+
+/** The part of a route's name after the API's. Undefined when it is too long to compare. */
+export function routeName(o: Operation): string | undefined {
+  const own = kongName(o.node);
   const id = text(get(o.node, "operationId")) || undefined;
-  return own === undefined && id !== undefined ? slug(id) : [pathName(o), slug(own ?? o.method)].filter(Boolean).join("_");
+  if (own === undefined && id !== undefined) return slugOf(id);
+  const parts = [pathName(o), slugOf(own ?? o.method)];
+  return parts.includes(undefined) ? undefined : parts.filter(Boolean).join("_");
 }
 
-function pathName(o: Operation): string {
-  const own = text(get(o.item.node, "x-kong-name")) || undefined;
-  return own !== undefined ? slug(own) : slug(o.path) + (o.path.endsWith("/") ? "~" : "");
+function pathName(o: Operation): string | undefined {
+  const name = slugOf(pathText(o));
+  return name === undefined ? undefined : name + (kongName(o.item.node) === undefined && o.path.endsWith("/") ? "~" : "");
 }
 
-/** The name of the API's service, which all other names begin with. */
+/** The name of the API's service, which all other names begin with. Undefined when it isn't known for certain. */
 export const apiName = (api: Api): string | undefined => once(api, "name", api.root.node, () => nameOf(api));
 
 function nameOf(api: Api): string | undefined {
+  const name = nameText(api);
+  return name === undefined || !isKnown(name) ? undefined : slug(name);
+}
+
+export function nameText(api: Api): string | undefined {
   const own = get(api.root.node, "x-kong-name");
-  const name = (own?.kind === "scalar" && typeof own.value === "number" ? String(own.value) : text(own)) || text(get(get(api.root.node, "info"), "title")) || undefined;
-  return name === undefined ? undefined : slug(name);
+  return (own?.kind === "scalar" && typeof own.value === "number" ? String(own.value) : text(own)) || text(get(get(api.root.node, "info"), "title")) || undefined;
 }
 
 /** A path or an operation gets a service of its own when it says something about it. */
@@ -148,55 +166,82 @@ function saysService(p: Place): boolean {
   return (isArray(servers) && servers.items.length > 0) || get(p.node, "x-kong-service-defaults") !== undefined || get(p.node, "x-kong-upstream-defaults") !== undefined;
 }
 
-/** The service that a path with one of its own gets. */
-export function pathService(api: Api, o: Operation): string | undefined {
-  const base = apiName(api);
-  return base === undefined || !hasService(api, o.item) ? undefined : `${base}_${pathName(o)}`;
+function knownRoute(o: Operation): string | undefined {
+  const own = kongName(o.node);
+  const id = text(get(o.node, "operationId")) || undefined;
+  const known = own === undefined && id !== undefined ? isKnown(id) : isKnown(pathText(o)) && isKnown(own ?? o.method);
+  return known ? routeName(o) : undefined;
 }
 
-/** The required headers with an `enum` among the parameters of a path or an operation; 0 for the other headers. */
-function headersOf(api: Api, level: Place): { readonly sizes: ReadonlyMap<string, number>; readonly product: number; readonly any: boolean } {
-  return once(api, "headers", level.node, () => {
+const knownPath = (o: Operation) => (isKnown(pathText(o)) ? pathName(o) : undefined);
+
+const named = (api: Api, name: string | undefined) => (apiName(api) === undefined || name === undefined ? undefined : `${apiName(api)}_${name}`);
+
+/** The service that a path with one of its own gets: null without one, undefined when its name isn't known. */
+export const pathService = (api: Api, o: Operation): string | null | undefined => (hasService(api, o.item) ? named(api, knownPath(o)) : null);
+
+interface Headers {
+  /** The number of values of each required header with an `enum`; 0 for the other headers. */
+  readonly sizes: ReadonlyMap<string, number>;
+  readonly product: number;
+  /** How many have a size. */
+  readonly used: number;
+}
+
+const NO_HEADERS: Headers = { sizes: new Map(), product: 1, used: 0 };
+
+/** The headers among the parameters of a path or an operation. */
+function headersOf(api: Api, level: Place): Headers {
+  const list = child(level, "parameters");
+  if (list === undefined || !isArray(list.node)) return NO_HEADERS;
+  const { items } = list.node;
+  return once(api, "headers", list.node, () => {
     const sizes = new Map<string, number>();
-    const list = child(level, "parameters");
-    if (list !== undefined && isArray(list.node)) {
-      list.node.items.forEach((node, i) => {
-        const p = follow(api.ctx, { doc: list.doc, pointer: [...list.pointer, i], node });
-        const name = text(get(p.node, "name"));
-        if (name === undefined || text(get(p.node, "in")) !== "header") return;
-        const required = get(p.node, "required");
-        const schema = child(p, "schema");
-        const values = schema === undefined ? undefined : get(follow(api.ctx, schema).node, "enum");
-        sizes.set(name, required?.kind === "scalar" && required.value === true && isArray(values) ? values.items.length : 0);
-      });
-    }
-    return { sizes, product: multiply(sizes.values()), any: [...sizes.values()].some((n) => n > 0) };
+    items.forEach((node, i) => {
+      const p = follow(api.ctx, { doc: list.doc, pointer: [...list.pointer, i], node });
+      const name = text(get(p.node, "name"));
+      if (name === undefined || text(get(p.node, "in")) !== "header") return;
+      const required = get(p.node, "required");
+      const schema = child(p, "schema");
+      const values = schema === undefined ? undefined : get(follow(api.ctx, schema).node, "enum");
+      sizes.set(name, required?.kind === "scalar" && required.value === true && isArray(values) ? values.items.length : 0);
+    });
+    const used = [...sizes.values()].filter((n) => n > 0);
+    return { sizes, product: used.reduce((a, b) => a * b, 1), used: used.length };
   });
 }
 
-const multiply = (sizes: Iterable<number>): number => {
-  let product = 1;
-  for (const n of sizes) if (n > 0) product *= n;
-  return product;
-};
+const pairs = new WeakMap<Headers, WeakMap<Headers, number>>();
 
 /** How many more routes an operation has, `<route>_0` and so on: one for each value of a required header with an `enum`. */
 export function variantsOf(api: Api, o: Operation): number {
   const path = headersOf(api, o.item);
   const own = headersOf(api, o);
-  const replaced = [...own.sizes.keys()].some((name) => (path.sizes.get(name) ?? 0) > 0);
-  if (!replaced) return path.any || own.any ? path.product * own.product : 0;
-  const all = new Map([...path.sizes, ...own.sizes]);
-  return [...all.values()].some((n) => n > 0) ? multiply(all.values()) : 0;
+  let of = pairs.get(path);
+  if (of === undefined) pairs.set(path, (of = new WeakMap()));
+  let n = of.get(own);
+  if (n === undefined) of.set(own, (n = combined(path, own)));
+  return n;
+}
+
+/** The operation's header replaces the one of the path with the same name. */
+function combined(path: Headers, own: Headers): number {
+  let { product, used } = path;
+  const [few, many] = path.sizes.size < own.sizes.size ? [path, own] : [own, path];
+  for (const name of few.sizes.keys()) {
+    const size = many.sizes.has(name) ? (path.sizes.get(name) ?? 0) : 0;
+    if (size === 0) continue;
+    product /= size;
+    used--;
+  }
+  return used + own.used > 0 ? product * own.product : 0;
 }
 
 export function placeOf(api: Api, o: Operation): Placed {
-  const base = apiName(api);
-  const named = (name: string) => (base === undefined ? undefined : `${base}_${name}`);
-  const route = named(routeName(o));
+  const route = named(api, knownRoute(o));
   if (hasService(api, o)) return { route, service: route, onService: [], onRoute: [api.root, o.item, o] };
-  if (hasService(api, o.item)) return { route, service: named(pathName(o)), onService: [api.root, o.item], onRoute: [o] };
-  return { route, service: base, onService: [api.root], onRoute: [o.item, o] };
+  if (hasService(api, o.item)) return { route, service: named(api, knownPath(o)), onService: [api.root, o.item], onRoute: [o] };
+  return { route, service: apiName(api), onService: [api.root], onRoute: [o.item, o] };
 }
 
 interface Logins {
@@ -213,8 +258,11 @@ function loginsAt(api: Api, level: Place): Logins {
       const name = e.key.slice(14);
       if (!e.key.startsWith("x-kong-plugin-") || !isLogin(name)) continue;
       const at = { doc: level.doc, pointer: [...level.pointer, e.key], node: e.value };
-      const enabled = get(follow(api.ctx, at).node, "enabled");
-      if (enabled?.kind === "scalar" && enabled.value === false) off.add(name);
+      const plugin = follow(api.ctx, at).node;
+      const enabled = get(plugin, "enabled");
+      // decK takes `no` for a text here, and one for some consumers lets everyone else in
+      const counts = (enabled === undefined || (enabled.kind === "scalar" && enabled.value === true)) && get(plugin, "consumer") === undefined && get(plugin, "consumer_group") === undefined;
+      if (!counts) off.add(name);
       else on.push([name, at]);
     }
     return { on, off };

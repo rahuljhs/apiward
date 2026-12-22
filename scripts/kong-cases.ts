@@ -68,7 +68,7 @@ chmod -R a+rwX /work
   const results: Record<string, Record<string, unknown>> = {
     recorded: outcome("cases", Object.keys(specs)),
     "plugin-files-recorded": outcome("files", Object.keys(files.cases)),
-    names: Object.fromEntries(Object.keys(specs).filter((name) => existsSync(join(work, "cases", `${name}.names`))).map((name) => [name, namesIn(readFileSync(join(work, "cases", `${name}.names`), "utf8"))])),
+    names: Object.fromEntries(Object.keys(specs).filter((name) => existsSync(join(work, "cases", `${name}.names`))).map((name) => [name, namesIn(readFileSync(join(work, "cases", `${name}.names`), "utf8"), name === "characters" ? Infinity : 20)])),
   };
   for (const [name, now] of Object.entries(results)) {
     const path = join(FIXTURES, `${name}.json`);
@@ -87,9 +87,9 @@ chmod -R a+rwX /work
   rmSync(work, { recursive: true, force: true });
 }
 
-/** The names of the services, each with its routes: not all, if there are very many. */
-function namesIn(kong: string): Record<string, string[]> {
+/** The names of the services, each with its routes: not all, if there are very many, unless each shows a character. */
+function namesIn(kong: string, max: number): Record<string, string[]> {
   // Without a title, decK makes a new name up each time
   const { services = [] } = JSON.parse(kong.replace(/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}(?=["_])/g, "<any>")) as { services?: { name: string; routes?: { name: string }[] }[] };
-  return Object.fromEntries(services.map((s) => [s.name, (s.routes ?? []).map((r) => r.name).sort().slice(0, 20)]));
+  return Object.fromEntries(services.map((s) => [s.name, (s.routes ?? []).map((r) => r.name).sort().slice(0, max)]));
 }

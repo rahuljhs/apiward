@@ -57,6 +57,10 @@ describe("text made to be slow", () => {
     const get = { operationId: "x", responses: { 200: { description: "OK" } } };
     await kong({ parameters: [{ name: "X", in: "header", required: true, schema: { enum: each(String) } }], get }, [{ name: "key-auth", route: "a_x" }, ...each((i) => ({ name: "key-auth", route: `a_x_${i}` }))]);
     await kong({ parameters: each((i) => ({ name: `X${i}`, in: "header" })), get });
+    const enums = each((i) => ({ name: `X${i}`, in: "header", required: true, schema: { enum: ["a"] } }));
+    await kong({ parameters: enums, get: { parameters: enums, responses: get.responses } }, []);
+    await kong({ get: { ...get, operationId: "a".repeat(400_000) } }, []);
+    await kong({ "x-kong-name": "a".repeat(400_000), get: { responses: get.responses } }, []);
     await kong({ ...Object.fromEntries(each((i) => [`x-kong-plugin-auth-${i}`, { enabled: false }])), get });
   });
 
