@@ -110,18 +110,31 @@ export class Conversion {
     return path;
   }
 
-  /** The object itself, or what its `$ref`s lead to. */
+  private readonly targets = new Map<Node, Node | undefined>();
+
+  /** The object itself, or what its `$ref`s lead to; undefined if that is nothing, or a circle. */
   target(node: Node): Node | undefined {
+    const passed = new Set<Node>();
     let at: Node | undefined = node;
     let doc = this.types.get(node)?.doc;
-    for (let i = 0; i < 20 && at !== undefined && doc !== undefined; i++) {
+    if (doc === undefined) return undefined;
+    while (at !== undefined) {
+      if (this.targets.has(at)) {
+        at = this.targets.get(at);
+        break;
+      }
       const ref = get(at, "$ref");
-      if (!isString(ref)) return at;
-      const t = this.graph.resolve(doc, ref.value);
-      at = t?.node;
-      doc = t?.doc;
+      if (!isString(ref)) break;
+      if (passed.has(at) || doc === undefined) at = undefined;
+      else {
+        passed.add(at);
+        const t = this.graph.resolve(doc, ref.value);
+        at = t?.node;
+        doc = t?.doc;
+      }
     }
-    return undefined;
+    for (const n of passed) this.targets.set(n, at);
+    return at;
   }
 
   private plan(node: Exclude<Node, { kind: "scalar" }>): Plan {
@@ -152,26 +165,33 @@ export class Conversion {
   private readonly remote: Node[] = [];
 
   /** Like the walk that checks the rules: it gives every node its type. */
-  private visit(doc: Document, node: Node, type: string, pointer: readonly PointerSegment[]): void {
-    if (node.kind === "scalar" || this.types.has(node)) return;
-    this.types.set(node, { type, doc, pointer });
-    const def = this.tree.types[type];
-    const ref = get(node, "$ref");
-    if (isString(ref)) {
-      this.refs.set(ref, doc);
-      const target = this.graph.resolve(doc, ref.value);
-      if (target !== undefined) this.visit(target.doc, target.node, type, target.pointer);
-      else if (isUnchecked(this.graph, doc, splitRef(ref.value).uriPart)) this.remote.push(node);
-      // What is beside it is visited as well: in a later version it counts
-    }
-    if (def === undefined) return;
-    if (node.kind === "array") {
-      if (def.items !== undefined) node.items.forEach((item, i) => this.visit(doc, item, def.items as string, [...pointer, i]));
-      return;
-    }
-    for (const e of node.entries) {
-      const child = def.properties !== undefined && Object.hasOwn(def.properties, e.key) ? def.properties[e.key] : def.keyPattern === undefined || def.keyPattern.test(e.key) ? def.additionalProperties : undefined;
-      if (child !== undefined) this.visit(doc, e.value, child, [...pointer, e.key]);
+  private visit(doc: Document, root: Node, rootType: string, start: readonly PointerSegment[]): void {
+    // A list instead of calls: a chain of references can be longer than the stack
+    type Place = readonly [doc: Document, node: Node, type: string, pointer: readonly PointerSegment[]];
+    const left: Place[] = [[doc, root, rootType, start]];
+    for (let place = left.pop(); place !== undefined; place = left.pop()) {
+      const [doc, node, type, pointer] = place;
+      if (node.kind === "scalar" || this.types.has(node)) continue;
+      this.types.set(node, { type, doc, pointer });
+      const def = this.tree.types[type];
+      const next: Place[] = [];
+      const ref = get(node, "$ref");
+      if (isString(ref)) {
+        this.refs.set(ref, doc);
+        const target = this.graph.resolve(doc, ref.value);
+        if (target !== undefined) next.push([target.doc, target.node, type, target.pointer]);
+        else if (isUnchecked(this.graph, doc, splitRef(ref.value).uriPart)) this.remote.push(node);
+        // What is beside it is visited as well: in a later version it counts
+      }
+      if (def !== undefined && node.kind === "array") {
+        if (def.items !== undefined) for (const [i, item] of node.items.entries()) next.push([doc, item, def.items, [...pointer, i]]);
+      } else if (def !== undefined && node.kind === "object") {
+        for (const e of node.entries) {
+          const child = def.properties !== undefined && Object.hasOwn(def.properties, e.key) ? def.properties[e.key] : def.keyPattern === undefined || def.keyPattern.test(e.key) ? def.additionalProperties : undefined;
+          if (child !== undefined) next.push([doc, e.value, child, [...pointer, e.key]]);
+        }
+      }
+      for (const n of next.reverse()) left.push(n);
     }
   }
 

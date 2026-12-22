@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseRange } from "../../engine/src/project/semver.ts";
-import { check, closest, isClearTypo, MemoryHost, parseJson } from "@apiward/engine";
-import { findPrefixes } from "@apiward/format-openapi";
+import { check, closest, diffApis, isClearTypo, MemoryHost, parseJson } from "@apiward/engine";
+import { findPrefixes, openapiPack, upgradeOpenApi } from "@apiward/format-openapi";
 import { endlessCircles } from "../../format-openapi/src/kong/circular.ts";
 import { normalizeTemplate } from "../../format-openapi/src/diff/catalog.ts";
 import { packs } from "../src/runner.ts";
@@ -117,6 +117,39 @@ describe("text made to be slow", () => {
         else assert.equal(found.circles.length, circles, what);
         assert.equal(found.tangled, tangled === true, what);
       });
+    }
+  });
+
+  it("chains of thousands of references", async () => {
+    const many = 10_000;
+    const ref = (i: number) => ({ $ref: `#/components/schemas/S${i}` });
+    const chain = (n: number, link: (next: object) => object, last: string) => {
+      const schemas = Object.fromEntries(Array.from({ length: n }, (_, i) => [`S${i}`, i < n - 1 ? link(ref(i + 1)) : { type: last }]));
+      const text = JSON.stringify({ openapi: "3.0.3", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: ref(0) } } } } } } }, components: { schemas } });
+      return new MemoryHost({ "mem:///a.json": text });
+    };
+    const links: Record<string, (next: object) => object> = {
+      "a reference": (next) => next,
+      "a property": (next) => ({ type: "object", properties: { next } }),
+      items: (next) => ({ type: "array", items: next }),
+      allOf: (next) => ({ allOf: [next] }),
+    };
+    for (const [what, link] of Object.entries(links)) {
+      const before = chain(many, link, "string");
+      const start = performance.now();
+      const { apis } = await check([{ id: "a", entry: "mem:///a.json" }], { host: before, packs, recommended: true, optional: ["kong"] });
+      assert.deepEqual(apis[0]?.toolErrors, [], what);
+      const checked = performance.now();
+      const [b, a] = [await openapiPack.assemble("mem:///a.json", before), await openapiPack.assemble("mem:///a.json", chain(many, link, "integer"))];
+      const { changes, toolErrors } = diffApis(b, a, openapiPack);
+      // Every change is found, or it is an error: never a result that misses one
+      if (what === "allOf") assert.match(toolErrors.join(), /more than 2000 parts/);
+      else assert.equal(changes.length, 1, what);
+      const compared = performance.now();
+      const { files } = await upgradeOpenApi("mem:///a.json", before, "3.2");
+      assert.equal(files.length, 1, what);
+      const times = [checked - start, compared - checked, performance.now() - compared];
+      assert.ok(times.every((ms) => ms < 5000), `${what}: ${times.map((ms) => ms.toFixed(0)).join(", ")} ms`);
     }
   });
 });

@@ -90,6 +90,10 @@ class Writer {
   /** Whether new sequences are written deeper than their key. */
   private readonly indentItems: boolean;
   private readonly minified: boolean;
+  /** Where each line starts. Unlike for positions, a \r alone doesn't end one. */
+  private readonly lineStarts: number[] = [0];
+  private readonly spaceAfterColon: boolean;
+  private readonly spaceAfterComma: boolean;
   private lastEnd = 0;
   private readonly spans = new Map<Entry, Span>();
   private readonly itemSpans = new Map<ArrayNode, readonly Span[]>();
@@ -100,6 +104,9 @@ class Writer {
     this.yaml = yaml;
     this.eol = doc.text.includes("\r\n") ? "\r\n" : "\n";
     this.minified = !doc.text.trim().includes("\n");
+    for (let i = doc.text.indexOf("\n"); i !== -1; i = doc.text.indexOf("\n", i + 1)) this.lineStarts.push(i + 1);
+    this.spaceAfterColon = /":\s/.test(doc.text);
+    this.spaceAfterComma = /,\s/.test(doc.text);
     let step: number | undefined;
     let items: number | undefined;
     const visit = (node: Node, lead: number): void => {
@@ -238,14 +245,14 @@ class Writer {
       plan.make === "object"
         ? plan.entries.map((e) => {
             const key = e.source?.key === e.key && (this.yaml || e.source !== undefined) ? this.text.slice(e.source.keyRange.start, e.source.keyRange.end) : this.yaml ? yamlScalar(e.key) : JSON.stringify(e.key);
-            return `${key}:${this.minified && !this.yaml && !/":\s/.test(this.text) ? "" : " "}${this.flow(e.value, !lines)}`;
+            return `${key}:${this.minified && !this.yaml && !this.spaceAfterColon ? "" : " "}${this.flow(e.value, !lines)}`;
           })
         : plan.items.map((i) => this.flow(i.value, !lines));
     const [open, close] = plan.make === "object" ? ["{", "}"] : ["[", "]"];
     if (parts.length === 0) return open + close;
     if (lines) return `${open}\n${parts.map((p) => indentAll(p, this.step)).join(",\n")}\n${close}`;
     const pad = style === undefined ? (!this.minified && open === "{" ? " " : "") : /^[[{](\s*)/.exec(style)?.[1] === "" ? "" : " ";
-    const comma = this.minified && !this.yaml && !/,\s/.test(this.text) ? "," : ", ";
+    const comma = this.minified && !this.yaml && !this.spaceAfterComma ? "," : ", ";
     return open + pad + parts.join(comma) + pad + close;
   }
 
@@ -302,13 +309,21 @@ class Writer {
   }
 
   private lineStart(offset: number): number {
-    return this.text.lastIndexOf("\n", offset - 1) + 1;
+    let lo = 0;
+    let hi = this.lineStarts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if ((this.lineStarts[mid] as number) <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    return this.lineStarts[lo] as number;
   }
 
   /** Where what belongs to a value starts: the line after its key, unless it starts on the same one. */
   private nextLine(from: number, value: Node): number {
-    const end = this.text.indexOf("\n", from);
-    return end === -1 || end > value.range.start ? value.range.start : end + 1;
+    // Not a search of the whole text: a minified document is one long line
+    const end = this.text.slice(from, value.range.start + 1).indexOf("\n");
+    return end === -1 ? value.range.start : from + end + 1;
   }
 
   private column(offset: number): number {
