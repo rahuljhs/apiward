@@ -195,8 +195,9 @@ dialog input[type=url] { width: 100%; font: inherit; padding: 6px 8px; border: 1
 .toast { position: fixed; bottom: 36px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--panel); padding: 8px 14px; border-radius: 8px; font-size: 12px; max-width: 90vw; z-index: 10; }
 
 @media (max-width: 900px) {
-  .main { grid-template-columns: 1fr; grid-auto-rows: minmax(260px, auto); overflow: auto; }
+  .main { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; overflow: auto; }
+  .topbar { flex-wrap: wrap; }
   .pane { border-right: 0; border-bottom: 1px solid var(--border); }
-  .editor-pane { min-height: 50vh; }
+  .editor-pane { height: 60vh; }
   .privacy { display: none; }
 }

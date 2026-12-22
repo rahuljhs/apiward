@@ -163,6 +163,17 @@ try {
     await shot(`1-${value}`);
   }
 
+  await s("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  const phone = await evaluate<{ panes: number[][]; first: number[]; wide: string[] }>(`({
+    panes: [...document.querySelectorAll('.main > .pane')].map(e => e.getBoundingClientRect()).map(r => [Math.round(r.top), Math.round(r.bottom)]),
+    first: (e => [e.scrollHeight, e.clientHeight])(document.querySelector('.main > .pane')),
+    wide: [...document.querySelectorAll('.topbar > *, .sample')].filter(e => e.getBoundingClientRect().right > innerWidth).map(e => e.textContent),
+  })`);
+  const apart = phone.panes.every(([top = 0], i) => i === 0 || top >= (phone.panes[i - 1]?.[1] ?? 0));
+  expect(phone.panes.length === 3 && apart && phone.first[0] === phone.first[1] && phone.wide.length === 0, "shows everything below each other on a phone", JSON.stringify(phone));
+  await shot("1-phone");
+  await s("Emulation.clearDeviceMetricsOverride");
+
   // 2. Spec compliance only.
   await evaluate("(() => { const s = document.getElementById('ruleset'); s.value = 'compliance'; s.dispatchEvent(new Event('change')); })()");
   await waitFor(`![...document.querySelectorAll('.rid')].some(e => e.textContent.startsWith('apiward/'))`, "recommended rules to go away");
