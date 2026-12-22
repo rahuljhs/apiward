@@ -1,5 +1,6 @@
 /** Running a project's rules, shared by the commands and the language server. */
 import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { check, mergeResults, satisfies, tier3Rules, viewsOf, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
@@ -23,6 +24,8 @@ export function today(): string {
 export interface View {
   readonly config: ProjectConfig;
   readonly run: ProjectRun;
+  /** Folders of the rule packs. The lock file says what is in those from npm. */
+  readonly packs: readonly { readonly folder: string; readonly npm: boolean }[];
 }
 
 /** Packs (extends), the lock file, the engine pin, then rules, baselines and waivers. `readOnly` never writes a lock file. */
@@ -33,7 +36,7 @@ export async function prepare(config: ProjectConfig, only: readonly string[], op
   for (const { config: view, packSet } of await loadPacks(config, options)) {
     const mine = only.filter((id) => view.apis.some((a) => a.id === id));
     if (only.length > 0 && mine.length === 0) continue;
-    views.push({ config: view, run: await prepareProject(view, host, mine, packs.map((p) => p.id), packSet) });
+    views.push({ config: view, run: await prepareProject(view, host, mine, packs.map((p) => p.id), packSet), packs: packSet.packs.map((p) => ({ folder: `${pathToFileURL(p.dir).href}/`, npm: p.source === "npm" })) });
   }
   return views;
 }

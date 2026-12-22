@@ -230,7 +230,7 @@ export async function diffFiles(packs: readonly FormatPack[], host: Host, a: str
   return { api: relative(fileURLToPath(root), fileURLToPath(b)).split(sep).join("/") || b, result };
 }
 
-async function pickPack(packs: readonly FormatPack[], host: Host, format: string | undefined, uri: string | undefined): Promise<FormatPack | undefined> {
+export async function pickPack(packs: readonly FormatPack[], host: Host, format: string | undefined, uri: string | undefined): Promise<FormatPack | undefined> {
   if (format !== undefined) return packs.find((p) => p.id === format);
   if (uri === undefined) return undefined;
   let text: string;
