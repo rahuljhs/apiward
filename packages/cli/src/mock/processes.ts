@@ -7,6 +7,8 @@ import type { FromChild, Loaded, ToChild } from "./child.ts";
 
 const CHILD = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./child.ts" : "./child.js", import.meta.url));
 const MEMORY_MB = 512;
+/** Time to read what has arrived. */
+const GRACE_MS = 100;
 /** Requests that one mock has at the same time. */
 const MOST_WAITING = 50;
 
@@ -119,10 +121,12 @@ export class Running {
   }
 
   private watch(): void {
-    this.timer = setTimeout(() => {
+    const stop = () => {
       this.why = `${this.starting ? "reading the description" : "an answer"} took longer than ${this.options.timeoutMs / 1000} seconds, so the mock was stopped; --timeout sets the limit`;
       this.kill();
-    }, this.options.timeoutMs);
+    };
+    // If this process was busy, the answer may be there already: messages are read before the second timer ends
+    this.timer = setTimeout(() => (this.timer = setTimeout(stop, GRACE_MS)), this.options.timeoutMs);
   }
 
   private finish(id: number, answer: MockAnswer): void {

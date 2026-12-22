@@ -238,6 +238,20 @@ describe("apiward mock --uploads", { concurrency: 2 }, () => {
     assert.deepEqual(readdirSync(dir), []);
   });
 
+  it("says why it can't start", () => {
+    const refused = (args: string[], env: Record<string, string> = {}) => spawnSync(NODE, [MAIN, "mock", "--port", "0", ...args], { cwd: temp, encoding: "utf8", timeout: 20_000, env: { ...process.env, ...env } });
+    writeFileSync(join(temp, "file"), "");
+    for (const [args, why] of [[["a.yaml", "--uploads", "x"], /only what is uploaded/], [["--uploads", "file"], /can't be used for uploads/], [["--keep", "3"], /only with --uploads/], [["--uploads", "x", "--keep", "0"], /--keep must be/]] as const) {
+      const r = refused([...args]);
+      assert.equal(r.status, 3, r.stderr);
+      assert.match(r.stderr, why);
+    }
+    assert.match(refused(["--uploads", "x"], { APIWARD_TOKEN: " " }).stderr, /APIWARD_TOKEN is set but empty/);
+  });
+});
+
+// Not beside the tests above: some of them block this process for seconds
+describe("processes of uploaded mocks", () => {
   it("ends what waits when a process can't be started, and counts only the time of each answer", async () => {
     const options = { seed: 1, invalidStatus: 422, timeoutMs: 20_000, most: 1, error: () => undefined };
     const real = process.execPath;
@@ -270,14 +284,14 @@ describe("apiward mock --uploads", { concurrency: 2 }, () => {
     assert.equal(queue.start("a", text), undefined);
   });
 
-  it("says why it can't start", () => {
-    const refused = (args: string[], env: Record<string, string> = {}) => spawnSync(NODE, [MAIN, "mock", "--port", "0", ...args], { cwd: temp, encoding: "utf8", timeout: 20_000, env: { ...process.env, ...env } });
-    writeFileSync(join(temp, "file"), "");
-    for (const [args, why] of [[["a.yaml", "--uploads", "x"], /only what is uploaded/], [["--uploads", "file"], /can't be used for uploads/], [["--keep", "3"], /only with --uploads/], [["--uploads", "x", "--keep", "0"], /--keep must be/]] as const) {
-      const r = refused([...args]);
-      assert.equal(r.status, 3, r.stderr);
-      assert.match(r.stderr, why);
-    }
-    assert.match(refused(["--uploads", "x"], { APIWARD_TOKEN: " " }).stderr, /APIWARD_TOKEN is set but empty/);
+  it("doesn't stop a mock because the server itself was busy", async () => {
+    const mocks = new Processes({ seed: 1, invalidStatus: 422, timeoutMs: 3000, most: 1, error: () => undefined });
+    const mock = mocks.start("a", spec(1));
+    await mock?.loaded;
+    // The second one is what fails when the mock is stopped
+    const answers = [1, 2].map(() => mock?.answer({ method: "GET", path: "/v1/n", query: "", headers: {} }, ""));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3500);
+    assert.deepEqual((await Promise.all(answers)).map((a) => a?.status), [200, 200]);
+    mocks.close();
   });
 });
