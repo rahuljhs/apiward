@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -90,6 +90,54 @@ describe("gate: the service", () => {
     writeFileSync(join(missing, ".apiward.yaml"), config("apiward:kongg"));
     assert.match(run(missing, "check").err, /unknown built-in pack "apiward:kongg" \(available: apiward:recommended, apiward:kong\)/);
     assert.match(run(dir, "explain", "kong/server").out, /localhost/);
+  });
+
+  it("reads the plugins in decK files, and never passes a file that it can't read", () => {
+    const config = (more = "", extend = "apiward:kong") => `extends: [${extend}]\napis: { orders: { entry: openapi.yaml, kong: [kong/plugins.yaml]${more} } }\n`;
+    const dir = folder(config());
+    writeFileSync(
+      join(dir, "openapi.yaml"),
+      'openapi: 3.0.3\ninfo: { title: Orders, version: "1" }\nservers: [{ url: "https://a.internal" }]\nsecurity: [{ key: [] }]\ncomponents: { securitySchemes: { key: { type: apiKey, in: header, name: x-key } } }\npaths:\n  /a: { get: { responses: { "200": { description: OK } } } }\n',
+    );
+    const plugins = (text: string) => writeFileSync(join(dir, "kong", "plugins.yaml"), text);
+    const gone = run(dir, "check");
+    assert.equal(gone.status, 3);
+    assert.match(gone.out + gone.err, /file not found: .*kong\/plugins\.yaml/);
+    mkdirSync(join(dir, "kong"));
+    plugins("plugins: [{ name: key-auth }]\n");
+    assert.deepEqual([run(dir, "check").status, run(dir, "check", "--max-warnings", "0").out.includes("security-enforced")], [0, false]);
+    plugins("plugins:\n  - name: key-auth\n    service: order\n");
+    const wrong = run(dir, "check");
+    assert.equal(wrong.status, 1);
+    assert.match(wrong.out, /kong\/plugins\.yaml/);
+    assert.match(wrong.out, /This API has no service "order" in Kong; did you mean "orders"\?/);
+    writeFileSync(join(dir, ".apiward.yaml"), config(", gate: { mandatory: [kong/tags] }"));
+    plugins("plugins: [\n");
+    assert.equal(run(dir, "check").status, 1, "also when the gate doesn't name the rule");
+    writeFileSync(join(dir, ".apiward.yaml"), config("", ""));
+    assert.match(run(dir, "check").err, /apis\.orders\.kong does nothing without apiward:kong in extends/);
+    writeFileSync(join(dir, ".apiward.yaml"), "apis: { shop: { files: [a.graphql], kong: [kong/plugins.yaml] } }\n");
+    assert.match(run(dir, "check").err, /apis\.shop\.kong: only for an API with an entry/);
+  });
+
+  it("takes decK files in a request", async () => {
+    const s = await serve("extends: []\nrulesets: { kong: { extends: [apiward:kong] } }\napis: { orders: { ruleset: kong, kong: [only-for-check.yaml] } }\n");
+    const api = 'openapi: 3.0.3\ninfo: { title: Orders, version: "1" }\nservers: [{ url: "https://a.internal" }]\nsecurity: [{ key: [] }]\ncomponents: { securitySchemes: { key: { type: apiKey, in: header, name: x-key } } }\npaths:\n  /a: { get: { responses: { "200": { description: OK } } } }\n';
+    const found = (r: { body: any }) => (r.body.issues ?? r.body.check.issues).filter((i: any) => i.rule.startsWith("kong/")).map((i: any) => `${i.file} ${i.rule}`);
+    assert.deepEqual(found(await s.call("/v1/check", { api: "orders", spec: api })), ["openapi.yaml kong/security-enforced"]);
+    assert.deepEqual(found(await s.call("/v1/check", { api: "orders", spec: api, kong: "plugins: [{ name: key-auth }]\n" })), []);
+    const wrong = await s.call("/v1/precheck", { ruleset: "kong", spec: api, kong: { files: { "global.yaml": "plugins: [{ name: key-auth }]\n", "own.yaml": "plugins: [{ name: cors, service: order }]\n" } } });
+    assert.deepEqual([wrong.body.pass, found(wrong)], [false, ["own.yaml kong/plugin-scope"]]);
+    follows("PrecheckResult", wrong.body);
+    const refused = async (body: unknown, status: number, message: RegExp) => {
+      const r = await s.call("/v1/check", body);
+      assert.equal(r.status, status);
+      assert.match(r.body.detail, message);
+    };
+    await refused({ spec: api, kong: "plugins: []" }, 400, /"kong" needs rules with apiward:kong in extends; name a rule set/);
+    await refused({ ruleset: "kong", spec: api, kong: { "plugins.yaml": "" } }, 400, /"kong" must be the text of a decK file/);
+    await refused({ ruleset: "kong", spec: api, kong: { files: { "openapi.yaml": "plugins: []" } } }, 400, /"openapi\.yaml" is in "spec" and in "kong"/);
+    await refused({ ruleset: "kong", spec: "type Query { a: Int }", kong: "plugins: []" }, 422, /only for OpenAPI/);
   });
 
   it("only fails for mandatory rules, also when they are warnings, and reports the rest", async () => {

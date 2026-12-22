@@ -17,6 +17,18 @@ const SPEC = "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}
 const place = { file: string("The file, by its name in the request"), line: integer("Line, from 1"), column: integer("Column, from 1"), pointer: string("JSON pointer to the place") };
 
 const schemas: Json = {
+  PluginFiles: {
+    description: "decK files with the plugins that are deployed with the description. Needs rules with `apiward:kong`",
+    oneOf: [
+      { type: "string", minLength: 1, description: "The text of one file (YAML or JSON)" },
+      {
+        type: "object",
+        required: ["files"],
+        additionalProperties: false,
+        properties: { files: { type: "object", minProperties: 1, additionalProperties: { type: "string" }, description: "The text of each file, by its relative path" } },
+      },
+    ],
+  },
   Source: {
     description: "An API description: the text of one file, or several files by name",
     oneOf: [
@@ -289,6 +301,7 @@ export function describeService(version: string, auth: boolean | OAuthInfo): Jso
   const spec = { spec: ref("Source") };
   const base = { base: { ...ref("Source"), description: "An earlier version of the same description, such as the last release. Not the one of a gateway: POST /v1/compare is for that" } };
   const api = { api: ref("ApiName"), ruleset: ref("RulesetName") };
+  const kong = { kong: ref("PluginFiles") };
   const query = (name: string, schema: Json, description: string): Json => ({ name, in: "query", required: false, description, schema });
   const apiQuery = query("api", ref("ApiName"), "Name of the API, when the body is the description itself");
   const rulesetQuery = query("ruleset", ref("RulesetName"), "Name of a rule set");
@@ -305,8 +318,8 @@ export function describeService(version: string, auth: boolean | OAuthInfo): Jso
     ...(needsToken ? { security: [{ token: oauth2?.tokenUrl !== undefined ? [...oauth2.scopes] : [] }] } : {}),
     tags: [{ name: "API descriptions", description: "Work with the files in the request" }, { name: "Service", description: "About the service itself" }],
     paths: {
-      "/v1/precheck": operation(open, "precheck", "Check before a deployment", "Runs the rules, and looks for breaking changes if there is a `base`. `pass` says whether to go on.", { ...spec, ...base, ...api, acceptBreaking: string("The reason for intended breaking changes. They then don't fail the check, if the config has `acceptBreaking: true` in its gate", { minLength: 1 }) }, ["spec"], "PrecheckResult", { api: "orders", spec: SPEC, base: SPEC }, { parameters: [apiQuery, rulesetQuery] }),
-      "/v1/check": operation(open, "check", "Check the rules", "Finds the places where a description breaks a rule. With `Accept: application/sarif+json` the result is SARIF.", { ...spec, ...api }, ["spec"], "CheckResult", { api: "orders", spec: SPEC }, {
+      "/v1/precheck": operation(open, "precheck", "Check before a deployment", "Runs the rules, and looks for breaking changes if there is a `base`. `pass` says whether to go on.", { ...spec, ...base, ...api, ...kong, acceptBreaking: string("The reason for intended breaking changes. They then don't fail the check, if the config has `acceptBreaking: true` in its gate", { minLength: 1 }) }, ["spec"], "PrecheckResult", { api: "orders", spec: SPEC, base: SPEC }, { parameters: [apiQuery, rulesetQuery] }),
+      "/v1/check": operation(open, "check", "Check the rules", "Finds the places where a description breaks a rule. With `Accept: application/sarif+json` the result is SARIF.", { ...spec, ...api, ...kong }, ["spec"], "CheckResult", { api: "orders", spec: SPEC }, {
         parameters: [apiQuery, rulesetQuery],
         content: { "application/sarif+json": { schema: { type: "object", description: "A SARIF 2.1.0 log" } } },
       }),

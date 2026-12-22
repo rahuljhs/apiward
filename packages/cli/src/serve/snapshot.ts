@@ -38,7 +38,7 @@ export async function takeSnapshot(options: { readonly config?: string; readonly
   inputs.addFile(pathToFileURL(options.config).href);
   const read = await readConfig(options.config, { settingsOnly: true });
   // The service checks what it is sent, not the project's own APIs. Their rules, baselines and waivers count.
-  const config: ProjectConfig = { ...read, apis: read.apis.map(({ entry: _entry, files: _files, ...api }) => api) };
+  const config: ProjectConfig = { ...read, apis: read.apis.map(({ entry: _entry, files: _files, kong: _kong, ...api }) => api) };
   for (const uri of [config.waivers, `${config.root}${LOCK_FILE}`, ...config.apis.map((a) => a.baseline)]) inputs.addFile(uri);
   const views = await loadPacks(config, { readOnly: true });
   const layers = [...new Map(views.flatMap((v) => v.packSet.layers).map((l) => [l.uri, l])).values()];
