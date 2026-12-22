@@ -1,7 +1,8 @@
 /** Answers requests as an OpenAPI description says (ADR 0008). */
-import type { ApiGraph, ApiMock, MockAnswer, MockOperation, MockOptions, MockRequest } from "@apiward/engine";
+import type { ApiGraph, ApiMock, MockAnswer, MockForm, MockListing, MockOperation, MockOptions, MockRequest } from "@apiward/engine";
 import type { Family } from "../types.ts";
 import { HTTP_METHODS } from "../types.ts";
+import { FormOf } from "./form.ts";
 import { Places, step, text, type Place } from "./place.ts";
 import { RequestCheck } from "./request.ts";
 import { problem, Responses, wantedBy } from "./response.ts";
@@ -16,12 +17,12 @@ export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOption
     const operations = new Map<string, Operation>();
     for (const [method, place] of operationsIn(places, item, family)) {
       for (const name of unknownSchemes(places, place)) unknown.add(name);
-      operations.set(method, new Operation(`${method} ${path}`, places, family, item, place, options));
+      operations.set(method, new Operation(method, path, places, family, item, place, options));
     }
     return operations.size === 0 ? [] : [template(path, operations)];
   });
   return {
-    operations: paths.reduce((n, p) => n + p.target.size, 0),
+    operations: paths.flatMap((p) => [...p.target.values()]),
     bases: basesOf(places, family),
     problems: [...places.lost(), ...[...unknown].map((name) => ({ uri: places.root.uri, message: `there is no security scheme ${JSON.stringify(name)}, so the mock doesn't ask for it` }))],
     find(method, path) {
@@ -30,7 +31,11 @@ export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOption
       for (const m of method === "HEAD" ? ["HEAD", "GET"] : [method]) {
         const hit = found.find((f) => f.target.has(m));
         const operation = hit?.target.get(m);
-        if (hit !== undefined && operation !== undefined) return { label: operation.label, answer: (request) => operation.answer(request, hit.values) } satisfies MockOperation;
+        if (hit === undefined || operation === undefined) continue;
+        // Paths of AWS differ only after a "#": the request that fits tells which one it is
+        const same = found.flatMap((f) => (withoutMark(f.target.get(m)?.path) === withoutMark(operation.path) ? (f.target.get(m) ?? []) : []));
+        const answer: MockOperation["answer"] = (request) => (same.length === 1 ? operation : (same.find((o) => o.fits(request, hit.values)) ?? operation)).answer(request, hit.values);
+        return { label: operation.label, answer } satisfies MockOperation;
       }
       const allow = new Set(found.flatMap((f) => [...f.target.keys()]));
       if (allow.has("GET")) allow.add("HEAD");
@@ -38,6 +43,8 @@ export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOption
     },
   };
 }
+
+const withoutMark = (path: string | undefined) => path?.split(/[?#]/, 1)[0];
 
 function operationsIn(places: Places, item: Place, family: Family): (readonly [string, Place])[] {
   const methods = family === "3.2" ? [...HTTP_METHODS, "query"] : HTTP_METHODS;
@@ -65,25 +72,57 @@ function basesOf(places: Places, family: Family): string[] {
   return bases.length === 0 ? [""] : [...new Set(bases)];
 }
 
-class Operation {
+interface Parts {
+  readonly check: RequestCheck;
+  readonly responses: Responses;
+  readonly form: FormOf;
+}
+
+class Operation implements MockListing {
   readonly label: string;
+  readonly method: string;
+  readonly path: string;
+  readonly about?: string;
   private readonly places: Places;
   private readonly place: Place;
   private readonly options: MockOptions;
-  private readonly make: () => { readonly check: RequestCheck; readonly responses: Responses };
-  private parts: { readonly check: RequestCheck; readonly responses: Responses } | undefined;
+  private readonly make: () => Parts;
+  private made: Parts | undefined;
 
-  constructor(label: string, places: Places, family: Family, item: Place, place: Place, options: MockOptions) {
-    this.label = label;
+  constructor(method: string, path: string, places: Places, family: Family, item: Place, place: Place, options: MockOptions) {
+    this.method = method;
+    this.path = path;
+    this.label = `${method} ${path}`;
+    const about = text(place, "summary");
+    if (about !== undefined) this.about = about;
     this.places = places;
     this.place = place;
     this.options = options;
     // When it is first used: an API can have thousands of operations
-    this.make = () => ({ check: new RequestCheck(places, family, item, place), responses: new Responses(places, family, place, options.seed) });
+    this.make = () => {
+      const check = new RequestCheck(places, family, item, place);
+      return { check, responses: new Responses(places, family, place, options.seed), form: new FormOf(places, family, path, place, check, options.seed) };
+    };
+  }
+
+  private get parts(): Parts {
+    return (this.made ??= this.make());
+  }
+
+  fits(request: MockRequest, path: ReadonlyMap<string, string>): boolean {
+    return this.parts.check.issues(request, path).length === 0;
+  }
+
+  form(): MockForm {
+    return this.parts.form.form(this.parts.responses.choices());
+  }
+
+  request(fields: Parameters<MockListing["request"]>[0], body: Parameters<MockListing["request"]>[1]): MockRequest {
+    return this.parts.form.request(fields, body);
   }
 
   answer(request: MockRequest, path: ReadonlyMap<string, string>): MockAnswer {
-    const { check, responses } = (this.parts ??= this.make());
+    const { check, responses } = this.parts;
     const wanted = wantedBy(request);
     if ("status" in wanted) return wanted;
     // Who asks for an error gets it, whatever the request is like

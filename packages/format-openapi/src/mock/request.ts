@@ -10,7 +10,7 @@ import { decoded } from "./route.ts";
 export const PREFERENCES = ["__code", "__example", "__dynamic"];
 const MOST_ISSUES = 20;
 
-interface Parameter {
+export interface Parameter {
   readonly place: Place;
   readonly name: string;
   readonly in: string;
@@ -25,8 +25,8 @@ export interface Media {
 export class RequestCheck {
   private readonly places: Places;
   private readonly family: Family;
-  private readonly parameters: readonly Parameter[];
-  private readonly body: { readonly required: boolean; readonly media: readonly Media[] } | undefined;
+  readonly parameters: readonly Parameter[];
+  readonly body: { readonly required: boolean; readonly media: readonly Media[] } | undefined;
 
   constructor(places: Places, family: Family, item: Place, operation: Place) {
     this.places = places;

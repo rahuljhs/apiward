@@ -1,0 +1,184 @@
+/** What a request to an operation can have, filled in with values that work, and the request that comes of it. */
+import type { MockBody, MockField, MockForm, MockRequest } from "@apiward/engine";
+import { isJson } from "../rules/util.ts";
+import type { Family } from "../types.ts";
+import { flag, isObj, step, text, type Place, type Places } from "./place.ts";
+import { mediaType, type Parameter, type RequestCheck } from "./request.ts";
+import { schemesFor } from "./security.ts";
+
+const FORM = "application/x-www-form-urlencoded";
+/** Not looked into, but a required body can't be empty. */
+const SOME_FILE = "(the mock doesn't look into this)";
+
+export class FormOf {
+  private readonly places: Places;
+  private readonly family: Family;
+  private readonly path: string;
+  private readonly operation: Place;
+  private readonly check: RequestCheck;
+  private readonly seed: number;
+
+  constructor(places: Places, family: Family, path: string, operation: Place, check: RequestCheck, seed: number) {
+    this.places = places;
+    this.family = family;
+    this.path = path;
+    this.operation = operation;
+    this.check = check;
+    this.seed = seed;
+  }
+
+  form(responses: MockForm["responses"]): MockForm {
+    const fields: MockField[] = schemesFor(this.places, this.operation).map((s) => ({ ...s, required: true, credential: true }));
+    for (const p of this.check.parameters) {
+      if (p.in === "body" || fields.some((f) => f.in === p.in && f.name === p.name)) continue;
+      const required = flag(p.place, "required") || p.in === "path";
+      const example = this.example(p);
+      const about = text(p.place, "description");
+      fields.push({ in: p.in, name: p.name, required, value: required ? example : "", example, ...(about !== undefined ? { about } : {}) });
+    }
+    // The description should declare what is in its path, but the request needs it either way
+    for (const part of (this.path.split(/[?#]/, 1)[0] as string).split("{").slice(1)) {
+      const name = part.split("}", 1)[0] as string;
+      if (part.includes("}") && !fields.some((f) => f.in === "path" && f.name === name)) fields.push({ in: "path", name, required: true, value: "1" });
+    }
+    return { fields, bodies: this.bodies(), responses };
+  }
+
+  private value(owner: Place, schema: Place | undefined): unknown {
+    const given = step(owner, "example") ?? this.places.entries(owner, "examples").flatMap(([, e]) => step(e, "dataValue") ?? step(e, "value") ?? [])[0];
+    if (given !== undefined && this.family !== "2.0") return given.value;
+    return schema === undefined ? undefined : this.places.schemas.generate(schema, { seed: this.seed, direction: "input" }).value;
+  }
+
+  private schemaOf(p: Parameter): { readonly owner: Place; readonly schema: Place | undefined; readonly media?: string } {
+    if (this.family === "2.0") return { owner: p.place, schema: p.place };
+    const media = this.places.entries(p.place, "content")[0];
+    return media === undefined ? { owner: p.place, schema: step(p.place, "schema") } : { owner: media[1], schema: step(media[1], "schema"), media: media[0] };
+  }
+
+  private example(p: Parameter): string {
+    const { owner, schema, media } = this.schemaOf(p);
+    const value = this.value(owner, schema);
+    if (media !== undefined) return isJson(media) ? JSON.stringify(value) : mediaType(media) === FORM ? written(this.pairsOf(owner, value)) : plainText(value);
+    return Array.isArray(value) && !value.some((v) => typeof v === "object") ? value.map(plainText).join(",") : plainText(value);
+  }
+
+  private bodies(): MockBody[] {
+    const { body } = this.check;
+    return (body?.media ?? []).map(({ type, place }) => {
+      const t = mediaType(type) ?? "";
+      const value = this.value(place, step(place, "schema"));
+      const sent = t.includes("*") ? (/^(?:\*|application)/.test(t) ? "application/json" : t.startsWith("text/") ? "text/plain" : "application/octet-stream") : type;
+      if (isJson(t)) return { type: sent, value: value === undefined ? "" : JSON.stringify(value, null, 2) };
+      if (t === FORM && isObj(value)) return { type: sent, value: written(this.pairsOf(place, value)) };
+      return { type: sent, value: typeof value === "string" ? value : SOME_FILE };
+    });
+  }
+
+  /** The fields of a form, as `encoding` says. */
+  private pairsOf(media: Place, value: unknown): string[][] {
+    const encoding = this.places.at(media, "encoding");
+    return !isObj(value) ? [] : Object.entries(value).flatMap(([name, v]) => {
+      const how = this.places.at(encoding, name);
+      const style = text(how, "style");
+      const explode = isObj(how?.value) ? how.value["explode"] : undefined;
+      if (style === undefined && explode === undefined) return (Array.isArray(v) ? v : [v]).map((x) => [name, plainText(x)]);
+      return styled(name, v, style ?? "form", typeof explode === "boolean" ? explode : (style ?? "form") === "form", ",");
+    });
+  }
+
+  /** The request that has these values. Those that are empty aren't sent. */
+  request(fields: readonly Pick<MockField, "in" | "name" | "value">[], body: MockBody | undefined): MockRequest {
+    let path = this.path.split(/[?#]/, 1)[0] as string;
+    const query: string[] = [];
+    const cookies: string[] = [];
+    const form: string[] = [];
+    const headers: Record<string, string> = {};
+    for (const { in: where, name, value } of fields) {
+      if (where === "path") path = path.split(`{${name}}`).join(value === "" ? "" : this.inPath(name, value));
+      if (value === "") continue;
+      const p = this.check.parameters.find((x) => x.in === where && x.name === name);
+      if (where === "header") headers[name.toLowerCase()] = p === undefined ? value : this.simple(p, value, (t) => t);
+      else if (where === "querystring") query.push(value);
+      else if (where === "query" || where === "cookie" || where === "formData") {
+        const list = where === "query" ? query : where === "cookie" ? cookies : form;
+        list.push(...(p === undefined ? [[name, value]] : this.pairs(p, value)).map((pair) => written([pair])));
+      }
+    }
+    if (cookies.length > 0) headers["cookie"] = cookies.join("; ");
+    const sent = form.length > 0 ? { type: FORM, value: form.join("&") } : body;
+    if (sent !== undefined && sent.value !== "") headers["content-type"] = sent.type;
+    return { path, query: query.join("&"), headers, body: sent?.value ?? "" };
+  }
+
+  private inPath(name: string, value: string): string {
+    const p = this.check.parameters.find((x) => x.in === "path" && x.name === name);
+    if (p === undefined) return encodeURIComponent(value);
+    const style = text(p.place, "style");
+    if (style !== "label" && style !== "matrix") return this.simple(p, value, encodeURIComponent);
+    const v = this.typed(p, value);
+    const explode = flag(p.place, "explode");
+    const parts = (Array.isArray(v) ? v : [v]).map((x) => encodeURIComponent(plainText(x)));
+    if (style === "label") return `.${parts.join(explode ? "." : ",")}`;
+    return explode ? parts.map((x) => `;${name}=${x}`).join("") : `;${name}=${parts.join(",")}`;
+  }
+
+  /** As it is in a path or header. */
+  private simple(p: Parameter, value: string, encode: (text: string) => string): string {
+    const v = this.typed(p, value);
+    if (Array.isArray(v)) return v.map((x) => encode(plainText(x))).join(this.family === "2.0" ? encode(this.oldSeparator(p)) : ",");
+    if (isObj(v)) return Object.entries(v).map(([k, x]) => `${encode(k)}${flag(p.place, "explode") ? "=" : ","}${encode(plainText(x))}`).join(",");
+    return encode(value);
+  }
+
+  private pairs(p: Parameter, value: string): string[][] {
+    const v = this.typed(p, value);
+    if (typeof v !== "object") return [[p.name, value]];
+    if (this.family === "2.0") return styled(p.name, v, "form", text(p.place, "collectionFormat") === "multi", this.oldSeparator(p));
+    const style = text(p.place, "style") ?? "form";
+    const explode = isObj(p.place.value) ? p.place.value["explode"] : undefined;
+    return styled(p.name, v, style, typeof explode === "boolean" ? explode : style === "form" || style === "cookie", style === "spaceDelimited" ? " " : style === "pipeDelimited" ? "|" : ",");
+  }
+
+  private oldSeparator(p: Parameter): string {
+    return { ssv: " ", tsv: "\t", pipes: "|" }[text(p.place, "collectionFormat") ?? "csv"] ?? ",";
+  }
+
+  /** A list, or an object from JSON, if that is what the parameter has. */
+  private typed(p: Parameter, value: string): unknown {
+    const { schema, media } = this.schemaOf(p);
+    if (schema === undefined || media !== undefined) return value;
+    const { types } = this.places.schemas.shape(schema);
+    if ((types.has("object") && value.startsWith("{")) || (types.has("array") && value.startsWith("["))) {
+      try {
+        return JSON.parse(value) as unknown;
+      } catch {
+        return value;
+      }
+    }
+    return types.has("array") ? value.split(",") : value;
+  }
+}
+
+function plainText(value: unknown): string {
+  return typeof value === "string" ? value : value === undefined || value === null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+function styled(name: string, value: unknown, style: string, explode: boolean, separator: string): string[][] {
+  if (style === "deepObject") return deep(name, value);
+  if (Array.isArray(value)) return explode ? value.map((v) => [name, plainText(v)]) : [[name, value.map(plainText).join(separator), separator]];
+  if (!isObj(value)) return [[name, plainText(value)]];
+  const entries = Object.entries(value).map(([k, v]) => [k, plainText(v)] as const);
+  return explode ? entries.map(([k, v]) => [k, v]) : [[name, entries.flat().join(separator), separator]];
+}
+
+/** `a[b][0]=c`: how most APIs write deeper values, although OpenAPI doesn't say. */
+function deep(name: string, value: unknown): string[][] {
+  if (typeof value !== "object" || value === null) return [[name, plainText(value)]];
+  return Object.entries(value).flatMap(([k, v]) => deep(`${name}[${k}]`, v));
+}
+
+/** Pairs of a name and a value; the third one separates several values, and a comma stays as it is. */
+function written(pairs: readonly (readonly string[])[]): string {
+  return pairs.map(([name = "", value = "", separator]) => `${encodeURIComponent(name)}=${separator === "," ? value.split(",").map(encodeURIComponent).join(",") : encodeURIComponent(value)}`).join("&");
+}

@@ -43,8 +43,43 @@ export interface MockOperation {
   answer(request: MockRequest): MockAnswer;
 }
 
+/** Something to fill in for a request. */
+export interface MockField {
+  /** Such as "query" or "path". */
+  readonly in: string;
+  readonly name: string;
+  readonly required: boolean;
+  /** A value that works, or nothing if it doesn't have to be sent. Lists have commas, and objects are JSON. */
+  readonly value: string;
+  readonly example?: string;
+  readonly about?: string;
+  /** It says who is asking. */
+  readonly credential?: boolean;
+}
+
+export interface MockBody {
+  readonly type: string;
+  readonly value: string;
+}
+
+/** What a request to an operation can have, and what can be asked for. */
+export interface MockForm {
+  readonly fields: readonly MockField[];
+  /** One for each media type. */
+  readonly bodies: readonly MockBody[];
+  readonly responses: readonly { readonly name: string; readonly code: number; readonly about?: string; readonly examples: readonly string[] }[];
+}
+
+export interface MockListing {
+  readonly method: string;
+  readonly path: string;
+  readonly about?: string;
+  form(): MockForm;
+  request(fields: readonly Pick<MockField, "in" | "name" | "value">[], body: MockBody | undefined): MockRequest;
+}
+
 export interface ApiMock {
-  readonly operations: number;
+  readonly operations: readonly MockListing[];
   /** Where the API is, from its servers: "" or "/v1". */
   readonly bases: readonly string[];
   /** What doesn't work, such as a reference that leads nowhere. */

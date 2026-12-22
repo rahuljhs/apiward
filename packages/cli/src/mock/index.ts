@@ -42,7 +42,7 @@ export async function mock(command: MockCommand): Promise<number> {
     return () => {
       const lines = [
         ...notes.map((n) => `apiward: ${n}`),
-        ...mounts.map(({ api, base }) => `  ${api.id}: ${address}${base} (${api.mock.operations} operation${api.mock.operations === 1 ? "" : "s"}${api.deprecated ? ", deprecated" : ""})`),
+        ...mounts.map(({ api, base }) => `  ${api.id}: ${address}${base} (${api.mock.operations.length} operation${api.mock.operations.length === 1 ? "" : "s"}${api.deprecated ? ", deprecated" : ""})`),
       ].join("\n");
       if (lines !== shown) say(lines);
       shown = lines;

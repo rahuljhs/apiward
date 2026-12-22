@@ -189,6 +189,65 @@ describe("mock: more requests", () => {
   });
 });
 
+describe("mock: a request to fill in", () => {
+  const ints = { type: "array", items: { type: "integer" }, minItems: 2 };
+  const point = { type: "object", required: ["x", "y"], properties: { x: { type: "integer" }, y: { type: "integer" } } };
+
+  it("is filled with what works, for each style", async () => {
+    const parameters = [
+      ...(["simple", "label", "matrix"].flatMap((style) => [true, false].map((explode) => ({ in: "path", style, explode, schema: ints })))),
+      ...[true, false].map((explode) => ({ in: "path", explode, schema: point })),
+      ...[{}, { explode: false }, { style: "spaceDelimited", explode: false }, { style: "pipeDelimited", explode: false }].map((more) => ({ in: "query", schema: ints, ...more })),
+      ...[{}, { explode: false }, { style: "deepObject" }].map((more) => ({ in: "query", schema: point, ...more })),
+      { in: "query", content: { "application/json": { schema: point } } },
+      { in: "query", schema: { type: "string", enum: ["a b&c=+,é"] } },
+      { in: "header", schema: ints },
+      { in: "header", schema: point, explode: true },
+      { in: "cookie", schema: { type: "string", enum: ["a b;c"] } },
+    ];
+    for (const p of parameters) {
+      const { mock } = await mockOf(api({ [p.in === "path" ? "/a/{p}" : "/a"]: { get: { ...OK, parameters: [{ name: "p", required: true, ...p }] } } }));
+      const [op] = mock.operations;
+      const { fields } = op!.form();
+      const request = op!.request(fields, undefined);
+      const found = mock.find("GET", request.path);
+      assert.ok(found !== undefined && "answer" in found, request.path);
+      const a = found.answer(request);
+      assert.equal(a.status, 200, JSON.stringify({ p, request, a }));
+    }
+  });
+
+  it("has a field for what is in the path and isn't declared", async () => {
+    const { mock } = await mockOf(api({ "/a/{b}/{c": { get: OK } }));
+    const [op] = mock.operations;
+    assert.deepEqual(op!.form().fields.map((f) => [f.in, f.name]), [["path", "b"]]);
+    assert.equal(op!.request(op!.form().fields, undefined).path, "/a/1/{c");
+  });
+
+  it("has credentials, bodies and what can be asked for", async () => {
+    const { mock } = await mockOf(
+      api(
+        { "/a/{id}": { post: { summary: "Do", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" }, example: "x/1" }, { name: "q", in: "query", description: "Why", schema: { type: "integer", example: 5 } }], requestBody: { required: true, content: { "application/json": { schema: point }, "application/x-www-form-urlencoded": { schema: { type: "object", properties: { p: point } }, encoding: { p: { style: "deepObject", explode: true } } }, "multipart/form-data": {} } }, responses: { 201: { description: "Made", content: { "application/json": { examples: { one: { value: 1 } } } } }, 400: { description: "Bad" }, "4XX": { description: "Other" }, default: { description: "Oops" } } } } },
+        { security: [{ key: [], token: [] }], components: { securitySchemes: { key: { type: "apiKey", in: "query", name: "k" }, token: { type: "oauth2", flows: {} } } } },
+      ),
+    );
+    const [op] = mock.operations;
+    const form = op!.form();
+    assert.equal(op!.about, "Do");
+    assert.deepEqual(form.fields.map((f) => [f.in, f.name, f.value, f.required]), [["query", "k", "mock-key", true], ["header", "Authorization", "Bearer mock-token", true], ["path", "id", "x/1", true], ["query", "q", "", false]]);
+    assert.equal(form.fields[3]?.example, "5");
+    assert.deepEqual(form.responses.map((r) => [r.name, r.code, ...r.examples]), [["201", 201, "one"], ["400", 400], ["4XX", 401], ["DEFAULT", 500]].map((r) => (r[0] === "DEFAULT" ? ["default", 500] : r)));
+    for (const body of form.bodies) {
+      const request = op!.request(form.fields, body);
+      assert.equal(request.path, "/a/x%2F1");
+      const found = mock.find("POST", request.path);
+      assert.ok(found !== undefined && "answer" in found);
+      assert.equal(found.answer(request).status, 201, body.type);
+    }
+    assert.equal(op!.request([], undefined).headers["content-type"], undefined);
+  });
+});
+
 describe("mock: the answer", () => {
   const S = { type: "object", required: ["id"], properties: { id: { type: "integer" }, secret: { type: "string", writeOnly: true } } };
 
@@ -295,5 +354,11 @@ describe("mock: the answer", () => {
     });
     assert.deepEqual(call("GET", "/a").json, example);
     assert.equal(call("GET", "/a?__code=500").status, 500);
+  });
+
+  it("tells operations apart whose paths differ after a #", async () => {
+    const op = (name: string) => ({ post: { parameters: [{ name: "X-Target", in: "header", required: true, schema: { enum: [name] } }], ...answering({ "application/json": { example: name } }) } });
+    const { call } = await mockOf(api({ "/#T=a": op("a"), "/#T=b": op("b") }));
+    assert.deepEqual([call("POST", "/", { "x-target": "a" }).json, call("POST", "/", { "x-target": "b" }).json, call("POST", "/", { "x-target": "c" }).status], ["a", "b", 422]);
   });
 });
