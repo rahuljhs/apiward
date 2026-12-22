@@ -33,6 +33,9 @@ it("encoding-keys-defined: a schema with many parts, or deep ones", async () => 
   const typo = ['Encoding "typo" is not a property of the media type\'s schema'];
   assert.deepEqual(await found(api({ S0: { allOf: times(300, (i) => ref(i + 1)) }, ...Object.fromEntries(times(300, (i) => [`S${i + 1}`, part(i)])) }), "encoding-keys-defined"), typo);
   assert.deepEqual(await found(api(Object.fromEntries(times(299, (i) => [`S${i}`, i < 298 ? { allOf: [ref(i + 1)] } : part(i)]))), "encoding-keys-defined"), typo);
+  // Nothing is known about references that only lead back to each other
+  assert.deepEqual(await found(api({ S0: ref(1), S1: ref(0) }), "encoding-keys-defined"), []);
+  assert.deepEqual(await found(api({ S0: { allOf: [ref(1)] }, S1: ref(1) }), "encoding-keys-defined"), []);
   // One part that can have any property is enough not to tell
   assert.deepEqual(await found(api({ S0: { allOf: [ref(1), { additionalProperties: true }] }, S1: part(1) }), "encoding-keys-defined"), []);
 });

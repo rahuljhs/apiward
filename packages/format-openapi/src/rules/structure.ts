@@ -1,5 +1,6 @@
 import { get, isArray, isObject, isString, type ApiGraph, type Document, type Node, type Rule, type RuleContext, type Visit } from "@apiward/engine";
 import type { Family } from "../types.ts";
+import { follow } from "../kong/api.ts";
 import { holds } from "../solve.ts";
 import { complianceMeta } from "./meta.ts";
 import { discriminatorMessage } from "./swagger2.ts";
@@ -236,7 +237,9 @@ function lookup(ctx: RuleContext, doc: Document, schema: Node, what: "defines" |
       if (t !== undefined) {
         docs.set(t.node, t.doc);
         parts.push(t.node);
-      } else if (what === "is open") return true;
+      }
+      // References that lead nowhere, or only back to each other, say nothing
+      if (what === "is open" && get(follow(ctx, { doc: from, pointer: [], node: s }).node, "$ref") !== undefined) return true;
       if (what !== "defines") return { need: "any", of: parts };
     }
     if (own(s)) return true;
