@@ -61,11 +61,12 @@ export async function prepareMocks(input: RunInput, apis: readonly ApiSummary[],
       const chosen = mock?.operations[operation];
       if (mock === undefined || chosen === undefined) return undefined;
       const request = chosen.request(fields, body);
-      const wants = [...(prefer.code !== undefined ? [`code=${prefer.code}`] : []), ...(prefer.example !== undefined ? [`example=${prefer.example}`] : []), ...(prefer.dynamic ? ["dynamic=true"] : [])];
-      const found = mock.find(chosen.method, request.path);
+      // In the query, because names of examples can have commas
+      const wants = [...(prefer.code !== undefined ? [`__code=${prefer.code}`] : []), ...(prefer.example !== undefined ? [`__example=${encodeURIComponent(prefer.example)}`] : []), ...(prefer.dynamic ? ["__dynamic=true"] : [])];
+      const found = mock.find(chosen.method, request.path, chosen);
       const answer =
         found !== undefined && "answer" in found
-          ? found.answer({ ...request, headers: { ...request.headers, ...(wants.length > 0 ? { prefer: wants.join(", ") } : {}) } })
+          ? found.answer({ ...request, query: [...(request.query === "" ? [] : [request.query]), ...wants].join("&") })
           : { status: 404, headers: {}, body: "", reason: "the API has no such path. A value in the path can't be empty" };
       return { url: `${mock.bases[0] ?? ""}${request.path}${request.query === "" ? "" : `?${request.query}`}`, answer };
     },

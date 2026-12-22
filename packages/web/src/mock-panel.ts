@@ -16,7 +16,7 @@ export class MockPanel {
   private readonly root: HTMLElement;
   private readonly ask: MockAsk;
   /** The command that does the same outside of this page. */
-  private readonly command: () => string;
+  private readonly command: (api: string | undefined) => string;
   private apis: readonly MockedApi[] = [];
   private current: { api: string; operation: number; name: string } | undefined;
   private form: MockForm | undefined;
@@ -36,7 +36,7 @@ export class MockPanel {
   private readonly request: HTMLFormElement;
   private readonly shell = h("code", {});
 
-  constructor(root: HTMLElement, ask: MockAsk, command: () => string) {
+  constructor(root: HTMLElement, ask: MockAsk, command: (api: string | undefined) => string) {
     this.root = root;
     this.ask = ask;
     this.command = command;
@@ -57,6 +57,7 @@ export class MockPanel {
       const [api = "", operation = "0"] = this.picker.value.split("\n");
       this.choose(api, Number(operation));
       this.sent = false;
+      this.wants.value = "";
       this.result.replaceChildren();
       void this.loadForm(++this.turn);
     });
@@ -71,6 +72,7 @@ export class MockPanel {
     this.sent = false;
     this.typed.clear();
     this.dynamic.checked = false;
+    this.wants.value = "";
     this.result.replaceChildren();
   }
 
@@ -87,8 +89,8 @@ export class MockPanel {
     this.note.textContent = problem ?? "The description has no operations to send a request to.";
     // What was answered stays while something is typed that can't be read
     this.request.hidden = empty;
-    this.shell.textContent = this.command();
     if (empty) {
+      this.shell.textContent = this.command(undefined);
       this.result.replaceChildren();
       return;
     }
@@ -109,6 +111,7 @@ export class MockPanel {
   private choose(api: string, operation: number): void {
     const o = this.apis.find((a) => a.id === api)?.operations[operation];
     this.current = o === undefined ? undefined : { api, operation, name: `${o.method} ${o.path}` };
+    this.shell.textContent = this.command(api);
   }
 
   private get mine(): Map<string, string> {
@@ -128,9 +131,10 @@ export class MockPanel {
       this.note.textContent = error ?? "This operation can't be read.";
       return;
     }
-    const same = JSON.stringify(form) === JSON.stringify(this.form) && this.inputs.dataset["of"] === current.name;
+    const same = JSON.stringify(form) === JSON.stringify(this.form) && this.inputs.dataset["of"] === current.name && this.inputs.dataset["api"] === current.api;
     this.form = form;
     this.inputs.dataset["of"] = current.name;
+    this.inputs.dataset["api"] = current.api;
     if (!same) {
       this.renderInputs(form);
       this.renderWants(form);

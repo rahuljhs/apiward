@@ -233,6 +233,25 @@ paths:
   await evaluate("(() => { const s = document.getElementById('mock-wants'); s.selectedIndex = s.options.length - 1; s.dispatchEvent(new Event('change')); })()");
   await waitFor(`${answer} === '404'`, "the example that was asked for");
   expect(await evaluate<boolean>("document.querySelector('.mock-answer').textContent.includes('<img') && !document.querySelector('#mock-result img')"), "answers are shown as text");
+  await evaluate("document.querySelector('#gutter-lines .warn, #gutter-lines .info').click()");
+  expect(await evaluate<boolean>("document.getElementById('tab-problems').getAttribute('aria-selected') === 'true' && !document.getElementById('issues').hidden"), "a marked line shows its problem, also from the Mock tab");
+  await evaluate("document.getElementById('tab-mock').click()");
+  // Two APIs with the same operation
+  await evaluate(`(() => {
+    const files = new DataTransfer();
+    for (const name of ['one.yaml', 'two.yaml']) files.items.add(new File([${js(spec)}], name));
+    const input = document.getElementById('file-input');
+    input.files = files.files;
+    input.dispatchEvent(new Event('change'));
+  })()`);
+  await waitFor("document.querySelectorAll('#mock-operation optgroup').length === 2 && document.querySelector('.mock-fields').dataset.api === 'one'", "two APIs");
+  expect((await evaluate<string>("document.getElementById('mock-wants').value")) === "", "a new description starts without a chosen answer");
+  await type(".mock-field input", "4");
+  await evaluate("(() => { const s = document.getElementById('mock-operation'); s.selectedIndex = 1; s.dispatchEvent(new Event('change')); })()");
+  await waitFor("document.querySelector('.mock-fields').dataset.api === 'two'", "the other API");
+  expect((await evaluate<string>("document.querySelector('.mock-field input').value")) !== "4" && /two\.yaml$/.test(await evaluate<string>("document.querySelector('.mock-cli code').textContent")), "each API has its own values and command");
+  await sampleOf("petstore");
+  await waitFor("document.querySelectorAll('#mock-operation option').length > 1 && document.querySelector('.mock-fields').dataset.of", "the pet store again");
   await type("#text", "openapi: [");
   await waitFor("!document.querySelector('#mock .problem').hidden || document.getElementById('mock').hidden", "why there is no mock");
   await type("#text", text);

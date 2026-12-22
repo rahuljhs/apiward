@@ -417,6 +417,14 @@ describe("playground upgrade", () => {
     assert.ok(answered > 10, String(answered));
   });
 
+  it("can ask for an example whose name has a comma", async () => {
+    const spec = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "OK", content: { "application/json": { examples: { one: { value: 1 }, "none, empty; &": { value: 2 } } } } } } } } } };
+    const input: RunInput = { files: { "a.json": JSON.stringify(spec) }, recommended: true, useConfig: true, today: "2026-12-22" };
+    const mocks = await prepareMocks(input, (await run(input, packs, "test")).apis, packs);
+    const sent = mocks.send({ api: "a", operation: 0, fields: [], prefer: { code: 200, example: "none, empty; &", dynamic: false } });
+    assert.deepEqual([sent?.answer.status, sent?.answer.body.trim(), sent?.url], [200, "2", "/a"]);
+  });
+
   it("says why there is no mock", async () => {
     const of = async (text: string) => {
       const input: RunInput = { files: { "a.yaml": text }, recommended: true, useConfig: true, today: "2026-12-22" };

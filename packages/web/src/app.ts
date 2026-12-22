@@ -149,8 +149,8 @@ const mockAsk = ((mock: object) =>
     pending.set(id, resolve as (r: Reply) => void);
     worker.postMessage({ id, mock });
   })) as unknown as MockAsk;
-const mockPanel = new MockPanel(el.mock, mockAsk, () => {
-  const entry = state.output?.configUsed ? "" : (state.output?.apis.find((a) => a.format === "openapi")?.entry ?? "");
+const mockPanel = new MockPanel(el.mock, mockAsk, (api) => {
+  const entry = state.output?.configUsed ? "" : (state.output?.apis.find((a) => a.format === "openapi" && (api === undefined || a.id === api))?.entry ?? "");
   return `npx apiward mock${entry === "" ? "" : ` ${/^[\w./-]+$/.test(entry) && !entry.startsWith("-") ? entry : "openapi.yaml"}`}`;
 });
 /** Only what is OpenAPI can be mocked, and a comparison is about something else. */
@@ -519,6 +519,7 @@ function focusFirstIssueAt(line: number) {
     return;
   }
   const issue = visibleIssues(true).find(at);
+  if (issue && state.tab === "mock") showTab("problems");
   if (issue) focusSpot(issue, keyOf(issue), true);
 }
 
