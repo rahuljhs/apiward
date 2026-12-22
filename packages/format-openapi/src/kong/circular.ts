@@ -25,7 +25,9 @@ export function endlessCircles(root: Node): string[][] {
   });
   const all = inOrder(root).filter((ref) => targets(ref) !== undefined);
   let needs: Needs | undefined; // most descriptions have no circle at all
-  const found = new Map<string, string[]>();
+  const found: string[][] = [];
+  /** Those in a circle that was found: the same one, from another start, says nothing new. */
+  const reported = new Set<string>();
   const seen = new Set<string>();
   /** Part of a circle that was looked at already, endless or not. */
   const circular = new Set<string>();
@@ -37,8 +39,11 @@ export function endlessCircles(root: Node): string[][] {
       if (!journey.has(next)) visit(next, journey);
       else if (!circular.has(next)) {
         needs ??= new Needs(all, (r) => requiredBy(targets(r)));
-        const circle = found.size < MAX_CIRCLES ? needs.endless(next) : undefined;
-        if (circle !== undefined) found.set(JSON.stringify(circle), circle); // several can lead to the same one
+        const circle = found.length < MAX_CIRCLES && !reported.has(next) ? needs.endless(next) : undefined;
+        if (circle !== undefined && !(circle.length === 1 && reported.has(circle[0] as string))) {
+          found.push(circle);
+          for (const r of circle) reported.add(r);
+        }
         circular.add(next);
         seen.add(next);
       }
@@ -76,7 +81,7 @@ export function endlessCircles(root: Node): string[][] {
   };
 
   for (const ref of all) visit(ref, new Set());
-  return [...found.values()];
+  return found;
 }
 
 function memo<T>(make: (ref: string) => T): (ref: string) => T {

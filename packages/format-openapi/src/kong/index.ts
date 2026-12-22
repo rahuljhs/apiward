@@ -78,7 +78,8 @@ const circular = rule(
     for (const circle of endlessCircles(root.node)) {
       const path = decodePointer((circle[0] as string).slice(1)) ?? [];
       const node = nodeAt(root.node, path);
-      const names = circle.map((r) => decodePointer(r.slice(1))?.at(-1) ?? r);
+      const all = circle.map((r) => decodePointer(r.slice(1))?.at(-1) ?? r);
+      const names = all.length > 10 ? [...all.slice(0, 9), "…"] : all;
       if (node !== undefined) say(ctx, { doc: root.doc, pointer: path, node }, `decK stops here: ${circle.length === 1 ? `${names[0]} needs itself` : `${names.join(" needs ")} needs ${names[0]}`}`, String(path.at(-1)));
     }
   },
