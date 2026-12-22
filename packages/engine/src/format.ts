@@ -1,5 +1,6 @@
 import type { Fix } from "./fix.ts";
 import type { Host } from "./host.ts";
+import type { ApiMock, MockOptions } from "./mock.ts";
 import type { Severity } from "./issue.ts";
 import type { Document, Node, PointerSegment } from "./model.ts";
 import type { ChangeCatalog } from "./diff/types.ts";
@@ -149,6 +150,8 @@ export interface FormatPack {
   readonly optional?: Readonly<Record<string, (version: string) => readonly Rule[]>>;
   /** Breaking-change detection (FR-BC, FR-FMT-7). */
   readonly diff?: ChangeCatalog;
+  /** Answers requests as the API would (ADR 0008). */
+  mock?(graph: ApiGraph, version: string, options: MockOptions): ApiMock;
   /**
    * Concept nodes that the type tree can't express structurally (GraphQL `Operation`
    * = a root type's field, `Deprecation` = `@deprecated`). Dispatched after the walk,
