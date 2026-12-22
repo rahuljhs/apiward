@@ -90,9 +90,9 @@ paths:
     assert.deepEqual(await messages("security: [{ key: [] }]\nx-kong-plugin-acme-jwt: {}"), [], "a plugin of one's own");
     assert.deepEqual(await messages("security: [{ key: [] }]", "x-kong-plugin-key-auth: {}"), ['No Kong plugin checks "key", so Kong lets everyone use GET /b']);
     assert.deepEqual(await messages("security: [{ key: [] }]", "", "x-kong-plugin-key-auth: {}"), ['No Kong plugin checks "key", so Kong lets everyone use GET /b']);
-    assert.deepEqual(await messages("security: [{ key: [] }]\nx-kong-plugin-key-auth: {}", "x-kong-plugin-key-auth: { enabled: false }"), [
-      'No Kong plugin checks "key", so Kong lets everyone use GET /a',
-    ]);
+    assert.deepEqual(await messages("security: [{ key: [] }]\nx-kong-plugin-key-auth: {}", "x-kong-plugin-key-auth: { enabled: false }"), [], "Kong then uses the one of the service");
+    const op = "servers: [{ url: 'https://b.internal' }]\n      x-kong-plugin-key-auth: { enabled: false }";
+    assert.deepEqual(await messages("security: [{ key: [] }]\nx-kong-plugin-key-auth: {}", op), ['No Kong plugin checks "key", so Kong lets everyone use GET /a'], "with a service of its own, both are for the route");
     assert.deepEqual(await messages("", "security: [{ key: [] }, { basic: [] }]"), ['No Kong plugin checks "key" or "basic", so Kong lets everyone use GET /a']);
     assert.deepEqual(await messages("security: [{ key: [] }, {}]"), [], "optional");
     assert.deepEqual(await messages("security: [{ key: [] }]\nx-kong-plugin-key-auth: {}", "security: []"), ["Kong asks for a login here (key-auth), but the description doesn't say so for GET /a"]);
