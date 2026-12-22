@@ -50,7 +50,9 @@ export class Baseline {
     // In a file that is being typed in, everything after a syntax error can look removed
     if (newErrors(before.graph, after)) return [];
     const acknowledgements = waivers.filter((w) => w.api === undefined || w.api === apiId);
-    const { changes } = diffApis(before.graph, after, pack, { lineage: before.lineage, today, acknowledgements });
+    const { changes, toolErrors } = diffApis(before.graph, after, pack, { lineage: before.lineage, today, acknowledgements });
+    // Without this, an API that can't be compared looks like one without changes
+    if (toolErrors.length > 0) throw new Error(toolErrors.join("; "));
     const out: { change: Change; place: Place }[] = [];
     for (const change of changes) {
       if (!change.fails && !(change.class === "risky" && change.acknowledged === undefined && before.lineage === "same-version")) continue;
