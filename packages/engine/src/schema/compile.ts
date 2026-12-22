@@ -71,6 +71,15 @@ interface State {
   readonly dyn: Resource[];
   readonly direction: "input" | "output" | undefined;
   depth: number;
+  /** The `allOf` that is being looked at, and those around it. */
+  whole?: Whole | undefined;
+}
+
+interface Whole {
+  readonly inst: Node;
+  readonly schema: Obj;
+  readonly res: Resource;
+  readonly up: Whole | undefined;
 }
 
 type Validator = (inst: Node, st: State, ann: Ann | null) => boolean;
@@ -829,6 +838,7 @@ class Compiler {
           if (getEntry(inst, r) !== undefined) continue;
           if (st.direction === "input" && readOnly.has(r)) continue;
           if (st.direction === "output" && writeOnly.has(r)) continue;
+          if (d !== "draft-04" && this.excused(r, inst, s, info.resource, st)) continue;
           ok = fail(st, inst, loc, "required", `missing required property ${quote(r)}`) && ok;
           if (!ok && st.errs === null) return false;
         }
@@ -906,6 +916,45 @@ class Compiler {
     }
   }
 
+  /** Whether another member of an `allOf` says that a required property doesn't belong in this direction. */
+  private excused(name: string, inst: Node, schema: Obj, res: Resource, st: State): boolean {
+    if (st.direction === undefined) return false;
+    const flag = st.direction === "input" ? "readOnly" : "writeOnly";
+    if (this.flagsOf(schema, res)[flag].has(name)) return true;
+    for (let w = st.whole; w !== undefined && w.inst === inst; w = w.up) if (this.flagsOf(w.schema, w.res)[flag].has(name)) return true;
+    return false;
+  }
+
+  private readonly flags = new WeakMap<object, { readonly readOnly: Set<string>; readonly writeOnly: Set<string> }>();
+
+  /** The properties with these flags, in a schema and what it takes over with `allOf` and `$ref`. */
+  private flagsOf(schema: Obj, res: Resource): { readonly readOnly: Set<string>; readonly writeOnly: Set<string> } {
+    const known = this.flags.get(schema);
+    if (known !== undefined) return known;
+    const out = { readOnly: new Set<string>(), writeOnly: new Set<string>() };
+    const seen = new Set<unknown>();
+    const left: { schema: unknown; res: Resource }[] = [{ schema, res }];
+    for (let next = left.pop(); next !== undefined && seen.size < 1000; next = left.pop()) {
+      const { schema: s, res } = next;
+      if (!isObj(s) || seen.has(s)) continue;
+      seen.add(s);
+      if (isObj(s["properties"])) {
+        for (const [name, p] of Object.entries(s["properties"])) {
+          const source = this.flagSource(p, res);
+          if (source?.["readOnly"] === true) out.readOnly.add(name);
+          if (source?.["writeOnly"] === true) out.writeOnly.add(name);
+        }
+      }
+      if (Array.isArray(s["allOf"])) for (const x of s["allOf"]) left.push({ schema: x, res });
+      if (typeof s["$ref"] === "string") {
+        const found = this.lookup(res.uri, s["$ref"], res);
+        if (found !== undefined) left.push({ schema: found.schema, res: found.info.resource });
+      }
+    }
+    this.flags.set(schema, out);
+    return out;
+  }
+
   /** Follow a $ref (one level) to read readOnly/writeOnly flags of a property schema. */
   private flagSource(prop: unknown, res: Resource): Obj | undefined {
     if (!isObj(prop)) return undefined;
@@ -921,12 +970,15 @@ class Compiler {
       const subs = (s["allOf"] as unknown[]).map((x, i) => this.sub(info, x, "allOf", i));
       checks.push((inst, st, ann) => {
         let ok = true;
+        const up = st.whole;
+        st.whole = { inst, schema: s, res: info.resource, up };
         for (const v of subs) {
           if (!v(inst, st, ann)) {
             ok = false;
-            if (st.errs === null) return false;
+            if (st.errs === null) break;
           }
         }
+        st.whole = up;
         return ok;
       });
     }
@@ -1083,7 +1135,7 @@ function fail(st: State, inst: Node, loc: string, keyword: string, message: stri
 }
 
 function quietState(st: State): State {
-  return st.errs === null ? st : { errs: null, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth };
+  return st.errs === null ? st : { errs: null, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, whole: st.whole };
 }
 
 /**
@@ -1096,7 +1148,7 @@ function reportBest(st: State, inst: Node, subs: readonly Validator[], loc: stri
   const depth = st.path.length;
   const branches = subs.map((v) => {
     const errs: SchemaError[] = [];
-    v(inst, { errs, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth }, null);
+    v(inst, { errs, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, whole: st.whole }, null);
     const shallow = errs.length > 0 && errs.every((e) => e.instancePointer.length === depth);
     const shallowType = shallow && errs.every((e) => e.keyword === "type" || e.keyword === "false");
     // A Reference-object branch ({ required: ["$ref"] }) is irrelevant for an instance without $ref.

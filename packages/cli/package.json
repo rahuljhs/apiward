@@ -10,6 +10,7 @@
   "dependencies": {
     "@apiward/engine": "0.31.0",
     "@apiward/format-openapi": "0.31.0",
-    "@apiward/format-graphql": "0.31.0"
+    "@apiward/format-graphql": "0.31.0",
+    "@apiward/mock": "0.31.0"
   }
 }

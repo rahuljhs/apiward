@@ -3,6 +3,7 @@ import { compileSchema, type CompileOptions, type SchemaError, type ValidateOpti
 
 export { compileSchema } from "./compile.ts";
 export type { CompileOptions, CompiledSchema, Dialect, SchemaError, ValidateOptions } from "./compile.ts";
+export { Schemas, type Generated, type GenerateOptions, type SchemaAt, type SchemaSource, type Shape } from "./generate.ts";
 export { FORMATS } from "./formats.ts";
 
 /** Convenience for plain JS values (tests, generated data): compile and validate in one call. */

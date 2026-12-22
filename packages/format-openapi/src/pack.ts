@@ -4,7 +4,8 @@ import { openapiChangeCatalog } from "./diff/catalog.ts";
 import { kongRules } from "./kong/index.ts";
 import { recommendedRules } from "./recommended/index.ts";
 import { complianceRules } from "./rules/index.ts";
-import { familyOf, typesFor } from "./types.ts";
+import { familyOf, typesFor, type Family } from "./types.ts";
+import { mockOpenApi } from "./mock/index.ts";
 import { wholeVersion, writtenVersion } from "./version.ts";
 
 const OPENAPI_3 = /"openapi"\s*:\s*"?3\.|^openapi\s*:\s*["']?3\./m;
@@ -57,6 +58,7 @@ export const openapiPack: FormatPack = {
   parse,
   assemble: (entryUri, host) => assemble(entryUri, host, parse),
   version: (graph) => writtenVersion(graph.entry),
+  mock: (graph, version, options) => mockOpenApi(graph, familyOf(version) as Family, options),
   supports: (version) => familyOf(version) !== undefined,
   misspelledVersion(graph, version) {
     const doc = graph.entry;

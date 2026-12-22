@@ -1,0 +1,183 @@
+/** Serves mocks of APIs over HTTP (ADR 0008). What they answer comes from the format packs. */
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { ApiMock, MockAnswer, MockIssue, MockRequest } from "@apiward/engine";
+
+export interface MockApi {
+  readonly id: string;
+  readonly mock: ApiMock;
+  readonly deprecated: boolean;
+  /** The last day, such as "2027-06-30". */
+  readonly sunset?: string;
+}
+
+export interface MockServerOptions {
+  /** Only answer to requests that name this computer: a web page could point its own name at it. */
+  readonly localOnly: boolean;
+  readonly maxBody: number;
+  /** One line for each request, and one for each problem. */
+  readonly log: (line: string) => void;
+  /** For mistakes of Apiward itself. */
+  readonly error: (text: string) => void;
+}
+
+/** Where an API is. */
+export interface Mount {
+  readonly api: MockApi;
+  readonly base: string;
+}
+
+/** An API is at the paths of its servers. APIs that would be at the same place get their id in front. */
+export function mountsOf(apis: readonly MockApi[]): Mount[] {
+  const count = new Map<string, number>();
+  for (const { mock } of apis) for (const base of mock.bases) count.set(base, (count.get(base) ?? 0) + 1);
+  return apis.flatMap((api) => {
+    const shared = api.mock.bases.some((b) => (count.get(b) ?? 0) > 1);
+    return api.mock.bases.map((base) => ({ api, base: shared ? `/${api.id}${base}` : base }));
+  });
+}
+
+export interface MockServer {
+  readonly server: Server;
+  /** Serve these APIs from now on. */
+  use(apis: readonly MockApi[]): readonly Mount[];
+}
+
+export function createMockServer(options: MockServerOptions): MockServer {
+  let mounts: readonly Mount[] = [];
+
+  const answer = async (req: IncomingMessage, path: string, query: string): Promise<MockAnswer> => {
+    if (options.localOnly && !isLocal(req.headers.host)) return problem(403, "Not allowed", "this mock only answers to localhost; --host makes it answer to other names");
+    const method = req.method ?? "GET";
+    // A browser asks first whether a page may call the API. That isn't a request for the API's own OPTIONS
+    if (method === "OPTIONS" && req.headers["access-control-request-method"] !== undefined && localOrigin(req) !== undefined) return { status: 204, headers: {}, body: "" };
+    const here = mounts.filter(({ base }) => path === base || path.startsWith(`${base}/`)).sort((a, b) => b.base.length - a.base.length);
+    const allow = new Set<string>();
+    for (const { api, base } of here) {
+      const found = api.mock.find(method, path.slice(base.length) || "/");
+      if (found === undefined) continue;
+      if ("allow" in found) {
+        for (const m of found.allow) allow.add(m);
+        continue;
+      }
+      const body = await read(req, options.maxBody);
+      if (typeof body !== "string") return body;
+      const headers = Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : v]));
+      const request: MockRequest = { path, query, headers, body };
+      const result = found.answer(request);
+      return !api.deprecated ? result : { ...result, headers: { ...result.headers, ...deprecation(api) } };
+    }
+    if (allow.size > 0) {
+      const methods = [...allow].join(", ");
+      if (method === "OPTIONS") return { status: 204, headers: { allow: methods }, body: "" };
+      return problem(405, "Method not allowed", `the API has no ${method} for this path; it has ${methods}`, { allow: methods });
+    }
+    const places = [...new Set(mounts.map((m) => `${m.base}/`))].slice(0, 20).join(", ");
+    return problem(404, "Not found", here.length > 0 ? "the API has no such path" : `there is no API here; the paths of this mock start with ${places}`);
+  };
+
+  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    const start = performance.now();
+    const url = req.url ?? "/";
+    const at = url.indexOf("?");
+    const path = at === -1 ? url : url.slice(0, at);
+    let result: MockAnswer;
+    try {
+      result = await answer(req, path, at === -1 ? "" : url.slice(at + 1));
+    } catch (err) {
+      if (res.destroyed) return; // the client went away
+      options.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
+      result = problem(500, "Something went wrong in the mock", "internal error; the log of the mock has the details");
+    }
+    const empty = result.status === 204 || result.status === 304;
+    // Who can read the answers is up to the mock, not to the API's gateway
+    const headers = Object.fromEntries(Object.entries(result.headers).filter(([name]) => !/^access-control-/i.test(name)));
+    if (!res.destroyed) {
+      const length = empty ? {} : { "content-length": String(Buffer.byteLength(result.body)) };
+      try {
+        res.writeHead(result.status, { "cache-control": "no-store", ...headers, ...length, ...cors(req) });
+        res.end(req.method === "HEAD" || empty ? undefined : result.body);
+      } catch (err) {
+        options.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
+        result = { status: 500, headers: {}, body: "" };
+        if (res.headersSent) res.destroy();
+        else res.writeHead(500, { "content-length": "0" }).end();
+      }
+      if (!req.complete) req.resume(); // what isn't read would keep the connection busy
+    }
+    // Without the query, which can have credentials
+    options.log(`${req.method} ${visible(path)} ${result.status} ${Math.round(performance.now() - start)} ms${result.reason === undefined ? "" : `: ${visible(result.reason)}`}`);
+    for (const issue of result.issues ?? []) options.log(`  ${line(issue)}`);
+  });
+
+  return {
+    server,
+    use(apis) {
+      mounts = mountsOf(apis);
+      return mounts;
+    },
+  };
+}
+
+function problem(status: number, title: string, detail: string, headers: Readonly<Record<string, string>> = {}): MockAnswer {
+  return { status, headers: { "content-type": "application/problem+json", ...headers }, body: `${JSON.stringify({ title, status, detail }, null, 2)}\n`, reason: detail };
+}
+
+const line = (issue: MockIssue) => `✖ ${visible(issue.message)}  ${issue.ruleId}`;
+
+/** Text from a request or a description can't move the cursor or make lines of its own. */
+const visible = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+async function read(req: IncomingMessage, most: number): Promise<string | MockAnswer> {
+  if ((req.headers["content-encoding"] ?? "identity") !== "identity") return problem(415, "Unsupported encoding", "the mock doesn't read compressed requests", { connection: "close" });
+  const tooLarge = () => problem(413, "The request is too large", `a request can have ${most / 1024 / 1024} MB; --max-body sets the limit`, { connection: "close" });
+  if (Number(req.headers["content-length"] ?? 0) > most) return tooLarge();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  // Not `for await`, which would close the connection when it stops early
+  return new Promise((resolve, reject) => {
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > most) resolve(tooLarge());
+      else chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        resolve(Buffer.concat(chunks).toString("utf8"));
+      } catch {
+        resolve(tooLarge()); // more than a string can hold
+      }
+    });
+    req.on("error", reject);
+    req.on("close", () => reject(new Error("the client went away")));
+  });
+}
+
+const LOCAL = /^(?:localhost|[a-z0-9-]{1,63}\.localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d{1,5})?$/i;
+export const isLocal = (host: string | undefined): boolean => LOCAL.test(host ?? "");
+
+function localOrigin(req: IncomingMessage): string | undefined {
+  const { origin } = req.headers;
+  return origin !== undefined && /^https?:\/\//.test(origin) && isLocal(origin.slice(origin.indexOf("//") + 2)) ? origin : undefined;
+}
+
+/** Pages that are being developed on this computer can use the mock. */
+function cors(req: IncomingMessage): Record<string, string> {
+  const origin = localOrigin(req);
+  if (origin === undefined) return {};
+  const asked = req.headers["access-control-request-headers"];
+  const method = req.headers["access-control-request-method"];
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-credentials": "true",
+    "access-control-expose-headers": "Deprecation, Sunset, Location, Link, ETag, Retry-After, WWW-Authenticate",
+    vary: "Origin",
+    ...(method !== undefined ? { "access-control-allow-methods": method } : {}),
+    ...(asked !== undefined ? { "access-control-allow-headers": asked } : {}),
+  };
+}
+
+/** RFC 9745 wants the time since when, which nobody has said: any time that has passed means that it is deprecated. RFC 8594 has `Sunset`. */
+function deprecation(api: MockApi): Record<string, string> {
+  const last = api.sunset === undefined ? undefined : new Date(`${api.sunset}T23:59:59Z`);
+  return { deprecation: "@0", ...(last !== undefined && !Number.isNaN(last.getTime()) ? { sunset: last.toUTCString() } : {}) };
+}

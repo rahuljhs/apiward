@@ -173,7 +173,7 @@ See [ADR 0007](adr/0007-format-packs.md).
 
 ### 4.10 Contract-aware mocking
 
-See [ADR 0008](adr/0008-contract-aware-mocking.md). Ships after v1.2 as `@apiward/mock`, run with `apiward mock`.
+See [ADR 0008](adr/0008-contract-aware-mocking.md). `apiward mock` ([guide](mock.md)) has FR-MOCK-1 to FR-MOCK-8. The rest is planned.
 
 | ID | Requirement | Pri |
 |---|---|---|
@@ -219,7 +219,7 @@ See [ADR 0008](adr/0008-contract-aware-mocking.md). Ships after v1.2 as `@apiwar
 | NFR-EXT-1 | The engine core contains no format-specific code; CI fails if `packages/engine` imports from a format pack. | M |
 | NFR-EXT-2 | Format packs follow the same zero-dependency, runtime-neutral and performance rules as the engine. | M |
 | NFR-EXT-3 | Before the format-pack interface is frozen at v1.0, a GraphQL spike (types and change catalog) validates it. | M |
-| NFR-EXT-4 | The engine exposes `generateExample(schema, { seed })` and `validateInstance(schema, value)` as public APIs, designed in v1.0 (used by quick fixes and FR-SC-3, later by mocking). | M |
+| NFR-EXT-4 | The engine exposes example generation and validation of values (`Schemas`) as public APIs, designed in v1.0 (used by quick fixes and FR-SC-3, later by mocking). | M |
 | NFR-MOCK-1 | The mock server and proxy have zero runtime dependencies (`node:http`, `node:https`). | S |
 | NFR-MOCK-2 | Safe defaults: bind to `127.0.0.1`; proxy mode never stores request or response bodies; credentials (`Authorization`, cookies, API-key parameters) are redacted in logs and reports. | S |
 | NFR-MOCK-3 | Proxy overhead < 5 ms p95 per request for payloads under 100 KB. | S |

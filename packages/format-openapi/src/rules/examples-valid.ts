@@ -15,7 +15,7 @@ import type { Family } from "../types.ts";
 import { isOpenApiGraph } from "../assemble.ts";
 import { complianceMeta } from "./meta.ts";
 import { readablePath } from "./schema-valid.ts";
-import { mediaTypeName } from "./util.ts";
+import { asThree, isJson, mediaTypeName } from "./util.ts";
 
 type Direction = "input" | "output" | undefined;
 
@@ -159,18 +159,6 @@ export function examplesValid(family: Family): Rule {
       };
     },
   };
-}
-
-const isJson = (mediaType: string) => /(^|[/+])json(;|$)|^\*\/\*$/i.test(mediaType.trim());
-
-/** A Swagger 2.0 document whose schemas can be read as OpenAPI 3.0 ones: `x-nullable` is what people used before `nullable`. */
-function asThree(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(asThree);
-  if (typeof value !== "object" || value === null) return value;
-  const out = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, asThree(v)]));
-  if (out["x-nullable"] === true) out["nullable"] = true;
-  if (out["type"] === "file") out["type"] = "string";
-  return out;
 }
 
 /** Request side (parameters, request bodies) vs response side (responses, headers). */

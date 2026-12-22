@@ -58,10 +58,11 @@ Each API has:
 | `rules` | Severities for this API only |
 | `ruleset` | The [rule set](#rule-sets) for this API, instead of the rules above |
 | `status` | `active` (default), `deprecated` or `retired`. A retired API [can be removed](breaking-changes.md#removing-an-api) |
+| `sunset` | The last day of a deprecated API, such as `2027-06-30`. Its [mock](mock.md) sends it |
 | `supersedes` | The API this one replaces: see [A new version of an API](breaking-changes.md#a-new-version-of-an-api) |
 | `baseline` | Where its [baseline](#baselines) is. Default: `.apiward/baselines/<name>.json` |
 
-`formats`, `shared`, `remote`, `output`, `mock`, and an API's `sunset` and `generated` are accepted but **do nothing yet**, and a message says so. They are reserved for planned features.
+`formats`, `shared`, `remote`, `output`, `mock`, and an API's `generated` are accepted but **do nothing yet**, and a message says so. They are reserved for planned features.
 
 ## Rule sets
 
