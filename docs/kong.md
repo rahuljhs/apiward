@@ -47,7 +47,7 @@ deck file openapi2kong -s openapi.yaml -o api.yaml
 deck file merge api.yaml kong/plugins.yaml -o kong.yaml
 ```
 
-- **Names:** the service is called like the title of the API, and a route like the service and the `operationId`, or else the path and the method, in small letters: `orders_createorder`, `orders_orders-id_get`. `x-kong-name` changes that.
+- **Names:** the service is called like the title of the API, and a route like the service and the `operationId`, or else the path and the method, in small letters: `orders_createorder`, `orders_orders-id_get`. `x-kong-name` changes that. A message about such a name ends with what decK makes it from, such as `info.title` or the `operationId`, so you know what to look at. That part doesn't count for a baseline.
 - **Several files** can be listed, such as one with plugins for all APIs and one for this API.
 - **A file can have JSON** instead of YAML.
 - **Rules of your own** see only the description. For one such as "every API needs a rate limit", keep that plugin in the description, or [add it with `deck file patch`](gateways.md#in-the-pipeline-with-kong) and check the result.
@@ -112,7 +112,7 @@ decK refuses the file with plugins: a field it doesn't know, `plugins` that isn'
 
 ### kong/plugin-scope
 
-A plugin in a file is for a `service` or `route` that this API doesn't have. decK then stops. The message says what decK makes the name from, such as `info.title` or `x-kong-name`, so you know what to look at. `deck file openapi2kong` shows all the names. Names in other scripts than Latin, or with symbols such as ™ and €, can't be compared, because decK writes them in Latin letters: then `kong/plugin-file-unchecked` says so.
+A plugin in a file is for a `service` or `route` that this API doesn't have. decK then stops. `deck file openapi2kong` shows all the names. Names in other scripts than Latin, or with symbols such as ™ and €, can't be compared, because decK writes them in Latin letters: then `kong/plugin-file-unchecked` says so.
 
 ### kong/plugin-twice
 
