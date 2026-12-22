@@ -57,6 +57,7 @@ Usage:
   apiward upgrade [files...]           Write APIs in a later OpenAPI version, with their comments
   apiward explain <rule-id>            Show what a rule checks and why
   apiward serve                        HTTP service: the checks for other systems, with your rules
+  apiward mock [apis or files...]      HTTP server that answers as the OpenAPI descriptions say
   apiward lsp                          Language server for editors (LSP over stdin and stdout)
   apiward --version | --help
 
@@ -99,6 +100,14 @@ Options for serve:
   APIWARD_TOKEN                If this variable is set, requests need "Authorization: Bearer <token>"
                                (for OAuth 2, use service.oauth2 in the config)
 
+Options for mock:
+  --port <number>              Default: 4010
+  --host <address>             Default: 127.0.0.1, which only this computer can reach
+  --seed <number>              Other generated data; the same seed gives the same data (default: 1)
+  --invalid-status <400-499>   Status for a request that breaks the contract (default: 422)
+  --max-body <MB>              Largest request (default: 10)
+  --config <file|folder>       Use this config instead of searching for .apiward.yaml
+
 Options for import spectral:
   --output <folder>            Where to write the pack (default: spectral-rules)
   --namespace <name>           Prefix for the rule IDs (default: spectral)
@@ -138,6 +147,8 @@ async function main(argv: string[]): Promise<number> {
         timeout: { type: "string" },
         "max-body": { type: "string" },
         workers: { type: "string" },
+        seed: { type: "string" },
+        "invalid-status": { type: "string" },
         successor: { type: "boolean" },
         "show-safe": { type: "boolean" },
         color: { type: "boolean" },
@@ -186,6 +197,8 @@ async function main(argv: string[]): Promise<number> {
     case "serve":
       if (rest.length > 0) throw new UsageError("serve takes no files; they come with each request");
       return runServe(values);
+    case "mock":
+      return runMock(rest, values);
     case "lsp":
       // Loaded only here and in `serve`: other commands start faster without them
       return (await import("./lsp/server.ts")).runServer(process.stdin, process.stdout);
@@ -217,6 +230,8 @@ interface CheckFlags {
   timeout?: string;
   "max-body"?: string;
   workers?: string;
+  seed?: string;
+  "invalid-status"?: string;
   successor?: boolean;
   "show-safe"?: boolean;
 }
@@ -237,12 +252,33 @@ async function loadProject(opts: CheckFlags): Promise<ProjectConfig | undefined>
   return path === undefined ? undefined : readConfig(path);
 }
 
+const numbers = (opts: CheckFlags) => (name: "port" | "timeout" | "max-body" | "workers" | "seed" | "invalid-status", fallback: number, min: number, max: number) => {
+  const value = opts[name] === undefined ? fallback : Number(opts[name]);
+  if (!Number.isInteger(value) || value < min || value > max) throw new UsageError(`--${name} must be a whole number from ${min} to ${max}`);
+  return value;
+};
+
+async function runMock(names: string[], opts: CheckFlags): Promise<number> {
+  if (opts.api !== undefined) throw new UsageError("mock takes the APIs without --api: apiward mock orders");
+  const number = numbers(opts);
+  const config = configPath(opts);
+  // Loaded only here: other commands start faster without it
+  const { mock, MockProblem } = await import("./mock/index.ts");
+  return mock({
+    names,
+    port: number("port", 4010, 0, 65535),
+    host: opts.host ?? "127.0.0.1",
+    seed: number("seed", 1, 0, 4294967295),
+    invalidStatus: number("invalid-status", 422, 400, 499),
+    maxBody: number("max-body", 10, 1, 1024) * 1024 * 1024,
+    ...(config !== undefined ? { config } : {}),
+  }).catch((err: unknown) => {
+    throw err instanceof MockProblem ? new UsageError(err.message) : err;
+  });
+}
+
 async function runServe(opts: CheckFlags): Promise<number> {
-  const number = (name: "port" | "timeout" | "max-body" | "workers", fallback: number, min: number, max: number) => {
-    const value = opts[name] === undefined ? fallback : Number(opts[name]);
-    if (!Number.isInteger(value) || value < min || value > max) throw new UsageError(`--${name} must be a whole number from ${min} to ${max}`);
-    return value;
-  };
+  const number = numbers(opts);
   const config = configPath(opts);
   const token = process.env["APIWARD_TOKEN"];
   if (token !== undefined && token.trim() === "") throw new UsageError("APIWARD_TOKEN is set but empty; give it a value, or unset it");

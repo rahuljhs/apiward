@@ -6,6 +6,7 @@ import { findPrefixes, openapiPack, upgradeOpenApi } from "@apiward/format-opena
 import { endlessCircles } from "../../format-openapi/src/kong/circular.ts";
 import { normalizeTemplate } from "../../format-openapi/src/diff/catalog.ts";
 import { packs } from "../src/runner.ts";
+import { textFor } from "../../engine/src/schema/pattern.ts";
 
 /** Text built to make regular expressions backtrack. Each is read in about the time it takes to read it (code scanning alerts). */
 const MB = 1_000_000;
@@ -193,5 +194,39 @@ describe("text made to be slow", () => {
       if (process.env["SHOW"]) console.log(what, ms.map(Math.round));
       assert.ok(ms.every((x) => x < 60_000), `${what}: ${ms.map((x) => x.toFixed(0)).join(", ")} ms`);
     }
+  });
+
+  it("patterns to make text for", () => {
+    for (const pattern of ["(".repeat(500), "(a*)*".repeat(100), "((a{999}){999}){999}", "(){999999}", "[".repeat(500), "a|".repeat(250), "[\\u0000-\\uffff]{9999}", "(?<".repeat(160)]) quick(pattern.slice(0, 20), () => textFor(pattern, () => 0.99, 1000));
+  });
+
+  it("mocks of APIs made to be slow", async () => {
+    const each = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));
+    const schemas: Record<string, object> = {
+      branches: { type: "object", required: ["a", "b", "c"], properties: { a: { $ref: "#/components/schemas/branches" }, b: { $ref: "#/components/schemas/branches" }, c: { $ref: "#/components/schemas/branches" } } },
+      optional: { type: "object", properties: Object.fromEntries(each(30, (i) => [`p${i}`, { $ref: `#/components/schemas/wide${i % 3}` }])) },
+      ...Object.fromEntries(each(3, (k) => [`wide${k}`, { type: "object", properties: Object.fromEntries(each(30, (i) => [`p${i}`, { $ref: `#/components/schemas/wide${(k + 1) % 3}` }])) }])),
+      circle: { allOf: [{ $ref: "#/components/schemas/circle2" }] },
+      circle2: { allOf: [{ $ref: "#/components/schemas/circle" }] },
+      all: { allOf: each(5000, (i) => ({ type: "object", properties: { [`p${i}`]: { type: "string" } } })) },
+      doubled: { oneOf: each(2000, (i) => ({ type: "integer", minimum: i, maximum: i - 1 })) },
+      large: { type: "array", minItems: 1_000_000_000, items: {} },
+      long: { type: "string", minLength: 1_000_000_000 },
+      unique: { type: "array", minItems: 1000, uniqueItems: true, items: { enum: each(100, String) } },
+    };
+    const paths = {
+      ...Object.fromEntries(Object.keys(schemas).map((name) => [`/s/${name}`, { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: { $ref: `#/components/schemas/${name}` } } } } } } }])),
+      ...Object.fromEntries(each(5000, (i) => [`/r${"/{a}-{b}".repeat(5)}/${i}`, { get: { responses: { 200: { description: "OK" } } } }])),
+    };
+    const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } };
+    const graph = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify(api) }));
+    const mock = openapiPack.mock!(graph, "3.1.0", { seed: 1, invalidStatus: 422 });
+    const ask = (path: string, headers: Record<string, string> = {}, query = "") => {
+      const found = mock.find("GET", path);
+      if (found !== undefined && "answer" in found) found.answer({ path, query, headers, body: "" });
+    };
+    for (const name of Object.keys(schemas)) quick(name, () => ask(`/s/${name}`));
+    quick("a long path", () => ask(`/r${`/${"-".repeat(3000)}`.repeat(5)}/x`));
+    quick("long headers and query", () => ask("/s/long", { accept: "a/b;q=1,".repeat(2000), prefer: "code=;,".repeat(2000), cookie: ";=".repeat(8000) }, "&=%".repeat(5000)));
   });
 });

@@ -47,10 +47,10 @@ describe("apiward CLI", () => {
     assert.deepEqual([r.status, r.stderr], [0, ""]);
     assert.match(r.stdout, /apiward\/operation-description/);
     assert.equal(run("check", "clean.json", "--recommended").stdout, r.stdout, "the old option still works");
-    writeFileSync(join(dir, ".apiward.yaml"), "extends: []\napis: { a: { entry: clean.json, sunset: 2027-01-31 } }\nmock: {}\n");
+    writeFileSync(join(dir, ".apiward.yaml"), "extends: []\napis: { a: { entry: clean.json, generated: true } }\nmock: {}\n");
     assert.match(run("check", "clean.json").stderr, /^apiward: \.apiward\.yaml isn't used when files are named/);
     const project = run("check");
-    assert.equal(project.stderr, "apiward: mock in .apiward.yaml does nothing yet\napiward: apis.a.sunset in .apiward.yaml does nothing yet\n");
+    assert.equal(project.stderr, "apiward: mock in .apiward.yaml does nothing yet\napiward: apis.a.generated in .apiward.yaml does nothing yet\n");
     assert.match(project.stdout, /No problems in 1 API/);
     assert.equal(run("check", "--no-recommended").status, 3);
     rmSync(join(dir, ".apiward.yaml"));

@@ -21,6 +21,7 @@ const PACKAGES: Record<string, string> = {
   "@apiward/engine": "engine",
   "@apiward/format-openapi": "format-openapi",
   "@apiward/format-graphql": "format-graphql",
+  "@apiward/mock": "mock",
 };
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -90,7 +91,7 @@ const manifest = {
     "./schema/config-v1.json": "./schema/config-v1.json",
     "./package.json": "./package.json",
   },
-  files: ["cli", "engine", "format-openapi", "format-graphql", "schema", "LICENSE", "README.md"],
+  files: ["cli", "engine", "format-openapi", "format-graphql", "mock", "schema", "LICENSE", "README.md"],
 };
 writeFileSync(join(OUT, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 writeFileSync(join(OUT, "cli", "package.json"), `${JSON.stringify({ name: "apiward-cli-internal", version: cli.version, type: "module", private: true }, null, 2)}\n`);

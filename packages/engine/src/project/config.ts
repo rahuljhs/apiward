@@ -186,7 +186,7 @@ export function loadConfig(text: string, uri: string, options: { readonly settin
       doc,
       unused: [
         ...["formats", "shared", "remote", "output", "mock"].filter((f) => Object.hasOwn(raw, f)),
-        ...Object.entries(raw.apis ?? {}).flatMap(([id, a]) => ["sunset", "generated"].filter((f) => Object.hasOwn(a, f)).map((f) => `apis.${id}.${f}`)),
+        ...Object.entries(raw.apis ?? {}).flatMap(([id, a]) => ["generated"].filter((f) => Object.hasOwn(a, f)).map((f) => `apis.${id}.${f}`)),
       ],
     },
   };
