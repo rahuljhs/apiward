@@ -25,7 +25,7 @@ export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOption
     operations: paths.flatMap((p) => [...p.target.values()]),
     bases: basesOf(places, family),
     problems: [...places.lost(), ...[...unknown].map((name) => ({ uri: places.root.uri, message: `there is no security scheme ${JSON.stringify(name)}, so the mock doesn't ask for it` }))],
-    find(method, path) {
+    find(method, path, meant) {
       const found = match(paths, path);
       if (found.length === 0) return undefined;
       for (const m of method === "HEAD" ? ["HEAD", "GET"] : [method]) {
@@ -34,7 +34,8 @@ export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOption
         if (hit === undefined || operation === undefined) continue;
         // Paths of AWS differ only after a "#": the request that fits tells which one it is
         const same = found.flatMap((f) => (withoutMark(f.target.get(m)?.path) === withoutMark(operation.path) ? (f.target.get(m) ?? []) : []));
-        const answer: MockOperation["answer"] = (request) => (same.length === 1 ? operation : (same.find((o) => o.fits(request, hit.values)) ?? operation)).answer(request, hit.values);
+        const chosen = same.find((o) => o === meant);
+        const answer: MockOperation["answer"] = (request) => (chosen ?? (same.length === 1 ? operation : bestOf(same, request, hit.values))).answer(request, hit.values);
         return { label: operation.label, answer } satisfies MockOperation;
       }
       const allow = new Set(found.flatMap((f) => [...f.target.keys()]));
@@ -42,6 +43,16 @@ export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOption
       return { allow: [...allow].sort() };
     },
   };
+}
+
+/** Bodies can be large, so only a few operations look at them. */
+const MOST_BODIES = 10;
+
+function bestOf(operations: readonly Operation[], request: MockRequest, path: ReadonlyMap<string, string>): Operation {
+  const likely = operations.filter((o) => o.takes(request, path));
+  const [first = operations[0] as Operation] = likely;
+  if (likely.length < 2 || request.body === "") return first;
+  return likely.slice(0, MOST_BODIES).find((o) => o.fits(request, path)) ?? first;
 }
 
 const withoutMark = (path: string | undefined) => path?.split(/[?#]/, 1)[0];
@@ -107,6 +118,11 @@ class Operation implements MockListing {
 
   private get parts(): Parts {
     return (this.made ??= this.make());
+  }
+
+  /** Whether the parameters are right. */
+  takes(request: MockRequest, path: ReadonlyMap<string, string>): boolean {
+    return this.parts.check.parameterIssues(request, path).length === 0;
   }
 
   fits(request: MockRequest, path: ReadonlyMap<string, string>): boolean {

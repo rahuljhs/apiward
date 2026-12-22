@@ -204,6 +204,9 @@ describe("mock: a request to fill in", () => {
       { in: "header", schema: ints },
       { in: "header", schema: point, explode: true },
       { in: "cookie", schema: { type: "string", enum: ["a b;c"] } },
+      { in: "path", style: "label", explode: true, schema: { type: "array", minItems: 2, items: { enum: [1.5] , type: "number" } } },
+      ...["path", "query"].flatMap((where) => [true, false].map((explode) => ({ in: where, explode, schema: { type: "array", minItems: 1, items: { type: "string", enum: ["Paris, FR"] } } }))),
+      { in: "query", explode: false, schema: { type: "object", required: ["c", "d"], properties: { c: { type: "string", enum: ["Paris, FR"] }, d: { type: "integer" } } } },
     ];
     for (const p of parameters) {
       const { mock } = await mockOf(api({ [p.in === "path" ? "/a/{p}" : "/a"]: { get: { ...OK, parameters: [{ name: "p", required: true, ...p }] } } }));
@@ -215,6 +218,55 @@ describe("mock: a request to fill in", () => {
       const a = found.answer(request);
       assert.equal(a.status, 200, JSON.stringify({ p, request, a }));
     }
+  });
+
+  const unchanged = async (spec: object, method = "POST") => {
+    const { mock } = await mockOf(spec);
+    const op = mock.operations.find((o) => o.method === method)!;
+    const form = op.form();
+    return (form.bodies.length > 0 ? form.bodies : [undefined]).map((body) => {
+      const request = op.request(form.fields, body);
+      const found = mock.find(method, request.path);
+      assert.ok(found !== undefined && "answer" in found, request.path);
+      const a = found.answer(request);
+      return a.status === 200 ? 200 : a.body;
+    });
+  };
+
+  it("is filled with what works for lists in Swagger 2.0", async () => {
+    for (const where of ["path", "query", "header"]) {
+      for (const collectionFormat of [undefined, "csv", "ssv", "tsv", "pipes"]) {
+        const parameters = [{ name: "p", in: where, required: true, type: "array", items: { type: "integer" }, minItems: 2, ...(collectionFormat ? { collectionFormat } : {}) }];
+        const spec = { swagger: "2.0", info: { title: "A", version: "1" }, paths: { [where === "path" ? "/a/{p}" : "/a"]: { get: { parameters, responses: { 200: { description: "OK" } } } } } };
+        assert.deepEqual(await unchanged(spec, "GET"), [200], `${where} ${collectionFormat}`);
+      }
+    }
+  });
+
+  it("has a body that works for each media type", async () => {
+    const content = { "application/json": {}, "text/plain": { schema: { type: "integer" } }, "text/csv": {}, "image/*": {} };
+    assert.deepEqual(await unchanged(api({ "/a": { post: { ...OK, requestBody: { required: true, content } } } })), [200, 200, 200, 200]);
+    for (const range of ["application/*", "*/*"]) assert.deepEqual(await unchanged(api({ "/a": { post: { ...OK, requestBody: { required: true, content: { [range]: { schema: point } } } } } })), [200]);
+    assert.deepEqual(await unchanged(api({ "/a": { post: { ...OK, requestBody: { required: true, content: { "*/*": { schema: ints }, "application/json": { schema: point } } } } } })), [200]);
+  });
+
+  it("has a key that fits, when it is declared as a parameter too", async () => {
+    const more = { security: [{ key: [] }], components: { securitySchemes: { key: { type: "apiKey", in: "header", name: "X-Key" } } } };
+    assert.deepEqual(await unchanged(api({ "/a": { get: { ...OK, parameters: [{ name: "x-key", in: "header", required: true, schema: { type: "string", minLength: 32 } }] } } }, more), "GET"), [200]);
+  });
+
+  it("can ask for the default response next to a range", async () => {
+    const { mock } = await mockOf(api({ "/a": { get: { responses: { 200: { description: "" }, "5XX": { description: "" }, default: { description: "" } } } } }));
+    assert.deepEqual(mock.operations[0]!.form().responses.map((r) => r.code), [200, 500, 400]);
+  });
+
+  it("is answered by the operation that is meant", async () => {
+    const op = (name: string) => ({ post: { ...OK, parameters: [{ name: "x-t", in: "header", required: true, schema: { enum: [name] } }, { name: "n", in: "query", schema: { type: "integer" } }] } });
+    const { mock } = await mockOf(api({ "/#a": op("a"), "/#b": op("b") }));
+    const found = mock.find("POST", "/", mock.operations[1]);
+    assert.ok(found !== undefined && "answer" in found);
+    const { issues } = found.answer({ path: "/", query: "n=zz", headers: { "x-t": "b" }, body: "" });
+    assert.deepEqual(issues?.map((i) => i.name), ["n"]);
   });
 
   it("has a field for what is in the path and isn't declared", async () => {

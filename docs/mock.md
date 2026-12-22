@@ -47,6 +47,8 @@ The `Accept` header chooses the media type.
 
 Each API is at the path of its servers: `https://api.example.com/v1` becomes `/v1`. If two APIs have the same path, both get their name in front: `/orders/v1` and `/billing/v1`. The addresses are shown when the mock starts.
 
+Some descriptions, such as those of AWS, have paths that differ only after a `#` or `?`. The first operation whose contract the request fits answers. If it fits none, it is checked against the first one whose parameters are right, or else the first of all.
+
 An API with `status: deprecated` in [`.apiward.yaml`](configuration.md) sends a `Deprecation` header, and `Sunset` if it has a `sunset` date. The date in `Deprecation` is always `@0` (1970), because the config doesn't say since when. APIs with `status: retired` are left out unless you name them.
 
 ## Options

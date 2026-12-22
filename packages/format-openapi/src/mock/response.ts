@@ -80,8 +80,10 @@ export class Responses {
       return code;
     };
     const good = [...taken].some((k) => k.startsWith("2"));
+    // One that gets this response, and not that of a range
+    const other = (good ? [500, 400, 300, 200] : [200, 500, 400, 300]).filter((c) => !taken.has(`${c / 100}XX`)).map(free)[0];
     return [...this.all].flatMap(([name, place]) => {
-      const code = /^[2-5]\d\d$/.test(name) ? Number(name) : /^[2-5]XX$/.test(name) ? free(Number(`${name[0]}00`)) : name === "default" ? free(good ? 500 : 200) : undefined;
+      const code = /^[2-5]\d\d$/.test(name) ? Number(name) : /^[2-5]XX$/.test(name) ? free(Number(`${name[0]}00`)) : name === "default" ? other : undefined;
       if (code === undefined) return [];
       const about = text(place, "description");
       const examples = this.family === "2.0" ? [] : [...new Set(this.media(place).flatMap((m) => this.examples(m.place).flatMap((e) => e.name ?? [])))];
