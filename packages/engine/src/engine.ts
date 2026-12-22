@@ -1,4 +1,4 @@
-import { CONCEPTS, conceptKey, type ApiGraph, type Concept, type Diagnostic, type FormatPack, type Target, type TypeDef } from "./format.ts";
+import { CONCEPTS, conceptKey, type ApiGraph, type Concept, type Diagnostic, type FormatPack, type Target, type TypeDef, type VersionProblem } from "./format.ts";
 import { HostError, type Host } from "./host.ts";
 import { setFixes, type Fix } from "./fix.ts";
 import { compareIssues, fingerprint, type Category, type Issue, type Severity } from "./issue.ts";
@@ -166,10 +166,10 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
     return { ...base, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } };
   }
   if (!pack.supports(version)) {
-    reporter.diagnostic(
-      { ruleId: "apiward/unsupported-version", uri: entry.uri, message: `${pack.id} ${version} is not supported yet` },
-      entry,
-    );
+    const ruleId = "apiward/unsupported-version";
+    const wrong = pack.misspelledVersion?.(graph, version);
+    if (wrong !== undefined) reporter.version(ruleId, wrong, entry);
+    else reporter.diagnostic({ ruleId, uri: entry.uri, message: `${pack.id} ${version} is not supported yet` }, entry);
     return { ...base, version, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } };
   }
 
@@ -610,6 +610,11 @@ class Reporter {
       start: d.start ?? 0,
       end: d.end ?? d.start ?? 0,
     });
+  }
+
+  version(ruleId: string, p: VersionProblem, doc: Document): void {
+    const { start, end } = p.node.range;
+    this.add({ ruleId, severity: "error", category: "compliance", message: p.message, why: p.why, howToFix: p.howToFix, docs: p.docs, doc, pointer: "", start, end, fixes: p.fixes });
   }
 
   crash(rule: Rule, doc: Document, pointer: readonly PointerSegment[], node: Node, err: unknown): void {

@@ -7,6 +7,8 @@ import { complianceRules } from "./rules/index.ts";
 import { familyOf, typesFor } from "./types.ts";
 
 const OPENAPI_3 = /"openapi"\s*:\s*"3\.|^openapi\s*:\s*["']?3\./m;
+/** The whole version for one without its last number. */
+const PATCHES = new Map([["3.0", "3.0.4"], ["3.1", "3.1.1"], ["3.2", "3.2.0"]]);
 const SWAGGER_2 = /"swagger"\s*:\s*"2\.0"|^swagger\s*:\s*["']?2\.0/m;
 
 function isYaml(uri: string): boolean {
@@ -59,12 +61,29 @@ export const openapiPack: FormatPack = {
     const root = graph.entry?.root;
     const openapi = get(root, "openapi");
     if (isString(openapi)) return openapi.value;
+    // YAML takes 3.0 without quotes for a number, and that is 3
+    const number = openapi?.kind === "scalar" && typeof openapi.value === "number" ? graph.entry?.text.slice(openapi.range.start, openapi.range.end) : undefined;
+    if (number !== undefined && /^3\.\d+$/.test(number)) return number;
     const swagger = get(root, "swagger");
     if (isString(swagger)) return swagger.value;
     if (swagger?.kind === "scalar" && swagger.value === 2) return "2.0"; // no quotes in YAML: required-fields says so
     return undefined;
   },
   supports: (version) => familyOf(version) !== undefined,
+  misspelledVersion(graph, version) {
+    const doc = graph.entry;
+    const node = get(doc?.root, "openapi");
+    const full = PATCHES.get(version);
+    if (doc === undefined || node === undefined || full === undefined) return undefined;
+    return {
+      message: `The version must have three numbers, such as ${full}, not ${version}`,
+      why: `The specification asks for the whole version, and tools can refuse ${version}. The last number changes nothing for an API.`,
+      howToFix: `Write ${full}.`,
+      docs: `https://spec.openapis.org/oas/v${full}#openapi-object`,
+      node,
+      fixes: () => [{ title: `Change to ${full}`, doc, change: { set: full, at: ["openapi"] }, safe: true }],
+    };
+  },
   types: (version) => typesFor(family(version)),
   refOf(node) {
     if (node.kind !== "object") return undefined;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
-import { check, exitCode, HostError, type Host } from "@apiward/engine";
+import { applyChanges, check, exitCode, fixesFor, HostError, MemoryHost, type Host } from "@apiward/engine";
 import { familyOf, openapiPack } from "../src/index.ts";
 
 const FIXTURES = new URL("./fixtures/", import.meta.url).href;
@@ -155,6 +155,26 @@ describe("openapi pack: versions and formats", () => {
     const { result, issues } = await run("openapi-3.9.json");
     assert.deepEqual(issues, [["apiward/unsupported-version", "openapi-3.9.json", ""]]);
     assert.equal(exitCode(result), 1);
+  });
+
+  it("says how to write a version without its last number, and fixes it", async () => {
+    const rest = { yaml: 'info: { title: A, version: "1" }\npaths: {}\n', json: ', "info": { "title": "A", "version": "1" }, "paths": {} }' };
+    const issuesOf = async (uri: string, text: string) => (await check([{ id: "a", entry: uri }], { host: new MemoryHost({ [uri]: text }), packs: [openapiPack] })).issues;
+    for (const [version, full] of [["3.0", "3.0.4"], ["3.1", "3.1.1"], ["3.2", "3.2.0"]] as const) {
+      for (const [uri, before, after] of [
+        ["mem:///a.yaml", `openapi: ${version} # ours\n${rest.yaml}`, `openapi: ${full} # ours\n${rest.yaml}`],
+        ["mem:///a.yaml", `openapi: "${version}"\n${rest.yaml}`, `openapi: "${full}"\n${rest.yaml}`],
+        ["mem:///a.json", `{ "openapi": "${version}"${rest.json}`, `{ "openapi": "${full}"${rest.json}`],
+      ] as const) {
+        const [issue, ...more] = await issuesOf(uri, before);
+        assert.deepEqual([issue?.ruleId, issue?.message, more], ["apiward/unsupported-version", `The version must have three numbers, such as ${full}, not ${version}`, []]);
+        const [fix] = fixesFor(issue!);
+        assert.equal(fix?.safe, true);
+        assert.equal(applyChanges(fix!.doc, [fix!.change]).text, after);
+        assert.ok((await issuesOf(uri, after)).every((i) => i.ruleId !== "apiward/unsupported-version"));
+      }
+    }
+    assert.deepEqual((await issuesOf("mem:///a.yaml", `openapi: 3.10\n${rest.yaml}`)).map((i) => i.message), ["openapi 3.10 is not supported yet"]);
   });
 
   it("reads YAML specs", async () => {
