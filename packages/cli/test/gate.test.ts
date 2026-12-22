@@ -72,6 +72,17 @@ rules:
   acme/contact: { severity: error, message: "Say who owns it", given: "$.info", then: { field: contact, function: truthy } }
 `;
 
+describe("gate: JUnit", () => {
+  it("fails the mandatory rules, whatever their severity, and nothing else", () => {
+    const dir = folder(`${RULES}gate: { mandatory: [acme/summary] }\napis: { orders: { entry: openapi.yaml } }\n`);
+    writeFileSync(join(dir, "openapi.yaml"), spec({ summary: false }));
+    const { status, out } = run(dir, "check", "--format", "junit");
+    assert.equal(status, 1);
+    assert.deepEqual([...out.matchAll(/<failure type="([^"]+)"/g)].map((m) => m[1]), ["acme/summary"]);
+    assert.match(out, /<skipped message="error: Say who owns it">/);
+  });
+});
+
 describe("gate: the service", () => {
   it("takes the rules of apiward:kong, and says so when the pack is missing", () => {
     const config = (extend: string) => `extends: [${extend}]\ngate: { mandatory: [kong/*] }\napis: { orders: { entry: openapi.yaml } }\n`;

@@ -20,6 +20,7 @@ import {
   PACK_FILE,
   CONFIG_FILES,
   formatJson,
+  formatJunit,
   formatSarif,
   formatText,
   type ApiSpec,
@@ -35,7 +36,7 @@ import { builtInRules, checkViews, host, notesOf, packs, packsOf, prepare, resol
 import { isNamespace, renderPack, RulesetError } from "@apiward/format-openapi";
 import { convertFile, displaySource, findRuleset } from "./spectral.ts";
 import { checkLock, LOCK_FILE } from "./packs.ts";
-import { diffFiles, diffProject, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
+import { diffFiles, diffProject, formatDiffJunit, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
 import { writeFixed } from "./fix.ts";
 import { canMove, formatUpgrade } from "./upgrade.ts";
 import { Inputs, nextChange } from "./watch.ts";
@@ -60,7 +61,7 @@ Usage:
 
 Options for check:
   --api <id>                   Only this API from .apiward.yaml (repeatable)
-  --format <text|json|sarif>   Output format (default: text)
+  --format <text|json|sarif|junit>  Output format (default: text)
   --output <file>              Write the report to a file instead of stdout
   --context <name>             Severity context, e.g. dev or ci (default: from config, else dev)
   --config <file|folder>       Use this config instead of searching for .apiward.yaml
@@ -76,7 +77,7 @@ Options for diff:
   --base <git-ref>             Compare with this revision (e.g. origin/main); needs .apiward.yaml
   --api <id>                   Only this API (repeatable)
   --successor                  Two files are different API versions: report breaks, don't fail
-  --format <text|json|markdown>  Output format (markdown: a changelog)
+  --format <text|json|markdown|junit>  Output format (markdown: a changelog)
   --show-safe                  Also list safe changes in text output
 
 Options for upgrade:
@@ -301,7 +302,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
 
 async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   const format = opts.format ?? "text";
-  if (!["text", "json", "sarif"].includes(format)) throw new UsageError(`unknown format: ${format}`);
+  if (!["text", "json", "sarif", "junit"].includes(format)) throw new UsageError(`unknown format: ${format}`);
   const cwd = process.cwd();
   if (opts["dry-run"] && !opts.fix) throw new UsageError("--dry-run shows what --fix would change; use them together");
   if (opts.watch) {
@@ -316,12 +317,26 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
       ? formatJson(result)
       : format === "sarif"
         ? formatSarif(result, { toolVersion: VERSION, root })
-        : textReport(result, opts) + gateReport(result, config);
+        : format === "junit"
+          ? junitReport(result, root, config)
+          : textReport(result, opts) + gateReport(result, config);
 
   for (const n of notes) process.stderr.write(`apiward: ${n}\n`);
   if (toFile) await writeFile(resolve(cwd, opts.output as string), report);
   else process.stdout.write(report);
   return failed ? 3 : gatedExitCode(result, config);
+}
+
+/** What fails in it is what makes the exit code 1. */
+function junitReport(result: CheckResult, root: string, config: ProjectConfig | undefined): string {
+  const mandatory = new Set(result.apis.flatMap((a) => {
+    const gate = gateFor(config, a.api);
+    return gate === undefined ? [] : failedRules(a.issues, gate).flatMap((f) => f.issues);
+  }));
+  return formatJunit(result, {
+    fails: (i) => (gateFor(config, i.api) === undefined ? i.severity === "error" && i.suppressed === undefined : mandatory.has(i)),
+    relativize: (uri) => displayPath(uri, fileURLToPath(root)),
+  });
 }
 
 /** Says what the gate makes of it: otherwise "2 errors" with exit code 0 is a riddle. */
@@ -518,7 +533,7 @@ async function runLock(opts: CheckFlags): Promise<number> {
 /** FR-BC-1..3: semantic diff of each API against a git revision, or of two files. */
 async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
   const format = opts.format ?? "text";
-  if (!["text", "json", "markdown"].includes(format)) throw new UsageError(`unknown format for diff: ${format}`);
+  if (!["text", "json", "markdown", "junit"].includes(format)) throw new UsageError(`unknown format for diff: ${format}`);
   const cwd = process.cwd();
   let diffs: ApiDiff[];
   let gates: ProjectConfig | undefined;
@@ -556,7 +571,9 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
       ? JSON.stringify({ version: 1, apis: diffs }, null, 2) + "\n"
       : format === "markdown"
         ? formatDiffMarkdown(diffs)
-        : formatDiffText(diffs, { showSafe: opts["show-safe"] === true, ...(opts.base !== undefined ? { baseRev: opts.base } : {}) });
+        : format === "junit"
+          ? formatDiffJunit(diffs)
+          : formatDiffText(diffs, { showSafe: opts["show-safe"] === true, ...(opts.base !== undefined ? { baseRev: opts.base } : {}) });
   if (opts.output !== undefined) await writeFile(resolve(cwd, opts.output), out);
   else process.stdout.write(out);
 
