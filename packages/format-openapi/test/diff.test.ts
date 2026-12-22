@@ -629,3 +629,18 @@ it("Swagger 2.0: finds a change behind any number of references", async () => {
   const { changes, toolErrors } = diffApis(await of("string"), await of("integer"), pack);
   assert.deepEqual([toolErrors, changes.length], [[], 2]);
 });
+
+it("compares many operations whose variants lead to the same schemas", async () => {
+  const many = 150;
+  const of = (last: string) => {
+    const ref = (i: number) => ({ $ref: `#/components/schemas/S${i % many}` });
+    const schemas = Object.fromEntries(Array.from({ length: many }, (_, i) => [`S${i}`, { type: "object", properties: Object.fromEntries(Array.from({ length: 8 }, (_, k) => [`p${k}`, ref(i * 8 + k + 1)])) }]));
+    const oneOf = (n: number) => [0, 1, 2].map((v) => ({ type: "object", properties: { [`v${v}`]: { type: "string" }, x: ref(n + v) } }));
+    const response = (schema: object) => ({ get: { responses: { 200: { description: "ok", content: { "application/json": { schema } } } } } });
+    const paths = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`/p${i}`, response({ oneOf: oneOf(i) })]));
+    const text = JSON.stringify({ openapi: "3.0.3", info: { title: "T", version: "1" }, paths: { ...paths, "/z": response({ type: last }) }, components: { schemas } });
+    return openapiPack.assemble("file:///a.json", new MemoryHost({ "file:///a.json": text }));
+  };
+  const { changes, toolErrors } = diffApis(await of("string"), await of("integer"), pack);
+  assert.deepEqual([toolErrors, changes.map((c) => c.kind)], [[], ["type-changed"]]);
+});

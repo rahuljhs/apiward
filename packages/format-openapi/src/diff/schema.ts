@@ -37,6 +37,8 @@ const SPARE_LAYERS = 2_000_000;
  * More for a large description: Microsoft Graph (26 MB) needs 300,000. */
 const MIN_STEPS = 100_000;
 const STEPS_PER_CHARACTER = 0.1;
+/** A pair that was compared before. */
+const CHEAP_STEP = 0.02;
 const NULLABILITY: ReadonlySet<string> = new Set(["nullable-added", "nullable-removed"]);
 /**
  * Keywords without a change kind of their own: adding one restricts, removing
@@ -519,8 +521,10 @@ interface Edge {
 interface PairResult {
   readonly b: Located;
   readonly a: Located;
-  readonly local: readonly SchemaChange[];
-  readonly children: readonly Edge[];
+  readonly local: SchemaChange[];
+  readonly children: Edge[];
+  /** False while the pair is being compared: a recursive schema can get back to it. */
+  done: boolean;
 }
 
 /**
@@ -620,12 +624,48 @@ export class SchemaDiffer {
 
   /** True if anything below this pair changed. */
   hasChanges(b0: Located, a0: Located, dir: Dir, ignore?: ReadonlySet<string>): boolean {
-    let found = false;
-    this.walk(b0, a0, dir, false, (local) => {
-      if (local.some((c) => ignore === undefined || !ignore.has(c.kind))) found = true;
-      return !found;
-    });
-    return found;
+    let known = this.verdicts.get(ignore);
+    if (known === undefined) this.verdicts.set(ignore, (known = new PairMemo()));
+    /** The pairs on the way, each with the one that led to it. */
+    interface Item { readonly b: Located; readonly a: Located; readonly from: Item | undefined; readonly ignore?: ReadonlySet<string> | undefined }
+    const items: Item[] = [{ b: b0, a: a0, from: undefined }];
+    const same: PairResult[] = [];
+    const seen = new PairGuard();
+    let complete = true;
+    for (const item of items) {
+      this.step(CHEAP_STEP);
+      const r = this.pair(item.b, item.a, dir);
+      const verdict = known.get(r.b.node, r.a.node, dir);
+      if (verdict?.changed === false) continue;
+      if (verdict?.changed === true && item.ignore === undefined) {
+        this.markChanged(known, item.from, dir);
+        known.set(derefPure(this.before, b0).node, derefPure(this.after, a0).node, dir, { changed: true });
+        return true;
+      }
+      if (r.local.some((c) => ignore?.has(c.kind) !== true && item.ignore?.has(c.kind) !== true)) {
+        this.markChanged(known, item, dir);
+        return true;
+      }
+      if (!seen.enter(r.b.node, r.a.node)) continue;
+      // It is being compared at the moment: what it is made of isn't all known
+      if (!r.done) complete = false;
+      if (item.ignore === undefined) same.push(r);
+      for (const e of r.children) items.push({ b: e.b, a: e.a, from: item, ignore: e.ignore });
+    }
+    if (complete) for (const r of same) known.set(r.b.node, r.a.node, dir, { changed: false });
+    return false;
+  }
+
+  /** What `hasChanges` found, by the kinds that it ignored. Many schemas can lead to the same ones. */
+  private readonly verdicts = new Map<ReadonlySet<string> | undefined, PairMemo<{ readonly changed: boolean }>>();
+
+  private markChanged(known: PairMemo<{ readonly changed: boolean }>, last: { readonly b: Located; readonly a: Located; readonly from: unknown } | undefined, dir: Dir): void {
+    for (let i = last; i !== undefined; i = i.from as typeof last) known.set(derefPure(this.before, i.b).node, derefPure(this.after, i.a).node, dir, { changed: true });
+  }
+
+  private step(cost: number): void {
+    this.spareSteps -= cost;
+    if (this.spareSteps < 0) throw new DiffProblem("the schemas have too many different variants or allOf members to compare each with each other");
   }
 
   private walk(
@@ -641,7 +681,7 @@ export class SchemaDiffer {
     while (queue.length > 0) {
       const next: Item[] = [];
       for (const item of queue) {
-        if (--this.spareSteps < 0) throw new DiffProblem("the schemas have too many different variants or allOf members to compare each with each other");
+        this.step(CHEAP_STEP);
         const r = this.pair(item.b, item.a, dir);
         if (!seen.enter(r.b.node, r.a.node)) continue;
         if (anchoring && get(r.b.node, "discriminator") !== undefined) this.parents.push({ b: r.b, a: r.a, dir });
@@ -689,26 +729,30 @@ export class SchemaDiffer {
     const a = derefPure(this.after, a0);
     const hit = this.memo.get(b.node, a.node, dir);
     if (hit !== undefined) return hit;
-    const local: SchemaChange[] = [];
-    const children: Edge[] = [];
-    const result: PairResult = { b, a, local, children };
+    this.step(1);
+    const result: PairResult = { b, a, local: [], children: [], done: false };
     this.memo.set(b.node, a.node, dir, result);
+    this.fill(result, dir);
+    result.done = true;
+    return result;
+  }
+
+  private fill({ b, a, local, children }: PairResult, dir: Dir): void {
     const bFalse = b.node.kind === "scalar" && b.node.value === false;
     const aFalse = a.node.kind === "scalar" && a.node.value === false;
     if (bFalse || aFalse) {
       if (!bFalse) local.push({ kind: "type-narrowed", path: [], detail: "no longer accepts any value (schema became false)", before: b, after: a });
       else if (!aFalse) local.push({ kind: "type-widened", path: [], detail: "accepts values again (schema was false)", before: b, after: a });
-      return result;
+      return;
     }
     const bv = this.view(this.before, b);
     const av = this.view(this.after, a);
     if ((bv.lost === undefined) !== (av.lost === undefined)) {
       // Comparing would report everything behind the reference as removed, or as new once it is repaired
       if (av.lost !== undefined) local.push({ kind: "reference-lost", path: [], detail: av.lost.detail, before: b, after: av.lost.loc });
-      return result;
+      return;
     }
     this.compareViews(bv, av, b, a, dir, local, children);
-    return result;
   }
 
   /** Declared types; for an untyped oneOf/anyOf, the union of its variants' types. */
