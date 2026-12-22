@@ -40,6 +40,8 @@ npm run release patch               # or minor, major, or a version such as 1.0.
 npm run release patch -- --dry-run  # only show what would change
 ```
 
+Or press the button: Actions → [Start a release](https://github.com/rahuljhs/apiward/actions/workflows/start-release.yml) → Run workflow. It does the same on GitHub.
+
 This sets the version everywhere, runs the checks, and opens a pull request that merges itself when CI passes. [`release.yml`](.github/workflows/release.yml) then tests and builds again, publishes to npm, creates the GitHub release and its tag, and moves the `v0.2`-style tag that GitHub Action users follow. Versions with a suffix (`-rc.1`) go to npm's `next` tag and don't move it.
 
 npm trusts that workflow file by name ([trusted publishing](https://docs.npmjs.com/trusted-publishers)), so there is no token to store. If a step fails, use "Re-run failed jobs". Renaming the file, the repository or the `npm` environment means setting up the trust again:
@@ -55,6 +57,7 @@ npm trust github apiward --file release.yml --repo rahuljhs/apiward --env npm --
 | Tests on Linux (Node 24 and 26), Windows and macOS (macOS doesn't block: its runners can take long to start), the npm package, the image, the playground in Chrome, the extension in VS Code, performance | `ci.yml`, on every pull request. `main` only takes pull requests that passed it |
 | Real projects and histories, the newest VS Code and Node | `weekly.yml`. A failure opens an issue |
 | Updates of actions, dev dependencies and the base image | Dependabot, as pull requests |
+| The release button | `start-release.yml`. Needs "Allow GitHub Actions to create and approve pull requests" in the repository's settings |
 | Publishing, release notes, the `v0.x` tag, then installing what was published | `release.yml` |
 | Code scanning, secret scanning | GitHub's settings for the repository |
 

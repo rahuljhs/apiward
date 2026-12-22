@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch: # start-release.yml: GitHub doesn't start this for a pull request of a workflow
 
 permissions:
   contents: read
