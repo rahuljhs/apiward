@@ -112,7 +112,7 @@ decK refuses the file with plugins: a field it doesn't know, `plugins` that isn'
 
 ### kong/plugin-scope
 
-A plugin in a file is for a `service` or `route` that this API doesn't have. decK then stops. `deck file openapi2kong` shows the names. Names in other scripts than Latin, or with symbols such as ™ and €, can't be compared, because decK writes them in Latin letters: then `kong/plugin-file-unchecked` says so.
+A plugin in a file is for a `service` or `route` that this API doesn't have. decK then stops. The message says what decK makes the name from, such as `info.title` or `x-kong-name`, so you know what to look at. `deck file openapi2kong` shows all the names. Names in other scripts than Latin, or with symbols such as ™ and €, can't be compared, because decK writes them in Latin letters: then `kong/plugin-file-unchecked` says so.
 
 ### kong/plugin-twice
 

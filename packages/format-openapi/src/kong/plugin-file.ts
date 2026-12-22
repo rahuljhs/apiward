@@ -3,7 +3,7 @@
  * are read as they are after `deck file openapi2kong` and `deck file merge`.
  */
 import { closest, get, isArray, isClearTypo, isObject, type Document, type Fix, type Node, type Rule } from "@apiward/engine";
-import { apiName, child, entries, follow, label, nameText, pathService, placeOf, rule, say, text, variantsOf, type Api, type Operation, type Place } from "./api.ts";
+import { apiName, apiSource, child, entries, follow, fullRouteSource, label, nameText, pathService, pathSource, placeOf, rule, say, text, variantsOf, type Api, type Operation, type Place } from "./api.ts";
 import { DECK_FIELDS, isLogin } from "./names.ts";
 
 export interface FilePlugin extends Place {
@@ -22,9 +22,16 @@ interface Route {
   readonly levels: readonly Place[];
 }
 
+interface Service {
+  /** The levels whose plugins end up on it. */
+  readonly levels: readonly Place[];
+  /** What its name is made from. */
+  readonly source: () => string;
+}
+
 /** Only the names that are known for certain. */
 interface Names {
-  readonly services: ReadonlyMap<string, readonly Place[]>;
+  readonly services: ReadonlyMap<string, Service>;
   readonly routes: ReadonlyMap<string, Route>;
   /** False when there are more, because some of decK's names can't be known: no title, or characters that it writes in Latin letters. */
   readonly certain: { readonly service: boolean; readonly route: boolean };
@@ -92,7 +99,7 @@ function pluginsIn(root: Place): FilePlugin[] {
 
 function namesOf(api: Api): Names {
   const base = apiName(api);
-  const services = new Map<string, readonly Place[]>(base === undefined ? [] : [[base, [api.root]]]);
+  const services = new Map<string, Service>(base === undefined ? [] : [[base, { levels: [api.root], source: () => apiSource(api) }]]);
   const routes = new Map<string, Route>();
   const certain = { service: base !== undefined, route: base !== undefined };
   for (const o of api.operations) {
@@ -101,8 +108,8 @@ function namesOf(api: Api): Names {
     const path = pathService(api, o);
     if (p.route === undefined) certain.route = false;
     if (p.service === undefined || path === undefined) certain.service = false;
-    if (typeof path === "string" && !services.has(path)) services.set(path, [api.root, o.item]);
-    if (p.service !== undefined && !services.has(p.service)) services.set(p.service, p.onService);
+    if (typeof path === "string" && !services.has(path)) services.set(path, { levels: [api.root, o.item], source: () => pathSource(api, o) });
+    if (p.service !== undefined && !services.has(p.service)) services.set(p.service, { levels: p.onService, source: () => fullRouteSource(api, o) });
     if (p.route !== undefined && !routes.has(p.route)) routes.set(p.route, { operation: o, service: p.service, variants: variantsOf(api, o), levels: p.onRoute });
   }
   return { services, routes, certain };
@@ -115,6 +122,12 @@ function findRoute({ routes }: Names, name: string): Route | undefined {
   const [, route, n] = /^([^]*)_(0|[1-9]\d{0,14})$/.exec(name) ?? [];
   const of = route === undefined ? undefined : routes.get(route);
   return of !== undefined && Number(n) < of.variants ? of : undefined;
+}
+
+/** What decK makes the name of a service or route from. */
+function sourceOf(api: Api, names: Names, kind: "service" | "route", name: string): string {
+  const route = kind === "route" ? findRoute(names, name) : undefined;
+  return route !== undefined ? fullRouteSource(api, route.operation) : (names.services.get(name)?.source() ?? "the description");
 }
 
 /** A value that decK fills in later could turn it off, so it doesn't count. */
@@ -211,7 +224,7 @@ const file = rule(
       if (services !== undefined && isArray(services.node)) {
         services.node.items.forEach((node, i) => {
           const name = text(get(node, "name"));
-          if (name !== undefined && files?.names.services.has(name)) say(ctx, { doc: root.doc, pointer: ["services", i, "name"], node: get(node, "name") as Node }, `decK already makes the service "${name}" from the description, and refuses it twice; move its plugins to \`plugins\`, with \`service: ${name}\``);
+          if (name !== undefined && files?.names.services.has(name)) say(ctx, { doc: root.doc, pointer: ["services", i, "name"], node: get(node, "name") as Node }, `decK already makes the service "${name}" from ${files.names.services.get(name)?.source()}, and refuses it twice; move its plugins to \`plugins\`, with \`service: ${name}\``);
         });
       }
       const list = child(root, "plugins");
@@ -254,12 +267,14 @@ const scope = rule(
         const at = child(p, kind) as Place;
         const clear = near !== "" && more.length === 0;
         const fixes = (): Fix[] => [{ title: `Change to "${near}"`, doc: at.doc, change: { set: near, at: at.pointer } }];
-        const only = kind === "service" && known.size === 1 ? `; it is called "${[...known.keys()][0]}"` : "";
-        say(api.ctx, at, `This API has no ${kind} "${name}" in Kong${clear ? `; did you mean "${near}"?` : only}`, undefined, clear ? fixes : undefined);
+        const [first] = known.keys();
+        const from = (n: string) => sourceOf(api, files.names, kind, n);
+        const only = first === undefined ? "" : kind === "service" && known.size === 1 ? `; it is called "${first}", from ${from(first)}` : `; decK makes the names from the description, such as "${first}" from ${from(first)}`;
+        say(api.ctx, at, `This API has no ${kind} "${name}" in Kong${clear ? `; did you mean "${near}"? decK makes that name from ${from(near)}` : only}`, undefined, clear ? fixes : undefined);
       }
       const service = p.route === undefined ? undefined : findRoute(files.names, p.route)?.service;
       if (p.service !== undefined && service !== undefined && p.service !== service && files.names.services.has(p.service)) {
-        say(api.ctx, child(p, "service") as Place, `The route "${p.route}" belongs to the service "${service}", so this plugin never runs`);
+        say(api.ctx, child(p, "service") as Place, `The route "${p.route}" belongs to the service "${service}" (named after ${sourceOf(api, files.names, "service", service)}), so this plugin never runs`);
       }
     }
   },
@@ -285,12 +300,12 @@ const twice = rule(
       seen.add(key);
       if ((p.service === undefined) === (p.route === undefined)) continue;
       const route = p.route === undefined ? undefined : findRoute(files.names, p.route);
-      const levels = p.route === undefined ? files.names.services.get(p.service as string) : route?.levels;
+      const levels = p.route === undefined ? files.names.services.get(p.service as string)?.levels : route?.levels;
       // The last level that has it counts, and the same plugin for another consumer is another one
       const there = levels?.toReversed().flatMap((l) => child(l, `x-kong-plugin-${p.name}`) ?? [])[0];
       const described = there === undefined ? undefined : follow(api.ctx, there).node;
       if (described !== undefined && ["consumer", "consumer_group"].every((k) => text(get(described, k)) === text(get(p.node, k)))) {
-        say(api.ctx, at, `The description has \`x-kong-plugin-${p.name}\` for ${route !== undefined ? label(route.operation) : `the service "${p.service}"`} already, and decK refuses a second one`);
+        say(api.ctx, at, `The description has \`x-kong-plugin-${p.name}\` for ${route !== undefined ? label(route.operation) : `the service "${p.service}" (named after ${sourceOf(api, files.names, "service", p.service as string)})`} already, and decK refuses a second one`);
       }
     }
   },
@@ -330,7 +345,7 @@ const unchecked = rule(
         if (value === undefined) continue;
         if (isFilledIn(value)) say(api.ctx, at, `decK fills in \`${e.key}\` later, so it isn't checked${["enabled", "service", "route"].includes(e.key) && isLogin(p.name) ? ", and this login doesn't count as one" : ""}`);
         else if ((e.key === "service" || e.key === "route") && files !== undefined && !files.names.certain[e.key] && isUnknown(files, e.key, value)) {
-          say(api.ctx, at, `Apiward can't tell which ${e.key} "${value}" is, so it isn't checked${isLogin(p.name) ? ", and this login doesn't count as one" : ""}: decK ${nameText(api) === undefined ? "makes the names up when there is no title" : "writes some characters in the names of this API as other letters, or they are too long to compare"}`);
+          say(api.ctx, at, `Apiward can't tell which ${e.key} "${value}" is, so it isn't checked${isLogin(p.name) ? ", and this login doesn't count as one" : ""}: decK ${nameText(api) === undefined ? "makes the names up when there is no `info.title` or `x-kong-name`" : `writes some characters in ${apiName(api) === undefined ? apiSource(api) : "the name of a path or operation"} as other letters, or it is too long to compare`}`);
         }
       }
     }
