@@ -194,7 +194,7 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
   let issues = reporter.issues();
   let expiredWaivers: Waiver[] = [];
   if (waivers.length > 0) {
-    const w = applyWaivers(issues, waivers, options.today ?? "0000-00-00", nameOf);
+    const w = applyWaivers(issues, waivers, options.today ?? "0000-00-00", nameOf, { root: options.root, companions: new Set(api.companions) });
     issues = w.issues;
     expiredWaivers = w.expired;
   }

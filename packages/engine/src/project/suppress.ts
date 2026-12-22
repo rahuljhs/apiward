@@ -1,3 +1,4 @@
+import { resolveUri } from "../host.ts";
 import type { Issue, Suppression } from "../issue.ts";
 import { encodePointer, isArray, isObject, toValue, type Document, type Node, type PointerSegment } from "../model.ts";
 import { parseJson } from "../syntax/json.ts";
@@ -102,6 +103,8 @@ export interface Waiver {
   readonly api?: string;
   /** JSON pointer; issues at this node or below are waived. */
   readonly pointer: string;
+  /** Path of the file it is for, from the project's folder. Needed for files that are deployed with the API, such as Kong's plugins. */
+  readonly file?: string;
   readonly reason: string;
   readonly owner?: string;
   /** YYYY-MM-DD; the waiver stops applying after this day. */
@@ -223,8 +226,10 @@ function waiversFrom(list: Node, source: string, pointer: string | undefined, ap
     if (expires !== undefined && !(typeof expires === "string" && /^\d{4}-\d{2}-\d{2}$/.test(expires))) {
       return problems.push({ source: where, message: "expires must be a date like 2027-03-31" });
     }
+    if (w["file"] !== undefined && typeof w["file"] !== "string") return problems.push({ source: where, message: "file must be a path, such as kong/plugins.yaml" });
     waivers.push({
       rule: w["rule"],
+      ...(typeof w["file"] === "string" && pointer === undefined ? { file: w["file"] } : {}),
       ...((api ?? w["api"]) !== undefined ? { api: String(api ?? w["api"]) } : {}),
       pointer: p,
       reason: w["reason"],
@@ -239,20 +244,25 @@ function waiversFrom(list: Node, source: string, pointer: string | undefined, ap
 
 /**
  * Suppress waived issues. Expired waivers no longer apply; they're returned so
- * reports can say so (FR-WV-2). `today` is YYYY-MM-DD from the host clock.
+ * reports can say so (FR-WV-2). `today` is YYYY-MM-DD from the host clock. An issue in one
+ * of the `companions` is only waived by name of the file: `/plugins/0` is in each of them,
+ * and what the description excuses in itself isn't about them.
  */
 export function applyWaivers(
   issues: readonly Issue[],
   waivers: readonly Waiver[],
   today: string,
   nameOf: (rule: string) => string = (r) => r,
+  files: { readonly root?: string | undefined; readonly companions?: ReadonlySet<string> } = {},
 ): { issues: Issue[]; expired: Waiver[]; unused: Waiver[] } {
+  const uriOf = new Map(waivers.map((w) => [w, w.file === undefined ? undefined : resolveUri(files.root ?? w.source, w.file)]));
   const used = new Set<Waiver>();
   const expired = new Set<Waiver>();
   const out = issues.map((i) => {
     if (i.suppressed !== undefined) return i;
     for (const w of waivers) {
       if ((w.rule !== i.ruleId && nameOf(w.rule) !== nameOf(i.ruleId)) || (w.api !== undefined && w.api !== i.api)) continue;
+      if (w.file === undefined ? files.companions?.has(i.location.uri) : uriOf.get(w) !== i.location.uri) continue;
       const p = i.location.pointer;
       if (!(p === w.pointer || p.startsWith(w.pointer === "" ? "/" : `${w.pointer}/`))) continue;
       if (w.expires !== undefined && w.expires < today) {
