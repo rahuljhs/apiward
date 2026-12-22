@@ -57,8 +57,3 @@ export function mediaTypeName(visit: Visit): string | undefined {
   const last = visit.pointer[visit.pointer.length - 1];
   return typeof last === "string" && (last.includes("/") || visit.pointer[visit.pointer.length - 2] === "content") ? last : undefined;
 }
-
-/** "GET /pets" for an Operation visit under Paths; the pointer otherwise. */
-export function operationLabel(pathKey: string, method: string): string {
-  return `${method.toUpperCase()} ${pathKey}`;
-}
