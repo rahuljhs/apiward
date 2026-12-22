@@ -50,6 +50,20 @@
     "kubernetes": {"file":{"apiVersion":"configuration.konghq.com/v1","kind":"KongPlugin","metadata":{"name":"k"},"plugin":"key-auth"}},
     "addPlugins": {"file":{"_format_version":"3.0","add-plugins":[{"selectors":["$"],"plugins":[{"name":"key-auth","config":{"key_names":["k"]}}]}]}},
     "patches": {"file":{"_format_version":"3.0","patches":[{"selectors":["$"],"values":{}}]}},
-    "list": {"file":[{"name":"key-auth","config":{"key_names":["k"]}}]}
+    "list": {"file":[{"name":"key-auth","config":{"key_names":["k"]}}]},
+    "ownScoped": {"yaml":"_format_version: \"3.0\"\nservices: [{ name: other, host: o.internal, routes: [{ name: other-r, paths: [/o] }] }]\nplugins: [{ name: cors, service: other }, { name: acl, route: other-r, config: { allow: [a] } }]\n"},
+    "ownRoute": {"yaml":"_format_version: \"3.0\"\nroutes: [{ name: loose, paths: [/l] }]\nplugins: [{ name: cors, route: loose }]\n"},
+    "describedConsumer": {"api":{"x-kong-plugin-rate-limiting":{"consumer":"gold","config":{"minute":5,"policy":"local"}}},"yaml":"_format_version: \"3.0\"\nconsumers: [{ username: gold }, { username: tin }]\nconsumer_groups: [{ name: g }]\nplugins: [{ name: rate-limiting, service: orders-api, config: { minute: 5, policy: local } }]\n","deckOnly":true},
+    "sameConsumer": {"api":{"x-kong-plugin-rate-limiting":{"consumer":"gold","config":{"minute":5,"policy":"local"}}},"yaml":"_format_version: \"3.0\"\nconsumers: [{ username: gold }, { username: tin }]\nconsumer_groups: [{ name: g }]\nplugins: [{ name: rate-limiting, service: orders-api, consumer: gold, config: { minute: 5, policy: local } }]\n","deckOnly":true},
+    "otherConsumer": {"api":{"x-kong-plugin-rate-limiting":{"consumer":"gold","config":{"minute":5,"policy":"local"}}},"yaml":"_format_version: \"3.0\"\nconsumers: [{ username: gold }, { username: tin }]\nconsumer_groups: [{ name: g }]\nplugins: [{ name: rate-limiting, service: orders-api, consumer: tin, config: { minute: 5, policy: local } }]\n","deckOnly":true},
+    "sameGroup": {"api":{"x-kong-plugin-rate-limiting":{"consumer_group":"g","config":{"minute":5,"policy":"local"}}},"yaml":"_format_version: \"3.0\"\nconsumers: [{ username: gold }, { username: tin }]\nconsumer_groups: [{ name: g }]\nplugins: [{ name: rate-limiting, service: orders-api, consumer_group: g, config: { minute: 5, policy: local } }]\n","deckOnly":true},
+    "filledInLater": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    service: ${{ env \"DECK_SERVICE\" }}\n    enabled: ${{ env \"DECK_ON\" | toBool }}\n","deckOnly":true},
+    "wordNo": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    enabled: no\n"},
+    "wordOff": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    enabled: off\n"},
+    "wordYes": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    enabled: yes\n"},
+    "wordY": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    enabled: y\n"},
+    "wordUpper": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    enabled: OFF\n"},
+    "wordMixed": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    enabled: nO\n"},
+    "wordQuoted": {"yaml":"_format_version: \"3.0\"\nplugins:\n  - name: cors\n    enabled: \"no\"\n"}
   }
 }

@@ -1,9 +1,9 @@
 import { at as nodeAt, closest, decodePointer, get, getEntry, isArray, isClearTypo, isObject, isString, type Fix, type Node, type Rule, type RuleContext } from "@apiward/engine";
 import type { Family } from "../types.ts";
-import { child, entries, follow, label, nearest, plural, pluginsOf, routeName, rule, say, scopes, text, type Api, type Operation, type Place } from "./api.ts";
+import { child, entries, follow, label, nearest, loginOf, plural, routeName, rule, say, scopes, text, type Api, type Operation, type Place } from "./api.ts";
 import { endlessCircles } from "./circular.ts";
-import { DEFAULTS, FILE_PLUGIN_FIELDS, isLogin, PLUGIN_FIELDS, PLUGINS, slug } from "./names.ts";
-import { deployed, fileLogins, fileRules } from "./plugin-file.ts";
+import { DEFAULTS, FILE_PLUGIN_FIELDS, PLUGIN_FIELDS, PLUGINS, slug } from "./names.ts";
+import { deployed, fileLogins, fileRules, isFilledIn } from "./plugin-file.ts";
 
 /**
  * `apiward:kong`: what `deck file openapi2kong` and Kong refuse ("error"), and what they accept but
@@ -175,7 +175,7 @@ const security = rule(
     const closed = new Map<Node, { at: Place; name: string; operations: Operation[] }>();
     for (const o of api.operations) {
       const at = child(o, "security") ?? child(api.root, "security");
-      const login = [...pluginsOf(api, o)].find(([name]) => isLogin(name)) ?? inFiles(o);
+      const login = loginOf(api, o) ?? inFiles(o);
       const options = isArray(at?.node) ? at.node.items.map((n) => entries(n).map((e) => e.key)) : [];
       const needed = options.length > 0 && options.every((names) => names.length > 0);
       if (needed && login === undefined) {
@@ -335,7 +335,7 @@ const pluginName = rule(
       }
     }
     for (const p of deployed(api)?.plugins ?? []) {
-      const near = meantPlugin(p.name);
+      const near = isFilledIn(p.name) ? undefined : meantPlugin(p.name);
       const at = child(p, "name");
       if (near === undefined || at === undefined) continue;
       const fixes = (): Fix[] => [{ title: `Change to "${near}"`, doc: at.doc, change: { set: near, at: at.pointer }, safe: true }];

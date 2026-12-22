@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { check, editFor, fixesFor, MemoryHost } from "@apiward/engine";
+import { check, editFor, fixesFor, MemoryHost, parseWaivers } from "@apiward/engine";
 import { openapiPack } from "../src/index.ts";
 import { slug } from "../src/kong/names.ts";
 
@@ -10,7 +10,7 @@ import { slug } from "../src/kong/names.ts";
 const read = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/kong/${name}.json`, import.meta.url), "utf8"));
 const specs: Record<string, unknown> = read("specs");
 const recorded: Record<string, string> = read("recorded");
-const files: { api: object; cases: Record<string, { api?: object; file: unknown }> } = read("plugin-files");
+const files: { api: object; cases: Record<string, { api?: object; file?: unknown; yaml?: string }> } = read("plugin-files");
 const filesRecorded: Record<string, string> = read("plugin-files-recorded");
 const names: Record<string, Record<string, string[]>> = read("names");
 
@@ -95,7 +95,7 @@ paths:
     assert.deepEqual(Object.keys(filesRecorded), Object.keys(files.cases));
     const wrong: string[] = [];
     for (const [name, c] of Object.entries(files.cases)) {
-      const found = (await run({ ...files.api, ...c.api }, c.file)).filter((i) => i.severity === "error");
+      const found = (await run({ ...files.api, ...c.api }, c.yaml ?? c.file)).filter((i) => i.severity === "error");
       if (found.length > 0 !== (filesRecorded[name] !== "ok")) wrong.push(`${name}: ${filesRecorded[name]}, but ${found.length} errors`);
       if (found.some((i) => i.location.uri !== "mem:///kong.yaml")) wrong.push(`${name}: reported in the description`);
     }
@@ -163,7 +163,40 @@ paths:
     assert.deepEqual(await found("plugin:\n  - name: cors\n"), ['2 plugin-file: decK doesn\'t know "plugin", and refuses the file; did you mean "plugins"?']);
     assert.match((await found("apiVersion: configuration.konghq.com/v1\nkind: KongPlugin\nplugin: cors\n"))[0] ?? "", /^2 plugin-file: This is a manifest for Kubernetes/);
     assert.deepEqual(await found("services:\n  - { name: other, host: b.internal }\n"), ["2 plugin-file-unchecked: `services` in this file isn't checked, only `plugins`"]);
-    assert.deepEqual(await found("plugins:\n  - { name: cors, service: chu-wen }\n", api("").replace("title: A", "title: 注文")), [], "decK writes the name in Latin letters");
+  });
+
+  it("says what it can't compare, and doesn't count it as a login", async () => {
+    const found = async (file: string, spec: string) => (await run(spec, file)).map((i) => `${i.ruleId.slice(5)}: ${i.message}`);
+    const secured = api("security: [{ key: [] }]");
+    const latin = "decK writes some names of this API in Latin letters";
+    assert.deepEqual(await found("plugins:\n  - { name: key-auth, service: zhu-wen }\n", secured.replace("title: A", "title: 注文")), [
+      'security-enforced: No Kong plugin checks "key", so Kong lets everyone use 2 operations',
+      `plugin-file-unchecked: Apiward can't tell which service "zhu-wen" is, so it isn't checked, and this login doesn't count as one: ${latin}`,
+    ]);
+    const one = secured.replace("operationId: two", "operationId: 注文");
+    assert.deepEqual(await found("plugins:\n  - { name: cors, service: b }\n  - { name: cors, route: a_zhu-wen }\n  - { name: cors, route: a_one }\n", one), [
+      'security-enforced: No Kong plugin checks "key", so Kong lets everyone use 2 operations',
+      'plugin-scope: This API has no service "b" in Kong; it is called "a"',
+      `plugin-file-unchecked: Apiward can't tell which route "a_zhu-wen" is, so it isn't checked: ${latin}`,
+    ]);
+    assert.deepEqual(await found('plugins:\n  - name: key-auth\n    enabled: ${{ env "DECK_ON" | toBool }}\n', secured), [
+      'security-enforced: No Kong plugin checks "key", so Kong lets everyone use 2 operations',
+      "plugin-file-unchecked: decK fills in `enabled` later, so it isn't checked, and this login doesn't count as one",
+    ]);
+    assert.equal((await found("plugins:\n  - { name: key-auth, enabled: off }\n", secured)).length, 1);
+    assert.deepEqual(await found("plugins:\n  - { name: key-auth, enabled: yes }\n", secured), []);
+  });
+
+  it("only waives a problem in a plugin file by the name of the file", async () => {
+    const text = `x-apiward-waive: [{ rule: kong/plugin-name, reason: our own }]\n${api("x-kong-plugin-corss: {}")}`;
+    const host = new MemoryHost({ "mem:///p/a.yaml": text, "mem:///p/one.yaml": "plugins: [{ name: corss }]\n", "mem:///p/two.yaml": "plugins: [{ name: corss, service: a }]\n" });
+    const open = async (waivers: string) => {
+      const r = await check([{ id: "a", entry: "mem:///p/a.yaml", companions: ["mem:///p/one.yaml", "mem:///p/two.yaml"] }], { host, packs: [openapiPack], optional: ["kong"], root: "mem:///p/", waivers: parseWaivers(waivers, "mem:///p/.apiward/waivers.yaml").waivers });
+      return r.issues.filter((i) => i.ruleId === "kong/plugin-name" && i.suppressed === undefined).map((i) => i.location.uri.slice(9));
+    };
+    assert.deepEqual(await open("[]"), ["one.yaml", "two.yaml"]);
+    assert.deepEqual(await open('- { rule: kong/plugin-name, pointer: "", reason: R }\n'), ["one.yaml", "two.yaml"]);
+    assert.deepEqual(await open('- { rule: kong/plugin-name, pointer: "", file: one.yaml, reason: R }\n'), ["two.yaml"]);
   });
 
   it("stops at a file that can't be read, and never passes it over", async () => {

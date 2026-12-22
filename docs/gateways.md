@@ -91,6 +91,13 @@ rulesets:
    deck gateway sync --select-tag orders kong.yaml
    ```
 
+   With plugins in a file of their own, put them in before `validate`. Otherwise they were checked and aren't deployed, and an API can be open to everyone:
+
+   ```bash
+   deck file openapi2kong -s gateway.yaml -o api.yaml
+   deck file merge api.yaml kong/plugins.yaml -o kong.yaml
+   ```
+
    `sync` removes what isn't in the file. `--select-tag` limits that to this API.
 
 Stop the pipeline unless the status is 200 and `pass` is true, also when the service can't be reached.

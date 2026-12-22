@@ -51,6 +51,8 @@ deck file merge api.yaml kong/plugins.yaml -o kong.yaml
 - **Several files** can be listed, such as one with plugins for all APIs and one for this API.
 - **A file can have JSON** instead of YAML.
 - **Rules of your own** see only the description. For one such as "every API needs a rate limit", keep that plugin in the description, or [add it with `deck file patch`](gateways.md#in-the-pipeline-with-kong) and check the result.
+- **[Waivers](configuration.md#waivers)** for a problem in the file need its name: `file: kong/plugins.yaml`.
+- **Values that decK fills in later**, such as `${{ env "DECK_SERVICE" }}`, aren't checked. A warning says so.
 - Kubernetes manifests (`kind: KongPlugin`) and files for `deck file add-plugins` aren't supported, and an error says so.
 
 The [service](service.md#kongs-plugins) takes the files in the request.
@@ -110,11 +112,11 @@ decK refuses the file with plugins: a field it doesn't know, `plugins` that isn'
 
 ### kong/plugin-scope
 
-A plugin in a file is for a `service` or `route` that this API doesn't have. decK then stops. `deck file openapi2kong` shows the names. Titles in other scripts than Latin aren't checked, because decK writes them in Latin letters.
+A plugin in a file is for a `service` or `route` that this API doesn't have. decK then stops. `deck file openapi2kong` shows the names. Names in other scripts than Latin can't be compared, because decK writes them in Latin letters: then `kong/plugin-file-unchecked` says so.
 
 ### kong/plugin-twice
 
-The same plugin is there twice for a service, a route or everything, in the files or in a file and the description. decK refuses that, also if one of them is off or has another `instance_name`. The same plugin for a service and for one of its routes is fine: Kong uses the one of the route.
+The same plugin is there twice for a service, a route or everything, in the files or in a file and the description. decK refuses that, also if one of them is off or has another `instance_name`. The same plugin for a service and for one of its routes is fine, and Kong uses the one of the route. So is the same plugin for different consumers.
 
 ## Warnings
 
@@ -138,7 +140,13 @@ Kong doesn't know the name, such as `x-kong-rate-limiting` instead of `x-kong-pl
 
 ### kong/plugin-file-unchecked
 
-The file has `services` or `routes` of its own. Apiward reads only `plugins`, so what they change isn't checked.
+Something in the file isn't checked:
+
+- `services` or `routes` of its own. Apiward reads only `plugins`, though these can be for such a service or route.
+- A value that decK fills in later from an environment variable.
+- A service or route that Apiward can't compare, because the API has names in other scripts than Latin, or no title.
+
+A login with such a value or name doesn't count for `kong/security-enforced`.
 
 ### kong/strip-path
 

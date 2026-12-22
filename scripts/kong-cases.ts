@@ -19,8 +19,8 @@ const FIXTURES = fileURLToPath(new URL("../packages/format-openapi/test/fixtures
 const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 1 << 26 });
 
 const specs = JSON.parse(readFileSync(join(FIXTURES, "specs.json"), "utf8")) as Record<string, unknown>;
-/** Each has the plugins, and optionally what differs in the description. */
-const files = JSON.parse(readFileSync(join(FIXTURES, "plugin-files.json"), "utf8")) as { api: object; cases: Record<string, { api?: object; file: unknown }> };
+/** Each has the plugins (`yaml` where the notation matters), and optionally what differs in the description. `deckOnly`: Kong itself doesn't read it, decK does. */
+const files = JSON.parse(readFileSync(join(FIXTURES, "plugin-files.json"), "utf8")) as { api: object; cases: Record<string, { api?: object; file?: unknown; yaml?: string; deckOnly?: boolean }> };
 const work = mkdtempSync(join(tmpdir(), "apiward-kong-"));
 try {
   // decK's image has no shell, so its program runs in Kong's
@@ -32,7 +32,8 @@ try {
   mkdirSync(join(work, "files"));
   for (const [name, c] of Object.entries(files.cases)) {
     writeFileSync(join(work, "files", `${name}.json`), JSON.stringify({ ...files.api, ...c.api }));
-    writeFileSync(join(work, "files", `${name}.plugins`), JSON.stringify(c.file));
+    writeFileSync(join(work, "files", `${name}.plugins`), c.yaml ?? JSON.stringify(c.file));
+    if (c.deckOnly) writeFileSync(join(work, "files", `${name}.deckonly`), "");
   }
   writeFileSync(
     join(work, "run.sh"),
@@ -42,8 +43,10 @@ try {
   KONG_PREFIX=/tmp/$1 KONG_DATABASE=off kong config parse $1.yaml > $1.kong 2>&1 && touch $1.ok
 }
 withFile() {
-  cp $1.plugins $1-plugins.json
-  { /work/deck file openapi2kong --analytics=false -s $1.json -o $1.kong.yaml && /work/deck file merge --analytics=false $1.kong.yaml $1-plugins.json -o $1.yaml && /work/deck file validate --analytics=false $1.yaml; } > $1.deck 2>&1 || return 0
+  export DECK_SERVICE=orders-api DECK_ON=true
+  cp $1.plugins $1-plugins.yaml
+  { /work/deck file openapi2kong --analytics=false -s $1.json -o $1.kong.yaml && /work/deck file merge --analytics=false $1.kong.yaml $1-plugins.yaml -o $1.yaml && /work/deck file validate --analytics=false $1.yaml; } > $1.deck 2>&1 || return 0
+  if [ -e $1.deckonly ]; then touch $1.ok; return; fi
   KONG_PREFIX=/tmp/f-$1 KONG_DATABASE=off kong config parse $1.yaml > $1.kong 2>&1 && touch $1.ok
 }
 export -f one withFile

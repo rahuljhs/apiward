@@ -48,5 +48,19 @@
   "kubernetes": "deck refuses it",
   "addPlugins": "deck refuses it",
   "patches": "deck refuses it",
-  "list": "deck refuses it"
+  "list": "deck refuses it",
+  "ownScoped": "ok",
+  "ownRoute": "ok",
+  "describedConsumer": "ok",
+  "sameConsumer": "deck refuses it",
+  "otherConsumer": "ok",
+  "sameGroup": "deck refuses it",
+  "filledInLater": "ok",
+  "wordNo": "ok",
+  "wordOff": "ok",
+  "wordYes": "ok",
+  "wordY": "ok",
+  "wordUpper": "ok",
+  "wordMixed": "deck refuses it",
+  "wordQuoted": "deck refuses it"
 }

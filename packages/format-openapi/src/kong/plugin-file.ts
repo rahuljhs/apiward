@@ -3,7 +3,7 @@
  * are read as they are after `deck file openapi2kong` and `deck file merge`.
  */
 import { closest, get, isArray, isClearTypo, isObject, type Document, type Fix, type Node, type Rule } from "@apiward/engine";
-import { apiName, child, entries, isOff, label, pathService, placeOf, rule, say, text, type Api, type Operation, type Place } from "./api.ts";
+import { apiName, child, entries, follow, label, pathService, placeOf, rule, say, text, variantsOf, type Api, type Operation, type Place } from "./api.ts";
 import { DECK_FIELDS, isLogin } from "./names.ts";
 
 export interface FilePlugin extends Place {
@@ -24,8 +24,8 @@ interface Route {
 interface Names {
   readonly services: ReadonlyMap<string, readonly Place[]>;
   readonly routes: ReadonlyMap<string, Route>;
-  /** False when decK's names can't be known: no title, or a script that it writes in Latin letters. */
-  readonly certain: boolean;
+  /** False when some of decK's names can't be known: no title, or a script that it writes in Latin letters. */
+  readonly certain: { readonly service: boolean; readonly route: boolean };
 }
 
 interface Deployed {
@@ -33,6 +33,8 @@ interface Deployed {
   /** Those with a name, in every file. */
   readonly plugins: readonly FilePlugin[];
   readonly names: Names;
+  /** Services and routes that the files have themselves. */
+  readonly own: { readonly service: ReadonlySet<string>; readonly route: ReadonlySet<string> };
 }
 
 const cache = new WeakMap<readonly Document[], WeakMap<Node, Deployed>>();
@@ -46,10 +48,31 @@ export function deployed(api: Api): Deployed | undefined {
   let found = of.get(api.root.node);
   if (found === undefined) {
     const roots = files.map((doc) => ({ doc, pointer: [], node: doc.root }));
-    found = { roots, plugins: roots.filter((r) => otherKind(r) === undefined).flatMap(pluginsIn), names: namesOf(api) };
+    const read = roots.filter((r) => otherKind(r) === undefined);
+    found = { roots, plugins: read.flatMap(pluginsIn), names: namesOf(api), own: ownNames(read) };
     of.set(api.root.node, found);
   }
   return found;
+}
+
+function ownNames(roots: readonly Place[]): Deployed["own"] {
+  const items = (n: Node | undefined) => (isArray(n) ? n.items : []);
+  const names = (nodes: readonly Node[]) => new Set(nodes.flatMap((n) => text(get(n, "name")) ?? []));
+  const services = roots.flatMap((r) => items(get(r.node, "services")));
+  return { service: names(services), route: names([...roots.flatMap((r) => items(get(r.node, "routes"))), ...services.flatMap((s) => items(get(s, "routes")))]) };
+}
+
+/** decK puts an environment variable here later: `${{ env "DECK_…" }}`. */
+export const isFilledIn = (value: string): boolean => value.includes("${{");
+
+/** decK reads these words in a YAML file as true and false, unless they are in quotes. */
+const WORDS = new Map([...["y", "yes", "on"].map((w) => [w, true] as const), ...["n", "no", "off"].map((w) => [w, false] as const)]);
+
+function booleanOf(doc: Document, n: Node | undefined): boolean | undefined {
+  if (n?.kind !== "scalar") return undefined;
+  if (typeof n.value === "boolean") return n.value;
+  if (typeof n.value !== "string" || !/^(?:[a-z]+|[A-Z][a-z]*|[A-Z]+)$/.test(n.value)) return undefined;
+  return doc.text.slice(n.range.start, n.range.start + n.value.length) === n.value ? WORDS.get(n.value.toLowerCase()) : undefined;
 }
 
 function pluginsIn(root: Place): FilePlugin[] {
@@ -66,16 +89,17 @@ function namesOf(api: Api): Names {
   const base = apiName(api);
   const services = new Map<string, readonly Place[]>(base === undefined ? [] : [[base, [api.root]]]);
   const routes = new Map<string, Route>();
-  let certain = base !== undefined && ASCII.test(base);
+  const certain = { service: base !== undefined && ASCII.test(base), route: base !== undefined };
   for (const o of api.operations) {
     const p = placeOf(api, o);
     if (p.route === undefined || p.service === undefined) break;
-    certain &&= ASCII.test(p.route) && ASCII.test(p.service);
+    certain.route &&= ASCII.test(p.route);
+    certain.service &&= ASCII.test(p.service);
     // It is there also when each of the operations has its own
     const path = pathService(api, o);
     if (path !== undefined && !services.has(path)) services.set(path, [api.root, o.item]);
     if (!services.has(p.service)) services.set(p.service, p.onService);
-    if (!routes.has(p.route)) routes.set(p.route, { operation: o, service: p.service, variants: p.variants, levels: p.onRoute });
+    if (!routes.has(p.route)) routes.set(p.route, { operation: o, service: p.service, variants: variantsOf(api, o), levels: p.onRoute });
   }
   return { services, routes, certain };
 }
@@ -91,12 +115,18 @@ function findRoute({ routes }: Names, name: string): Route | undefined {
 
 const ASCII = /^[\x20-\x7e]*$/;
 
+/** A value that decK fills in later could turn it off, so it doesn't count. */
+function isOn(p: FilePlugin): boolean {
+  const enabled = get(p.node, "enabled");
+  return enabled === undefined || booleanOf(p.doc, enabled) === true;
+}
+
 /** The login that the files add to each operation: the one for its route, its service, or everything. */
 export function fileLogins(api: Api): (o: Operation) => readonly [string, Place] | undefined {
   const files = deployed(api);
   if (files === undefined) return () => undefined;
   const { names } = files;
-  const logins = files.plugins.filter((p) => isLogin(p.name) && !p.forSome && !isOff(p.node));
+  const logins = files.plugins.filter((p) => isLogin(p.name) && !isFilledIn(p.name) && !p.forSome && isOn(p));
   const first = (key: (p: FilePlugin) => string | undefined) => {
     const by = new Map<string, FilePlugin>();
     for (const p of logins) {
@@ -109,13 +139,21 @@ export function fileLogins(api: Api): (o: Operation) => readonly [string, Place]
   const routes = first((p) => (p.route !== undefined && (p.service === undefined || findRoute(names, p.route)?.service === p.service) ? p.route : undefined));
   const services = first((p) => (p.route === undefined ? p.service : undefined));
   const everywhere = logins.find((p) => p.route === undefined && p.service === undefined);
-  // For a name that decK writes in another way, assume that it is meant for the operation
-  const unknown = names.certain ? undefined : logins.find((p) => (p.route !== undefined && findRoute(names, p.route) === undefined) || (p.service !== undefined && !names.services.has(p.service)));
+  // How many of `<route>_0`, `_1`, … have a login, counted once for each route
+  const counted = new Map<string, number>();
+  const covered = (route: string) => {
+    let n = counted.get(route);
+    if (n === undefined) {
+      n = 0;
+      while (routes.has(`${route}_${n}`)) n++;
+      counted.set(route, n);
+    }
+    return n;
+  };
   return (o) => {
-    const { route = "", service, variants } = placeOf(api, o);
-    let onRoute = routes.get(route);
-    for (let i = 0; onRoute !== undefined && i < variants; i++) onRoute = routes.get(`${route}_${i}`);
-    const p = onRoute ?? services.get(service ?? "") ?? everywhere ?? unknown;
+    const { route = "", service } = placeOf(api, o);
+    const onRoute = routes.get(route);
+    const p = (onRoute !== undefined && variantsOf(api, o) <= covered(route) ? onRoute : undefined) ?? services.get(service ?? "") ?? everywhere;
     return p === undefined ? undefined : [p.name, p];
   };
 }
@@ -130,9 +168,9 @@ function otherKind(root: Place): string | undefined {
   return undefined;
 }
 
-const TYPES: Readonly<Record<string, readonly [(n: Node) => boolean, string]>> = {
+const TYPES: Readonly<Record<string, readonly [(n: Node, doc: Document) => boolean, string]>> = {
   ...Object.fromEntries(["service", "route", "consumer", "consumer_group"].map((f) => [f, [(n: Node) => text(n) !== undefined, `must be a name, such as \`${f}: my-${f.replace("_", "-")}\``] as const])),
-  enabled: [(n) => n.kind === "scalar" && typeof n.value === "boolean", "must be true or false"],
+  enabled: [(n, doc) => booleanOf(doc, n) !== undefined, "must be true or false"],
   config: [isObject, "must be an object"],
   tags: [(n) => isArray(n) && n.items.every((i) => text(i) !== undefined), "must be a list of texts"],
 };
@@ -182,12 +220,16 @@ const file = rule(
         if (!text(get(node, "name"))) say(ctx, at, "A plugin needs a `name`, such as `name: rate-limiting`");
         for (const [field, [fits, what]] of Object.entries(TYPES)) {
           const value = child(at, field);
-          if (value !== undefined && !fits(value.node)) say(ctx, value, `\`${field}\` ${what}`);
+          if (value !== undefined && !fits(value.node, value.doc) && !isFilledIn(text(value.node) ?? "")) say(ctx, value, `\`${field}\` ${what}`);
         }
       });
     }
   },
 );
+
+function isUnknown({ names, own }: Deployed, kind: "service" | "route", name: string): boolean {
+  return !isFilledIn(name) && !own[kind].has(name) && (kind === "service" ? !names.services.has(name) : findRoute(names, name) === undefined);
+}
 
 const scope = rule(
   "plugin-scope",
@@ -197,11 +239,11 @@ const scope = rule(
   "Use the name that decK makes: `deck file openapi2kong` shows it. Put the plugins of other APIs into a file of their own.",
   (api) => {
     const files = deployed(api);
-    if (files === undefined || !files.names.certain) return;
+    if (files === undefined) return;
     let hints = 0;
     for (const p of files.plugins) {
       for (const [kind, name, known] of [["service", p.service, files.names.services], ["route", p.route, files.names.routes]] as const) {
-        if (name === undefined || known.has(name) || (kind === "route" && findRoute(files.names, name) !== undefined)) continue;
+        if (name === undefined || !isUnknown(files, kind, name) || !files.names.certain[kind]) continue;
         const [near = "", ...more] = hints++ < MAX_HINTS ? closest(name, known.keys()) : [];
         const at = child(p, kind) as Place;
         const clear = near !== "" && more.length === 0;
@@ -235,10 +277,13 @@ const twice = rule(
         continue;
       }
       seen.add(key);
-      if (p.forSome || (p.service === undefined) === (p.route === undefined)) continue;
+      if ((p.service === undefined) === (p.route === undefined)) continue;
       const route = p.route === undefined ? undefined : findRoute(files.names, p.route);
       const levels = p.route === undefined ? files.names.services.get(p.service as string) : route?.levels;
-      if (levels?.some((l) => get(l.node, `x-kong-plugin-${p.name}`) !== undefined)) {
+      // The last level that has it counts, and the same plugin for another consumer is another one
+      const there = levels?.toReversed().flatMap((l) => child(l, `x-kong-plugin-${p.name}`) ?? [])[0];
+      const described = there === undefined ? undefined : follow(api.ctx, there).node;
+      if (described !== undefined && ["consumer", "consumer_group"].every((k) => text(get(described, k)) === text(get(p.node, k)))) {
         say(api.ctx, at, `The description has \`x-kong-plugin-${p.name}\` for ${route !== undefined ? label(route.operation) : `the service "${p.service}"`} already, and decK refuses a second one`);
       }
     }
@@ -249,14 +294,26 @@ const unchecked = rule(
   "plugin-file-unchecked",
   "governance",
   "warn",
-  "Apiward reads the list `plugins` of the file. What the file says about services and routes of its own can change what happens in Kong, and isn't checked.",
-  "Move the plugins to `plugins`, with `service` or `route`. If it is for something else, waive this.",
+  "Apiward reads the list `plugins` of the file, and compares names with those that decK makes from the description. What it can't read or compare can change what happens in Kong.",
+  "Move plugins to `plugins`, with `service` or `route`, and write values out. If it is right as it is, waive this.",
   (api) => {
     for (const root of deployed(api)?.roots ?? []) {
       if (otherKind(root) !== undefined) continue;
       for (const key of ["services", "routes"]) {
         const at = child(root, key);
         if (at !== undefined && isArray(at.node) && at.node.items.length > 0) say(api.ctx, at, `\`${key}\` in this file isn't checked, only \`plugins\``);
+      }
+    }
+    const files = deployed(api);
+    for (const p of files?.plugins ?? []) {
+      for (const e of entries(p.node)) {
+        const value = text(e.value);
+        const at: Place = { doc: p.doc, pointer: [...p.pointer, e.key], node: e.value };
+        if (value === undefined) continue;
+        if (isFilledIn(value)) say(api.ctx, at, `decK fills in \`${e.key}\` later, so it isn't checked${["enabled", "service", "route"].includes(e.key) && isLogin(p.name) ? ", and this login doesn't count as one" : ""}`);
+        else if ((e.key === "service" || e.key === "route") && files !== undefined && !files.names.certain[e.key] && isUnknown(files, e.key, value)) {
+          say(api.ctx, at, `Apiward can't tell which ${e.key} "${value}" is, so it isn't checked${isLogin(p.name) ? ", and this login doesn't count as one" : ""}: decK ${apiName(api) === undefined ? "makes the names up when there is no title" : "writes some names of this API in Latin letters"}`);
+        }
       }
     }
   },
