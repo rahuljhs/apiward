@@ -23,17 +23,13 @@ Use the [Apiward Action](../action/README.md). It runs both commands, writes one
 ## GitLab CI
 
 ```yaml
-apiward:
-  image: node:26
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-  script:
-    - git fetch --depth=1 origin "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
-    - npx --yes apiward@0.29 check --context ci
-    - npx --yes apiward@0.29 diff --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+include:
+  - remote: https://raw.githubusercontent.com/rahuljhs/apiward/v0.29/gitlab/apiward.yml
 ```
 
-Name the version, so that a new release doesn't change the result. If Apiward is in your `package.json`, run `npm ci` and leave it out: `npx apiward` then uses that one.
+This adds [a job](../gitlab/apiward.yml) to merge request pipelines. It runs both commands, and the merge request lists what fails under its test results. To change something, such as the image or the stage, add a job named `apiward` with only that to your `.gitlab-ci.yml`.
+
+The job installs the newest patch of the version in the address. Set the variable `APIWARD_VERSION` to an exact version, so that a new release doesn't change the result. GitLab instances that can't reach GitHub can keep a copy of the file.
 
 ## Other systems
 
@@ -50,6 +46,9 @@ If a system can't run Node, it can ask [Apiward as a service](service.md).
 
 ```bash
 npx apiward check --format sarif --output apiward.sarif   # code scanning
+npx apiward check --format junit --output apiward.xml     # the test results of GitLab, Jenkins, Azure DevOps, CircleCI
 npx apiward check --format json                           # your own scripts
 npx apiward diff --base origin/main --format markdown     # a changelog
 ```
+
+`diff` has `--format junit` too. In these reports a failed test is a problem that makes the command fail. Warnings and accepted breaking changes are skipped tests, and an API without problems is one test that passed.

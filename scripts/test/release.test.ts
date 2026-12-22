@@ -20,6 +20,8 @@ describe("release script", () => {
     const readme = "**Status: 0.2.** uses: rahuljhs/apiward/action@v0.2";
     assert.equal(setVersion("README.md", readme, "0.2.2", "0.2.3"), readme);
     assert.equal(setVersion("docs/gateways.md", "FROM ghcr.io/rahuljhs/apiward:0.2\n", "0.2.2", "0.3.0"), "FROM ghcr.io/rahuljhs/apiward:0.3\n");
+    const gitlab = '# .../apiward/v0.2/gitlab/apiward.yml\n    APIWARD_VERSION: "0.2"\n';
+    assert.equal(setVersion("gitlab/apiward.yml", gitlab, "0.2.2", "0.3.0"), gitlab.replaceAll("0.2", "0.3"));
     assert.equal(setVersion("README.md", readme, "0.2.2", "0.3.0"), "**Status: 0.3.** uses: rahuljhs/apiward/action@v0.3");
   });
 });

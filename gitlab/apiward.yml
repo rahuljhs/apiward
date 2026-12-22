@@ -1,0 +1,34 @@
+# Apiward in GitLab CI: the rules and the breaking changes of each merge request, with its test report.
+#
+#   include:
+#     - remote: https://raw.githubusercontent.com/rahuljhs/apiward/v0.29/gitlab/apiward.yml
+#
+# To change something, add a job with the same name to your .gitlab-ci.yml, such as
+#
+#   apiward: { stage: verify, image: node:24 }
+#
+# Guide: https://github.com/rahuljhs/apiward/blob/main/docs/ci.md#gitlab-ci
+
+apiward:
+  image: node:26
+  variables:
+    APIWARD_VERSION: "0.29"
+    APIWARD_CONTEXT: ci
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - npm install --global --no-audit --no-fund "apiward@$APIWARD_VERSION"
+    - git fetch --depth=1 origin "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+    # Both always run. The first that fails decides the exit code
+    - |
+      code=0
+      apiward check --context "$APIWARD_CONTEXT" || code=$?
+      apiward diff --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" || { failed=$?; [ "$code" -ne 0 ] || code=$failed; }
+      # The same again for the merge request's test report
+      apiward check --context "$APIWARD_CONTEXT" --format junit --output apiward-check.xml 2>/dev/null || true
+      apiward diff --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --format junit --output apiward-diff.xml 2>/dev/null || true
+      exit "$code"
+  artifacts:
+    when: always
+    reports:
+      junit: [apiward-check.xml, apiward-diff.xml]

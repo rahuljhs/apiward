@@ -52,7 +52,7 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] Watch mode (`apiward check --watch`)
 - [ ] Incremental checks: only the APIs a change affects (the editor does this already)
 - [x] GitHub Action ([action/](action/README.md)): rules and breaking changes on PRs, one updating comment, annotations, SARIF upload
-- [ ] GitLab template, JUnit
+- [x] GitLab template, and JUnit reports for other CI systems ([docs/ci.md](docs/ci.md))
 - [x] Spectral ruleset import (`apiward import spectral`)
 - [x] `apiward serve`: the checks over HTTP, for teams to run themselves ([docs/service.md](docs/service.md))
 - [x] Service: a Docker image, `POST /v1/compare` for a backend and what its gateway publishes, and a guide for Kong ([docs/gateways.md](docs/gateways.md))
