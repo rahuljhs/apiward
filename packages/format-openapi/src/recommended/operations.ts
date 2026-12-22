@@ -3,7 +3,7 @@ import { hasText, operationInfo, recommendedMeta } from "./meta.ts";
 
 /** Report on the method key (`get:`) rather than the whole operation body. */
 function reportOperation(ctx: RuleContext, visit: Visit, message: string, fixes?: () => readonly Fix[]): void {
-  const parent = visit.ancestors[visit.ancestors.length - 1];
+  const parent = visit.parent;
   if (parent !== undefined && typeof parent.key === "string") {
     ctx.reportAt(visit.doc, visit.pointer.slice(0, -1), parent.node, message, parent.key, fixes);
   } else {

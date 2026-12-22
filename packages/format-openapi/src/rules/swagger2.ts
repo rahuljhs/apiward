@@ -41,7 +41,7 @@ export const bodyParameterUnique: Rule = {
   create: (ctx) => ({
     visit: {
       Operation: (_op, visit) => {
-        const { all } = parametersOf(ctx, here(visit), visit.ancestors.at(-1)?.node);
+        const { all } = parametersOf(ctx, here(visit), visit.parent?.node);
         const bodies = all.filter((p) => isIn(p, "body"));
         const name = (p: Listed) => `"${str(p.target.node, "name") ?? "?"}"`;
         for (const extra of bodies.slice(1)) {
@@ -73,7 +73,7 @@ export const fileParameterConsumes: Rule = {
     return {
       visit: {
         Operation: (op, visit) => {
-          const { all } = parametersOf(ctx, here(visit), visit.ancestors.at(-1)?.node);
+          const { all } = parametersOf(ctx, here(visit), visit.parent?.node);
           const files = all.filter((p) => isIn(p, "formData") && str(p.target.node, "type") === "file");
           const first = files[0];
           if (first === undefined) return;
