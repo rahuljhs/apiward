@@ -18,7 +18,12 @@ export interface MockServerOptions {
   readonly log: (line: string) => void;
   /** For mistakes of Apiward itself. */
   readonly error: (text: string) => void;
+  /** Whether web pages that are being developed can use what is at this path. Without it, they can use everything. */
+  readonly pages?: (path: string) => boolean;
 }
+
+/** What is asked, without the body. */
+export type MockHead = Omit<MockRequest, "body"> & { readonly method: string };
 
 /** Where an API is. */
 export interface Mount {
@@ -44,45 +49,57 @@ export interface MockServer {
 
 export function createMockServer(options: MockServerOptions): MockServer {
   let mounts: readonly Mount[] = [];
-
-  const answer = async (req: IncomingMessage, path: string, query: string): Promise<MockAnswer> => {
-    if (options.localOnly && !isLocal(req.headers.host)) return problem(403, "Not allowed", "this mock only answers to localhost; --host makes it answer to other names");
-    const method = req.method ?? "GET";
-    // A browser asks first whether a page may call the API. That isn't a request for the API's own OPTIONS
-    if (method === "OPTIONS" && req.headers["access-control-request-method"] !== undefined && localOrigin(req) !== undefined) return { status: 204, headers: {}, body: "" };
-    const here = mounts.filter(({ base }) => path === base || path.startsWith(`${base}/`)).sort((a, b) => b.base.length - a.base.length);
-    const allow = new Set<string>();
-    for (const { api, base } of here) {
-      const found = api.mock.find(method, path.slice(base.length) || "/");
-      if (found === undefined) continue;
-      if ("allow" in found) {
-        for (const m of found.allow) allow.add(m);
-        continue;
-      }
-      const body = await read(req, options.maxBody);
-      if (typeof body !== "string") return body;
-      const headers = Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : v]));
-      const request: MockRequest = { path, query, headers, body };
-      const result = found.answer(request);
-      return !api.deprecated ? result : { ...result, headers: { ...result.headers, ...deprecation(api) } };
-    }
-    if (allow.size > 0) {
-      const methods = [...allow].join(", ");
-      if (method === "OPTIONS") return { status: 204, headers: { allow: methods }, body: "" };
-      return problem(405, "Method not allowed", `the API has no ${method} for this path; it has ${methods}`, { allow: methods });
-    }
-    const places = [...new Set(mounts.map((m) => `${m.base}/`))].slice(0, 20).join(", ");
-    return problem(404, "Not found", here.length > 0 ? "the API has no such path" : `there is no API here; the paths of this mock start with ${places}`);
+  return {
+    server: createAnswerServer(options, (req, head) => answerFrom(mounts, head, () => readBody(req, options.maxBody))),
+    use(apis) {
+      mounts = mountsOf(apis);
+      return mounts;
+    },
   };
+}
 
-  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+/** The answer of the API that is at this path. The body is only read if there is one. */
+export async function answerFrom(mounts: readonly Mount[], { method, path, query, headers }: MockHead, readIt: () => Promise<string | MockAnswer>): Promise<MockAnswer> {
+  const here = mounts.filter(({ base }) => path === base || path.startsWith(`${base}/`)).sort((a, b) => b.base.length - a.base.length);
+  const allow = new Set<string>();
+  for (const { api, base } of here) {
+    const found = api.mock.find(method, path.slice(base.length) || "/");
+    if (found === undefined) continue;
+    if ("allow" in found) {
+      for (const m of found.allow) allow.add(m);
+      continue;
+    }
+    const body = await readIt();
+    if (typeof body !== "string") return body;
+    const request: MockRequest = { path, query, headers, body };
+    const result = found.answer(request);
+    return !api.deprecated ? result : { ...result, headers: { ...result.headers, ...deprecation(api) } };
+  }
+  if (allow.size > 0) {
+    const methods = [...allow].join(", ");
+    if (method === "OPTIONS") return { status: 204, headers: { allow: methods }, body: "" };
+    return problem(405, "Method not allowed", `the API has no ${method} for this path; it has ${methods}`, { allow: methods });
+  }
+  const places = [...new Set(mounts.map((m) => `${m.base}/`))].slice(0, 20).join(", ");
+  return problem(404, "Not found", here.length > 0 ? "the API has no such path" : `there is no API here; the paths of this mock start with ${places}`);
+}
+
+/** Sends the answers that `answer` gives, and logs them. */
+export function createAnswerServer(options: MockServerOptions, answer: (req: IncomingMessage, head: MockHead) => Promise<MockAnswer>): Server {
+  const pages = options.pages ?? (() => true);
+  return createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const start = performance.now();
     const url = req.url ?? "/";
     const at = url.indexOf("?");
     const path = at === -1 ? url : url.slice(0, at);
     let result: MockAnswer;
     try {
-      result = await answer(req, path, at === -1 ? "" : url.slice(at + 1));
+      const method = req.method ?? "GET";
+      const headers = Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : v]));
+      if (options.localOnly && !isLocal(req.headers.host)) result = problem(403, "Not allowed", "this mock only answers to localhost; --host makes it answer to other names");
+      // A browser asks first whether a page may call the API. That isn't a request for the API's own OPTIONS
+      else if (method === "OPTIONS" && req.headers["access-control-request-method"] !== undefined && localOrigin(req) !== undefined && pages(path)) result = { status: 204, headers: {}, body: "" };
+      else result = await answer(req, { method, path, query: at === -1 ? "" : url.slice(at + 1), headers });
     } catch (err) {
       if (res.destroyed) return; // the client went away
       options.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
@@ -94,7 +111,7 @@ export function createMockServer(options: MockServerOptions): MockServer {
     if (!res.destroyed) {
       const length = empty ? {} : { "content-length": String(Buffer.byteLength(result.body)) };
       try {
-        res.writeHead(result.status, { "cache-control": "no-store", ...headers, ...length, ...cors(req) });
+        res.writeHead(result.status, { "cache-control": "no-store", ...headers, ...length, ...(pages(path) ? cors(req) : {}) });
         res.end(req.method === "HEAD" || empty ? undefined : result.body);
       } catch (err) {
         options.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
@@ -108,17 +125,9 @@ export function createMockServer(options: MockServerOptions): MockServer {
     options.log(`${req.method} ${visible(path)} ${result.status} ${Math.round(performance.now() - start)} ms${result.reason === undefined ? "" : `: ${visible(result.reason)}`}`);
     for (const issue of result.issues ?? []) options.log(`  ${line(issue)}`);
   });
-
-  return {
-    server,
-    use(apis) {
-      mounts = mountsOf(apis);
-      return mounts;
-    },
-  };
 }
 
-function problem(status: number, title: string, detail: string, headers: Readonly<Record<string, string>> = {}): MockAnswer {
+export function problem(status: number, title: string, detail: string, headers: Readonly<Record<string, string>> = {}): MockAnswer {
   return { status, headers: { "content-type": "application/problem+json", ...headers }, body: `${JSON.stringify({ title, status, detail }, null, 2)}\n`, reason: detail };
 }
 
@@ -127,7 +136,7 @@ const line = (issue: MockIssue) => `✖ ${visible(issue.message)}  ${issue.ruleI
 /** Text from a request or a description can't move the cursor or make lines of its own. */
 const visible = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
-async function read(req: IncomingMessage, most: number): Promise<string | MockAnswer> {
+export async function readBody(req: IncomingMessage, most: number): Promise<string | MockAnswer> {
   if ((req.headers["content-encoding"] ?? "identity") !== "identity") return problem(415, "Unsupported encoding", "the mock doesn't read compressed requests", { connection: "close" });
   const tooLarge = () => problem(413, "The request is too large", `a request can have ${most / 1024 / 1024} MB; --max-body sets the limit`, { connection: "close" });
   if (Number(req.headers["content-length"] ?? 0) > most) return tooLarge();
