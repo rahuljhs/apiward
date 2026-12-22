@@ -29,7 +29,14 @@ include:
 
 This adds [a job](../gitlab/apiward.yml) to merge request pipelines. It runs both commands, and the merge request lists what fails under its test results. To change something, such as the image or the stage, add a job named `apiward` with only that to your `.gitlab-ci.yml`.
 
-The job installs the newest patch of the version in the address. Set the variable `APIWARD_VERSION` to an exact version, so that a new release doesn't change the result. GitLab instances that can't reach GitHub can keep a copy of the file.
+The job installs the newest patch of the version in the address. Set the variable `APIWARD_VERSION` to an exact version, so that a new release doesn't change the result. If your rules come from npm packages, the job has to install them:
+
+```yaml
+apiward:
+  before_script: [npm ci]
+```
+
+GitLab instances that can't reach GitHub can keep a copy of the file.
 
 ## Other systems
 

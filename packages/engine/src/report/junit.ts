@@ -74,7 +74,11 @@ export function junitXml(name: string, suites: readonly JunitSuite[]): string {
       seen.set(c.name, times);
       const open = `    <testcase${attributes({ classname: s.name, name: times === 1 ? c.name : `${c.name} (${times})`, file: c.file, line: c.line?.toString() })}`;
       if (c.outcome === undefined) out.push(`${open}/>`);
-      else out.push(`${open}>`, `      <${c.outcome}${attributes({ type: c.outcome === "skipped" ? undefined : c.type, message: c.message })}>${escape(c.details ?? "")}</${c.outcome}>`, "    </testcase>");
+      else {
+        // GitLab shows only the text, others the attribute
+        const text = [c.message, c.details].filter(Boolean).join("\n");
+        out.push(`${open}>`, `      <${c.outcome}${attributes({ type: c.outcome === "skipped" ? undefined : c.type, message: c.message })}>${escape(text)}</${c.outcome}>`, "    </testcase>");
+      }
     }
     out.push("  </testsuite>");
   }

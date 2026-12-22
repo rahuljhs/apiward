@@ -9,11 +9,13 @@
 #
 # Guide: https://github.com/rahuljhs/apiward/blob/main/docs/ci.md#gitlab-ci
 
+# Here and not in the job, so that the variables of your .gitlab-ci.yml win
+variables:
+  APIWARD_VERSION: "0.29"
+  APIWARD_CONTEXT: ci
+
 apiward:
   image: node:26
-  variables:
-    APIWARD_VERSION: "0.29"
-    APIWARD_CONTEXT: ci
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   script:
@@ -25,8 +27,8 @@ apiward:
       apiward check --context "$APIWARD_CONTEXT" || code=$?
       apiward diff --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" || { failed=$?; [ "$code" -ne 0 ] || code=$failed; }
       # The same again for the merge request's test report
-      apiward check --context "$APIWARD_CONTEXT" --format junit --output apiward-check.xml 2>/dev/null || true
-      apiward diff --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --format junit --output apiward-diff.xml 2>/dev/null || true
+      apiward check --context "$APIWARD_CONTEXT" --format junit --output apiward-check.xml || true
+      apiward diff --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --format junit --output apiward-diff.xml || true
       exit "$code"
   artifacts:
     when: always

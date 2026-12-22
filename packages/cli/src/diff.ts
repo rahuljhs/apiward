@@ -309,6 +309,7 @@ export function formatDiffJunit(diffs: readonly ApiDiff[]): string {
         name: d.api,
         cases: [
           ...errors.map((message) => ({ name: "can be compared", outcome: "error" as const, type: "input", message })),
+          ...(d.result === undefined && !d.failed ? [{ name: "can be compared", outcome: "skipped" as const, message: d.note ?? "nothing to compare" }] : []),
           ...(d.result?.changes ?? [])
             .filter((c) => c.class !== "safe")
             .map((c) => {

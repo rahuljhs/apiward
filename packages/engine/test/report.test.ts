@@ -118,7 +118,7 @@ describe("junit report", () => {
       { relativize },
     );
     assert.match(out, /^<\?xml version="1\.0" encoding="UTF-8"\?>\n<testsuites name="apiward check" tests="2" failures="1" errors="0" skipped="1">/);
-    assert.match(out, /<testcase classname="orders" name="a\/error \/paths\/~1orders~1\{id\}\/get" file="specs\/orders\.json" line="12">\n +<failure type="a\/error" message="Wrong">specs\/orders\.json:12:5\nWhy this matters\.\nHow to fix: Correct it\./);
+    assert.match(out, /<testcase classname="orders" name="a\/error \/paths\/~1orders~1\{id\}\/get" file="specs\/orders\.json" line="12">\n +<failure type="a\/error" message="Wrong">Wrong\nspecs\/orders\.json:12:5\nWhy this matters\.\nHow to fix: Correct it\./);
     assert.match(out, /<skipped message="warn: Odd">/);
     assert.doesNotMatch(out, /accepted/);
     assert.match(formatJunit(of([issue({ ruleId: "a/warning", severity: "warn", message: "Odd" })]), { fails: () => true }), /<failure type="a\/warning" message="Odd">/);
@@ -126,7 +126,7 @@ describe("junit report", () => {
 
   it("has a test for an API without problems, and an error for one that can't be read", () => {
     assert.match(formatJunit(clean), /<testsuite name="a" tests="1" failures="0" errors="0" skipped="0">\n +<testcase classname="a" name="no problems"\/>/);
-    assert.match(formatJunit(of([], ["not found"])), /errors="1"[^]*<error type="input" message="not found"><\/error>/);
+    assert.match(formatJunit(of([], ["not found"])), /errors="1"[^]*<error type="input" message="not found">not found<\/error>/);
   });
 
   it("gives cases different names, and stays readable whatever a description contains", () => {
