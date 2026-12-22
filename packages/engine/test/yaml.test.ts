@@ -300,17 +300,33 @@ describe("parseYaml: syntax errors", () => {
   });
 });
 
+/** YAML as people write it: block style, plain keys and texts where they are safe, and texts of several lines as they are. */
+function toYaml(value: unknown, indent = ""): string {
+  const inner = `${indent}  `;
+  const nested = (v: unknown) => typeof v === "object" && v !== null && Object.keys(v).length > 0;
+  const plain = (s: string) => /^[A-Za-z][A-Za-z0-9 _/.-]*$/.test(s) && !s.endsWith(" ") && !/^(?:true|false|null|yes|no|on|off|y|n)$/i.test(s);
+  const scalar = (v: unknown): string => {
+    if (typeof v !== "string") return JSON.stringify(v);
+    if (plain(v)) return v;
+    if (/^[^\s][^]*\n[^]*[^\s]\n?$/.test(v) && !/[^\n\x20-\x7e\xa0-\ud7ff]/.test(v)) return `|${v.endsWith("\n") ? "" : "-"}\n${v.replace(/\n$/, "").split("\n").map((l) => (l === "" ? "" : inner + l)).join("\n")}`;
+    return /^[\x20-\x7e]*$/.test(v) && v.includes('"') ? `'${v.replaceAll("'", "''")}'` : JSON.stringify(v);
+  };
+  const after = (v: unknown) => (nested(v) ? `\n${toYaml(v, inner)}` : ` ${scalar(v)}`);
+  if (Array.isArray(value)) return value.map((v) => `${indent}-${after(v)}`).join("\n");
+  return Object.entries(value as object).map(([k, v]) => `${indent}${plain(k) ? k : JSON.stringify(k)}:${after(v)}`).join("\n");
+}
+
 describe("parseYaml: real-world round trip", () => {
-  const dir = "/private/tmp/claude-501/s/454056677391/scratchpad/bench/specs/";
-  const available = existsSync(`${dir}github.yaml`) && existsSync(`${dir}github.json`);
-  it(
-    "github.yaml (converted from github.json) reads back to the same value",
-    { skip: available ? undefined : "bench specs not present" },
-    () => {
-      const r = parseYaml(readFileSync(`${dir}github.yaml`, "utf8"), "file:///github.yaml");
+  const files = { "the schema of OpenAPI 3.1": "../../format-openapi/src/schemas/oas-3.1.json", "the schema of the config": "../src/project/config-v1.json", "GitHub's API": "../../../bench/specs/github.json" };
+  for (const [name, path] of Object.entries(files)) {
+    const url = new URL(path, import.meta.url);
+    // Only the large one is not in the repository
+    it(`${name}, converted to YAML, reads back to the same value`, { skip: path.includes("/bench/") && !existsSync(url) && "run npm run bench:fetch" }, () => {
+      const value = JSON.parse(readFileSync(url, "utf8")) as object;
+      const r = parseYaml(`${toYaml(value)}\n`, "file:///converted.yaml");
       assert.deepEqual(r.diagnostics, []);
       assert.ok(r.doc);
-      assert.deepEqual(toValue(r.doc.root), JSON.parse(readFileSync(`${dir}github.json`, "utf8")));
-    },
-  );
+      assert.deepEqual(toValue(r.doc.root), value);
+    });
+  }
 });
