@@ -16,6 +16,8 @@ const list = (items: Json, description: string): Json => ({ type: "array", descr
 const SPEC = "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n";
 const place = { file: string("The file, by its name in the request"), line: integer("Line, from 1"), column: integer("Column, from 1"), pointer: string("JSON pointer to the place") };
 
+const NOT_CHECKED = "What could not be checked: `breaking-changes` when they are mandatory and there is no `base`, and `kong` when the config names plugin files for the API and the request has none";
+
 const schemas: Json = {
   PluginFiles: {
     description: "decK files with the plugins that are deployed with the description. Needs rules with `apiward:kong`",
@@ -101,7 +103,7 @@ const schemas: Json = {
     [],
     "The result of the comparison",
   ),
-  CheckResult: { description: "The answer to a check", allOf: [ref("CheckReport"), object({ version: { const: 1, description: "Version of this format" }, rules: ref("RulesUsed") })] },
+  CheckResult: { description: "The answer to a check", allOf: [ref("CheckReport"), object({ notChecked: list({ type: "string" }, NOT_CHECKED), version: { const: 1, description: "Version of this format" }, rules: ref("RulesUsed") })] },
   DiffResult: { description: "The answer to a comparison", allOf: [ref("DiffReport"), object({ version: { const: 1, description: "Version of this format" }, rules: ref("RulesUsed") })] },
   PrecheckResult: object(
     {
@@ -110,7 +112,7 @@ const schemas: Json = {
       reasons: list({ type: "string" }, "Why it did not pass, in short"),
       advice: list({ type: "string" }, "What to do about it"),
       report: string("The same as a text to print: what failed, where, and what to do"),
-      notChecked: list({ type: "string" }, "What is mandatory but could not be checked: `breaking-changes` when there is no `base`"),
+      notChecked: list({ type: "string" }, NOT_CHECKED),
       gate: {
         description: "What decided, from `gate` in the config. Null without one",
         oneOf: [object({ mandatory: list({ type: "string" }, "The mandatory rules"), failed: list({ type: "string" }, "The ones that failed") }, [], "The gate for this API"), { type: "null" }],

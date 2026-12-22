@@ -123,7 +123,7 @@ async function load(files: ReadonlyMap<string, string>, snapshot: Snapshot): Pro
     const { config: read, errors } = loadConfig(files.get(path) as string, pathToFileURL(path).href, { settingsOnly: true });
     if (read === undefined) throw new ConfigProblem(errors);
     verifyEngine(read);
-    const config: ProjectConfig = { ...read, apis: read.apis.map(({ entry: _entry, files: _files, kong: _kong, ...api }) => api) };
+    const config: ProjectConfig = { ...read, apis: read.apis.map(({ entry: _entry, files: _files, ...api }) => api) };
     const memory: PackFiles = {
       read: (p) => files.get(p),
       glob: async (patterns, dir) => [...files.keys()].map((p) => relative(dir, p).split(sep).join("/")).filter((p) => !p.startsWith("../") && patterns.some((g) => matchesGlob(p, g.replace(/^\.\//, "")))),

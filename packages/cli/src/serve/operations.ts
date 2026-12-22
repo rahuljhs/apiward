@@ -45,6 +45,9 @@ export const OPERATIONS: Readonly<Record<Operation, readonly string[]>> = {
   "rules/test": ["rules", "specs"],
 };
 
+/** In `notChecked`: the API has plugin files, and the request didn't send them. */
+const KONG = "kong";
+
 export const bad = (detail: string) => new RequestProblem(400, detail);
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -77,13 +80,16 @@ export async function perform(operation: Exclude<Operation, "rules/test">, reque
   if (given !== undefined && given.pack !== spec.pack) throw new RequestProblem(422, `"base" is ${given.pack.id} and "spec" is ${spec.pack.id}, so they can't be compared`);
 
   const gate = gateFor(rules.config, name);
+  // The service has the names of an API's plugin files, and not what is in them
+  const plugins = spec.companions === undefined && rules.run.optional.includes("kong") ? (rules.run.apis.find((a) => a.id === name)?.companions ?? []) : [];
+  const withoutPlugins = plugins.length > 0 ? [KONG] : [];
 
   switch (operation) {
     case "check": {
       const result = await checkSource(spec, name, rules);
       if (options.sarif) return { body: JSON.parse(clean(formatSarif(result, { toolVersion: VERSION, root: ROOT }))), pass: gatedExitCode(result, rules.config) === 0 };
       const report = checkReport(result, rules.config);
-      return { body: { version: 1, ...report, rules: used }, pass: report.pass };
+      return { body: { version: 1, ...report, notChecked: withoutPlugins, rules: used }, pass: report.pass };
     }
     case "diff": {
       if (given === undefined) throw bad('"base" is missing: the version to compare with');
@@ -117,8 +123,8 @@ export async function perform(operation: Exclude<Operation, "rules/test">, reque
       ];
       const pass = checked.pass && (compared?.pass ?? true) && !needsBase;
       const decided = gate === undefined ? null : { mandatory: gate.mandatory, failed: [...(failed ?? []).map((f) => f.rule), ...(breaking > 0 || needsBase ? [BREAKING_CHANGES] : [])] };
-      const report = printable(name, pass, { ruleset: rules.ruleset, uncompared, blocking: checked.issues.filter((_, n) => (failed === undefined ? result.issues[n]?.severity === "error" && result.issues[n]?.suppressed === undefined : failed.some((f) => f.issues.includes(result.issues[n] as Issue)))), checked, compared, advice, problems: [...new Set([...checked.problems, ...(compared?.problems ?? [])])] });
-      return { body: { version: 1, pass, reasons, advice, report, notChecked: uncompared ? [BREAKING_CHANGES] : [], gate: decided, check: checked, diff: compared ?? null, rules: used }, pass };
+      const report = printable(name, pass, { ruleset: rules.ruleset, uncompared, plugins: plugins.map((uri) => decodeURIComponent(uri.replace(/^.*\//, ""))), blocking: checked.issues.filter((_, n) => (failed === undefined ? result.issues[n]?.severity === "error" && result.issues[n]?.suppressed === undefined : failed.some((f) => f.issues.includes(result.issues[n] as Issue)))), checked, compared, advice, problems: [...new Set([...checked.problems, ...(compared?.problems ?? [])])] });
+      return { body: { version: 1, pass, reasons, advice, report, notChecked: [...(uncompared ? [BREAKING_CHANGES] : []), ...withoutPlugins], gate: decided, check: checked, diff: compared ?? null, rules: used }, pass };
     }
     case "upgrade":
       return { body: await upgrade(spec, text("to")) };
@@ -249,7 +255,7 @@ async function checkSource(source: Source, name: string | undefined, rules: Rule
 /** `all`: the rules of the project, with the ones in TypeScript started. */
 export async function checkWith(source: Source, name: string | undefined, rules: Rules, all: readonly Rule[]): Promise<CheckResult> {
   const { run } = rules;
-  const own = run.apis.find((a) => a.id === name);
+  const { companions: _sentWithTheRequest, ...own } = run.apis.find((a) => a.id === name) ?? { id: "" };
   const api: ApiSpec = { ...own, id: name ?? "api", format: source.pack.id, ...(source.files !== undefined ? { files: source.files } : { entry: source.entry as string }), ...(source.companions !== undefined ? { companions: source.companions } : {}) };
   return check([api], { host: source.host, packs, context: rules.context, root: ROOT, rules: all, overrides: run.overrides, waivers: run.waivers, today: today(), recommended: run.recommended, optional: run.optional });
 }
@@ -286,9 +292,9 @@ const PLACES = 10;
 function printable(
   name: string | undefined,
   pass: boolean,
-  found: { readonly ruleset: string | undefined; readonly uncompared: boolean; readonly blocking: ReturnType<typeof checkReport>["issues"]; readonly checked: ReturnType<typeof checkReport>; readonly compared: ReturnType<typeof diffReport> | undefined; readonly advice: readonly string[]; readonly problems: readonly string[] },
+  found: { readonly ruleset: string | undefined; readonly uncompared: boolean; readonly plugins: readonly string[]; readonly blocking: ReturnType<typeof checkReport>["issues"]; readonly checked: ReturnType<typeof checkReport>; readonly compared: ReturnType<typeof diffReport> | undefined; readonly advice: readonly string[]; readonly problems: readonly string[] },
 ): string {
-  const { ruleset, uncompared, blocking, checked, compared, advice, problems } = found;
+  const { ruleset, uncompared, plugins, blocking, checked, compared, advice, problems } = found;
   const at = (p: { file: string; line: number; column: number } | undefined) => (p === undefined ? "" : `${p.file}:${p.line}:${p.column}  `);
   const places = (list: readonly string[]) => [...list.slice(0, PLACES).map((l) => `  ${l}`), ...(list.length > PLACES ? [`  … and ${list.length - PLACES} more`] : [])];
   const rules = new Map<string, typeof checked.issues>();
@@ -308,6 +314,7 @@ function printable(
     ...[...rules].map(([rule, issues]) => [rule, ...places(issues.map((i) => `${at(i)}${i.message}`)), ...(issues[0]?.howToFix !== undefined ? [`  How to fix: ${issues[0].howToFix}`] : [])].join("\n")),
     ...(changes.length > 0 ? [["Breaking changes", ...places(changes.map((c) => `${c.after === undefined && c.before !== undefined ? "base " : ""}${at(c.after ?? c.before)}${c.message}`)), ...advice.map((a) => `  ${a}`)].join("\n")] : []),
     ...(uncompared ? [["Breaking changes were not checked: there was no previous version in \"base\"", ...advice.map((a) => `  ${a}`)].join("\n")] : []),
+    ...(plugins.length > 0 ? [`Kong's plugins were not checked: this API has ${plugins.join(", ")}, and the request has no "kong"`] : []),
     ...(others.length > 0 ? [`Also found, but not a reason to stop: ${others.join(", ")}`] : []),
   ];
   return `${blocksOfText.join("\n\n")}\n`;

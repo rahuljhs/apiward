@@ -124,7 +124,13 @@ describe("gate: the service", () => {
     const s = await serve("extends: []\nrulesets: { kong: { extends: [apiward:kong] } }\napis: { orders: { ruleset: kong, kong: [only-for-check.yaml] } }\n");
     const api = 'openapi: 3.0.3\ninfo: { title: Orders, version: "1" }\nservers: [{ url: "https://a.internal" }]\nsecurity: [{ key: [] }]\ncomponents: { securitySchemes: { key: { type: apiKey, in: header, name: x-key } } }\npaths:\n  /a: { get: { responses: { "200": { description: OK } } } }\n';
     const found = (r: { body: any }) => (r.body.issues ?? r.body.check.issues).filter((i: any) => i.rule.startsWith("kong/")).map((i: any) => `${i.file} ${i.rule}`);
-    assert.deepEqual(found(await s.call("/v1/check", { api: "orders", spec: api })), ["openapi.yaml kong/security-enforced"]);
+    const without = await s.call("/v1/check", { api: "orders", spec: api });
+    assert.deepEqual([found(without), without.body.notChecked], [["openapi.yaml kong/security-enforced"], ["kong"]]);
+    follows("CheckResult", without.body);
+    const said = await s.call("/v1/precheck", { api: "orders", spec: api });
+    assert.deepEqual([said.body.pass, said.body.notChecked], [true, ["breaking-changes", "kong"]]);
+    assert.match(said.body.report, /Kong's plugins were not checked: this API has only-for-check\.yaml, and the request has no "kong"/);
+    assert.deepEqual((await s.call("/v1/check", { api: "orders", spec: api, kong: "plugins: []\n" })).body.notChecked, []);
     assert.deepEqual(found(await s.call("/v1/check", { api: "orders", spec: api, kong: "plugins: [{ name: key-auth }]\n" })), []);
     const wrong = await s.call("/v1/precheck", { ruleset: "kong", spec: api, kong: { files: { "global.yaml": "plugins: [{ name: key-auth }]\n", "own.yaml": "plugins: [{ name: cors, service: order }]\n" } } });
     assert.deepEqual([wrong.body.pass, found(wrong)], [false, ["own.yaml kong/plugin-scope"]]);
