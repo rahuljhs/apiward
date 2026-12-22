@@ -30,31 +30,22 @@ jobs:
           version: ${{ steps.pack.outputs.tgz }}
           working-directory: action/example
 
-  released:
-    name: Wait for the release
-    # A release's own pull request names a tag that only its merge creates
-    if: ${{ !startsWith(github.head_ref, 'release-') }}
-    runs-on: ubuntu-latest
-    steps:
-      # After a release, its tag comes a few minutes after the commit that names it
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: |
-          TAG="$(sed -n 's|^ *- uses: rahuljhs/apiward/action@||p' .github/workflows/action.yml)"
-          echo "Waiting for the tag $TAG"
-          for _ in $(seq 1 60); do
-            if git ls-remote --exit-code --tags "https://github.com/$GITHUB_REPOSITORY" "refs/tags/$TAG" >/dev/null; then exit 0; fi
-            sleep 10
-          done
-          echo "::error::$TAG does not exist. Did the release workflow fail?"
-          exit 1
-
   published:
     name: Same, as users run it (latest release)
-    needs: released
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: rahuljhs/apiward/action@v0.29
+      # Not "uses: rahuljhs/apiward/action@v0.x": a workflow can't push changes to workflows, so
+      # start-release.yml couldn't update the version here
+      - id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "tag=$(gh release view --json tagName --jq .tagName)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.latest.outputs.tag }}
+          path: released
+      - uses: ./released/action
         with:
           working-directory: action/example
           comment: false
