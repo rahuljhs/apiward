@@ -56,6 +56,20 @@ describe("apiward diff", () => {
     assert.equal(r.status, 2, r.stdout + r.stderr);
     assert.match(r.stdout, /breaking GET \/orders was removed +operation-removed .*\(in HEAD\)/);
     assert.match(r.stdout, /breaking Required query parameter "region" was added to GET \/orders\/\{id\}/);
+    const junit = run("diff", "--base", "HEAD", "--format", "junit");
+    assert.equal(junit.status, 2);
+    assert.match(junit.stdout, /<testsuites name="apiward diff" tests="2" failures="2" errors="0" skipped="0">/);
+    assert.match(junit.stdout, /<testcase classname="v1" name="operation-removed GET \/orders" file="specs\/v1\.json" line="\d+">/);
+  });
+
+  it("JUnit says so when an API wasn't compared", () => {
+    writeFileSync(join(dir, ".apiward.yaml"), "apis:\n  v1: { entry: specs/v1.json }\n  fresh: { entry: specs/fresh.json }\n");
+    writeFileSync(join(dir, "specs/fresh.json"), spec({ withList: true, requiredParam: false }));
+    const r = run("diff", "--base", "HEAD", "--api", "fresh", "--format", "junit");
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /<testcase classname="fresh" name="can be compared">\n +<skipped message="new API \(not in HEAD\)">/);
+    writeFileSync(join(dir, ".apiward.yaml"), "apis:\n  v1: { entry: specs/v1.json }\n");
+    rmSync(join(dir, "specs/fresh.json"));
   });
 
   it("a new API that supersedes an old one is compared with it, and its breaks are allowed", () => {

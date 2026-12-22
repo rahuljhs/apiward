@@ -6,6 +6,7 @@ import {
   describeUses,
   diffApis,
   HostError,
+  junitXml,
   loadConfig,
   removedApi,
   renderChangelog,
@@ -296,6 +297,37 @@ export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: b
   else if (unread === 0) lines.push("✔ No breaking changes that fail this check");
   if (unread > 0) lines.push(`✖ ${unread} API${unread === 1 ? "" : "s"} could not be compared. Fix the errors above and try again`);
   return `${lines.join("\n")}\n`;
+}
+
+/** The changes as JUnit XML: those that fail the run, and the other breaking and risky ones as skipped. */
+export function formatDiffJunit(diffs: readonly ApiDiff[]): string {
+  return junitXml(
+    "apiward diff",
+    diffs.map((d) => {
+      const errors = d.result?.toolErrors ?? (d.failed ? [d.note ?? "can't be read"] : []);
+      return {
+        name: d.api,
+        cases: [
+          ...errors.map((message) => ({ name: "can be compared", outcome: "error" as const, type: "input", message })),
+          ...(d.result === undefined && !d.failed ? [{ name: "can be compared", outcome: "skipped" as const, message: d.note ?? "nothing to compare" }] : []),
+          ...(d.result?.changes ?? [])
+            .filter((c) => c.class !== "safe")
+            .map((c) => {
+              const at = c.after ?? c.before;
+              const why = c.acknowledged ? `acknowledged: ${c.acknowledged.reason}` : c.class === "breaking" ? "allowed" : c.class;
+              return {
+                name: `${c.kind} ${c.subject}`,
+                outcome: c.fails ? ("failure" as const) : ("skipped" as const),
+                type: c.kind,
+                message: c.fails ? c.message : `${c.message} (${why})`,
+                details: [at ? `${at.uri}:${at.start.line}:${at.start.column}${c.after === undefined ? " (before the change)" : ""}` : "", c.instead !== undefined ? `Instead: ${c.instead}` : ""].filter(Boolean).join("\n"),
+                ...(at ? { file: at.uri, line: at.start.line } : {}),
+              };
+            }),
+        ],
+      };
+    }),
+  );
 }
 
 export function formatDiffMarkdown(diffs: readonly ApiDiff[]): string {

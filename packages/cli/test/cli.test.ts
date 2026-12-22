@@ -123,6 +123,14 @@ describe("apiward CLI", () => {
     assert.equal(log.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri, "bad.json");
   });
 
+  it("writes JUnit XML", () => {
+    const r = run("check", "bad.json", "clean.json", "--format", "junit");
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /<failure type="oas3/);
+    assert.match(r.stdout, / file="bad\.json" line="\d+"/);
+    assert.match(r.stdout, /<testsuite name="clean\.json"/);
+  });
+
   it("writes JSON to a file with --output", () => {
     const r = run("check", "clean.json", "--format", "json", "--output", "out.json");
     assert.equal(r.status, 0);
