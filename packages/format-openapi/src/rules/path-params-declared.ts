@@ -28,9 +28,12 @@ function deref(ctx: RuleContext, item: Located): Located | undefined {
   return ctx.resolve(item.doc, item.node);
 }
 
-function pathParams(ctx: RuleContext, owner: Located): PathParam[] {
+/** `known` has the lists that were read: thousands of paths can refer to one path item. */
+function pathParams(ctx: RuleContext, owner: Located, known: Map<Node, readonly PathParam[]>): readonly PathParam[] {
   const list = get(owner.node, "parameters");
   if (!isArray(list)) return [];
+  const before = known.get(list);
+  if (before !== undefined) return before;
   const out: PathParam[] = [];
   list.items.forEach((item, i) => {
     const p = deref(ctx, { doc: owner.doc, node: item, pointer: [...owner.pointer, "parameters", i] });
@@ -39,6 +42,7 @@ function pathParams(ctx: RuleContext, owner: Located): PathParam[] {
     const where = get(p.node, "in");
     if (isString(name) && isString(where) && where.value === "path") out.push({ ...p, name: name.value });
   });
+  known.set(list, out);
   return out;
 }
 
@@ -53,6 +57,7 @@ export function pathParamsDeclared(family: Family): Rule {
     create: (ctx) => {
       const reported = new Set<Node>();
       const shared: PathParam[] = [];
+      const known = new Map<Node, readonly PathParam[]>();
       const checkRequired = (p: PathParam) => {
         const required = get(p.node, "required");
         if ((required?.kind === "scalar" && required.value === true) || reported.has(p.node)) return;
@@ -86,7 +91,7 @@ export function pathParamsDeclared(family: Family): Rule {
             const item = deref(ctx, { doc: visit.doc, node: entry.value, pointer: [...visit.pointer, template] });
             if (item === undefined || !isObject(item.node)) continue;
 
-            const shared = pathParams(ctx, item);
+            const shared = pathParams(ctx, item, known);
             const checked = new Set<Node>();
             const checkDeclared = (p: PathParam) => {
               if (checked.has(p.node)) return;
@@ -100,7 +105,7 @@ export function pathParamsDeclared(family: Family): Rule {
 
             for (const op of operationsOf(item.node, family)) {
               if (!isObject(op.node)) continue;
-              const own = pathParams(ctx, { doc: item.doc, node: op.node, pointer: [...item.pointer, ...op.path] });
+              const own = pathParams(ctx, { doc: item.doc, node: op.node, pointer: [...item.pointer, ...op.path] }, known);
               own.forEach(checkDeclared);
               const declared = new Set([...shared, ...own].map((p) => p.name));
               for (const name of inTemplate) {
