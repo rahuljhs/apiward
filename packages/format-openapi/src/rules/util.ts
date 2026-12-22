@@ -57,3 +57,15 @@ export function mediaTypeName(visit: Visit): string | undefined {
   const last = visit.pointer[visit.pointer.length - 1];
   return typeof last === "string" && (last.includes("/") || visit.pointer[visit.pointer.length - 2] === "content") ? last : undefined;
 }
+
+export const isJson = (mediaType: string) => /(^|[/+])json(;|$)|^\*\/\*$/i.test(mediaType.trim());
+
+/** A Swagger 2.0 document whose schemas can be read as OpenAPI 3.0 ones: `x-nullable` is what people used before `nullable`. */
+export function asThree(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(asThree);
+  if (typeof value !== "object" || value === null) return value;
+  const out = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, asThree(v)]));
+  if (out["x-nullable"] === true) out["nullable"] = true;
+  if (out["type"] === "file") out["type"] = "string";
+  return out;
+}
