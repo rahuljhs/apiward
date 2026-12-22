@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
-import { applyChanges, check, exitCode, fixesFor, HostError, MemoryHost, type Host } from "@apiward/engine";
-import { familyOf, openapiPack } from "../src/index.ts";
+import { applyChanges, check, diffApis, exitCode, fixesFor, HostError, MemoryHost, type Host } from "@apiward/engine";
+import { familyOf, openapiPack, planUpgrade, upgradeOpenApi } from "../src/index.ts";
 
 const FIXTURES = new URL("./fixtures/", import.meta.url).href;
 
@@ -164,6 +164,7 @@ describe("openapi pack: versions and formats", () => {
       for (const [uri, before, after] of [
         ["mem:///a.yaml", `openapi: ${version} # ours\n${rest.yaml}`, `openapi: ${full} # ours\n${rest.yaml}`],
         ["mem:///a.yaml", `openapi: "${version}"\n${rest.yaml}`, `openapi: "${full}"\n${rest.yaml}`],
+        ["mem:///a.json", `{ "openapi": ${version}${rest.json}`, `{ "openapi": "${full}"${rest.json}`],
         ["mem:///a.json", `{ "openapi": "${version}"${rest.json}`, `{ "openapi": "${full}"${rest.json}`],
       ] as const) {
         const [issue, ...more] = await issuesOf(uri, before);
@@ -175,6 +176,32 @@ describe("openapi pack: versions and formats", () => {
       }
     }
     assert.deepEqual((await issuesOf("mem:///a.yaml", `openapi: 3.10\n${rest.yaml}`)).map((i) => i.message), ["openapi 3.10 is not supported yet"]);
+  });
+
+  it("doesn't take a version that it can't read for a good one when it upgrades or compares", async () => {
+    const api = (version: string, more = "paths: {}") => `openapi: ${version}\ninfo: { title: A, version: "1" }\n${more}\n`;
+    const plan = async (version: string, to?: string) => planUpgrade("mem:///a.yaml", new MemoryHost({ "mem:///a.yaml": api(version) }), to);
+    for (const v of ["3.0", '"3.0"']) for (const to of [undefined, "3.1"]) assert.deepEqual(await plan(v, to), { failed: true, reason: "has the version 3.0, which must have three numbers, such as 3.0.4 (apiward check --fix writes that)" });
+    assert.deepEqual(await plan("3.9"), { failed: true, reason: "is OpenAPI 3.9, which Apiward can't read yet" });
+    const compare = async (before: string, after: string) => {
+      const graphs = await Promise.all([before, after].map((v) => openapiPack.assemble("mem:///a.yaml", new MemoryHost({ "mem:///a.yaml": api(v) }))));
+      return diffApis(graphs[0]!, graphs[1]!, openapiPack).toolErrors;
+    };
+    assert.deepEqual(await compare("3.9", "3.9"), ["the base revision is openapi 3.9, which is not supported yet"]);
+    assert.deepEqual(await compare("3.0.3", '"3.9.0"'), ["the new revision is openapi 3.9.0, which is not supported yet"]);
+    assert.deepEqual(await compare("3.0", "3.0.4"), [], "after the fix");
+  });
+
+  it("upgrades a file whose own version lacks the last number", async () => {
+    for (const v of ["3.0", '"3.0"']) {
+      const files = {
+        "mem:///a.yaml": 'openapi: 3.0.3\ninfo: { title: A, version: "1" }\npaths:\n  /a:\n    get: { responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "b.yaml#/components/schemas/B" } } } } } }\n',
+        "mem:///b.yaml": `openapi: ${v}\ninfo: { title: B, version: "1" }\npaths: {}\ncomponents: { schemas: { B: { type: string, nullable: true } } }\n`,
+      };
+      const { files: changed } = await upgradeOpenApi("mem:///a.yaml", new MemoryHost(files), "3.1");
+      const b = changed.find((f) => f.uri === "mem:///b.yaml")?.after ?? "";
+      assert.ok(!b.includes("nullable") && b.includes("null"), b);
+    }
   });
 
   it("reads YAML specs", async () => {
