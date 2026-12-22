@@ -9,12 +9,7 @@ the fix probably goes.
 
 ## Open
 
-### Some rules stop after 16 or 20 references
-
-- **Found by:** fixing the crash on long chains of references.
-- **Example:** `oneOf` with a schema that inherits through ten schemas (`allOf` with a `$ref`), of which the last one requires the discriminator property: `discriminator-property-required` warns that the property should be listed in `required`.
-- **Impact:** small. Few descriptions inherit through more than eight schemas.
-- **Fix:** `definesProperty` and `requiresProperty` in `packages/format-openapi/src/rules/structure.ts` stop at 16 levels, and `follow` in `packages/format-openapi/src/kong/api.ts` after 20 references. They need to remember what they have seen instead, as `derefPure` in `diff/schema.ts` does.
+None.
 
 ## Fixed
 
@@ -22,6 +17,8 @@ the fix probably goes.
 |---|---|---|
 | 0.30.1 | A chain of 1,000 references stopped `apiward check` and `apiward upgrade` ("Maximum call stack size exceeded") | Writing the hostile input test for `kong/circular-schemas` |
 | 0.30.1 | `apiward diff` missed changes behind more than 64 references or `allOf` members, without saying so. Now it compares up to 2,000, and more is an error. `allOf` members that share schemas took exponential time | Testing the fix for long chains of references |
+| 0.30.1 | A few kilobytes of schemas that share others in `oneOf`, `anyOf` or `allOf` kept `check`, `diff` or `upgrade` busy for hours, and a parameter with an array of itself stopped `diff` with "Maximum call stack size exceeded" | Review of the fix for long chains of references |
+| 0.30.1 | `discriminator-property-required` could warn about a schema that inherits the property through more than eight others, and Kong rules stopped after 20 references | Testing the fix for long chains of references |
 | 0.30.1 | `apiward upgrade` took quadratic time on a minified file: 18 seconds for 5,000 schemas | Testing the fix for long chains of references |
 | 0.30.0 | `kong/circular-schemas` missed a few circles that decK refuses, and reported a few that it accepts: 41 of 1,000 generated sets of schemas. Now it goes through the references as decK's library does, and agrees on 7,000 | Comparing it with decK 1.71.0 on generated schemas |
 | 0.28.1 | A file of a few kilobytes made of `""` stopped Apiward: recognising GraphQL took exponential time, so `apiward serve`, the editor and the playground hung on it. Four other patterns took quadratic time on long input | Code scanning (CodeQL) |

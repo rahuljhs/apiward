@@ -618,3 +618,14 @@ describe("schemas with many parts", () => {
     assert.deepEqual(await compare(() => ({ S0: { allOf: [ref(1)] }, S1: { allOf: [ref(0)] } })), []);
   });
 });
+
+it("Swagger 2.0: finds a change behind any number of references", async () => {
+  const of = async (last: string) => {
+    const definitions = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`S${i}`, i < 99 ? { $ref: `#/definitions/S${i + 1}` } : { type: last }]));
+    const parameters = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`P${i}`, i < 99 ? { $ref: `#/parameters/P${i + 1}` } : { name: "q", in: "query", type: last }]));
+    const text = JSON.stringify({ swagger: "2.0", info: { title: "T", version: "1" }, paths: { "/a": { get: { parameters: [{ $ref: "#/parameters/P0" }], responses: { 200: { description: "ok", schema: { $ref: "#/definitions/S0" } } } } } }, parameters, definitions });
+    return openapiPack.assemble("file:///a.json", new MemoryHost({ "file:///a.json": text }));
+  };
+  const { changes, toolErrors } = diffApis(await of("string"), await of("integer"), pack);
+  assert.deepEqual([toolErrors, changes.length], [[], 2]);
+});

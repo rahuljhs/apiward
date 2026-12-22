@@ -41,6 +41,10 @@ The two versions of the API don't need the same version of OpenAPI. Only what cl
 npx apiward diff swagger.yaml openapi.yaml
 ```
 
+## Very large schemas
+
+A schema can have up to 2,000 parts: its `allOf` members and what they refer to, all together. When there are more, or when very many schemas share such parts or have to be compared each with each other, `diff` doesn't report changes for that API. It says which limit was reached and ends with exit code 3, so that a change is never missed without a word. If you get there, split the schema up, or replace long `allOf` lists with `properties`.
+
 ## Avoiding the break
 
 Each breaking change comes with an `instead` line: how to get what you want without breaking clients. For example, when a property changes its type, keep it as it is, add a new one with the new type, and mark the old one `deprecated: true`. The pull request comment, VS Code and the playground show the same advice.

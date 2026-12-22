@@ -1,4 +1,4 @@
-import { at, DiffProblem, encodePointer, get, PairGuard, PairMemo, toValue, type ApiGraph, type Located, type Node, type ObjectNode } from "@apiward/engine";
+import { at, DiffProblem, encodePointer, get, PairGuard, PairMemo, toValue, type ApiGraph, type ArrayNode, type Located, type Node, type ObjectNode } from "@apiward/engine";
 
 import { isUnchecked, splitRef } from "../assemble.ts";
 
@@ -33,6 +33,10 @@ const MAX_LAYERS = 2000;
 /** So many parts a schema may have on average, and so many more all schemas together: thousands can share a long chain. */
 const USUAL_LAYERS = 64;
 const SPARE_LAYERS = 2_000_000;
+/** Pairs of schemas to look at. To match variants and `allOf` members, each can be compared with every other one.
+ * More for a large description: Microsoft Graph (26 MB) needs 300,000. */
+const MIN_STEPS = 100_000;
+const STEPS_PER_CHARACTER = 0.1;
 const NULLABILITY: ReadonlySet<string> = new Set(["nullable-added", "nullable-removed"]);
 /**
  * Keywords without a change kind of their own: adding one restricts, removing
@@ -331,7 +335,8 @@ export function shapeOf(graph: ApiGraph, loc: Located): Shape | undefined {
   if (types.size === 1 && types.has("object")) return "object";
   if (types.size === 1 && types.has("array")) {
     const items = first(view, "items");
-    return items !== undefined && shapeOf(graph, items.loc) === "primitive" ? "array" : undefined;
+    const inside = items && typesOf(viewOf(graph, items.loc)).types;
+    return inside !== undefined && !inside.has("object") && !inside.has("array") ? "array" : undefined;
   }
   return types.has("object") || types.has("array") ? undefined : "primitive";
 }
@@ -398,16 +403,28 @@ function valueAt(loc: Located, key: string): unknown {
  * be in another order; then ones of the same `group`, in order; then the rest, in order.
  */
 function pairUp<T>(b: readonly T[], a: readonly T[], key: (x: T) => string | undefined, group: (x: T) => string = () => ""): { pairs: [T, T][]; removed: T[]; added: T[] } {
+  if (b.length === 1 && a.length === 1) return { pairs: [[b[0] as T, a[0] as T]], removed: [], added: [] };
   const pairs: [T, T][] = [];
   let removed = [...b];
-  const added = [...a];
-  const passes: ((x: T, y: T) => boolean)[] = b.length === 1 && a.length === 1 ? [() => true] : [(x, y) => key(x) === key(y), (x, y) => group(x) === group(y), () => true];
-  for (const matches of passes) {
+  let added = [...a];
+  for (const sort of [key, group, () => ""]) {
+    // In reverse, so that the next one is at the end
+    const there = new Map<string | undefined, T[]>();
+    for (const y of [...added].reverse()) {
+      const k = sort(y);
+      const same = there.get(k);
+      if (same === undefined) there.set(k, [y]);
+      else same.push(y);
+    }
+    const taken = new Set<T>();
     removed = removed.filter((x) => {
-      const i = added.findIndex((y) => matches(x, y));
-      if (i !== -1) pairs.push([x, added.splice(i, 1)[0] as T]);
-      return i === -1;
+      const y = there.get(sort(x))?.pop();
+      if (y === undefined) return true;
+      pairs.push([x, y]);
+      taken.add(y);
+      return false;
     });
+    added = added.filter((y) => !taken.has(y));
   }
   return { pairs, removed, added };
 }
@@ -460,8 +477,13 @@ function numberRange(bt: ReadonlySet<string> | undefined, at: ReadonlySet<string
   return bf === undefined || af === undefined ? undefined : a > b ? "number-format-widened" : "number-format-narrowed";
 }
 
+interface Types {
+  readonly types: Set<string> | undefined;
+  readonly nullable: boolean;
+}
+
 /** Declared types without "null"; undefined means any type, none that the layers contradict each other. */
-function typesOf(view: View): { types: Set<string> | undefined; nullable: boolean } {
+function typesOf(view: View): Types {
   let types: Set<string> | undefined;
   for (const { node: t } of all(view, "type")) {
     const own = new Set(t.kind === "array" ? t.items.flatMap((i) => (i.kind === "scalar" && typeof i.value === "string" ? [i.value] : [])) : t.kind === "scalar" && typeof t.value === "string" ? [t.value] : []);
@@ -515,6 +537,7 @@ export class SchemaDiffer {
   private readonly anchored = new PairGuard();
   private readonly views = new WeakMap<Node, View>();
   private spareParts = SPARE_LAYERS;
+  private spareSteps = MIN_STEPS;
   /** Compared components with a `discriminator`: a value can be any schema that extends them with `allOf`. */
   private readonly parents: { readonly b: Located; readonly a: Located; readonly dir: Dir }[] = [];
   private readonly before: ApiGraph;
@@ -523,6 +546,7 @@ export class SchemaDiffer {
   constructor(before: ApiGraph, after: ApiGraph) {
     this.before = before;
     this.after = after;
+    for (const graph of [before, after]) for (const doc of graph.documents.values()) this.spareSteps += doc.text.length * STEPS_PER_CHARACTER;
   }
 
   /** All changes below this pair, each with the shortest property path that reaches it. */
@@ -585,7 +609,9 @@ export class SchemaDiffer {
         for (const [i, item] of allOf.items.entries()) {
           if (refOf(item) === undefined) continue;
           const base = derefPure(this.before, child(loc, ["allOf", i], item)).node;
-          family.set(base, [...(family.get(base) ?? []), { name, loc }]);
+          const others = family.get(base);
+          if (others === undefined) family.set(base, [{ name, loc }]);
+          else others.push({ name, loc });
         }
       }
     }
@@ -615,6 +641,7 @@ export class SchemaDiffer {
     while (queue.length > 0) {
       const next: Item[] = [];
       for (const item of queue) {
+        if (--this.spareSteps < 0) throw new DiffProblem("the schemas have too many different variants or allOf members to compare each with each other");
         const r = this.pair(item.b, item.a, dir);
         if (!seen.enter(r.b.node, r.a.node)) continue;
         if (anchoring && get(r.b.node, "discriminator") !== undefined) this.parents.push({ b: r.b, a: r.a, dir });
@@ -685,23 +712,45 @@ export class SchemaDiffer {
   }
 
   /** Declared types; for an untyped oneOf/anyOf, the union of its variants' types. */
-  private typesWithVariants(graph: ApiGraph, v: View, depth = 0): { types: Set<string> | undefined; nullable: boolean } {
-    const own = typesOf(v);
-    if (own.types !== undefined || depth > 8) return own;
-    const variants = first(v, "oneOf") ?? first(v, "anyOf");
-    if (variants?.node.kind !== "array" || variants.node.items.length === 0) return own;
-    const types = new Set<string>();
-    let nullable = own.nullable;
-    for (let i = 0; i < variants.node.items.length; i++) {
-      const item = variants.node.items[i] as Node;
-      const loc = derefPure(graph, child(variants.loc, [i], item));
-      const t = this.typesWithVariants(graph, this.view(graph, loc), depth + 1);
-      if (t.types === undefined) return own; // an untyped variant allows anything
-      for (const x of t.types) types.add(x);
-      nullable ||= t.nullable;
+  private typesWithVariants(graph: ApiGraph, start: View): Types {
+    /** Each view once: the variants can share schemas, and be a circle. In a circle nothing says which types there are. */
+    const known = this.variantTypes;
+    interface Frame { readonly view: View; readonly own: Types; readonly variants: { readonly node: ArrayNode; readonly loc: Located }; next: number; readonly types: Set<string>; nullable: boolean }
+    const frames: Frame[] = [];
+    const enter = (view: View): void => {
+      const own = typesOf(view);
+      known.set(view, own);
+      if (own.types !== undefined) return;
+      const variants = first(view, "oneOf") ?? first(view, "anyOf");
+      if (variants?.node.kind !== "array" || variants.node.items.length === 0) return;
+      frames.push({ view, own, variants: { node: variants.node, loc: variants.loc }, next: 0, types: new Set(), nullable: own.nullable });
+    };
+    if (!known.has(start)) enter(start);
+    for (let f = frames.at(-1); f !== undefined; f = frames.at(-1)) {
+      const item = f.variants.node.items[f.next];
+      if (item === undefined) {
+        known.set(f.view, { types: f.types, nullable: f.nullable });
+        frames.pop();
+        continue;
+      }
+      const view = this.view(graph, derefPure(graph, child(f.variants.loc, [f.next], item)));
+      const t = known.get(view);
+      if (t === undefined) {
+        enter(view);
+        continue; // and look at it again when it is known
+      }
+      if (t.types === undefined) {
+        frames.pop(); // an untyped variant allows anything
+        continue;
+      }
+      for (const x of t.types) f.types.add(x);
+      f.nullable ||= t.nullable;
+      f.next++;
     }
-    return { types, nullable };
+    return known.get(start) as Types;
   }
+
+  private readonly variantTypes = new WeakMap<View, Types>();
 
   /**
    * b → oneOf/anyOf [b, …] or the reverse. Returns true when handled: the
