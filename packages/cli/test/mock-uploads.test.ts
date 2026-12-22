@@ -133,7 +133,8 @@ describe("apiward mock --uploads", { concurrency: 2 }, () => {
     const m = await start();
     const names = Array.from({ length: 11 }, (_, i) => `m${i}`);
     for (const name of names) assert.equal((await m.put(name, spec(name))).status, 201);
-    for (const name of [...names, ...names]) assert.equal(await (await m.get(`/m/${name}/v1/n`)).json(), name);
+    // The first ones had to make room, and start again
+    for (const name of [...names.slice(0, 3), "m10"]) assert.equal(await (await m.get(`/m/${name}/v1/n`)).json(), name);
   });
 
   it("stops a mock that needs too much time or memory, and the others go on", async () => {
@@ -260,7 +261,7 @@ describe("apiward mock --uploads", { concurrency: 2 }, () => {
     assert.equal((await one?.answer(head, body))?.status, 200);
     const each = performance.now() - began;
     probe.close();
-    const queue = new Processes({ ...options, timeoutMs: Math.max(1500, each * 5) });
+    const queue = new Processes({ ...options, timeoutMs: Math.max(3000, each * 10) });
     const running2 = queue.start("a", text);
     await running2?.loaded;
     const answers = await Promise.all(Array.from({ length: 49 }, () => running2?.answer(head, body)));

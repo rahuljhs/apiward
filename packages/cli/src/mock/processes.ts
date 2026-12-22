@@ -27,7 +27,7 @@ const busy = () => problem(503, "Not possible at the moment", "there are too man
 export class Running {
   readonly loaded: Promise<Loaded>;
   private readonly process: ChildProcess;
-  private readonly waiting = new Map<number, { readonly resolve: (answer: MockAnswer) => void }>();
+  private readonly waiting = new Map<number, { readonly head: MockHead; readonly body: string; readonly resolve: (answer: MockAnswer) => void }>();
   private readonly options: ProcessOptions;
   private why = "the mock of this description stopped, which happens when it needs too much memory";
   private next = 0;
@@ -48,13 +48,15 @@ export class Running {
         this.starting = false;
         gone();
         reject(new NotUsable(this.why));
-        for (const id of [...this.waiting.keys()]) this.finish(id, problem(503, "The mock stopped", this.why));
         clearTimeout(this.timer);
+        const left = [...this.waiting.values()];
+        this.waiting.clear();
+        for (const { resolve } of left) resolve(problem(503, "The mock stopped", this.why));
       };
       this.process.on("message", (message: FromChild) => {
         if ("loaded" in message) {
           this.starting = false;
-          this.watch();
+          this.go();
           return resolve(message.loaded);
         }
         if ("failed" in message) {
@@ -87,9 +89,8 @@ export class Running {
     if (this.waiting.size >= MOST_WAITING) return Promise.resolve(busy());
     return new Promise((resolve) => {
       const id = this.next++;
-      this.waiting.set(id, { resolve });
-      if (this.waiting.size === 1 && !this.starting) this.watch();
-      this.send({ id, head, body });
+      this.waiting.set(id, { head, body, resolve });
+      if (this.waiting.size === 1 && !this.starting) this.go();
     });
   }
 
@@ -108,10 +109,16 @@ export class Running {
     if (this.process.connected) this.process.send(message, () => undefined);
   }
 
-  /** The time for what it does now. It does one thing after the other, so waiting for others doesn't count. */
-  private watch(): void {
+  /** Gives it the next request. It gets one at a time, so that waiting for others doesn't count as its time. */
+  private go(): void {
     clearTimeout(this.timer);
-    if (!this.starting && this.waiting.size === 0) return;
+    const [next] = this.waiting;
+    if (next === undefined) return;
+    this.watch();
+    this.send({ id: next[0], head: next[1].head, body: next[1].body });
+  }
+
+  private watch(): void {
     this.timer = setTimeout(() => {
       this.why = `${this.starting ? "reading the description" : "an answer"} took longer than ${this.options.timeoutMs / 1000} seconds, so the mock was stopped; --timeout sets the limit`;
       this.kill();
@@ -122,7 +129,7 @@ export class Running {
     const task = this.waiting.get(id);
     if (task === undefined) return;
     this.waiting.delete(id);
-    this.watch();
+    this.go();
     task.resolve(answer);
     if (this.ending && this.waiting.size === 0) this.kill();
   }
