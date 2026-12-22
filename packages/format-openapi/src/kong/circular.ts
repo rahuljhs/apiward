@@ -11,77 +11,151 @@ const CHOICES = ["allOf", "oneOf", "anyOf"];
 const MAX_JOURNEY = 100;
 /** decK stops at the first. More than these help nobody, and each costs a search. */
 const MAX_CIRCLES = 20;
+/** References can lead to parts of what others lead to, again and again. No real description comes near this many steps. */
+const MAX_STEPS = 5_000_000;
 
 const refOf = (n: Node | undefined): string | undefined => {
   const ref = get(n, "$ref");
   return isString(ref) && ref.value.startsWith("#/") ? ref.value : undefined;
 };
 
-/** Circles of references, each as the references it goes through. */
-export function endlessCircles(root: Node): string[][] {
+export interface Circles {
+  /** Each as the references it goes through. */
+  readonly circles: readonly string[][];
+  /** Why there can be others: this many are enough, or the references are too tangled to follow them all. */
+  readonly stopped?: "many" | "tangled";
+}
+
+/**
+ * What the library does with a schema, in order. `enter` is a nested object or list, which it leaves out (up to
+ * `end`) when the schema has turned out to be part of a circle by then.
+ */
+type Step = { readonly enter: true; end: number } | { readonly enter?: false; readonly ref: string; readonly choice: boolean };
+
+interface Frame {
+  readonly ref: string;
+  readonly steps: readonly Step[];
+  at: number;
+  /** References that are visited after the schema has been read. Those in a choice are visited at once. */
+  readonly later: string[];
+  next: number;
+}
+
+class Tangled extends Error {}
+
+export function endlessCircles(root: Node): Circles {
+  const circles: string[][] = [];
+  try {
+    return { circles, ...(search(root, circles) ? { stopped: "many" } : {}) };
+  } catch (err) {
+    if (err instanceof Tangled) return { circles, stopped: "tangled" };
+    throw err;
+  }
+}
+
+/** Adds the circles to `circles`. True if it left some out. */
+function search(root: Node, circles: string[][]): boolean {
   const targets = memo((ref) => {
     const path = decodePointer(ref.slice(1));
     return path === undefined ? undefined : at(root, path);
   });
+  let steps = 0;
+  const spend = (n: number) => {
+    if ((steps += n) > MAX_STEPS) throw new Tangled();
+  };
   const all = inOrder(root).filter((ref) => targets(ref) !== undefined);
   let needs: Needs | undefined; // most descriptions have no circle at all
-  const found: string[][] = [];
+  let more = false;
   /** Those in a circle that was found: the same one, from another start, says nothing new. */
   const reported = new Set<string>();
   const seen = new Set<string>();
   /** Part of a circle that was looked at already, endless or not. */
   const circular = new Set<string>();
 
-  const visit = (ref: string, journey: Set<string>) => {
+  const judge = (ref: string) => {
+    circular.add(ref);
+    seen.add(ref);
+    if (reported.has(ref)) return;
+    needs ??= new Needs(all, (r) => requiredBy(targets(r), spend));
+    const circle = needs.endless(ref);
+    if (circle === undefined || (circle.length === 1 && reported.has(circle[0] as string))) return;
+    if (circles.length === MAX_CIRCLES) {
+      more = true;
+      return;
+    }
+    circles.push(circle);
+    for (const r of circle) reported.add(r);
+  };
+
+  // A list instead of calls: a chain of references through nested schemas can be longer than the stack
+  const journey = new Set<string>();
+  const frames: Frame[] = [];
+  const visit = (ref: string) => {
     if (seen.has(ref)) return;
     journey.add(ref);
-    for (const next of relatives(ref, targets(ref), undefined, journey)) {
-      if (!journey.has(next)) visit(next, journey);
-      else if (!circular.has(next)) {
-        needs ??= new Needs(all, (r) => requiredBy(targets(r)));
-        const circle = found.length < MAX_CIRCLES && !reported.has(next) ? needs.endless(next) : undefined;
-        if (circle !== undefined && !(circle.length === 1 && reported.has(circle[0] as string))) {
-          found.push(circle);
-          for (const r of circle) reported.add(r);
-        }
-        circular.add(next);
-        seen.add(next);
+    frames.push({ ref, steps: journey.size > MAX_JOURNEY ? [] : stepsIn(targets(ref), (r) => targets(r) !== undefined, spend), at: 0, later: [], next: 0 });
+  };
+  for (const start of all) {
+    if (more) break;
+    visit(start);
+    for (let f = frames.at(-1); f !== undefined; f = frames.at(-1)) {
+      const step = f.steps[f.at];
+      if (step !== undefined) {
+        f.at++;
+        if (step.enter) {
+          if (circular.has(f.ref)) f.at = step.end;
+        } else if (!step.choice) f.later.push(step.ref);
+        else if (journey.has(step.ref)) {
+          // A way out, as decK sees it
+          circular.add(step.ref);
+          seen.add(step.ref);
+        } else visit(step.ref);
+        continue;
+      }
+      const next = f.later[f.next++];
+      if (next === undefined) {
+        frames.pop();
+        journey.delete(f.ref);
+        seen.add(f.ref);
+      } else if (!journey.has(next)) visit(next);
+      else if (!circular.has(next)) judge(next);
+    }
+  }
+  return more;
+}
+
+function stepsIn(schema: Node | undefined, exists: (ref: string) => boolean, spend: (steps: number) => void): Step[] {
+  const out: Step[] = [];
+  const nested = (child: Node, parent: Node) => {
+    if (!isArray(child) && !isObject(child)) return;
+    const enter = { enter: true as const, end: 0 };
+    out.push(enter);
+    read(child, parent);
+    enter.end = out.length;
+  };
+  const read = (node: Node | undefined, parent: Node | undefined) => {
+    if (isArray(node)) {
+      spend(node.items.length);
+      for (const item of node.items) nested(item, node);
+    } else if (isObject(node)) {
+      spend(node.entries.length);
+      for (const { key, value } of node.entries) {
+        if (key === "example" || key === "examples") continue;
+        if (key === "$ref" && isString(value)) {
+          if (value.value.startsWith("#/") && exists(value.value)) out.push({ ref: value.value, choice: false });
+        } else if (CHOICES.includes(key) && get(parent, "properties") === undefined) {
+          for (const choice of isArray(value) ? value.items : [get(value, "items") ?? value]) {
+            const ref = refOf(choice);
+            if (ref === undefined) {
+              if (isArray(value)) read(choice, undefined);
+            } else if (exists(ref)) out.push({ ref, choice: true });
+          }
+        } else nested(value, node);
       }
     }
-    journey.delete(ref);
-    seen.add(ref);
   };
-
-  /** The references in a schema that are visited after it. Those in a choice are visited at once, and one that leads back is a way out. */
-  const relatives = (ref: string, node: Node | undefined, parent: Node | undefined, journey: Set<string>): string[] => {
-    if (journey.size > MAX_JOURNEY) return [];
-    const nested = (child: Node) => (circular.has(ref) ? [] : relatives(ref, child, node, journey));
-    if (isArray(node)) return node.items.flatMap(nested);
-    if (!isObject(node)) return [];
-    const out: string[] = [];
-    for (const { key, value } of node.entries) {
-      if (key === "example" || key === "examples") continue;
-      if (key === "$ref" && isString(value)) {
-        if (targets(value.value) !== undefined && value.value.startsWith("#/")) out.push(value.value);
-      } else if (CHOICES.includes(key) && get(parent, "properties") === undefined) {
-        for (const choice of isArray(value) ? value.items : [get(value, "items") ?? value]) {
-          const next = refOf(choice);
-          if (next === undefined) {
-            if (isArray(value)) out.push(...relatives(ref, choice, undefined, journey));
-          } else if (targets(next) !== undefined && !circular.has(next)) {
-            if (journey.has(next)) {
-              circular.add(next);
-              seen.add(next);
-            } else visit(next, journey);
-          }
-        }
-      } else out.push(...nested(value));
-    }
-    return out;
-  };
-
-  for (const ref of all) visit(ref, new Set());
-  return found;
+  read(schema, undefined);
+  return out;
 }
 
 function memo<T>(make: (ref: string) => T): (ref: string) => T {
@@ -101,7 +175,14 @@ function inOrder(root: Node): string[] {
     else if (isObject(node)) {
       const ref = refOf(node);
       if (ref !== undefined) (choice ? inChoice : plain).add(ref);
-      else for (const e of node.entries) if (e.key !== "example" && e.key !== "examples") collect(e.value, choice || CHOICES.includes(e.key));
+      else {
+        // Whatever comes after a choice in the same object counts as in it
+        let after = choice;
+        for (const e of node.entries) {
+          if (CHOICES.includes(e.key) && (isArray(e.value) || isObject(e.value))) after = true;
+          if (e.key !== "example" && e.key !== "examples") collect(e.value, after);
+        }
+      }
     }
   };
   collect(root, false);
@@ -109,7 +190,7 @@ function inOrder(root: Node): string[] {
 }
 
 /** The references without which a value isn't complete, as decK sees it: an array may not be empty, for example, and each choice counts. */
-function requiredBy(schema: Node | undefined, out = new Set<string>()): Set<string> {
+function requiredBy(schema: Node | undefined, spend: (steps: number) => void, out = new Set<string>()): Set<string> {
   const add = (n: Node | undefined) => {
     const ref = refOf(n) ?? refOf(get(n, "items"));
     if (ref !== undefined) out.add(ref);
@@ -118,8 +199,9 @@ function requiredBy(schema: Node | undefined, out = new Set<string>()): Set<stri
   const required = get(schema, "required");
   const properties = get(schema, "properties");
   if (!isArray(required) || !isObject(properties)) return out;
+  spend(properties.entries.length + required.items.length);
   for (const { value } of properties.entries) {
-    if (get(value, "properties") !== undefined) requiredBy(value, out);
+    if (get(value, "properties") !== undefined) requiredBy(value, spend, out);
     for (const key of CHOICES) {
       const choices = get(value, key);
       if (isArray(choices)) choices.items.forEach(add);
@@ -168,7 +250,7 @@ class Needs {
       for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
         if (this.group.has(top)) continue;
         this.group.set(top, i);
-        stack.push(...(before.get(top) ?? []));
+        for (const b of before.get(top) ?? []) stack.push(b);
       }
     });
   }

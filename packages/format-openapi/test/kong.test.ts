@@ -102,6 +102,16 @@ paths:
     assert.deepEqual(wrong, []);
   });
 
+  it("names a circle, and says when there are more", async () => {
+    const circle = async (schemas: object) => (await run({ openapi: "3.0.3", info: { title: "A", version: "1" }, servers: [{ url: "https://a.internal" }], paths: { "/a": {} }, components: { schemas } })).filter((i) => i.ruleId === "kong/circular-schemas").map((i) => i.message);
+    const ring = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`S${i}`, { required: ["n"], properties: { n: { $ref: `#/components/schemas/S${(i + 1) % n}` } } }]));
+    assert.deepEqual((await circle(ring(2))).map((m) => m.replace(/S\d/g, "S")), ["decK stops here: S needs S needs S"]);
+    assert.match((await circle(ring(12)))[0] ?? "", /^decK stops here: (?:S\d+ needs ){9}… needs S\d+$/);
+    const selves = await circle(Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`S${i}`, { required: ["n"], properties: { n: { $ref: `#/components/schemas/S${i}` } } }])));
+    assert.equal(selves.length, 20);
+    assert.equal(selves.filter((m) => m.endsWith("There are more circles, which are shown when these are gone")).length, 1);
+  });
+
   it("knows the names that decK gives to services and routes", async () => {
     const wrong: string[] = [];
     for (const [name, services] of Object.entries(names)) {

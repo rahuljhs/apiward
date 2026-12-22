@@ -200,5 +200,8 @@
   "circleFreeByChoice": "ok",
   "circleChoiceOfRequired": "ok",
   "circleTwoChoices": "deck refuses it",
-  "circleChoicesLast": "deck refuses it"
+  "circleChoicesLast": "deck refuses it",
+  "circleChoiceFirst": "deck refuses it",
+  "circle100": "deck refuses it",
+  "circle101": "ok"
 }

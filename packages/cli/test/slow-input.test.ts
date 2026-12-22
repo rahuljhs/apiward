@@ -39,22 +39,6 @@ describe("text made to be slow", () => {
     assert.ok(ms < 1500, `${ms.toFixed(0)} ms more than without the file (${without.toFixed(0)} ms)`);
   });
 
-  it("thousands of schemas that need each other, for Kong", async () => {
-    const many = 20_000;
-    const ref = (i: number) => ({ $ref: `#/components/schemas/S${i % many}` });
-    const shapes: Record<string, (i: number) => object> = {
-      "each refers to itself, and needs the next": (i) => ({ required: i === many - 1 ? [] : ["next"], properties: { self: ref(i), next: ref(i + 1) } }),
-      "all in one circle": (i) => ({ required: ["next"], properties: { self: ref(i), next: ref(i + 1) } }),
-      "each needs itself and the next": (i) => ({ required: ["self", "next"], properties: { self: ref(i), next: ref(i + 1) } }),
-      "each has the next as a choice": (i) => ({ required: ["next"], properties: { next: { oneOf: [ref(i + 1), ref(i)] } } }),
-    };
-    for (const [what, shape] of Object.entries(shapes)) {
-      const schemas = Object.fromEntries(Array.from({ length: many }, (_, i) => [`S${i}`, { type: "object", ...shape(i) }]));
-      const { doc } = parseJson(JSON.stringify({ components: { schemas } }), "mem:///a.json");
-      quick(what, () => endlessCircles(doc!.root));
-    }
-  });
-
   it("a path that thousands of others refer to, with thousands of headers and Kong plugins", async () => {
     const many = 4000;
     const each = <T>(make: (i: number) => T) => Array.from({ length: many }, (_, i) => make(i));
@@ -104,5 +88,31 @@ describe("text made to be slow", () => {
     quick("range", () => parseRange(`${" ".repeat(MB)}x`));
     for (const text of ['"\\'.repeat(MB / 2), '"'.repeat(MB), `${'"""'.repeat(MB / 3)}${"#".repeat(MB)}`])
       for (const pack of packs) quick(`${pack.id} file role`, () => pack.fileRole?.(text));
+  });
+
+  it("schemas that refer to each other in thousands of ways, for Kong", () => {
+    const ref = (name: string | number) => ({ $ref: `#/components/schemas/S${name}` });
+    const each = (n: number, make: (i: number) => object) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`S${i}`, make(i)]));
+    const nest = (depth: number, inside: object) => Array.from({ length: depth }).reduce<object>((o) => ({ not: o }), inside);
+    const many = 20_000;
+    const next = (i: number) => ref((i + 1) % many);
+    const wide = 130_000;
+    const shapes: Record<string, [schemas: object, circles: number, stopped?: string]> = {
+      "each refers to itself, and needs the next": [each(many, (i) => ({ required: i === many - 1 ? [] : ["next"], properties: { self: ref(i), next: next(i) } })), 0],
+      "all in one circle": [each(many, (i) => ({ required: ["next"], properties: { self: ref(i), next: next(i) } })), 1],
+      "each needs itself and the next": [each(many, (i) => ({ required: ["self", "next"], properties: { self: ref(i), next: next(i) } })), 20, "many"],
+      "each has the next as a choice": [each(many, (i) => ({ required: ["next"], properties: { next: { oneOf: [next(i), ref(i)] } } })), 0],
+      "a chain of choices, each deep inside": [each(200, (i) => nest(200, { oneOf: [ref((i + 1) % 200)] })), 0],
+      "one with very many references": [{ S0: { properties: each(wide, () => ref(1)) }, S1: { properties: { a: ref(0) } } }, 0],
+      "one that very many need": [{ ...each(wide, () => ({ required: ["a"], properties: { a: ref("A") } })), SA: { required: ["a"], properties: { a: ref("A") } } }, 1],
+      "references to each level of one": [{ SA: nest(400, { properties: each(many, () => ref("B")) }), SB: { properties: Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`p${i}`, ref(`A${"/not".repeat(i)}`)])) } }, 0, "tangled"],
+    };
+    for (const [what, [schemas, circles, stopped]] of Object.entries(shapes)) {
+      const { doc } = parseJson(JSON.stringify({ components: { schemas } }), "mem:///a.json");
+      quick(what, () => {
+        const found = endlessCircles(doc!.root);
+        assert.deepEqual([found.circles.length, found.stopped], [circles, stopped], what);
+      });
+    }
   });
 });

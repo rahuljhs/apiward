@@ -75,7 +75,7 @@ It also looks at every `$ref` in an extension, an `example`, a `default` or an `
 
 ### kong/circular-schemas
 
-decK stops when schemas need each other without an end, such as an `Order` that requires a `Customer` that requires a list of `Order`. JSON can express that, with an empty list, but decK refuses it. Take one of the properties out of `required`, at least in the copy for Kong.
+decK stops when schemas need each other without an end, such as an `Order` that requires a `Customer` that requires a list of `Order`. JSON can express that, with an empty list, but decK refuses it. Take one of the properties out of `required`, at least in the copy for Kong. The first 20 circles are listed.
 
 ### kong/server
 

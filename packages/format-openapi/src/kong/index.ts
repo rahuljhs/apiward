@@ -75,12 +75,14 @@ const circular = rule(
   "decK stops when schemas need each other in a circle. An array counts as well, although it could be empty.",
   "Take one of the properties in the circle out of `required`, at least in the copy for Kong.",
   ({ ctx, root }) => {
-    for (const circle of endlessCircles(root.node)) {
+    const { circles, stopped } = endlessCircles(root.node);
+    if (stopped === "tangled") say(ctx, root, "The references in this description are too tangled to look for all circles; `deck file openapi2kong` says if there is one", "components");
+    for (const [i, circle] of circles.entries()) {
       const path = decodePointer((circle[0] as string).slice(1)) ?? [];
       const node = nodeAt(root.node, path);
       const all = circle.map((r) => decodePointer(r.slice(1))?.at(-1) ?? r);
       const names = all.length > 10 ? [...all.slice(0, 9), "…"] : all;
-      if (node !== undefined) say(ctx, { doc: root.doc, pointer: path, node }, `decK stops here: ${circle.length === 1 ? `${names[0]} needs itself` : `${names.join(" needs ")} needs ${names[0]}`}`, String(path.at(-1)));
+      if (node !== undefined) say(ctx, { doc: root.doc, pointer: path, node }, `decK stops here: ${circle.length === 1 ? `${names[0]} needs itself` : `${names.join(" needs ")} needs ${names[0]}`}${stopped === "many" && i === circles.length - 1 ? ". There are more circles, which are shown when these are gone" : ""}`, String(path.at(-1)));
     }
   },
 );
