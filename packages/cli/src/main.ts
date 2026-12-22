@@ -307,7 +307,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
     const base = revision(opts.base);
     const affected = await affectedApis(views, config, base).finally(() => base.close());
     const left = views.flatMap((v) => v.run.apis.map((a) => a.id)).filter((id) => !affected.has(id));
-    if (left.length > 0) notes.push(`${left.length} API${left.length === 1 ? " was" : "s were"} not checked, because nothing changed for ${left.length === 1 ? "it" : "them"} since ${opts.base}: ${filesOf(left)}`);
+    if (left.length > 0) notes.push(`${left.length} API${left.length === 1 ? " was" : "s were"} not checked, because nothing changed for ${left.length === 1 ? "it" : "them"} since ${opts.base}: ${left.join(", ")}`);
     views = views.map((v) => ({ ...v, run: { ...v.run, apis: v.run.apis.filter((a) => affected.has(a.id)) } })).filter((v) => v.run.apis.length > 0);
   }
   for (const { run } of views) for (const uri of [...run.packFiles, ...run.modules.map((m) => m.module)]) inputs?.addFile(uri);

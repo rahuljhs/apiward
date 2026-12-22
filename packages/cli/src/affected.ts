@@ -1,4 +1,6 @@
-import { PACK_FILE, type Host, type ProjectConfig } from "@apiward/engine";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { CONFIG_FILES, type Host, type ProjectConfig } from "@apiward/engine";
 import { loadGraph, pickPack, type GitRevisionHost } from "./diff.ts";
 import { LOCK_FILE } from "./packs.ts";
 import { host, packs, type View } from "./runner.ts";
@@ -18,15 +20,19 @@ export async function affectedApis(views: readonly View[], config: ProjectConfig
   const allSame = async (uris: Iterable<string>) => (await Promise.all([...uris].map(same))).every(Boolean);
 
   const everything = new Set(views.flatMap((v) => v.run.apis.map((a) => a.id)));
-  // The lock file has a checksum of each npm pack, which was compared with node_modules already
-  const pinned = (view: View, uri: string) => view.packs.some((p) => p.npm && uri.startsWith(p.folder));
-  const rules = views.flatMap((v) => [...v.packs.map((p) => `${p.folder}${PACK_FILE}`), ...v.run.packFiles, ...v.run.modules.map((m) => m.module)].filter((uri) => !pinned(v, uri)));
-  if (!(await allSame([config.uri, config.waivers, `${config.root}${LOCK_FILE}`, ...rules]))) return everything;
+  const all = views.flatMap((v) => v.packs);
+  const uris = (files: readonly string[]) => files.map((f) => pathToFileURL(f).href);
+  // The lock file has the checksum of these, which was compared with node_modules already
+  const pinned = new Set(all.flatMap((p) => (p.source === "npm" ? uris(p.hashed) : [])));
+  const rules = new Set([...all.flatMap((p) => uris(p.hashed)), ...views.flatMap((v) => [...v.run.packFiles, ...v.run.modules.map((m) => m.module)])]);
+  // A rule file that is gone can have turned a rule off
+  const removed = all.some((p) => p.source === "local" && p.manifest.ruleFiles.length > 0 && base.listFiles(`${pathToFileURL(p.dir).href}/`, p.manifest.ruleFiles).some((uri) => !rules.has(uri)));
+  if (removed || !(await allSame([...configsBefore(config), config.waivers, `${config.root}${LOCK_FILE}`, ...[...rules].filter((uri) => !pinned.has(uri))]))) return everything;
 
   const affected = new Set<string>();
   for (const spec of views.flatMap((v) => v.run.apis)) {
     const api = config.apis.find((a) => a.id === spec.id);
-    const uses = new Set([...(api !== undefined ? [api.baseline] : []), ...(spec.companions ?? [])]);
+    const uses = new Set(api !== undefined ? [api.baseline] : []);
     let missing = false;
     const noting: Host = {
       readText: async (uri) => {
@@ -40,6 +46,8 @@ export async function affectedApis(views: readonly View[], config: ProjectConfig
       },
     };
     const unchanged = async () => {
+      if (spec.entry === undefined && !spec.files?.length) return false;
+      for (const uri of spec.companions ?? []) await noting.readText(uri);
       if (api?.files !== undefined && JSON.stringify(base.listFiles(config.root, api.files)) !== JSON.stringify([...(spec.files ?? [])].sort())) return false;
       const pack = await pickPack(packs, noting, spec.format, spec.entry ?? spec.files?.[0]);
       if (pack === undefined) return false;
@@ -51,10 +59,23 @@ export async function affectedApis(views: readonly View[], config: ProjectConfig
   return affected;
 }
 
-/** Undefined when there is no such file. */
+/** The config in use, and those that would be used instead if they existed: one of them may have, at the base. */
+function configsBefore(config: ProjectConfig): string[] {
+  const out: string[] = [];
+  for (let dir = process.cwd(); ; dir = dirname(dir)) {
+    for (const name of CONFIG_FILES) {
+      const uri = pathToFileURL(join(dir, name)).href;
+      out.push(uri);
+      if (uri === config.uri) return out;
+    }
+    if (dirname(dir) === dir) return [config.uri]; // named with --config
+  }
+}
+
+/** Undefined when there is no such file. Git can write line ends in another way than it stores them, and they mean the same. */
 async function textOf(from: Host, uri: string): Promise<string | undefined> {
   try {
-    return await from.readText(uri);
+    return (await from.readText(uri)).replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
   } catch {
     return undefined;
   }

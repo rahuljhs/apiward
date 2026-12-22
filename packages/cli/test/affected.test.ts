@@ -112,6 +112,51 @@ describe("check --base", () => {
     assert.deepEqual(checked(), all);
   });
 
+  it("checks everything when a rule file or a config that came first is gone", () => {
+    const all = ["one", "two", "graph"];
+    write("rules/apiward-pack.yaml", "name: rules\nversion: 1.0.0\nrules: [r/*.yaml]\n");
+    write("rules/r/a.yaml", "acme/title: { message: Title, given: $.info, then: { field: contact, function: truthy } }\n");
+    write("rules/r/b.yaml", "acme/title: off\n");
+    git("add", "-A");
+    git("commit", "-qm", "rules");
+    assert.deepEqual(checked(), []);
+    rmSync(join(dir, "rules/r/b.yaml"));
+    assert.deepEqual(checked(), all);
+    write(".apiward.yml", CONFIG);
+    git("add", "-A");
+    git("commit", "-qm", "two configs");
+    assert.deepEqual(checked(), []);
+    rmSync(join(dir, ".apiward.yaml"));
+    assert.deepEqual(checked(), all);
+    rmSync(join(dir, ".apiward.yml"));
+    rmSync(join(dir, "rules/r"), { recursive: true });
+    write("rules/apiward-pack.yaml", "name: rules\nversion: 1.0.0\nrules: []\n");
+    write(".apiward.yaml", CONFIG);
+  });
+
+  it("checks an API that can't be read, although that isn't new", () => {
+    rmSync(join(dir, "kong.yaml"));
+    write(".apiward.yaml", CONFIG.replace("graph/*", "nothing/*"));
+    git("add", "-A");
+    git("commit", "-qm", "broken");
+    const r = run("--base", "HEAD");
+    assert.equal(r.status, 3, r.stdout + r.stderr);
+    assert.match(r.stdout + r.stderr, /kong\.yaml/);
+    assert.match(r.stdout + r.stderr, /graph: no files matched/);
+    assert.match(r.stderr, /1 API was not checked.*: two/);
+    write("kong.yaml", "plugins: []\n");
+    write(".apiward.yaml", CONFIG);
+  });
+
+  it("takes no notice of line ends and a byte order mark", () => {
+    git("config", "core.autocrlf", "false");
+    write("two.yaml", `\uFEFF${spec("{ type: string }").replaceAll("\n", "\r\n")}`);
+    write(".apiward.yaml", CONFIG.replaceAll("\n", "\r\n"));
+    assert.deepEqual(checked(), []);
+    write("two.yaml", spec("{ type: string }"));
+    write(".apiward.yaml", CONFIG);
+  });
+
   it("can't be combined with files, --fix or --watch, and needs a revision that exists", () => {
     for (const args of [["one.yaml"], ["--fix"], ["--watch"]]) assert.match(run("--base", "HEAD", ...args).stderr, /check --base chooses from the APIs of the project/);
     const r = run("--base", "nowhere");
