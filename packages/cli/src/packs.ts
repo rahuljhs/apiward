@@ -28,6 +28,8 @@ export interface ResolvedPack {
   readonly source: "local" | "npm";
   /** sha256 over the pack's files: what apiward.lock pins (D5). */
   readonly integrity: string;
+  /** The files that `integrity` is of: the manifest and the rule files it names. */
+  readonly hashed: readonly string[];
 }
 
 export interface PackSet {
@@ -160,7 +162,7 @@ export async function resolvePacks(config: ProjectConfig, engineVersion: string,
       }
     }
     done.add(dir);
-    set.packs.push({ ref, manifest, dir, source, integrity: integrity(dir, hashed, files) });
+    set.packs.push({ ref, manifest, dir, source, integrity: integrity(dir, hashed, files), hashed });
   };
 
   /** A Spectral ruleset, used as it is. */
