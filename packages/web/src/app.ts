@@ -409,6 +409,7 @@ function select(path: string, line?: number) {
   state.selected = path;
   renderTree();
   renderEditor(line);
+  showEditor();
 }
 
 // ---------- editor ----------
@@ -486,7 +487,11 @@ function offsetOfLine(text: string, line: number): number {
   return offset;
 }
 
+/** On a narrow screen the editor can be far above the list that was clicked. */
+const showEditor = () => document.querySelector(".editor-pane")?.scrollIntoView({ block: "nearest" });
+
 function jumpTo(line: number, column = 1) {
+  showEditor();
   const offset = offsetOfLine(el.text.value, line) + column - 1;
   el.text.scrollTop = Math.max(0, (line - 1) * LINE - el.text.clientHeight / 3);
   el.text.focus({ preventScroll: true });

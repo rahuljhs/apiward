@@ -172,6 +172,27 @@ try {
   const apart = phone.panes.every(([top = 0], i) => i === 0 || top >= (phone.panes[i - 1]?.[1] ?? 0));
   expect(phone.panes.length === 3 && apart && phone.first[0] === phone.first[1] && phone.wide.length === 0, "shows everything below each other on a phone", JSON.stringify(phone));
   await shot("1-phone");
+  const inView = "(() => { const m = document.querySelector('.main').getBoundingClientRect(), e = document.querySelector('.editor-pane').getBoundingClientRect(); return e.top >= m.top - 1 && e.bottom <= m.bottom + 1; })()";
+  await evaluate("[...document.querySelectorAll('.issue')].at(-1).scrollIntoView()");
+  const away = !(await evaluate<boolean>(inView));
+  const header = await evaluate<number>("document.querySelector('.results .pane-h').getBoundingClientRect().top - document.querySelector('.main').getBoundingClientRect().top");
+  expect(away && Math.abs(header) <= 1, "the results' header stays in view on a phone", JSON.stringify({ away, header }));
+  await evaluate("[...document.querySelectorAll('.issue')].at(-1).click()");
+  expect(await evaluate<boolean>(inView), "a tap on a problem shows the editor");
+  await evaluate(`(() => {
+    const files = new DataTransfer();
+    for (let i = 0; i < 300; i++) files.items.add(new File(["type: string\\n"], "schema-" + i + ".yaml"));
+    const input = document.getElementById('file-input');
+    input.files = files.files;
+    input.dispatchEvent(new Event('change'));
+  })()`);
+  await waitFor("document.querySelectorAll('#tree li').length === 300", "300 files");
+  const tall = await evaluate<number>("document.querySelector('.main > .pane').getBoundingClientRect().height");
+  expect(tall < 1100, "many files don't push the editor away on a phone", String(tall));
+  await evaluate("(() => { const li = document.querySelectorAll('#tree li')[200]; li.scrollIntoView(); li.click(); })()");
+  expect((await evaluate<boolean>(inView)) && (await evaluate<number>("document.getElementById('tree').scrollTop")) > 1000, "a tap on a file shows the editor, and the list stays where it is");
+  await evaluate("document.querySelector('[data-sample=petstore]').click()");
+  await waitFor(`document.getElementById('editor-title').textContent === 'petstore-3.0.yaml' && ${checked} && document.querySelector('.issue')`, "the pet store sample after the phone");
   await s("Emulation.clearDeviceMetricsOverride");
 
   // 2. Spec compliance only.
