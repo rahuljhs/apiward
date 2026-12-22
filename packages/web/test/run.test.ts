@@ -183,7 +183,7 @@ apis: { gateway: { entry: g.yaml, ruleset: gw }, pets: { entry: p.yaml } }
     assert.deepEqual(Object.keys(out.fetched).sort(), Object.keys(remote).sort());
     assert.ok(fetched.includes("https://example.com/api/missing.yaml"));
     assert.ok(out.issues.some((i) => i.path === "https://example.com/api/paths/a.yaml"));
-    assert.ok(!fetched.some((u) => u.includes("other.example.org")), "other hosts are not fetched");
+    assert.ok(!fetched.some((u) => new URL(u).hostname === "other.example.org"), "other hosts are not fetched");
     assert.ok(rules(out).includes("apiward/remote-ref-unchecked"));
   });
 

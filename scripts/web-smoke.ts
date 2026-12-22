@@ -101,10 +101,17 @@ const evaluate = async <T>(expression: string): Promise<T> => {
   if (r.exceptionDetails) throw new Error(`${expression}: ${r.exceptionDetails.text}`);
   return r.result.value;
 };
+/** Calls a function in the page with a value, passed as data rather than written into code. */
+const callWith = async (fn: string, value: unknown): Promise<void> => {
+  const doc = await s<{ result: { objectId: string } }>("Runtime.evaluate", { expression: "document" });
+  const r = await s<{ exceptionDetails?: { text: string } }>("Runtime.callFunctionOn", { functionDeclaration: fn, objectId: doc.result.objectId, arguments: [{ value }], awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`${fn}: ${r.exceptionDetails.text}`);
+};
 const waitFor = async (expression: string, what: string, ms = 20_000) => {
   const end = Date.now() + ms;
   for (;;) {
-    if (await evaluate<boolean>(`(() => { try { return Boolean(${expression}); } catch { return false; } })()`)) return;
+    const r = await s<{ result: { value: unknown }; exceptionDetails?: unknown }>("Runtime.evaluate", { expression, returnByValue: true });
+    if (r.exceptionDetails === undefined && Boolean(r.result.value)) return;
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}; status: ${await evaluate<string>("document.getElementById('status')?.textContent ?? ''")}; errors: ${errors.join(" | ")}`);
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -288,7 +295,7 @@ try {
   await evaluate("(() => { const t = document.getElementById('text'); t.value = t.value.replace(/operationId: listPets/, 'deprecated: true\\n      operationId: listPets').replace(\"'200'\", \"'203'\").replace('\"200\"', '\"203\"'); t.dispatchEvent(new Event('input')); })()");
   await waitFor(`/\\([1-9]/.test(${tab})`, "an edit that breaks clients");
   expect(true, "an edit to the kept files shows what it breaks");
-  await evaluate(`(() => { const t = document.getElementById('text'); t.value = ${JSON.stringify(original)}; t.dispatchEvent(new Event('input')); document.getElementById('mode-check').click(); })()`);
+  await callWith("function (text) { const t = document.getElementById('text'); t.value = text; t.dispatchEvent(new Event('input')); document.getElementById('mode-check').click(); }", original);
   const fixes = "document.querySelectorAll('.fixes button').length";
   await waitFor(`${checked} && ${fixes} > 0 && document.getElementById('tabs').hidden`, "the Fix buttons again");
   await new Promise((r) => setTimeout(r, 600));
