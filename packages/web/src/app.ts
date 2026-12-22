@@ -200,8 +200,10 @@ async function runCheck() {
 }
 
 // ---------- loading ----------
-function load(files: Record<string, string>, options: { url?: string; select?: string } = {}) {
+function load(files: Record<string, string>, options: { url?: string; select?: string; sample?: string } = {}) {
   state.edited = true;
+  // Until something else is loaded, also when it is edited
+  for (const b of document.querySelectorAll<HTMLElement>("[data-sample]")) b.setAttribute("aria-current", String(b.dataset["sample"] === options.sample));
   delete state.fixed;
   delete state.upgraded;
   state.files = stripCommonFolder(files);
@@ -290,10 +292,10 @@ async function loadSample(name: string) {
   const old = part("old/");
   if (Object.keys(old).length > 0) {
     oldFrom(old);
-    load(part("new/"));
+    load(part("new/"), { sample: name });
   } else {
     setMode("check");
-    load(files);
+    load(files, { sample: name });
   }
 }
 
@@ -407,6 +409,7 @@ function select(path: string, line?: number) {
   state.selected = path;
   renderTree();
   renderEditor(line);
+  showEditor();
 }
 
 // ---------- editor ----------
@@ -484,7 +487,11 @@ function offsetOfLine(text: string, line: number): number {
   return offset;
 }
 
+/** On a narrow screen the editor can be far above the list that was clicked. */
+const showEditor = () => document.querySelector(".editor-pane")?.scrollIntoView({ block: "nearest" });
+
 function jumpTo(line: number, column = 1) {
+  showEditor();
   const offset = offsetOfLine(el.text.value, line) + column - 1;
   el.text.scrollTop = Math.max(0, (line - 1) * LINE - el.text.clientHeight / 3);
   el.text.focus({ preventScroll: true });

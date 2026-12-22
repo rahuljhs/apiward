@@ -38,6 +38,16 @@ describe("playground samples", () => {
     assert.deepEqual([...html.matchAll(/data-sample="(\w+)"/g)].map((m) => m[1]).sort(), [...sets.keys()].sort());
   });
 
+  it("every button names the version of its sample", async () => {
+    const buttons = [...html.matchAll(/class="sample" data-sample="(\w+)">.*<span class="ver">([^<]+)<\/span>/g)];
+    assert.equal(buttons.length, sets.size - 1, "all but the one for comparing");
+    for (const [, name, version] of buttons) {
+      const texts = Object.values(files(sets.get(name as string)!));
+      const written = texts.map((t) => /^(?:openapi|swagger): *["']?(\d+\.\d+)/m.exec(t)?.[1]).find((v) => v !== undefined);
+      assert.equal(version, written ?? "SDL", name);
+    }
+  });
+
   it("there is one for every supported format, version and rule pack, and each shows something", async () => {
     const shown = new Set<string>();
     for (const source of sets.values()) for (const r of rules(await check(files(source)))) shown.add(r.split("/")[0] as string);

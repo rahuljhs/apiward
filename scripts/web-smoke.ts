@@ -151,6 +151,10 @@ try {
   expect(p.issues.some((i) => i.startsWith("oas3.0/operation-id-unique")), "reports a duplicate operationId", p.issues.join("\n    "));
   expect(p.issues.some((i) => i.startsWith("oas3.0/path-params-declared")), "reports an undeclared path parameter");
   expect(p.issues.some((i) => i.startsWith("apiward/")), "runs apiward:recommended");
+  const current = "[...document.querySelectorAll('.sample[aria-current=true]')].map(e => e.dataset.sample).join()";
+  expect((await evaluate<string>(current)) === "petstore", "marks the sample that is loaded", await evaluate<string>(current));
+  const cut = "[...document.querySelectorAll('.sample .what')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.textContent).join()";
+  expect((await evaluate<string>(cut)) === "", "shows the whole text of every sample", await evaluate<string>(cut));
   await shot("1-petstore");
   for (const value of ["dark", "light"]) {
     await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
@@ -158,6 +162,46 @@ try {
     expect(look.columns === 3 && look.editor > 300 && look.background === (value === "dark" ? "rgb(20, 21, 24)" : "rgb(247, 247, 248)"), `looks right in ${value} mode`, JSON.stringify(look));
     await shot(`1-${value}`);
   }
+
+  await s("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  const phone = await evaluate<{ panes: number[][]; first: number[]; wide: string[] }>(`({
+    panes: [...document.querySelectorAll('.main > .pane')].map(e => e.getBoundingClientRect()).map(r => [Math.round(r.top), Math.round(r.bottom)]),
+    first: (e => [e.scrollHeight, e.clientHeight])(document.querySelector('.main > .pane')),
+    wide: [...document.querySelectorAll('.topbar > *, .sample')].filter(e => e.getBoundingClientRect().right > innerWidth).map(e => e.textContent),
+  })`);
+  const apart = phone.panes.every(([top = 0], i) => i === 0 || top >= (phone.panes[i - 1]?.[1] ?? 0));
+  expect(phone.panes.length === 3 && apart && phone.first[0] === phone.first[1] && phone.wide.length === 0, "shows everything below each other on a phone", JSON.stringify(phone));
+  await shot("1-phone");
+  const inView = "(() => { const m = document.querySelector('.main').getBoundingClientRect(), e = document.querySelector('.editor-pane').getBoundingClientRect(); return e.top >= m.top - 1 && e.bottom <= m.bottom + 1; })()";
+  await evaluate("[...document.querySelectorAll('.issue')].at(-1).scrollIntoView()");
+  const away = !(await evaluate<boolean>(inView));
+  const header = await evaluate<number>("document.querySelector('.results .pane-h').getBoundingClientRect().top - document.querySelector('.main').getBoundingClientRect().top");
+  expect(away && Math.abs(header) <= 1, "the results' header stays in view on a phone", JSON.stringify({ away, header }));
+  await evaluate("[...document.querySelectorAll('.issue')].at(-1).click()");
+  expect(await evaluate<boolean>(inView), "a tap on a problem shows the editor");
+  await evaluate("[...document.querySelectorAll('.issue')].at(-1).scrollIntoView()");
+  const covered = "(() => { const h = document.querySelector('.results .pane-h').getBoundingClientRect(); return [...document.querySelectorAll('.file-h')].map(e => e.getBoundingClientRect()).filter(r => r.bottom > h.top + 1 && r.top < h.bottom - 1).length; })()";
+  expect((await evaluate<number>(covered)) === 0, "no file name is stuck under the results' header on a phone");
+  await evaluate("(() => { const t = document.getElementById('text'); t.value = t.value.replaceAll('listPets', 'W'.repeat(90)); t.dispatchEvent(new Event('input')); })()");
+  await waitFor(`${checked} && [...document.querySelectorAll('.issue')].some(e => e.textContent.includes('W'.repeat(90)))`, "a problem with a long name");
+  const wide = await evaluate<number[]>("(e => [e.scrollWidth, e.clientWidth])(document.querySelector('.main'))");
+  expect(wide[0] === wide[1], "a long name doesn't make the page wider than a phone", wide.join(" > "));
+  await shot("1-phone-long");
+  await evaluate(`(() => {
+    const files = new DataTransfer();
+    for (let i = 0; i < 300; i++) files.items.add(new File(["type: string\\n"], "schema-" + i + ".yaml"));
+    const input = document.getElementById('file-input');
+    input.files = files.files;
+    input.dispatchEvent(new Event('change'));
+  })()`);
+  await waitFor("document.querySelectorAll('#tree li').length === 300", "300 files");
+  const tall = await evaluate<number>("document.querySelector('.main > .pane').getBoundingClientRect().height");
+  expect(tall < 1100, "many files don't push the editor away on a phone", String(tall));
+  await evaluate("(() => { const li = document.querySelectorAll('#tree li')[200]; li.scrollIntoView(); li.click(); })()");
+  expect((await evaluate<boolean>(inView)) && (await evaluate<number>("document.getElementById('tree').scrollTop")) > 1000, "a tap on a file shows the editor, and the list stays where it is");
+  await evaluate("document.querySelector('[data-sample=petstore]').click()");
+  await waitFor(`document.getElementById('editor-title').textContent === 'petstore-3.0.yaml' && ${checked} && document.querySelector('.issue')`, "the pet store sample after the phone");
+  await s("Emulation.clearDeviceMetricsOverride");
 
   // 2. Spec compliance only.
   await evaluate("(() => { const s = document.getElementById('ruleset'); s.value = 'compliance'; s.dispatchEvent(new Event('change')); })()");
@@ -175,6 +219,7 @@ try {
   await evaluate("document.querySelector('[data-sample=orders]').click()");
   await waitFor(`document.getElementById('status').textContent.includes('.apiward.yaml')`, "the orders sample");
   p = await page();
+  expect((await evaluate<string>(current)) === "orders", "marks the other sample instead", await evaluate<string>(current));
   expect(p.files.length === 5, "loads 5 files of the orders sample", p.files.join());
   expect(p.title === "Results · orders-v2", "takes the API from .apiward.yaml", p.title);
   expect(p.issues.some((i) => i.startsWith("acme/operation-tags")), "runs the config's custom rule", p.issues.join("\n    "));
@@ -247,6 +292,7 @@ try {
   await waitFor(`document.getElementById('editor-title').textContent === 'api.yaml' && ${checked}`, "the shared link");
   p = await page();
   expect(p.files.join() === "api.yaml" && (await evaluate<string>("document.getElementById('ruleset').value")) === "compliance", "share links restore files and settings", p.files.join());
+  expect((await evaluate<string>(current)) === "", "marks no sample for files of your own", await evaluate<string>(current));
 
   // Breaking changes: the sample, an edit, and a share link with both versions.
   const cards = "[...document.querySelectorAll('.issue .rid')].map(e => e.textContent)";
