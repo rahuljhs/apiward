@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { baseState, findBase } from "../src/base.ts";
 
 const cleanup: string[] = [];
@@ -20,6 +21,7 @@ function repository() {
 test("the state changes whenever the base can, and only then", async () => {
   const { dir, git, commit } = repository();
   assert.deepEqual([await baseState(dir, ""), await findBase(dir, "")], [undefined, undefined], "no commit yet");
+  assert.equal(await baseState(tmpdir(), ""), "no repository");
   commit("one");
   const states = [await baseState(dir, "")];
   const moved = async (what: string) => {
@@ -52,4 +54,46 @@ test("the state follows a revision that was asked for", async () => {
   assert.ok(before !== undefined);
   commit("two");
   assert.notEqual(await baseState(dir, "release"), before);
+});
+
+test("nothing is remembered in a shallow clone: fetching the rest moves no branch", async () => {
+  const { dir, git, commit } = repository();
+  commit("one");
+  git("switch", "-q", "-c", "work");
+  commit("two");
+  git("switch", "-q", "main");
+  commit("three");
+  const clone = join(dir, "clone");
+  git("clone", "-q", "--depth", "1", "--no-single-branch", "-b", "work", pathToFileURL(dir).href, clone);
+  assert.equal(await baseState(clone, ""), undefined);
+  assert.equal((await findBase(clone, ""))?.sha, git("rev-parse", "work"));
+  git("-C", clone, "fetch", "-q", "--unshallow");
+  assert.ok((await baseState(clone, "")) !== undefined);
+  assert.equal((await findBase(clone, ""))?.sha, git("rev-parse", "main~1"));
+});
+
+test("a broken branch of someone else doesn't hide the base", async () => {
+  const { dir, git, commit } = repository();
+  commit("one");
+  mkdirSync(join(dir, ".git", "refs", "remotes", "fork"), { recursive: true });
+  writeFileSync(join(dir, ".git", "refs", "remotes", "fork", "main"), `${"1".repeat(40)}\n`);
+  assert.equal(await baseState(dir, ""), undefined, "so it is looked up each time");
+  assert.equal((await findBase(dir, ""))?.sha, git("rev-parse", "main"));
+});
+
+test("a git that is stopped is no answer", { skip: process.platform === "win32" }, async () => {
+  const { dir, commit } = repository();
+  commit("one");
+  const bin = mkdtempSync(join(tmpdir(), "apiward-git-"));
+  cleanup.push(bin);
+  writeFileSync(join(bin, "git"), "#!/bin/sh\nkill -9 $$\n");
+  chmodSync(join(bin, "git"), 0o755);
+  const path = process.env["PATH"];
+  process.env["PATH"] = `${bin}${delimiter}${path}`;
+  try {
+    await assert.rejects(baseState(dir, ""));
+    await assert.rejects(findBase(dir, ""));
+  } finally {
+    process.env["PATH"] = path;
+  }
 });

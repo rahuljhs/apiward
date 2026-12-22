@@ -6,7 +6,7 @@ import { openapiPack } from "@apiward/format-openapi";
 import { ConfigProblem, findConfig, readConfig, type ProjectRun } from "../project.ts";
 import { builtInRules, host as disk, notesOf, packs, prepare, today, VERSION, withProjectRules, type View } from "../runner.ts";
 import { sandboxUnsupported } from "../sandbox/index.ts";
-import { baseState, findBase } from "../base.ts";
+import { baseState, findBase, type Base } from "../base.ts";
 import { accepting } from "./accept.ts";
 import { Baseline } from "./breaking.ts";
 import { readMessages, writeMessage, type Message } from "./rpc.ts";
@@ -328,12 +328,18 @@ export class Server {
     // Git runs programs that a repository's own settings name, so not in a folder that isn't trusted
     if (this.compareWith === "off" || !this.trusted) return false;
     const cwd = dirname(fileURLToPath(config.uri));
-    // Asked before each check, so this must be quick
-    const state = await baseState(cwd, this.compareWith);
-    if (state !== undefined && state === unit.baseState) return false;
-    const base = state === undefined && this.compareWith === "" ? undefined : await findBase(cwd, this.compareWith);
-    if (state !== undefined) unit.baseState = state;
-    else delete unit.baseState;
+    let base: Base | undefined;
+    try {
+      // Asked before each check, so this must be quick
+      const state = await baseState(cwd, this.compareWith);
+      if (state !== undefined && state === unit.baseState) return false;
+      delete unit.baseState;
+      base = await findBase(cwd, this.compareWith);
+      if (state !== undefined) unit.baseState = state;
+    } catch (err) {
+      this.log(2, `git couldn't be asked what to compare with: ${(err as Error).message}`);
+      return false; // what was known stays, and the next check asks again
+    }
     if (base?.sha === unit.baseline?.base.sha) return false;
     delete unit.baseline;
     delete unit.removed;
