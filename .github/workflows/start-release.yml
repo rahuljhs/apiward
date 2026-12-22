@@ -1,0 +1,98 @@
+name: Start a release
+
+# The button for "npm run release": Actions → Start a release → Run workflow. It opens the
+# release's pull request, waits until that has passed CI and merged itself, and then starts
+# release.yml, which publishes. What is published can't be taken back.
+#
+# GitHub starts no workflows for what a workflow's own token does, except when it asks for one
+# by name. So this asks for CI, and later for the release. No other token is needed, but
+# "Allow GitHub Actions to create and approve pull requests" must be on (Settings → Actions → General).
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: "patch: fixes. minor: something new. major: something breaks"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions: {}
+
+concurrency:
+  group: start-release
+  cancel-in-progress: false
+
+jobs:
+  start:
+    name: Open the pull request, and publish when it has merged
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: write # start CI and the release
+      contents: write # push the branch
+      pull-requests: write
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false # no caches in a release
+      # This job may write, so nothing from the dependencies runs in it: no "npm ci". The pull request's CI has the checks
+      - id: start
+        name: Set the version and open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STEP: ${{ inputs.step }}
+        run: |
+          # Whoever pressed the button: main wants another approval for commits that belong to nobody
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "$GITHUB_ACTOR_ID+$GITHUB_ACTOR@users.noreply.github.com"
+          node scripts/release.ts "$STEP" --no-checks
+          branch="$(git for-each-ref --format='%(refname:short)' 'refs/heads/release-*')"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          if ! gh workflow run ci.yml --ref "$branch"; then
+            git push origin --delete "$branch" # closes the pull request, so that the next attempt can start again
+            exit 1
+          fi
+      - id: merged
+        name: Wait until it has merged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.start.outputs.branch }}
+        run: |
+          url="$(gh pr view "$BRANCH" --json url --jq .url)"
+          echo "$url" >> "$GITHUB_STEP_SUMMARY"
+          merged() {
+            [ "$(gh pr view "$url" --json state --jq .state)" = MERGED ] || return 1
+            echo "commit=$(gh pr view "$url" --json mergeCommit --jq .mergeCommit.oid)" >> "$GITHUB_OUTPUT"
+          }
+          for _ in $(seq 1 270); do
+            sleep 10
+            if merged; then exit 0; fi
+            if [ "$(gh pr view "$url" --json state --jq .state)" = CLOSED ]; then
+              git push origin --delete "$BRANCH" || true # so that the next attempt can start again
+              echo "::error::$url was closed, so nothing is released"
+              exit 1
+            fi
+            if [ "$(gh run list --workflow ci.yml --branch "$BRANCH" --event workflow_dispatch --limit 1 --json conclusion --jq '.[0].conclusion')" = failure ]; then
+              # A job that main doesn't require can fail and the pull request merges all the same
+              sleep 30
+              if merged; then exit 0; fi
+              echo "::error::CI failed for $url. Re-run its failed jobs; when it has merged, run the workflow Release by hand"
+              exit 1
+            fi
+          done
+          echo "::error::$url hasn't merged after 45 minutes. When it has, run the workflow Release by hand"
+          exit 1
+      - name: Publish, and update the playground
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.merged.outputs.commit }}
+        run: |
+          test -n "$COMMIT"
+          gh workflow run release.yml --ref main -f commit="$COMMIT"
+          gh workflow run pages.yml --ref main
+          echo "Publishing: https://github.com/$GH_REPO/actions/workflows/release.yml" >> "$GITHUB_STEP_SUMMARY"

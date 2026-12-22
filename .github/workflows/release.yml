@@ -8,6 +8,11 @@ on:
   push:
     branches: [main]
     paths: [packages/cli/package.json]
+  workflow_dispatch: # start-release.yml, or by hand if that stopped waiting. Does nothing for a version that npm has
+    inputs:
+      commit:
+        description: Only publish when main is at this commit. Empty publishes main as it is
+        type: string
 
 permissions: {}
 
@@ -18,6 +23,7 @@ concurrency:
 jobs:
   build:
     name: Test and build
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -25,6 +31,15 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       new: ${{ steps.version.outputs.new }}
     steps:
+      - name: Has something else been merged since the release's pull request?
+        if: inputs.commit != ''
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if [ "$COMMIT" != "$GITHUB_SHA" ]; then
+            echo "::error::main has moved on: https://github.com/$GITHUB_REPOSITORY/compare/$COMMIT...$GITHUB_SHA is not in the release's pull request. To publish it too, run this workflow by hand without a commit"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
