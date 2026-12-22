@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * What decK and Kong really do with the descriptions in test/fixtures/kong/specs.json, which the
- * rules of apiward:kong are tested against. Needs Docker; no network between the containers.
+ * rules of apiward:kong are tested against, with the names that decK gives, and what they do with the
+ * plugin files in plugin-files.json. Needs Docker; no network between the containers.
  *
  *   node scripts/kong-cases.ts           # compare with what is recorded (CI)
  *   node scripts/kong-cases.ts --write   # record it, such as for a newer Kong
@@ -18,6 +19,8 @@ const FIXTURES = fileURLToPath(new URL("../packages/format-openapi/test/fixtures
 const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 1 << 26 });
 
 const specs = JSON.parse(readFileSync(join(FIXTURES, "specs.json"), "utf8")) as Record<string, unknown>;
+/** Each has the plugins, and optionally what differs in the description. */
+const files = JSON.parse(readFileSync(join(FIXTURES, "plugin-files.json"), "utf8")) as { api: object; cases: Record<string, { api?: object; file: unknown }> };
 const work = mkdtempSync(join(tmpdir(), "apiward-kong-"));
 try {
   // decK's image has no shell, so its program runs in Kong's
@@ -26,36 +29,64 @@ try {
   docker("rm", deck);
   mkdirSync(join(work, "cases"));
   for (const [name, spec] of Object.entries(specs)) writeFileSync(join(work, "cases", `${name}.json`), JSON.stringify(spec));
+  mkdirSync(join(work, "files"));
+  for (const [name, c] of Object.entries(files.cases)) {
+    writeFileSync(join(work, "files", `${name}.json`), JSON.stringify({ ...files.api, ...c.api }));
+    writeFileSync(join(work, "files", `${name}.plugins`), JSON.stringify(c.file));
+  }
   writeFileSync(
     join(work, "run.sh"),
     `one() {
   /work/deck file openapi2kong --analytics=false -s $1.json -o $1.yaml > $1.deck 2>&1 || return 0
+  /work/deck file openapi2kong --analytics=false --format json -s $1.json -o $1.names > /dev/null 2>&1
   KONG_PREFIX=/tmp/$1 KONG_DATABASE=off kong config parse $1.yaml > $1.kong 2>&1 && touch $1.ok
 }
-export -f one
+withFile() {
+  cp $1.plugins $1-plugins.json
+  { /work/deck file openapi2kong --analytics=false -s $1.json -o $1.kong.yaml && /work/deck file merge --analytics=false $1.kong.yaml $1-plugins.json -o $1.yaml && /work/deck file validate --analytics=false $1.yaml; } > $1.deck 2>&1 || return 0
+  KONG_PREFIX=/tmp/f-$1 KONG_DATABASE=off kong config parse $1.yaml > $1.kong 2>&1 && touch $1.ok
+}
+export -f one withFile
 cd /work/cases && ls *.json | sed 's/.json$//' | xargs -P 4 -I{} bash -c 'one {}; true'
+cd /work/files && ls *.plugins | sed 's/.plugins$//' | xargs -P 4 -I{} bash -c 'withFile {}; true'
 chmod -R a+rwX /work
 `,
   );
   chmodSync(work, 0o755);
   docker("run", "--rm", "--network", "none", "--user", "0", "-v", `${work}:/work`, KONG, "bash", "/work/run.sh");
 
-  const recorded: Record<string, string> = {};
-  for (const name of Object.keys(specs)) {
-    const file = (kind: string) => join(work, "cases", `${name}.${kind}`);
-    recorded[name] = existsSync(file("ok")) ? "ok" : existsSync(file("kong")) ? "kong refuses it" : existsSync(file("deck")) ? "deck refuses it" : "not run";
-  }
-  const path = join(FIXTURES, "recorded.json");
-  if (process.argv.includes("--write")) {
-    writeFileSync(path, `${JSON.stringify(recorded, null, 2)}\n`);
-    process.stdout.write(`✔ recorded ${Object.keys(recorded).length} cases\n`);
-  } else {
-    const before = JSON.parse(readFileSync(path, "utf8")) as Record<string, string>;
-    const different = Object.keys(specs).filter((name) => before[name] !== recorded[name]);
-    for (const name of different) process.stdout.write(`✖ ${name}: recorded "${before[name]}", now "${recorded[name]}"\n`);
+  const outcome = (folder: string, names: readonly string[]) =>
+    Object.fromEntries(
+      names.map((name) => {
+        const file = (kind: string) => join(work, folder, `${name}.${kind}`);
+        return [name, existsSync(file("ok")) ? "ok" : existsSync(file("kong")) ? "kong refuses it" : existsSync(file("deck")) ? "deck refuses it" : "not run"];
+      }),
+    );
+  const results: Record<string, Record<string, unknown>> = {
+    recorded: outcome("cases", Object.keys(specs)),
+    "plugin-files-recorded": outcome("files", Object.keys(files.cases)),
+    names: Object.fromEntries(Object.keys(specs).filter((name) => existsSync(join(work, "cases", `${name}.names`))).map((name) => [name, namesIn(readFileSync(join(work, "cases", `${name}.names`), "utf8"))])),
+  };
+  for (const [name, now] of Object.entries(results)) {
+    const path = join(FIXTURES, `${name}.json`);
+    if (process.argv.includes("--write")) {
+      writeFileSync(path, `${JSON.stringify(now, null, 2)}\n`);
+      process.stdout.write(`✔ recorded ${Object.keys(now).length} cases in ${name}.json\n`);
+      continue;
+    }
+    const before = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    const different = [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((c) => JSON.stringify(before[c]) !== JSON.stringify(now[c]));
+    for (const c of different) process.stdout.write(`✖ ${name}, ${c}: recorded ${JSON.stringify(before[c])}, now ${JSON.stringify(now[c])}\n`);
     if (different.length > 0) process.exitCode = 1;
-    else process.stdout.write(`✔ decK and Kong do what is recorded for all ${Object.keys(recorded).length} cases\n`);
+    else process.stdout.write(`✔ decK and Kong do what is recorded for all ${Object.keys(now).length} cases in ${name}.json\n`);
   }
 } finally {
   rmSync(work, { recursive: true, force: true });
+}
+
+/** The names of the services, each with its routes: not all, if there are very many. */
+function namesIn(kong: string): Record<string, string[]> {
+  // Without a title, decK makes a new name up each time
+  const { services = [] } = JSON.parse(kong.replace(/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}(?=["_])/g, "<any>")) as { services?: { name: string; routes?: { name: string }[] }[] };
+  return Object.fromEntries(services.map((s) => [s.name, (s.routes ?? []).map((r) => r.name).sort().slice(0, 20)]));
 }

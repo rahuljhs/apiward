@@ -44,6 +44,8 @@ export interface ApiConfig {
   readonly entry?: string;
   /** Globs, relative to the config file, for file-set formats (GraphQL). */
   readonly files?: readonly string[];
+  /** Absolute URIs of decK files with the plugins for this API, which `apiward:kong` reads too. */
+  readonly kong?: readonly string[];
   readonly status: ApiStatus;
   readonly sunset?: string;
   readonly supersedes?: string;
@@ -133,6 +135,7 @@ export function loadConfig(text: string, uri: string, options: { readonly settin
   const ids = new Set(Object.keys(raw.apis ?? {}));
   for (const [id, a] of Object.entries(raw.apis ?? {})) {
     if (a.entry === undefined && a.files === undefined && options.settingsOnly !== true) errors.push(errorAt(doc, ["apis", id], `apis.${id}: needs entry (the main file) or files`));
+    if (a.kong !== undefined && a.files !== undefined) errors.push(errorAt(doc, ["apis", id, "kong"], `apis.${id}.kong: only for an API with an entry (OpenAPI)`));
     if (a.supersedes !== undefined && !ids.has(a.supersedes)) {
       errors.push(errorAt(doc, ["apis", id, "supersedes"], `apis.${id}.supersedes: unknown API "${a.supersedes}"`));
     }
@@ -146,6 +149,7 @@ export function loadConfig(text: string, uri: string, options: { readonly settin
       ...(a.format !== undefined ? { format: a.format } : {}),
       ...(a.entry !== undefined ? { entry: resolveUri(root, a.entry) } : {}),
       ...(a.files !== undefined ? { files: a.files } : {}),
+      ...(a.kong !== undefined ? { kong: a.kong.map((path) => resolveUri(root, path)) } : {}),
       status: a.status ?? "active",
       ...(a.sunset !== undefined ? { sunset: a.sunset } : {}),
       ...(a.supersedes !== undefined ? { supersedes: a.supersedes } : {}),
@@ -210,6 +214,12 @@ export function unusedFields(config: ProjectConfig): string[] {
   return config.unused.map((f) => `${f} in ${config.uri.replace(/^.*\//, "")} does nothing yet`);
 }
 
+/** What to tell about `kong:` files that no rule looks at. `optional`: the built-in packs in use. */
+export function unusedCompanions(view: ProjectConfig, optional: readonly string[]): string[] {
+  if (optional.includes("kong")) return [];
+  return view.apis.filter((a) => a.kong !== undefined).map((a) => `apis.${a.id}.kong does nothing without apiward:kong in ${view.ruleset === undefined ? "extends" : `rulesets.${view.ruleset}.extends`}`);
+}
+
 /** Severity overrides in a rules map: `id: warn` or `id: { severity: … }` with no rule body. */
 export function severityOverrides(rules: Readonly<Record<string, unknown>>): Map<string, SeveritySetting> {
   const out = new Map<string, SeveritySetting>();
@@ -243,6 +253,7 @@ interface RawApi {
   format?: string;
   entry?: string;
   files?: string[];
+  kong?: string[];
   status?: ApiStatus;
   sunset?: string;
   supersedes?: string;

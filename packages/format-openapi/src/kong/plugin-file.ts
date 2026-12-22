@@ -1,0 +1,265 @@
+/**
+ * The plugins that are not in the description but in decK files next to it (`kong:` in the config). They
+ * are read as they are after `deck file openapi2kong` and `deck file merge`.
+ */
+import { closest, get, isArray, isClearTypo, isObject, type Document, type Fix, type Node, type Rule } from "@apiward/engine";
+import { apiName, child, entries, isOff, label, pathService, placeOf, rule, say, text, type Api, type Operation, type Place } from "./api.ts";
+import { DECK_FIELDS, isLogin } from "./names.ts";
+
+export interface FilePlugin extends Place {
+  readonly name: string;
+  readonly service: string | undefined;
+  readonly route: string | undefined;
+  /** Only for some consumers, whom Kong knows after a login. */
+  readonly forSome: boolean;
+}
+
+interface Route {
+  readonly operation: Operation;
+  readonly service: string;
+  readonly variants: number;
+  readonly levels: readonly Place[];
+}
+
+interface Names {
+  readonly services: ReadonlyMap<string, readonly Place[]>;
+  readonly routes: ReadonlyMap<string, Route>;
+  /** False when decK's names can't be known: no title, or a script that it writes in Latin letters. */
+  readonly certain: boolean;
+}
+
+interface Deployed {
+  readonly roots: readonly Place[];
+  /** Those with a name, in every file. */
+  readonly plugins: readonly FilePlugin[];
+  readonly names: Names;
+}
+
+const cache = new WeakMap<readonly Document[], WeakMap<Node, Deployed>>();
+
+/** What the files add to the API, read once for all rules. */
+export function deployed(api: Api): Deployed | undefined {
+  const files = api.ctx.graph.companions;
+  if (files === undefined) return undefined;
+  let of = cache.get(files);
+  if (of === undefined) cache.set(files, (of = new WeakMap()));
+  let found = of.get(api.root.node);
+  if (found === undefined) {
+    const roots = files.map((doc) => ({ doc, pointer: [], node: doc.root }));
+    found = { roots, plugins: roots.filter((r) => otherKind(r) === undefined).flatMap(pluginsIn), names: namesOf(api) };
+    of.set(api.root.node, found);
+  }
+  return found;
+}
+
+function pluginsIn(root: Place): FilePlugin[] {
+  const list = child(root, "plugins");
+  if (list === undefined || !isArray(list.node)) return [];
+  return list.node.items.flatMap((node, i) => {
+    const name = text(get(node, "name"));
+    if (name === undefined || name === "") return [];
+    return [{ doc: root.doc, pointer: ["plugins", i], node, name, service: text(get(node, "service")), route: text(get(node, "route")), forSome: get(node, "consumer") !== undefined || get(node, "consumer_group") !== undefined }];
+  });
+}
+
+function namesOf(api: Api): Names {
+  const base = apiName(api);
+  const services = new Map<string, readonly Place[]>(base === undefined ? [] : [[base, [api.root]]]);
+  const routes = new Map<string, Route>();
+  let certain = base !== undefined && ASCII.test(base);
+  for (const o of api.operations) {
+    const p = placeOf(api, o);
+    if (p.route === undefined || p.service === undefined) break;
+    certain &&= ASCII.test(p.route) && ASCII.test(p.service);
+    // It is there also when each of the operations has its own
+    const path = pathService(api, o);
+    if (path !== undefined && !services.has(path)) services.set(path, [api.root, o.item]);
+    if (!services.has(p.service)) services.set(p.service, p.onService);
+    if (!routes.has(p.route)) routes.set(p.route, { operation: o, service: p.service, variants: p.variants, levels: p.onRoute });
+  }
+  return { services, routes, certain };
+}
+
+/** Also one of those for the values of a header, such as `orders_list_0`. */
+function findRoute({ routes }: Names, name: string): Route | undefined {
+  const found = routes.get(name);
+  if (found !== undefined) return found;
+  const [, route, n] = /^([^]*)_(0|[1-9]\d{0,14})$/.exec(name) ?? [];
+  const of = route === undefined ? undefined : routes.get(route);
+  return of !== undefined && Number(n) < of.variants ? of : undefined;
+}
+
+const ASCII = /^[\x20-\x7e]*$/;
+
+/** The login that the files add to each operation: the one for its route, its service, or everything. */
+export function fileLogins(api: Api): (o: Operation) => readonly [string, Place] | undefined {
+  const files = deployed(api);
+  if (files === undefined) return () => undefined;
+  const { names } = files;
+  const logins = files.plugins.filter((p) => isLogin(p.name) && !p.forSome && !isOff(p.node));
+  const first = (key: (p: FilePlugin) => string | undefined) => {
+    const by = new Map<string, FilePlugin>();
+    for (const p of logins) {
+      const k = key(p);
+      if (k !== undefined && !by.has(k)) by.set(k, p);
+    }
+    return by;
+  };
+  // With a service as well, it counts only if that is the one of the route
+  const routes = first((p) => (p.route !== undefined && (p.service === undefined || findRoute(names, p.route)?.service === p.service) ? p.route : undefined));
+  const services = first((p) => (p.route === undefined ? p.service : undefined));
+  const everywhere = logins.find((p) => p.route === undefined && p.service === undefined);
+  // For a name that decK writes in another way, assume that it is meant for the operation
+  const unknown = names.certain ? undefined : logins.find((p) => (p.route !== undefined && findRoute(names, p.route) === undefined) || (p.service !== undefined && !names.services.has(p.service)));
+  return (o) => {
+    const { route = "", service, variants } = placeOf(api, o);
+    let onRoute = routes.get(route);
+    for (let i = 0; onRoute !== undefined && i < variants; i++) onRoute = routes.get(`${route}_${i}`);
+    const p = onRoute ?? services.get(service ?? "") ?? everywhere ?? unknown;
+    return p === undefined ? undefined : [p.name, p];
+  };
+}
+
+/** Files that look alike and are for something else. */
+function otherKind(root: Place): string | undefined {
+  if (!isObject(root.node)) return "This isn't a decK file: it has no `plugins`";
+  if (get(root.node, "apiVersion") !== undefined && get(root.node, "kind") !== undefined) return "This is a manifest for Kubernetes, and Apiward reads decK files: a list of `plugins`, each with `name` and `config`";
+  if (get(root.node, "add-plugins") !== undefined) return "This file is for `deck file add-plugins`, which puts the plugins into Kong's configuration; write them as `plugins`, with `service` or `route`";
+  if (get(root.node, "patches") !== undefined) return "This file is for `deck file patch`; apply it to the description, and check the result";
+  if (get(root.node, "openapi") !== undefined || get(root.node, "swagger") !== undefined) return "This is an API description, not a decK file";
+  return undefined;
+}
+
+const TYPES: Readonly<Record<string, readonly [(n: Node) => boolean, string]>> = {
+  ...Object.fromEntries(["service", "route", "consumer", "consumer_group"].map((f) => [f, [(n: Node) => text(n) !== undefined, `must be a name, such as \`${f}: my-${f.replace("_", "-")}\``] as const])),
+  enabled: [(n) => n.kind === "scalar" && typeof n.value === "boolean", "must be true or false"],
+  config: [isObject, "must be an object"],
+  tags: [(n) => isArray(n) && n.items.every((i) => text(i) !== undefined), "must be a list of texts"],
+};
+
+/** Suggestions compare with every name, so not for thousands of mistakes. */
+const MAX_HINTS = 20;
+
+const file = rule(
+  "plugin-file",
+  "compliance",
+  "error",
+  "decK refuses a file that isn't written as it expects, and then nothing is deployed.",
+  "Write a list of `plugins`, each with a `name`, and optionally `config`, `service`, `route` and `enabled`.",
+  (api) => {
+    const { ctx } = api;
+    const files = deployed(api);
+    for (const root of files?.roots ?? []) {
+      const other = otherKind(root);
+      if (other !== undefined) {
+        say(ctx, root, other, ["kind", "add-plugins", "patches", "openapi", "swagger"].find((k) => get(root.node, k) !== undefined));
+        continue;
+      }
+      const version = child(root, "_format_version");
+      if (version !== undefined && !/^3\.\d+$/.test(text(version.node) ?? "")) say(ctx, version, 'decK can\'t put this file together with the API: `_format_version` must be "3.0", in quotes');
+      for (const e of entries(root.node)) {
+        if (DECK_FIELDS.has(e.key)) continue;
+        const [near = ""] = closest(e.key, DECK_FIELDS);
+        const typo = isClearTypo(e.key, near, DECK_FIELDS);
+        const fixes = (): Fix[] => [{ title: `Rename to "${near}"`, doc: root.doc, change: { rename: near, at: [e.key] }, safe: true }];
+        say(ctx, { ...root, pointer: [e.key], node: e.value }, `decK doesn't know "${e.key}", and refuses the file${typo ? `; did you mean "${near}"?` : ""}`, undefined, typo && get(root.node, near) === undefined ? fixes : undefined);
+      }
+      const services = child(root, "services");
+      if (services !== undefined && isArray(services.node)) {
+        services.node.items.forEach((node, i) => {
+          const name = text(get(node, "name"));
+          if (name !== undefined && files?.names.services.has(name)) say(ctx, { doc: root.doc, pointer: ["services", i, "name"], node: get(node, "name") as Node }, `decK already makes the service "${name}" from the description, and refuses it twice; move its plugins to \`plugins\`, with \`service: ${name}\``);
+        });
+      }
+      const list = child(root, "plugins");
+      if (list === undefined) continue;
+      if (!isArray(list.node)) {
+        say(ctx, list, "`plugins` must be a list, with a `-` before each plugin");
+        continue;
+      }
+      list.node.items.forEach((node, i) => {
+        const at: Place = { doc: root.doc, pointer: ["plugins", i], node };
+        if (!text(get(node, "name"))) say(ctx, at, "A plugin needs a `name`, such as `name: rate-limiting`");
+        for (const [field, [fits, what]] of Object.entries(TYPES)) {
+          const value = child(at, field);
+          if (value !== undefined && !fits(value.node)) say(ctx, value, `\`${field}\` ${what}`);
+        }
+      });
+    }
+  },
+);
+
+const scope = rule(
+  "plugin-scope",
+  "design",
+  "error",
+  "decK refuses a plugin for a service or route that it doesn't find. It makes their names from the description, with small letters and hyphens.",
+  "Use the name that decK makes: `deck file openapi2kong` shows it. Put the plugins of other APIs into a file of their own.",
+  (api) => {
+    const files = deployed(api);
+    if (files === undefined || !files.names.certain) return;
+    let hints = 0;
+    for (const p of files.plugins) {
+      for (const [kind, name, known] of [["service", p.service, files.names.services], ["route", p.route, files.names.routes]] as const) {
+        if (name === undefined || known.has(name) || (kind === "route" && findRoute(files.names, name) !== undefined)) continue;
+        const [near = "", ...more] = hints++ < MAX_HINTS ? closest(name, known.keys()) : [];
+        const at = child(p, kind) as Place;
+        const clear = near !== "" && more.length === 0;
+        const fixes = (): Fix[] => [{ title: `Change to "${near}"`, doc: at.doc, change: { set: near, at: at.pointer } }];
+        const only = kind === "service" && known.size === 1 ? `; it is called "${[...known.keys()][0]}"` : "";
+        say(api.ctx, at, `This API has no ${kind} "${name}" in Kong${clear ? `; did you mean "${near}"?` : only}`, undefined, clear ? fixes : undefined);
+      }
+      const service = p.route === undefined ? undefined : findRoute(files.names, p.route)?.service;
+      if (p.service !== undefined && service !== undefined && p.service !== service && files.names.services.has(p.service)) {
+        say(api.ctx, child(p, "service") as Place, `The route "${p.route}" belongs to the service "${service}", so this plugin never runs`);
+      }
+    }
+  },
+);
+
+const twice = rule(
+  "plugin-twice",
+  "design",
+  "error",
+  "A service, a route or all of Kong can have a plugin only once. decK refuses the second one.",
+  "Keep it in one place: in the description, or in the file.",
+  (api) => {
+    const files = deployed(api);
+    if (files === undefined) return;
+    const seen = new Set<string>();
+    for (const p of files.plugins) {
+      const key = JSON.stringify([p.name, p.service, p.route, text(get(p.node, "consumer")), text(get(p.node, "consumer_group"))]);
+      const at = child(p, "name") as Place;
+      if (seen.has(key)) {
+        say(api.ctx, at, `${p.name} is there twice for ${p.route !== undefined ? `the route "${p.route}"` : p.service !== undefined ? `the service "${p.service}"` : "everything"}, and decK refuses that`);
+        continue;
+      }
+      seen.add(key);
+      if (p.forSome || (p.service === undefined) === (p.route === undefined)) continue;
+      const route = p.route === undefined ? undefined : findRoute(files.names, p.route);
+      const levels = p.route === undefined ? files.names.services.get(p.service as string) : route?.levels;
+      if (levels?.some((l) => get(l.node, `x-kong-plugin-${p.name}`) !== undefined)) {
+        say(api.ctx, at, `The description has \`x-kong-plugin-${p.name}\` for ${route !== undefined ? label(route.operation) : `the service "${p.service}"`} already, and decK refuses a second one`);
+      }
+    }
+  },
+);
+
+const unchecked = rule(
+  "plugin-file-unchecked",
+  "governance",
+  "warn",
+  "Apiward reads the list `plugins` of the file. What the file says about services and routes of its own can change what happens in Kong, and isn't checked.",
+  "Move the plugins to `plugins`, with `service` or `route`. If it is for something else, waive this.",
+  (api) => {
+    for (const root of deployed(api)?.roots ?? []) {
+      if (otherKind(root) !== undefined) continue;
+      for (const key of ["services", "routes"]) {
+        const at = child(root, key);
+        if (at !== undefined && isArray(at.node) && at.node.items.length > 0) say(api.ctx, at, `\`${key}\` in this file isn't checked, only \`plugins\``);
+      }
+    }
+  },
+);
+
+export const fileRules: readonly Rule[] = [file, scope, twice, unchecked];

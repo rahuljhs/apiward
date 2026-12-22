@@ -238,6 +238,18 @@ test("an API with a rule set gets its rules, also after the configuration change
   await e.stop();
 });
 
+test("a decK file that an API names is checked as it is edited", async () => {
+  const text = SPEC.replace(/^servers:.*\n(?: .*\n)*/m, "");
+  const dir = folder({ ".apiward.yaml": "extends: [apiward:kong]\napis:\n  shop: { entry: openapi.yaml, kong: [plugins.yaml] }\n", "openapi.yaml": text, "schemas.yaml": SCHEMAS, "plugins.yaml": "plugins: []\n" });
+  const e = new Editor();
+  await e.start();
+  const plugins = url(dir, "plugins.yaml");
+  e.open(plugins, "plugins:\n  - name: rate-limitng\n");
+  const codes = () => (e.diagnostics.get(plugins) ?? []).map((d) => d.code);
+  await e.until(() => codes().includes("kong/plugin-name"), "the mistake in the file");
+  await e.stop();
+});
+
 test("closing a file while it is being checked leaves nothing behind", async () => {
   const text = SPEC.replace("description: OK", "descriptio: OK");
   const dir = folder({ ".apiward.yaml": CONFIG, "openapi.yaml": text, "schemas.yaml": SCHEMAS });

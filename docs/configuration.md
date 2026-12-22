@@ -53,6 +53,7 @@ Each API has:
 |---|---|
 | `entry` | The main file of an OpenAPI description. Files it refers to are included |
 | `files` | For GraphQL: the schema files. Use `entry` or `files`, not both |
+| `kong` | [decK files](kong.md#plugins-in-a-file-of-their-own) with this API's plugins, such as `[kong/plugins.yaml]`. `apiward:kong` reads them with the description |
 | `format` | `openapi` or `graphql`. Usually detected |
 | `rules` | Severities for this API only |
 | `ruleset` | The [rule set](#rule-sets) for this API, instead of the rules above |

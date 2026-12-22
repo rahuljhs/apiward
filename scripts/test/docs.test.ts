@@ -74,6 +74,7 @@ describe("docs: examples", () => {
         const put = (path: string, text: string) => (mkdirSync(dirname(join(at, path)), { recursive: true }), writeFileSync(join(at, path), text));
         put(".apiward.yaml", /^apis:/m.test(block) ? block : `${block}apis: { bookshop: { entry: openapi.yaml } }\n`);
         for (const [, entry] of block.matchAll(/entry: ([\w./-]+)/g)) put(entry as string, spec("summary: s"));
+        for (const [, plugins] of block.matchAll(/kong: \[([\w./-]+)\]/g)) put(plugins as string, blocks(read("docs/kong.md"), "yaml").find((b) => b.startsWith("# kong/plugins.yaml"))!);
         for (const [, glob] of block.matchAll(/files: \["([^"]+)"\]/g)) put((glob as string).replace("**/*", "a"), '"""Q"""\ntype Query { a: Int }\n');
         put("openapi.yaml", spec("summary: s"));
         put("fixtures/good.yaml", spec("summary: s"));

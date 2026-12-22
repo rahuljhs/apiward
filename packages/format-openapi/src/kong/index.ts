@@ -2,7 +2,8 @@ import { at as nodeAt, closest, decodePointer, get, getEntry, isArray, isClearTy
 import type { Family } from "../types.ts";
 import { child, entries, follow, label, nearest, plural, pluginsOf, routeName, rule, say, scopes, text, type Api, type Operation, type Place } from "./api.ts";
 import { endlessCircles } from "./circular.ts";
-import { DEFAULTS, isLogin, PLUGIN_FIELDS, PLUGINS, slug } from "./names.ts";
+import { DEFAULTS, FILE_PLUGIN_FIELDS, isLogin, PLUGIN_FIELDS, PLUGINS, slug } from "./names.ts";
+import { deployed, fileLogins, fileRules } from "./plugin-file.ts";
 
 /**
  * `apiward:kong`: what `deck file openapi2kong` and Kong refuse ("error"), and what they accept but
@@ -167,13 +168,14 @@ const security = rule(
   "security",
   "warn",
   "Kong ignores `security`. An operation that asks for an API key in the description is open to everyone in Kong, unless a plugin checks it.",
-  "Add the plugin that checks it, such as `x-kong-plugin-key-auth`, `x-kong-plugin-jwt` or `x-kong-plugin-openid-connect`. If the backend checks it itself, turn the rule off or waive it.",
+  "Add the plugin that checks it, such as `x-kong-plugin-key-auth` or `x-kong-plugin-openid-connect`, or name the decK file that has it under `kong` in the config. If the backend checks it itself, turn the rule off or waive it.",
   (api) => {
+    const inFiles = fileLogins(api);
     const open = new Map<Node, { at: Place; schemes: string[]; operations: Operation[] }>();
     const closed = new Map<Node, { at: Place; name: string; operations: Operation[] }>();
     for (const o of api.operations) {
       const at = child(o, "security") ?? child(api.root, "security");
-      const login = [...pluginsOf(api, o)].find(([name]) => isLogin(name));
+      const login = [...pluginsOf(api, o)].find(([name]) => isLogin(name)) ?? inFiles(o);
       const options = isArray(at?.node) ? at.node.items.map((n) => entries(n).map((e) => e.key)) : [];
       const needed = options.length > 0 && options.every((names) => names.length > 0);
       if (needed && login === undefined) {
@@ -258,6 +260,18 @@ function known(key: string): string | undefined {
   return more.length === 0 && (near === `x-kong-${rest}` || isClearTypo(`x-kong-${rest}`, near)) ? near : undefined;
 }
 
+function unknownFields(ctx: RuleContext, target: Place, fields: ReadonlySet<string>, what: string, plugin: boolean): void {
+  for (const f of entries(target.node)) {
+    if (fields.has(f.key) || f.key === "$ref") continue;
+    const field = { doc: target.doc, pointer: [...target.pointer, f.key], node: f.value };
+    const [near = ""] = closest(f.key, fields);
+    const typo = isClearTypo(f.key, near, fields);
+    const hint = typo ? `; did you mean "${near}"?` : plugin ? "; a plugin's own settings go inside `config`" : "";
+    const fixes = (): Fix[] => [{ title: `Rename to "${near}"`, doc: field.doc, change: { rename: near, at: field.pointer }, safe: true }];
+    say(ctx, field, `${what} has no field "${f.key}", and Kong refuses it${hint}`, f.key, typo && get(target.node, near) === undefined ? fixes : undefined);
+  }
+}
+
 const settings = rule(
   "settings",
   "design",
@@ -286,19 +300,20 @@ const settings = rule(
           say(ctx, ref ?? at, `There is nothing at ${text(get(target.node, "$ref")) ?? "this reference"}`);
           continue;
         }
-        for (const f of entries(target.node)) {
-          if (fields.has(f.key) || f.key === "$ref") continue;
-          const field = { doc: target.doc, pointer: [...target.pointer, f.key], node: f.value };
-          const [near = ""] = closest(f.key, fields);
-          const typo = isClearTypo(f.key, near, fields);
-          const hint = typo ? `; did you mean "${near}"?` : plugin !== undefined ? "; a plugin's own settings go inside `config`" : "";
-          const fixes = (): Fix[] => [{ title: `Rename to "${near}"`, doc: field.doc, change: { rename: near, at: field.pointer }, safe: true }];
-          say(ctx, field, `\`${e.key}\` has no field "${f.key}", and Kong refuses it${hint}`, f.key, typo && get(target.node, near) === undefined ? fixes : undefined);
-        }
+        unknownFields(ctx, target, fields, `\`${e.key}\``, plugin !== undefined);
       }
     }
+    for (const p of deployed(api)?.plugins ?? []) unknownFields(ctx, p, FILE_PLUGIN_FIELDS, `The plugin ${p.name}`, true);
   },
 );
+
+/** Kong's plugin that a misspelled name stands for. */
+function meantPlugin(name: string): string | undefined {
+  if (PLUGINS.has(name)) return undefined;
+  const plain = name.replaceAll("_", "-");
+  const [near = "", ...more] = PLUGINS.has(plain) ? [plain] : closest(name, PLUGINS);
+  return more.length === 0 && (near === plain || isClearTypo(name, near, PLUGINS)) ? near : undefined;
+}
 
 const pluginName = rule(
   "plugin-name",
@@ -311,15 +326,20 @@ const pluginName = rule(
       for (const e of entries(p.node)) {
         if (!e.key.startsWith("x-kong-plugin-")) continue;
         const name = e.key.slice(14);
-        if (PLUGINS.has(name)) continue;
-        const plain = name.replaceAll("_", "-");
-        const [near = "", ...more] = PLUGINS.has(plain) ? [plain] : closest(name, PLUGINS);
-        if (more.length > 0 || !(near === plain || isClearTypo(name, near, PLUGINS))) continue;
+        const near = meantPlugin(name);
+        if (near === undefined) continue;
         const at = { doc: p.doc, pointer: [...p.pointer, e.key], node: e.value };
         const full = `x-kong-plugin-${near}`;
         const fixes = (): Fix[] => [{ title: `Rename to "${full}"`, doc: at.doc, change: { rename: full, at: at.pointer }, safe: true }];
         say(api.ctx, at, `Kong has no plugin "${name}"; did you mean "${near}"?`, e.key, get(p.node, full) === undefined ? fixes : undefined);
       }
+    }
+    for (const p of deployed(api)?.plugins ?? []) {
+      const near = meantPlugin(p.name);
+      const at = child(p, "name");
+      if (near === undefined || at === undefined) continue;
+      const fixes = (): Fix[] => [{ title: `Change to "${near}"`, doc: at.doc, change: { set: near, at: at.pointer }, safe: true }];
+      say(api.ctx, at, `Kong has no plugin "${p.name}"; did you mean "${near}"?`, undefined, fixes);
     }
   },
 );
@@ -404,7 +424,7 @@ const parameterNames = rule(
   },
 );
 
-const RULES: readonly Rule[] = [pathsRequired, bundled, circular, server, oneServer, security, extensions, settings, pluginName, tags, stripPath, routeNames, parameterNames];
+const RULES: readonly Rule[] = [pathsRequired, bundled, circular, server, oneServer, security, extensions, settings, pluginName, tags, stripPath, routeNames, parameterNames, ...fileRules];
 
 /** The `apiward:kong` rules. Nothing else matters as long as decK can't read the description. */
 export function kongRules(family: Family): readonly Rule[] {

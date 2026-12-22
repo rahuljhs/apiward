@@ -102,6 +102,8 @@ export interface Placed {
   /** Names of the route and its service. Undefined without a title: decK then makes one up. */
   readonly route: string | undefined;
   readonly service: string | undefined;
+  /** How many more routes there are, `<route>_0` and so on: one for each value of a required header with an `enum`. */
+  readonly variants: number;
   /** The levels whose plugins end up on the service, and on the route. */
   readonly onService: readonly Place[];
   readonly onRoute: readonly Place[];
@@ -121,23 +123,50 @@ function pathName(o: Operation): string {
 
 /** The name of the API's service, which all other names begin with. */
 export function apiName(api: Api): string | undefined {
-  const name = text(get(api.root.node, "x-kong-name")) || text(get(get(api.root.node, "info"), "title")) || undefined;
+  const own = get(api.root.node, "x-kong-name");
+  const name = (own?.kind === "scalar" && typeof own.value === "number" ? String(own.value) : text(own)) || text(get(get(api.root.node, "info"), "title")) || undefined;
   return name === undefined ? undefined : slug(name);
 }
 
 /** A path or an operation gets a service of its own when it says something about it. */
-function hasService(p: Place): boolean {
+export function hasService(p: Place): boolean {
   const servers = get(p.node, "servers");
   return (isArray(servers) && servers.items.length > 0) || get(p.node, "x-kong-service-defaults") !== undefined || get(p.node, "x-kong-upstream-defaults") !== undefined;
+}
+
+/** The service that a path with one of its own gets. */
+export function pathService(api: Api, o: Operation): string | undefined {
+  const base = apiName(api);
+  return base === undefined || !hasService(o.item) ? undefined : `${base}_${pathName(o)}`;
+}
+
+function variantsOf(api: Api, o: Operation): number {
+  const sizes = new Map<string, number>();
+  for (const level of [o.item, o]) {
+    const list = child(level, "parameters");
+    if (list === undefined || !isArray(list.node)) continue;
+    list.node.items.forEach((node, i) => {
+      const p = follow(api.ctx, { doc: list.doc, pointer: [...list.pointer, i], node });
+      const name = text(get(p.node, "name"));
+      if (name === undefined || text(get(p.node, "in")) !== "header") return;
+      const required = get(p.node, "required");
+      const schema = child(p, "schema");
+      const values = schema === undefined ? undefined : get(follow(api.ctx, schema).node, "enum");
+      sizes.set(name, required?.kind === "scalar" && required.value === true && isArray(values) ? values.items.length : 0);
+    });
+  }
+  const used = [...sizes.values()].filter((n) => n > 0);
+  return used.length === 0 ? 0 : used.reduce((a, b) => a * b, 1);
 }
 
 export function placeOf(api: Api, o: Operation): Placed {
   const base = apiName(api);
   const named = (name: string) => (base === undefined ? undefined : `${base}_${name}`);
   const route = named(routeName(o));
-  if (hasService(o)) return { route, service: route, onService: [], onRoute: [api.root, o.item, o] };
-  if (hasService(o.item)) return { route, service: named(pathName(o)), onService: [api.root, o.item], onRoute: [o] };
-  return { route, service: base, onService: [api.root], onRoute: [o.item, o] };
+  const variants = variantsOf(api, o);
+  if (hasService(o)) return { route, variants, service: route, onService: [], onRoute: [api.root, o.item, o] };
+  if (hasService(o.item)) return { route, variants, service: named(pathName(o)), onService: [api.root, o.item], onRoute: [o] };
+  return { route, variants, service: base, onService: [api.root], onRoute: [o.item, o] };
 }
 
 /** The plugins in the given levels that are on. The same one on a later level replaces it. */

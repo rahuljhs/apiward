@@ -12,7 +12,48 @@ They are for the description that decK gets, with its `x-kong-…` extensions. [
 - An **error** means that decK or Kong refuses it, or that it can't work.
 - A **warning** means that Kong accepts it, and ignores or changes something.
 
-Each rule was tested with decK 1.71 and Kong 3.9: more than 100 small descriptions went through both, and Apiward's tests compare the rules with what happened.
+Each rule was tested with decK 1.71 and Kong 3.9: more than 200 small descriptions and plugin files went through both, and Apiward's tests compare the rules with what happened.
+
+## Plugins in a file of their own
+
+Plugins don't have to be in the description. A decK file can have them, as Kong's documentation shows for [each plugin](https://developer.konghq.com/gateway/entities/plugin/). Name the file next to the API:
+
+```yaml
+# .apiward.yaml
+extends: [apiward:recommended, apiward:kong]
+apis:
+  orders:
+    entry: openapi.yaml
+    kong: [kong/plugins.yaml]
+```
+
+```yaml
+# kong/plugins.yaml
+_format_version: "3.0"
+plugins:
+  - name: key-auth                 # for everything
+  - name: rate-limiting
+    service: orders                # for this API
+    config: { minute: 60, policy: local }
+  - name: request-size-limiting
+    route: orders_createorder      # for one operation
+    config: { allowed_payload_size: 1 }
+```
+
+The rules then see both: a login in the file counts as one, and a mistake in the file is reported there. They read it as it is after `deck file merge`:
+
+```bash
+deck file openapi2kong -s openapi.yaml -o api.yaml
+deck file merge api.yaml kong/plugins.yaml -o kong.yaml
+```
+
+- **Names:** the service is called like the title of the API, and a route like the service and the `operationId`, or else the path and the method, in small letters: `orders_createorder`, `orders_orders-id_get`. `x-kong-name` changes that.
+- **Several files** can be listed, such as one with plugins for all APIs and one for this API.
+- **A file can have JSON** instead of YAML.
+- **Rules of your own** see only the description. For one such as "every API needs a rate limit", keep that plugin in the description, or [add it with `deck file patch`](gateways.md#in-the-pipeline-with-kong) and check the result.
+- Kubernetes manifests (`kind: KongPlugin`) and files for `deck file add-plugins` aren't supported, and an error says so.
+
+The [service](service.md#kongs-plugins) takes the files in the request.
 
 ## Errors
 
@@ -63,6 +104,18 @@ decK names routes after the `operationId`, or else the path, with small letters 
 
 Path parameters become names in a regular expression. `{order-id}` and `{order_id}` in one path become the same name, and `{1st}` starts with a digit.
 
+### kong/plugin-file
+
+decK refuses the file with plugins: a field it doesn't know, `plugins` that isn't a list, a plugin without a `name`, `service: { name: orders }` instead of `service: orders`, or a `_format_version` that isn't `"3.0"` in quotes.
+
+### kong/plugin-scope
+
+A plugin in a file is for a `service` or `route` that this API doesn't have. decK then stops. `deck file openapi2kong` shows the names. Titles in other scripts than Latin aren't checked, because decK writes them in Latin letters.
+
+### kong/plugin-twice
+
+The same plugin is there twice for a service, a route or everything, in the files or in a file and the description. decK refuses that, also if one of them is off or has another `instance_name`. The same plugin for a service and for one of its routes is fine: Kong uses the one of the route.
+
 ## Warnings
 
 ### kong/security-enforced
@@ -70,6 +123,8 @@ Path parameters become names in a regular expression. `{order-id}` and `{order_i
 Kong ignores `security`. Without a plugin that checks the login, such as `x-kong-plugin-key-auth`, `-jwt` or `-openid-connect`, Kong lets every request through to the backend. If the backend checks it, turn the rule off or [waive](configuration.md#waivers) it.
 
 A plugin counts as a login if its name says so (`auth`, `jwt`, `oidc`, …), also when it is your own. A scheme of type `openIdConnect` with `x-kong-security-openid-connect` is fine too: decK makes a plugin of it with `--generate-security`.
+
+A plugin with `enabled: false` on an operation doesn't make it public when the API has the same plugin: Kong then uses that one. A required header with an `enum` gives an operation several routes, such as `orders_list_0`, and a plugin in a file that is only for `orders_list` leaves the others open.
 
 The rule works the other way around as well: Kong asks for a login, but the description doesn't say so.
 
@@ -80,6 +135,10 @@ Kong makes a load balancer of all the entries in `servers`. With a production an
 ### kong/extension-ignored
 
 Kong doesn't know the name, such as `x-kong-rate-limiting` instead of `x-kong-plugin-rate-limiting`, or it doesn't look in this place. It reads its extensions in the document itself, in a path and in an operation, and `x-kong-tags` only in the document.
+
+### kong/plugin-file-unchecked
+
+The file has `services` or `routes` of its own. Apiward reads only `plugins`, so what they change isn't checked.
 
 ### kong/strip-path
 

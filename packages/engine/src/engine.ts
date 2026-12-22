@@ -12,6 +12,8 @@ export interface ApiSpec {
   readonly entry?: string;
   /** URIs of every file of a file-set API (GraphQL); used instead of `entry`. */
   readonly files?: readonly string[];
+  /** URIs of files that are deployed with the API and that optional packs read too, such as Kong's plugins. Needs `entry`. */
+  readonly companions?: readonly string[];
   /** Format pack ID; auto-detected when omitted. */
   readonly format?: string;
   /** Per-API severity overrides (FR-RU-4), on top of CheckOptions.overrides. */
@@ -117,11 +119,26 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
   if (api.files !== undefined && pack.assembleFiles === undefined) {
     return { api: api.id, issues: [], toolErrors: [`${pack.id} APIs need an entry file, not a file list`], stats: empty };
   }
-  const graph =
+  const assembled =
     api.files !== undefined && pack.assembleFiles !== undefined
       ? await pack.assembleFiles(api.files, options.host)
       : await pack.assemble(first, options.host);
   const reporter = new Reporter(api.id, pack.id, options.root);
+  const companions: Document[] = [];
+  let unreadable = false;
+  for (const uri of new Set(api.companions)) {
+    let text: string;
+    try {
+      text = await options.host.readText(uri);
+    } catch (err) {
+      return { api: api.id, format: pack.id, issues: [], toolErrors: [err instanceof HostError && err.code === "not-found" ? `file not found: ${uri}` : `${uri} can't be read`], stats: empty };
+    }
+    const { doc, diagnostics } = pack.parse(text, uri);
+    for (const d of diagnostics) reporter.diagnostic(d, doc, text);
+    if (doc === undefined) unreadable = true;
+    else companions.push(doc);
+  }
+  const graph: ApiGraph = companions.length > 0 ? { ...assembled, companions } : assembled;
   for (const d of graph.diagnostics) {
     // A file with a syntax error has no document, but its text is needed to say where the error is
     const text = graph.documents.has(d.uri) ? undefined : await options.host.readText(d.uri).catch(() => "");
@@ -155,6 +172,9 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
     );
     return { ...base, version, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } };
   }
+
+  // Without what is in the file, the rules that need it would report what isn't wrong
+  if (unreadable) return { ...base, version, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } };
 
   const recommended = options.recommended === true ? (pack.recommended?.(version) ?? []) : [];
   const optional = [...new Set(options.optional ?? [])].flatMap((name) => pack.optional?.[name]?.(version) ?? []);

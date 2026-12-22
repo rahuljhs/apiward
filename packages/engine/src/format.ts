@@ -43,6 +43,8 @@ export interface ApiGraph {
    * root type. Omitted for entry-plus-references formats, where only `entry` is.
    */
   readonly roots?: readonly Document[];
+  /** Other files that are deployed with the API, such as Kong's plugins. Only optional packs look at them. */
+  readonly companions?: readonly Document[];
   /** Resolve a reference string found in `from`. Undefined if it can't be resolved. */
   resolve(from: Document, ref: string): Target | undefined;
 }

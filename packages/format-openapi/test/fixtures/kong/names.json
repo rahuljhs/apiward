@@ -1,0 +1,780 @@
+{
+  "ok": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "v31": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "v32": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "noServers": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "emptyServers": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "relServer": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "serverVarNoDefault": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "serverPath": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "serverPathSlash": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "multiProtocol": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "wsServer": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "emptyPaths": {
+    "orders": []
+  },
+  "apiKey": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "oidc": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "nameNotString": {
+    "5": [
+      "5_list"
+    ]
+  },
+  "namesEqual": {
+    "orders": [
+      "orders_a_same",
+      "orders_b_same"
+    ]
+  },
+  "pathNamesEqual": {
+    "orders": [
+      "orders_same_get",
+      "orders_same_get"
+    ]
+  },
+  "opIdsCollide": {
+    "orders": [
+      "orders_get-orders",
+      "orders_get-orders"
+    ]
+  },
+  "opIdsCase": {
+    "orders": [
+      "orders_getorders",
+      "orders_getorders"
+    ]
+  },
+  "opIdsSame": {
+    "orders": [
+      "orders_x",
+      "orders_x"
+    ]
+  },
+  "noOpIds": {
+    "orders": [
+      "orders_a-b_get",
+      "orders_a-b_get",
+      "orders_a-b_get"
+    ]
+  },
+  "tagsString": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "tagsSpace": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "tagsOnOp": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "pluginTypo": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "extTypo": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "pluginBadConfig": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "pluginNoLimit": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "pluginFlat": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "pluginEmpty": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "pluginNameField": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "pluginUnderscore": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "pluginUpper": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "stripPath": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "regexPrio": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "routeDefaultsBad": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "routeDefaultsPaths": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "svcBad": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "svcBadType": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "upBad": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "upOk": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "param33": {
+    "orders": [
+      "orders_a-pppppppppppppppppppppppppppppppppppppppp_get"
+    ]
+  },
+  "paramDash": {
+    "orders": [
+      "orders_a-order-id_get"
+    ]
+  },
+  "paramDigit": {
+    "orders": [
+      "orders_a-1st_get"
+    ]
+  },
+  "paramCollide": {
+    "orders": [
+      "orders_a-order-id-order-id_get"
+    ]
+  },
+  "paramPartial": {
+    "orders": [
+      "orders_a-x-json_get"
+    ]
+  },
+  "pathDot": {
+    "orders": [
+      "orders_a-b-c-d_get"
+    ]
+  },
+  "pathColon": {
+    "orders": [
+      "orders_a-batch_get"
+    ]
+  },
+  "pathSlash": {
+    "orders": [
+      "orders_a~_get"
+    ]
+  },
+  "pathParen": {
+    "orders": [
+      "orders_a-b_get",
+      "orders_items-id_get"
+    ]
+  },
+  "trace": {
+    "orders": [
+      "orders_a_trace"
+    ]
+  },
+  "options": {
+    "orders": [
+      "orders_a_options"
+    ]
+  },
+  "query32": {
+    "orders": [
+      "orders_a_copy",
+      "orders_a_get",
+      "orders_a_query"
+    ]
+  },
+  "headerEnum": {
+    "orders": [
+      "orders_list",
+      "orders_list_0",
+      "orders_list_1"
+    ]
+  },
+  "headerEnumTwo": {
+    "orders": [
+      "orders_list",
+      "orders_list_0",
+      "orders_list_1",
+      "orders_list_10",
+      "orders_list_100",
+      "orders_list_1000",
+      "orders_list_1001",
+      "orders_list_1002",
+      "orders_list_1003",
+      "orders_list_1004",
+      "orders_list_1005",
+      "orders_list_1006",
+      "orders_list_1007",
+      "orders_list_1008",
+      "orders_list_1009",
+      "orders_list_101",
+      "orders_list_1010",
+      "orders_list_1011",
+      "orders_list_1012",
+      "orders_list_1013"
+    ]
+  },
+  "pathRef": {
+    "orders": [
+      "orders_a_get"
+    ]
+  },
+  "pathRef31": {
+    "orders": [
+      "orders_a_get"
+    ]
+  },
+  "circularOk": {
+    "orders": [
+      "orders_add"
+    ]
+  },
+  "pluginOnResponse": {
+    "orders": [
+      "orders_a_get"
+    ]
+  },
+  "pluginInInfo": {
+    "o": [
+      "o_list"
+    ]
+  },
+  "pluginInTag": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "pluginRef": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "noTitle": {
+    "<any>": [
+      "<any>_list"
+    ]
+  },
+  "titleNonAscii": {
+    "bucher-mehr": [
+      "bucher-mehr_list"
+    ]
+  },
+  "titleEmoji": {
+    "zhu-wen": [
+      "zhu-wen_list"
+    ]
+  },
+  "opServer": {
+    "orders": [],
+    "orders_list": [
+      "orders_list"
+    ]
+  },
+  "deprecated": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "hostDefault": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "urlDefault": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "upTargets": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "slashServer": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "protoRel": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "ftp": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "grpc": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "query": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "emptyPathServers": {
+    "orders": [
+      "orders_a_get"
+    ]
+  },
+  "pathServers": {
+    "orders_a": [
+      "orders_a_get"
+    ]
+  },
+  "tagSpace": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "tagSlash": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "tagComma": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "tagMap": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "tagStr": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "pluginOnWebhook": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "pluginTopLevel": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "pluginX": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "routeRef": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "routeAll": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "svcAll": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "svcUrl": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "dotNames": {
+    "orders": [
+      "orders_v1-list",
+      "orders_v1-list",
+      "orders_v1-list"
+    ]
+  },
+  "uni": {
+    "orders": [
+      "orders_a-and-b",
+      "orders_a-b",
+      "orders_a-b",
+      "orders_a-b",
+      "orders_a-b",
+      "orders_a-b-c",
+      "orders_grosse",
+      "orders_grosse"
+    ]
+  },
+  "mixNames": {
+    "orders": [
+      "orders_a-b_get",
+      "orders_a-b_get",
+      "orders_get",
+      "orders_id_get",
+      "orders_pn_get",
+      "orders_q~_get",
+      "orders_y-get",
+      "orders_y_nm",
+      "orders_z",
+      "orders_~_get"
+    ]
+  },
+  "nameOp": {
+    "orders": [
+      "orders_a_n1"
+    ]
+  },
+  "paramCase": {
+    "orders": [
+      "orders_a-id-id_get"
+    ]
+  },
+  "paramDot": {
+    "orders": [
+      "orders_a-x-y-x-z_get"
+    ]
+  },
+  "paramUnder": {
+    "orders": [
+      "orders_a-x-e_get"
+    ]
+  },
+  "param127": {
+    "orders": [
+      "orders_a-ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp_get"
+    ]
+  },
+  "pathBrace": {
+    "orders": [
+      "orders_a-b-c-d_get",
+      "orders_a-b_get"
+    ]
+  },
+  "kongKey": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "secExt": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "serverAngle": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "serverQuote": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "serverUnderscore": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "serverPort": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "serverIpv6": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "serverUnicode": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "serverUser": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "refFileInExample": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "refFileInExampleValue": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "refFileAsProperty": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "refNowhereInExample": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "refNowhereInExampleValue": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "refNowhereAsProperty": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "noCircle1": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "noCircle2": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "noCircle3": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "noCircle4": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "noCircle5": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "noCircle6": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "noCircle7": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "noCircle8": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "noCircle9": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "noCircle10": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "noCircle11": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "noCircle12": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "noCircle13": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "noCircle14": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "noCircle15": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "noCircle16": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "circularThroughChoice": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "refInExampleList": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "refInSchemaExampleDeep": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "refInExtensionExample": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "secondServerRelative": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "secondServerFtp": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "secondServerPort": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "secondServerAngle": {
+    "orders": [
+      "orders_list"
+    ]
+  },
+  "namesOfServices": {
+    "t": [
+      "t_en_get",
+      "t_no_get",
+      "t_x_get",
+      "t_x~_get",
+      "t_~_get"
+    ],
+    "t_both": [],
+    "t_both_get": [
+      "t_both_get"
+    ],
+    "t_def": [],
+    "t_def_get": [
+      "t_def_get"
+    ],
+    "t_path-name": [
+      "t_path-name_get",
+      "t_path-name_op-name"
+    ],
+    "t_os_get": [
+      "t_os_get"
+    ],
+    "t_os_own": [
+      "t_os_own"
+    ],
+    "t_putos": [
+      "t_putos"
+    ],
+    "t_ps": [
+      "t_ps_get",
+      "t_putps"
+    ]
+  },
+  "namesFromKongName": {
+    "my-shop": [
+      "my-shop_a_get"
+    ]
+  },
+  "namesEmptyKongName": {
+    "t": [
+      "t_a_get"
+    ]
+  }
+}
