@@ -1,6 +1,6 @@
 import { at as nodeAt, closest, decodePointer, get, getEntry, isArray, isClearTypo, isObject, isString, type Fix, type Node, type Rule, type RuleContext } from "@apiward/engine";
 import type { Family } from "../types.ts";
-import { child, entries, follow, label, nearest, loginOf, plural, routeName, rule, say, scopes, text, type Api, type Operation, type Place } from "./api.ts";
+import { child, entries, follow, label, nearest, loginOf, plural, routeName, routeSource, rule, say, scopes, text, type Api, type Operation, type Place } from "./api.ts";
 import { endlessCircles, type Circles } from "./circular.ts";
 import { DEFAULTS, FILE_PLUGIN_FIELDS, PLUGIN_FIELDS, PLUGINS, slug } from "./names.ts";
 import { deployed, fileLogins, fileRules, isFilledIn } from "./plugin-file.ts";
@@ -415,7 +415,7 @@ const routeNames = rule(
         continue;
       }
       const at = (own !== undefined ? child(o, "x-kong-name") : undefined) ?? child(o, "operationId") ?? o;
-      say(api.ctx, at, `${label(first)} and ${label(o)} get the same route name in Kong ("…_${name}"), which refuses that`);
+      say(api.ctx, at, `${label(first)} and ${label(o)} get the same route name in Kong ("…_${name}"), which refuses that`, undefined, undefined, `. decK makes it from ${[...new Set([routeSource(first), routeSource(o)])].join(", and from ")}`);
     }
   },
 );

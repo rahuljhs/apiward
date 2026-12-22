@@ -84,7 +84,7 @@ function operations(ctx: RuleContext, root: Place): Operation[] {
 export const label = (o: Operation) => `${o.method} ${o.path}`;
 export const text = (n: Node | undefined) => (isString(n) ? n.value : undefined);
 export const entries = (n: Node | undefined) => (isObject(n) ? n.entries : []);
-export const say = (ctx: RuleContext, p: Place, message: string, keyOf?: string, fixes?: () => readonly Fix[]) => ctx.reportAt(p.doc, p.pointer, p.node, message, keyOf, fixes);
+export const say = (ctx: RuleContext, p: Place, message: string, keyOf?: string, fixes?: () => readonly Fix[], detail?: string) => ctx.reportAt(p.doc, p.pointer, p.node, message, keyOf, fixes, detail);
 
 /** Every place where Kong reads its extensions. A path item that is used twice comes once. */
 export function scopes(api: Api): Place[] {
@@ -170,6 +170,23 @@ export function nameText(api: Api): string | undefined {
   const own = get(api.root.node, "x-kong-name");
   return (own?.kind === "scalar" && typeof own.value === "number" ? String(own.value) : text(own)) || text(get(get(api.root.node, "info"), "title")) || undefined;
 }
+
+/** Where decK takes the API's name from. */
+export const apiSource = (api: Api): string => {
+  const own = get(api.root.node, "x-kong-name");
+  return text(own) || (own?.kind === "scalar" && typeof own.value === "number") ? "the API's `x-kong-name`" : "`info.title`";
+};
+
+const ofPath = (o: Operation) => (kongName(o.item.node) === undefined ? "the path" : "the path's `x-kong-name`");
+
+/** Where decK takes the part of a route's name after the API's from. As in `routeName`. */
+export function routeSource(o: Operation): string {
+  if (kongName(o.node) !== undefined) return `${ofPath(o)} and the operation's \`x-kong-name\``;
+  return text(get(o.node, "operationId")) ? "the `operationId`" : `${ofPath(o)} and the method`;
+}
+
+export const pathSource = (api: Api, o: Operation): string => `${apiSource(api)} and ${ofPath(o)}`;
+export const fullRouteSource = (api: Api, o: Operation): string => `${apiSource(api)} and ${routeSource(o)}`.replace(/ and (?=.* and )/, ", ");
 
 /** A path or an operation gets a service of its own when it says something about it. */
 const hasService = (api: Api, p: Place): boolean => once(api, "service", p.node, () => saysService(p));

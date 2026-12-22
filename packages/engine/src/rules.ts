@@ -67,8 +67,11 @@ export interface RuleContext {
   readonly graph: ApiGraph;
   /** Report an issue at the current visit (or at a node under it). */
   report(visit: Visit, report: Report): void;
-  /** Report an issue at a specific document location. */
-  reportAt(doc: Document, pointer: readonly PointerSegment[], node: Node, message: string, keyOf?: string, fixes?: () => readonly Fix[]): void;
+  /**
+   * Report an issue at a specific document location. `detail` is shown after the message but isn't part of the
+   * fingerprint: for what helps to understand the problem and can change while it stays the same one.
+   */
+  reportAt(doc: Document, pointer: readonly PointerSegment[], node: Node, message: string, keyOf?: string, fixes?: () => readonly Fix[], detail?: string): void;
   /** Resolve a reference node (e.g. `{ $ref }`) to its target, if possible. */
   resolve(doc: Document, node: Node): Target | undefined;
   /** Resolve a named definition (GraphQL type name, OpenAPI component name); undefined if the format has none. */

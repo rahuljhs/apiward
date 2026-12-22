@@ -147,7 +147,7 @@ When `--base <ref>` is given, the host provides the files at that revision (e.g.
 
 ### 3.7 Baseline and waivers
 
-- **Fingerprint** = rule ID + API ID + JSON pointer of the nearest semantic node (e.g. `/paths/~1orders/post/responses`) + a normalized hash of the message arguments. Line numbers are never part of the fingerprint, so unrelated edits don't invalidate a baseline (FR-BL-3).
+- **Fingerprint** = rule ID + API ID + JSON pointer of the nearest semantic node (e.g. `/paths/~1orders/post/responses`) + a normalized hash of the message arguments. Line numbers are never part of the fingerprint, nor is the `detail` that a rule adds to its message, so unrelated edits don't invalidate a baseline (FR-BL-3).
 - Waivers match on the same fingerprint, or on a JSON pointer prefix for inline `x-apiward-waive`.
 
 ### 3.8 Report

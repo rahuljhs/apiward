@@ -68,7 +68,7 @@ function cmp(a: string, b: string): number {
 }
 
 /**
- * Stable fingerprint (architecture §3.7): rule + API + pointer + message.
+ * Stable fingerprint (architecture §3.7): rule + API + pointer + message, without the detail that a rule adds to it.
  * Never includes line numbers, so unrelated edits don't change it.
  * FNV-1a, 64-bit, hex: deterministic and dependency-free.
  */
