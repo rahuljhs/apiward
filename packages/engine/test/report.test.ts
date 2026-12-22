@@ -93,6 +93,9 @@ describe("sarif report", () => {
     assert.deepEqual(first.locations[0].physicalLocation.region, { startLine: 12, startColumn: 5, endLine: 12, endColumn: 20 });
     assert.deepEqual(first.partialFingerprints, { "apiward/v1": "00000000000000aa" });
     assert.equal(run.originalUriBaseIds["%SRCROOT%"].uri, root);
+    assert.equal(run.invocations, undefined);
+    const partly = JSON.parse(formatSarif(result, { toolVersion: "0.1.0", root, notChecked: ["No plugins"] }));
+    assert.deepEqual(partly.runs[0].invocations, [{ executionSuccessful: true, toolExecutionNotifications: [{ level: "warning", message: { text: "No plugins" } }] }]);
   });
 
   it("keeps absolute URIs outside the root", () => {

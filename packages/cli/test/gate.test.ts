@@ -132,6 +132,8 @@ describe("gate: the service", () => {
     assert.match(said.body.report, /Kong's plugins were not checked: this API has only-for-check\.yaml, and the request has no "kong"/);
     assert.deepEqual((await s.call("/v1/check", { api: "orders", spec: api, kong: "plugins: []\n" })).body.notChecked, []);
     assert.deepEqual(found(await s.call("/v1/check", { api: "orders", spec: api, kong: "plugins: [{ name: key-auth }]\n" })), []);
+    const typo = await s.call("/v1/check", { api: "orders", spec: api, kong: "plugins: [{ name: key-auth }, { name: corss }]\n" });
+    assert.deepEqual(found(typo), ["only-for-check.yaml kong/plugin-name"], "so that waivers for this file count");
     const wrong = await s.call("/v1/precheck", { ruleset: "kong", spec: api, kong: { files: { "global.yaml": "plugins: [{ name: key-auth }]\n", "own.yaml": "plugins: [{ name: cors, service: order }]\n" } } });
     assert.deepEqual([wrong.body.pass, found(wrong)], [false, ["own.yaml kong/plugin-scope"]]);
     follows("PrecheckResult", wrong.body);
@@ -144,6 +146,18 @@ describe("gate: the service", () => {
     await refused({ ruleset: "kong", spec: api, kong: { "plugins.yaml": "" } }, 400, /"kong" must be the text of a decK file/);
     await refused({ ruleset: "kong", spec: api, kong: { files: { "openapi.yaml": "plugins: []" } } }, 400, /"openapi\.yaml" is in "spec" and in "kong"/);
     await refused({ ruleset: "kong", spec: "type Query { a: Int }", kong: "plugins: []" }, 422, /only for OpenAPI/);
+  });
+
+  it("says which of several decK files are missing", async () => {
+    const s = await serve("extends: []\nrulesets: { kong: { extends: [apiward:kong] } }\napis: { orders: { ruleset: kong, kong: [kong/all.yaml, 100%.yaml] } }\n");
+    const api = 'openapi: 3.0.3\ninfo: { title: Orders, version: "1" }\nservers: [{ url: "https://a.internal" }]\npaths: {}\n';
+    const none = await s.call("/v1/precheck", { api: "orders", spec: api });
+    assert.match(none.body.report, /not checked: this API has kong\/all\.yaml, 100%\.yaml, and/);
+    const one = await s.call("/v1/precheck", { api: "orders", spec: api, kong: { files: { "kong/all.yaml": "plugins: []\n" } } });
+    assert.ok(one.body.notChecked.includes("kong"));
+    assert.match(one.body.report, /not all checked: this API also has 100%\.yaml, and "kong" in the request doesn't/);
+    const both = await s.call("/v1/precheck", { api: "orders", spec: api, kong: { files: { "kong/all.yaml": "plugins: []\n", "100%.yaml": "plugins: []\n" } } });
+    assert.ok(!both.body.notChecked.includes("kong"));
   });
 
   it("only fails for mandatory rules, also when they are warnings, and reports the rest", async () => {
