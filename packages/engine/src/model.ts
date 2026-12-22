@@ -190,12 +190,16 @@ function getLineStarts(doc: Document): number[] {
   if (starts === undefined) {
     starts = [0];
     const text = doc.text;
-    for (let i = 0; i < text.length; i++) {
-      const c = text.charCodeAt(i);
-      if (c === 10) starts.push(i + 1);
-      else if (c === 13) {
-        if (text.charCodeAt(i + 1) === 10) i++;
-        starts.push(i + 1);
+    // A search is many times faster than reading each character. \r\n counts at its \n, a \r alone counts too
+    let lf = text.indexOf("\n");
+    let cr = text.indexOf("\r");
+    while (lf !== -1 || cr !== -1) {
+      if (cr !== -1 && (lf === -1 || cr < lf)) {
+        if (cr + 1 !== lf) starts.push(cr + 1);
+        cr = text.indexOf("\r", cr + 1);
+      } else {
+        starts.push(lf + 1);
+        lf = text.indexOf("\n", lf + 1);
       }
     }
     lineStarts.set(doc, starts);
