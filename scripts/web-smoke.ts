@@ -179,6 +179,14 @@ try {
   expect(away && Math.abs(header) <= 1, "the results' header stays in view on a phone", JSON.stringify({ away, header }));
   await evaluate("[...document.querySelectorAll('.issue')].at(-1).click()");
   expect(await evaluate<boolean>(inView), "a tap on a problem shows the editor");
+  await evaluate("[...document.querySelectorAll('.issue')].at(-1).scrollIntoView()");
+  const covered = "(() => { const h = document.querySelector('.results .pane-h').getBoundingClientRect(); return [...document.querySelectorAll('.file-h')].map(e => e.getBoundingClientRect()).filter(r => r.bottom > h.top + 1 && r.top < h.bottom - 1).length; })()";
+  expect((await evaluate<number>(covered)) === 0, "no file name is stuck under the results' header on a phone");
+  await evaluate("(() => { const t = document.getElementById('text'); t.value = t.value.replaceAll('listPets', 'W'.repeat(90)); t.dispatchEvent(new Event('input')); })()");
+  await waitFor(`${checked} && [...document.querySelectorAll('.issue')].some(e => e.textContent.includes('W'.repeat(90)))`, "a problem with a long name");
+  const wide = await evaluate<number[]>("(e => [e.scrollWidth, e.clientWidth])(document.querySelector('.main'))");
+  expect(wide[0] === wide[1], "a long name doesn't make the page wider than a phone", wide.join(" > "));
+  await shot("1-phone-long");
   await evaluate(`(() => {
     const files = new DataTransfer();
     for (let i = 0; i < 300; i++) files.items.add(new File(["type: string\\n"], "schema-" + i + ".yaml"));

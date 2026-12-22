@@ -199,7 +199,8 @@ dialog input[type=url] { width: 100%; font: inherit; padding: 6px 8px; border: 1
   .topbar { flex-wrap: wrap; }
   .pane { border-right: 0; border-bottom: 1px solid var(--border); }
   .editor-pane { height: 60vh; }
-  .results { overflow: visible; } /* so that its header stays in view */
+  .results { overflow: visible; overflow-wrap: anywhere; } /* so that its header stays in view, and nothing is wider than the screen */
+  .file-h { position: static; } /* that header can have two lines here */
   .tree { max-height: 40vh; overflow: auto; }
   .privacy { display: none; }
 }
