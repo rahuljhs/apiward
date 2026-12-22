@@ -1,4 +1,4 @@
-import type { FormatPack } from "@apiward/engine";
+import { withoutQuery, type FormatPack } from "@apiward/engine";
 import { assembleFiles } from "./assemble.ts";
 import { graphqlConcepts, graphqlResolveName } from "./concepts.ts";
 import { graphqlDiff } from "./diff/index.ts";
@@ -16,6 +16,40 @@ const DEFINITION = /(?:extend\s+)?(?:(?:type|interface|input|enum|union|scalar)\
  * Whether the text starts like SDL: descriptions and comments, then a definition.
  * A scan, not one regular expression: that one took exponential time on text such as `""""""…`.
  */
+/** The text without block strings, strings and comments, read once from start to end. */
+function withoutStringsAndComments(text: string): string {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (text.startsWith('"""', i)) {
+      const end = text.indexOf('"""', i + 3);
+      if (end !== -1) {
+        i = end + 3;
+        continue;
+      }
+    }
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"' && text[j] !== "\n") j += text[j] === "\\" && text[j + 1] !== "\n" ? 2 : 1;
+      if (text[j] === '"') i = j + 1;
+      else {
+        // Not closed on its line: code, and the scan goes on after it (not from every quote in it)
+        out += text.slice(i, j);
+        i = j;
+      }
+      continue;
+    } else if (c === "#") {
+      const line = text.indexOf("\n", i);
+      i = line === -1 ? text.length : line;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
 export function startsLikeSdl(text: string): boolean {
   let i = 0;
   for (;;) {
@@ -45,7 +79,7 @@ export function startsLikeSdl(text: string): boolean {
 export const graphqlPack: FormatPack = {
   id: "graphql",
   detect(uri, text) {
-    if (EXTENSIONS.test(uri.replace(/[?#].*$/, ""))) return 1;
+    if (EXTENSIONS.test(withoutQuery(uri))) return 1;
     if (/^\s*[{[]/.test(text) && /^\s*\{\s*"/.test(text)) return 0; // JSON
     return startsLikeSdl(text.slice(0, 4096)) ? 0.7 : 0;
   },
@@ -57,7 +91,7 @@ export const graphqlPack: FormatPack = {
   types: () => graphqlTypes,
   refOf: () => undefined,
   fileRole(text) {
-    const code = text.replace(/"""[\s\S]*?"""|"(?:[^"\\\n]|\\.)*"|#[^\n]*/g, "");
+    const code = withoutStringsAndComments(text);
     if (/^\s*(?:type\s+Query\b|schema\s*[{@])/m.test(code)) return "root";
     return /^\s*(?:\{|(?:query|mutation|subscription|fragment)\b)/.test(code) ? "other" : "part";
   },

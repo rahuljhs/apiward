@@ -4,6 +4,9 @@
  */
 import { constants, createPublicKey, verify, type KeyObject } from "node:crypto";
 import type { OAuth2Settings } from "@apiward/engine";
+
+/** Printable ASCII without " and \, which RFC 6750 allows in error_description; anything else becomes '. */
+const quotable = (s: string) => Array.from(s, (c) => (c >= " " && c <= "~" && c !== '"' && c !== "\\" ? c : "'")).join("");
 import { RequestProblem } from "./problem.ts";
 
 /** The provider answered, and what it said can't work. */
@@ -125,7 +128,7 @@ export async function oauth(settings: OAuth2Settings, options: OAuthOptions): Pr
     options.warn(`${(err as Error).message}; requests are refused until that works`);
   }
 
-  const refuse = (detail: string) => new RequestProblem(401, detail, { "www-authenticate": `Bearer error="invalid_token", error_description="${detail.replace(/[^ !#-[\]-~]/g, "'").slice(0, 300)}"`, connection: "close" });
+  const refuse = (detail: string) => new RequestProblem(401, detail, { "www-authenticate": `Bearer error="invalid_token", error_description="${quotable(detail).slice(0, 300)}"`, connection: "close" });
 
   const check = async (authorization: string | undefined): Promise<string | undefined> => {
     const token = /^Bearer +(\S+) *$/i.exec(authorization ?? "")?.[1];

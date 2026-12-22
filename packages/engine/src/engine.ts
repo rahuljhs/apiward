@@ -100,7 +100,7 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
     text = await options.host.readText(first);
   } catch (err) {
     const reason = err instanceof HostError && err.code === "not-found" ? `file not found: ${first}` : String(err);
-    return { api: api.id, issues: [], toolErrors: [api.files ? reason : reason.replace(/: .*$/, "")], stats: empty };
+    return { api: api.id, issues: [], toolErrors: [api.files || !reason.includes(": ") ? reason : reason.slice(0, reason.indexOf(": "))], stats: empty };
   }
 
   const pack = pickPack(api, first, text, options.packs);

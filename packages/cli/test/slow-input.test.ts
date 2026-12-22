@@ -24,5 +24,7 @@ describe("text made to be slow", () => {
     quick("template", () => normalizeTemplate("{".repeat(MB)));
     quick("prefixes", () => findPrefixes([`/${"{".repeat(MB)}`], ["/a"]));
     quick("range", () => parseRange(`${" ".repeat(MB)}x`));
+    for (const text of ['"\\'.repeat(MB / 2), '"'.repeat(MB), `${'"""'.repeat(MB / 3)}${"#".repeat(MB)}`])
+      for (const pack of packs) quick(`${pack.id} file role`, () => pack.fileRole?.(text));
   });
 });

@@ -1,4 +1,5 @@
 import type { ParseResult } from "./format.ts";
+import { withoutQuery } from "./host.ts";
 import type { Issue, Location } from "./issue.ts";
 import { get, getEntry, toValue, type ArrayNode, type Document, type Node, type ObjectNode, type PointerSegment } from "./model.ts";
 import { parseJson } from "./syntax/json.ts";
@@ -139,7 +140,7 @@ function applyTexts(doc: Document, changes: readonly TextChange[]): { text: stri
 }
 
 export function isYamlUri(uri: string): boolean {
-  return /\.ya?ml$/i.test(uri.replace(/[?#].*$/, ""));
+  return /\.ya?ml$/i.test(withoutQuery(uri));
 }
 
 export function isSound(result: ParseResult): result is ParseResult & { readonly doc: Document } {

@@ -13,7 +13,7 @@ import { OPENAPI_CHANGE_KINDS, openapiPack } from "@apiward/format-openapi";
 
 const OUT = fileURLToPath(new URL("../docs/reference.md", import.meta.url));
 
-const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ");
+const cell = (s: string) => s.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").split("\n").map((l) => l.trim()).filter((l) => l !== "").join(" ");
 const sev = (m: RuleMeta) => (typeof m.severity === "string" ? m.severity : Object.entries(m.severity).map(([c, v]) => `${c}: ${v}`).join(", "));
 
 function rulesTable(rules: readonly Rule[]): string[] {

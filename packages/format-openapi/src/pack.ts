@@ -1,4 +1,4 @@
-import { get, getEntry, isString, parseJson, parseYaml, type ApiGraph, type FormatPack, type ParseResult, type Target } from "@apiward/engine";
+import { get, getEntry, isString, withoutQuery, parseJson, parseYaml, type ApiGraph, type FormatPack, type ParseResult, type Target } from "@apiward/engine";
 import { assemble } from "./assemble.ts";
 import { openapiChangeCatalog } from "./diff/catalog.ts";
 import { kongRules } from "./kong/index.ts";
@@ -10,7 +10,7 @@ const OPENAPI_3 = /"openapi"\s*:\s*"3\.|^openapi\s*:\s*["']?3\./m;
 const SWAGGER_2 = /"swagger"\s*:\s*"2\.0"|^swagger\s*:\s*["']?2\.0/m;
 
 function isYaml(uri: string): boolean {
-  const path = uri.replace(/[?#].*$/, "").toLowerCase();
+  const path = withoutQuery(uri).toLowerCase();
   return path.endsWith(".yaml") || path.endsWith(".yml");
 }
 
