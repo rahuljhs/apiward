@@ -150,6 +150,10 @@ Something in the file isn't checked:
 
 A login with such a value or name doesn't count for `kong/security-enforced`.
 
+### kong/circular-schemas-unchecked
+
+The references lead to parts of each other in so many ways that Apiward stopped looking for circles, so `kong/circular-schemas` can have missed one. `deck file openapi2kong` says whether there is one.
+
 ### kong/strip-path
 
 A route from decK has the whole path, so `strip_path: true` removes all of it, and the backend can't tell which operation was meant.

@@ -102,6 +102,24 @@ paths:
     assert.deepEqual(wrong, []);
   });
 
+  it("names every circle", async () => {
+    const circle = async (schemas: object) => (await run({ openapi: "3.0.3", info: { title: "A", version: "1" }, servers: [{ url: "https://a.internal" }], paths: { "/a": {} }, components: { schemas } })).filter((i) => i.ruleId === "kong/circular-schemas").map((i) => i.message);
+    const ring = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`S${i}`, { required: ["n"], properties: { n: { $ref: `#/components/schemas/S${(i + 1) % n}` } } }]));
+    assert.deepEqual((await circle(ring(2))).map((m) => m.replace(/S\d/g, "S")), ["decK stops here: S needs S needs S"]);
+    assert.match((await circle(ring(12)))[0] ?? "", /^decK stops here: (?:S\d+ needs ){9}… needs S\d+$/);
+    const needsItself = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`S${i}`, { required: ["n"], properties: { n: { $ref: `#/components/schemas/S${i}` } } }]));
+    const thirty = await circle(needsItself(30));
+    assert.equal(thirty.length, 30);
+    assert.deepEqual((await circle(needsItself(31))).slice(0, 30), thirty, "the same messages, for the baseline");
+  });
+
+  it("warns when the references are too tangled to look for circles", async () => {
+    const refs = (n: number, to: (i: number) => string) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`p${i}`, { $ref: `#/components/schemas/${to(i)}` }]));
+    const A = Array.from({ length: 400 }).reduce<object>((o) => ({ not: o }), { properties: refs(20_000, () => "B") });
+    const issues = await run({ openapi: "3.0.3", info: { title: "A", version: "1" }, servers: [{ url: "https://a.internal" }], paths: { "/a": {} }, components: { schemas: { A, B: { properties: refs(400, (i) => `A${"/not".repeat(i)}`) } } } });
+    assert.deepEqual(issues.map((i) => [i.ruleId, i.severity]), [["kong/circular-schemas-unchecked", "warn"]]);
+  });
+
   it("knows the names that decK gives to services and routes", async () => {
     const wrong: string[] = [];
     for (const [name, services] of Object.entries(names)) {

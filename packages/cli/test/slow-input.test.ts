@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseRange } from "../../engine/src/project/semver.ts";
-import { check, closest, isClearTypo, MemoryHost } from "@apiward/engine";
+import { check, closest, isClearTypo, MemoryHost, parseJson } from "@apiward/engine";
 import { findPrefixes } from "@apiward/format-openapi";
+import { endlessCircles } from "../../format-openapi/src/kong/circular.ts";
 import { normalizeTemplate } from "../../format-openapi/src/diff/catalog.ts";
 import { packs } from "../src/runner.ts";
 
@@ -87,5 +88,35 @@ describe("text made to be slow", () => {
     quick("range", () => parseRange(`${" ".repeat(MB)}x`));
     for (const text of ['"\\'.repeat(MB / 2), '"'.repeat(MB), `${'"""'.repeat(MB / 3)}${"#".repeat(MB)}`])
       for (const pack of packs) quick(`${pack.id} file role`, () => pack.fileRole?.(text));
+  });
+
+  it("schemas that refer to each other in thousands of ways, for Kong", () => {
+    const ref = (name: string | number) => ({ $ref: `#/components/schemas/S${name}` });
+    const each = (n: number, make: (i: number) => object) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`S${i}`, make(i)]));
+    const nest = (depth: number, inside: object) => Array.from({ length: depth }).reduce<object>((o) => ({ not: o }), inside);
+    const many = 20_000;
+    const next = (i: number) => ref((i + 1) % many);
+    const wide = 130_000;
+    const shapes: Record<string, [schemas: object, circles: number | "many", tangled?: true]> = {
+      "each refers to itself, and needs the next": [each(many, (i) => ({ required: i === many - 1 ? [] : ["next"], properties: { self: ref(i), next: next(i) } })), 0],
+      "all in one circle": [each(many, (i) => ({ required: ["next"], properties: { self: ref(i), next: next(i) } })), "many"],
+      "each needs itself and the next": [each(many, (i) => ({ required: ["self", "next"], properties: { self: ref(i), next: next(i) } })), "many"],
+      "each has the next as a choice": [each(many, (i) => ({ required: ["next"], properties: { next: { oneOf: [next(i), ref(i)] } } })), 0],
+      "a chain of choices, each deep inside": [each(200, (i) => nest(200, { oneOf: [ref((i + 1) % 200)] })), 0],
+      "one with very many references": [{ S0: { properties: each(wide, () => ref(1)) }, S1: { properties: { a: ref(0) } } }, 0],
+      "one that very many need": [{ ...each(wide, () => ({ required: ["a"], properties: { a: ref("A") } })), SA: { required: ["a"], properties: { a: ref("A") } } }, 1],
+      "references to each level of one": [{ SA: nest(400, { properties: each(many, () => ref("B")) }), SB: { properties: Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`p${i}`, ref(`A${"/not".repeat(i)}`)])) } }, 0, true],
+      "references to each level of one choice": [{ SA: nest(400, { oneOf: Array.from({ length: many }, () => ref("B")) }), SB: { properties: Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`p${i}`, ref(`A${"/not".repeat(i)}`)])) } }, 0, true],
+      "a hub that all need, and that needs all": [{ SHub: { required: Array.from({ length: many }, (_, i) => `S${i}`), properties: each(many, ref) }, ...each(many, (i) => ({ required: ["hub"], properties: { self: ref(i), hub: ref("Hub") } })) }, "many"],
+    };
+    for (const [what, [schemas, circles, tangled]] of Object.entries(shapes)) {
+      const { doc } = parseJson(JSON.stringify({ components: { schemas } }), "mem:///a.json");
+      quick(what, () => {
+        const found = endlessCircles(doc!.root);
+        if (circles === "many") assert.ok(found.circles.length > 1000, what);
+        else assert.equal(found.circles.length, circles, what);
+        assert.equal(found.tangled, tangled === true, what);
+      });
+    }
   });
 });

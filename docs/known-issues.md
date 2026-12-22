@@ -9,17 +9,18 @@ the fix probably goes.
 
 ## Open
 
-### `kong/circular-schemas` misses a few circles that decK refuses
+### A chain of 1,000 references stops `apiward check`
 
-- **Found by:** comparing it with decK 1.71.0 on 420 generated sets of schemas: 412 agree, 8 are missed, and there are no false alarms. All 154 real descriptions agree.
-- **Example:** `A` needs a property that is `allOf: [A]`, and `B` has an optional `B` and needs `A`.
-- **Impact:** small. decK then stops with a message that names the schemas, before anything is deployed.
-- **Fix:** `packages/format-openapi/src/kong/circular.ts`. decK's library skips schemas that it has seen in a way this doesn't copy yet.
+- **Found by:** writing the hostile input test for `kong/circular-schemas`.
+- **Example:** 1,000 schemas, each with a property that is a `$ref` to the next one: "internal error: Maximum call stack size exceeded", exit code 3.
+- **Impact:** small. No real description comes near, and nothing passes that shouldn't.
+- **Fix:** `visitNode` in `packages/engine/src/engine.ts` follows a `$ref` by calling itself. It needs a list of its own for what is left to visit, in the same order.
 
 ## Fixed
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.30.0 | `kong/circular-schemas` missed a few circles that decK refuses, and reported a few that it accepts: 41 of 1,000 generated sets of schemas. Now it goes through the references as decK's library does, and agrees on 7,000 | Comparing it with decK 1.71.0 on generated schemas |
 | 0.28.1 | A file of a few kilobytes made of `""` stopped Apiward: recognising GraphQL took exponential time, so `apiward serve`, the editor and the playground hung on it. Four other patterns took quadratic time on long input | Code scanning (CodeQL) |
 | 0.28.0 | Windows: rules in TypeScript ran without reporting anything (the sandbox made file URLs that are wrong there, and skipped a module it didn't load without an error); the GitHub Action couldn't install Apiward on a Windows runner; links in its comment could have absolute paths; output had `\` in paths | The first test run on Windows in CI |
 | 0.25.0 | Spectral rules for OpenAPI 3 only (`formats: [oas3]`) also ran on Swagger 2.0, and those for 2.0 only were left out | Trial run of the service with the rulesets of Azure and Adidas |

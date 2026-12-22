@@ -1,7 +1,7 @@
 import { at as nodeAt, closest, decodePointer, get, getEntry, isArray, isClearTypo, isObject, isString, type Fix, type Node, type Rule, type RuleContext } from "@apiward/engine";
 import type { Family } from "../types.ts";
 import { child, entries, follow, label, nearest, loginOf, plural, routeName, rule, say, scopes, text, type Api, type Operation, type Place } from "./api.ts";
-import { endlessCircles } from "./circular.ts";
+import { endlessCircles, type Circles } from "./circular.ts";
 import { DEFAULTS, FILE_PLUGIN_FIELDS, PLUGIN_FIELDS, PLUGINS, slug } from "./names.ts";
 import { deployed, fileLogins, fileRules, isFilledIn } from "./plugin-file.ts";
 
@@ -22,6 +22,13 @@ const swagger2 = rule(
     if (version !== undefined) say(ctx, version, "Kong can't import Swagger 2.0; `apiward upgrade --to 3.0` converts it");
   },
 );
+
+const circles = new WeakMap<Node, Circles>();
+function circlesOf(root: Node): Circles {
+  let found = circles.get(root);
+  if (found === undefined) circles.set(root, (found = endlessCircles(root)));
+  return found;
+}
 
 const pathsRequired = rule(
   "paths-required",
@@ -75,12 +82,25 @@ const circular = rule(
   "decK stops when schemas need each other in a circle. An array counts as well, although it could be empty.",
   "Take one of the properties in the circle out of `required`, at least in the copy for Kong.",
   ({ ctx, root }) => {
-    for (const circle of endlessCircles(root.node)) {
-      const path = decodePointer((circle[0] as string).slice(1)) ?? [];
+    for (const { refs, partly } of circlesOf(root.node).circles) {
+      const path = decodePointer((refs[0] as string).slice(1)) ?? [];
       const node = nodeAt(root.node, path);
-      const names = circle.map((r) => decodePointer(r.slice(1))?.at(-1) ?? r);
-      if (node !== undefined) say(ctx, { doc: root.doc, pointer: path, node }, `decK stops here: ${circle.length === 1 ? `${names[0]} needs itself` : `${names.join(" needs ")} needs ${names[0]}`}`, String(path.at(-1)));
+      const all = refs.map((r) => decodePointer(r.slice(1))?.at(-1) ?? r);
+      const names = all.length > 10 ? [...all.slice(0, 9), "…"] : all;
+      const what = partly ? `${names[0]} is in a circle of schemas that need each other` : all.length === 1 ? `${names[0]} needs itself` : `${names.join(" needs ")} needs ${names[0]}`;
+      if (node !== undefined) say(ctx, { doc: root.doc, pointer: path, node }, `decK stops here: ${what}`, String(path.at(-1)));
     }
+  },
+);
+
+const circularUnchecked = rule(
+  "circular-schemas-unchecked",
+  "governance",
+  "warn",
+  "decK refuses schemas that need each other in a circle, and Apiward couldn't look at all of them: the references lead to parts of each other in too many ways.",
+  "Convert the description with `deck file openapi2kong`, which says whether there is a circle. If there is none, waive this.",
+  ({ ctx, root }) => {
+    if (circlesOf(root.node).tangled) say(ctx, root, "The references in this description are too tangled to look for every circle of schemas", "components");
   },
 );
 
@@ -425,7 +445,7 @@ const parameterNames = rule(
   },
 );
 
-const RULES: readonly Rule[] = [pathsRequired, bundled, circular, server, oneServer, security, extensions, settings, pluginName, tags, stripPath, routeNames, parameterNames, ...fileRules];
+const RULES: readonly Rule[] = [pathsRequired, bundled, circular, circularUnchecked, server, oneServer, security, extensions, settings, pluginName, tags, stripPath, routeNames, parameterNames, ...fileRules];
 
 /** The `apiward:kong` rules. Nothing else matters as long as decK can't read the description. */
 export function kongRules(family: Family): readonly Rule[] {
