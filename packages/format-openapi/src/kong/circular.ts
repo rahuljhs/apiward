@@ -11,8 +11,12 @@ const CHOICES = ["allOf", "oneOf", "anyOf"];
 const MAX_JOURNEY = 100;
 /** For finding the names in all circles together. Without them, a circle is still reported. */
 const MAX_NAMING = 200_000;
-/** References can lead to parts of what others lead to, again and again. GitHub's description takes 150,000 steps. */
-const MAX_STEPS = 2_000_000;
+/**
+ * References can lead to parts of what others lead to, again and again, so the steps have a limit: this many, and
+ * a few for each node of the description. GitHub's takes 150,000 in all.
+ */
+const FREE_STEPS = 400_000;
+const STEPS_PER_NODE = 3;
 
 const refOf = (n: Node | undefined): string | undefined => {
   const ref = get(n, "$ref");
@@ -65,11 +69,12 @@ function search(root: Node, circles: Circle[]): void {
     const path = decodePointer(ref.slice(1));
     return path === undefined ? undefined : at(root, path);
   });
-  let steps = 0;
   const spend = (n: number) => {
-    if ((steps += n) > MAX_STEPS) throw new Tangled();
+    if ((left -= n) < 0) throw new Tangled();
   };
-  const all = inOrder(root).filter((ref) => targets(ref) !== undefined);
+  const { refs, nodes } = inOrder(root);
+  let left = FREE_STEPS + STEPS_PER_NODE * nodes;
+  const all = refs.filter((ref) => targets(ref) !== undefined);
   let needs: Needs | undefined; // most descriptions have no circle at all
   /** Where a reported circle starts. */
   const reported = new Set<string>();
@@ -169,10 +174,12 @@ function memo<T>(make: (ref: string) => T): (ref: string) => T {
 }
 
 /** Every reference once, in the order in which the library starts from them: as in the document, and then those that are only in choices, by name. */
-function inOrder(root: Node): string[] {
+function inOrder(root: Node): { refs: string[]; nodes: number } {
+  let nodes = 0;
   const plain = new Set<string>();
   const inChoice = new Set<string>();
   const collect = (node: Node, choice: boolean) => {
+    nodes++;
     if (isArray(node)) for (const item of node.items) collect(item, choice);
     else if (isObject(node)) {
       const ref = refOf(node);
@@ -188,7 +195,7 @@ function inOrder(root: Node): string[] {
     }
   };
   collect(root, false);
-  return [...new Set([...plain, ...[...inChoice].sort()])];
+  return { refs: [...new Set([...plain, ...[...inChoice].sort()])], nodes };
 }
 
 /** The references without which a value isn't complete, as decK sees it: an array may not be empty, for example, and each choice counts. */
