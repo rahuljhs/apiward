@@ -644,3 +644,18 @@ it("compares many operations whose variants lead to the same schemas", async () 
   const { changes, toolErrors } = diffApis(await of("string"), await of("integer"), pack);
   assert.deepEqual([toolErrors, changes.map((c) => c.kind)], [[], ["type-changed"]]);
 });
+
+it("compares an array with an array of itself, and large unions with an edit in every variant", async () => {
+  const kinds = async (before: object, after: object) => {
+    const of = (T: object) => openapiPack.assemble("file:///a.json", new MemoryHost({ "file:///a.json": JSON.stringify({ openapi: "3.0.3", info: { title: "T", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "ok", content: { "application/json": { schema: { $ref: "#/components/schemas/T" } } } } } } } }, components: { schemas: { T } } }) }));
+    const { changes, toolErrors } = diffApis(await of(before), await of(after), pack);
+    assert.deepEqual(toolErrors, []);
+    return changes.map((c) => c.kind);
+  };
+  const self = { type: "array", items: { $ref: "#/components/schemas/T" } };
+  assert.ok((await kinds({ type: "array" }, self)).length > 0);
+  assert.ok((await kinds(self, { type: "array" })).length > 0);
+  assert.ok((await kinds({}, self)).length > 0);
+  const union = (extra: object) => ({ oneOf: Array.from({ length: 350 }, (_, i) => ({ type: "object", properties: { kind: { type: "string", enum: [`k${i}`] }, ...extra } })) });
+  assert.equal((await kinds(union({}), union({ x: { type: "string" } }))).length, 350);
+});

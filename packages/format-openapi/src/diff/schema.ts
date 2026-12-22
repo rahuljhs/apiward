@@ -35,7 +35,7 @@ const USUAL_LAYERS = 64;
 const SPARE_LAYERS = 2_000_000;
 /** Pairs of schemas to look at. To match variants and `allOf` members, each can be compared with every other one.
  * More for a large description: Microsoft Graph (26 MB) needs 300,000. */
-const MIN_STEPS = 100_000;
+const MIN_STEPS = 500_000;
 const STEPS_PER_CHARACTER = 0.1;
 /** A pair that was compared before. */
 const CHEAP_STEP = 0.02;
@@ -208,7 +208,27 @@ function child(loc: Located, segs: readonly (string | number)[], node: Node): Lo
   return { doc: loc.doc, pointer: [...loc.pointer, ...segs], node };
 }
 
+interface Views {
+  readonly of: WeakMap<Node, View>;
+  spareParts: number;
+}
+const viewsOf = new WeakMap<ApiGraph, Views>();
+
+/** The view of a schema. Each is made once, as thousands of places can use the same schema. */
 function viewOf(graph: ApiGraph, loc: Located): View {
+  let views = viewsOf.get(graph);
+  if (views === undefined) viewsOf.set(graph, (views = { of: new WeakMap(), spareParts: SPARE_LAYERS }));
+  let v = views.of.get(loc.node);
+  if (v === undefined) {
+    v = makeView(graph, loc);
+    views.spareParts += USUAL_LAYERS - v.layers.length;
+    if (views.spareParts < 0) throw new DiffProblem("the schemas have too many parts (allOf and $ref) in common to compare them all");
+    views.of.set(loc.node, v);
+  }
+  return v;
+}
+
+function makeView(graph: ApiGraph, loc: Located): View {
   const layers = layersOf(graph, loc);
   const properties = new Map<string, Located>();
   const more = new Map<string, Located[]>();
@@ -331,13 +351,13 @@ export type Shape = "primitive" | "array" | "object";
 
 /** What kind of value a schema describes; undefined when it isn't clear, or for arrays of anything but primitives. */
 export function shapeOf(graph: ApiGraph, loc: Located): Shape | undefined {
-  const view = viewOf(graph, loc);
+  const view = viewOf(graph, derefPure(graph, loc));
   const { types } = typesOf(view);
   if (types === undefined) return undefined;
   if (types.size === 1 && types.has("object")) return "object";
   if (types.size === 1 && types.has("array")) {
     const items = first(view, "items");
-    const inside = items && typesOf(viewOf(graph, items.loc)).types;
+    const inside = items && typesOf(viewOf(graph, derefPure(graph, items.loc))).types;
     return inside !== undefined && !inside.has("object") && !inside.has("array") ? "array" : undefined;
   }
   return types.has("object") || types.has("array") ? undefined : "primitive";
@@ -347,7 +367,7 @@ const PLAIN_OBJECT = new Set([...ANNOTATION_KEYS, "type", "properties", "require
 
 /** Properties of a schema that says nothing else about its object; undefined if it has other constraints. */
 export function plainProperties(graph: ApiGraph, loc: Located): { properties: ReadonlyMap<string, Located>; required: ReadonlySet<string> } | undefined {
-  const view = viewOf(graph, loc);
+  const view = viewOf(graph, derefPure(graph, loc));
   for (const { node } of view.layers) {
     if (node.kind !== "object" || node.entries.some((e) => !PLAIN_OBJECT.has(e.key) && !e.key.startsWith("x-"))) return undefined;
     const more = get(node, "additionalProperties");
@@ -361,7 +381,7 @@ export function plainProperties(graph: ApiGraph, loc: Located): { properties: Re
 
 /** Every property of a schema, also those that its `allOf` members describe. */
 export function propertiesOf(graph: ApiGraph, loc: Located): ReadonlyMap<string, Located> {
-  return viewOf(graph, loc).properties;
+  return viewOf(graph, derefPure(graph, loc)).properties;
 }
 
 /** First layer that sets `key`. */
@@ -486,6 +506,14 @@ interface Types {
 
 /** Declared types without "null"; undefined means any type, none that the layers contradict each other. */
 function typesOf(view: View): Types {
+  let types = declaredTypes.get(view);
+  if (types === undefined) declaredTypes.set(view, (types = combineTypes(view)));
+  return types;
+}
+
+const declaredTypes = new WeakMap<View, Types>();
+
+function combineTypes(view: View): Types {
   let types: Set<string> | undefined;
   for (const { node: t } of all(view, "type")) {
     const own = new Set(t.kind === "array" ? t.items.flatMap((i) => (i.kind === "scalar" && typeof i.value === "string" ? [i.value] : [])) : t.kind === "scalar" && typeof t.value === "string" ? [t.value] : []);
@@ -539,8 +567,6 @@ export class SchemaDiffer {
   private readonly memo = new PairMemo<PairResult>();
   /** Nested shared components already reported, per direction, across all operations. */
   private readonly anchored = new PairGuard();
-  private readonly views = new WeakMap<Node, View>();
-  private spareParts = SPARE_LAYERS;
   private spareSteps = MIN_STEPS;
   /** Compared components with a `discriminator`: a value can be any schema that extends them with `allOf`. */
   private readonly parents: { readonly b: Located; readonly a: Located; readonly dir: Dir }[] = [];
@@ -714,16 +740,6 @@ export class SchemaDiffer {
     return undefined;
   }
 
-  private view(graph: ApiGraph, loc: Located): View {
-    let v = this.views.get(loc.node);
-    if (v === undefined) {
-      this.views.set(loc.node, (v = viewOf(graph, loc)));
-      this.spareParts += USUAL_LAYERS - v.layers.length;
-      if (this.spareParts < 0) throw new DiffProblem("the schemas have too many parts (allOf and $ref) in common to compare them all");
-    }
-    return v;
-  }
-
   private pair(b0: Located, a0: Located, dir: Dir): PairResult {
     const b = derefPure(this.before, b0);
     const a = derefPure(this.after, a0);
@@ -745,8 +761,8 @@ export class SchemaDiffer {
       else if (!aFalse) local.push({ kind: "type-widened", path: [], detail: "accepts values again (schema was false)", before: b, after: a });
       return;
     }
-    const bv = this.view(this.before, b);
-    const av = this.view(this.after, a);
+    const bv = viewOf(this.before, b);
+    const av = viewOf(this.after, a);
     if ((bv.lost === undefined) !== (av.lost === undefined)) {
       // Comparing would report everything behind the reference as removed, or as new once it is repaired
       if (av.lost !== undefined) local.push({ kind: "reference-lost", path: [], detail: av.lost.detail, before: b, after: av.lost.loc });
@@ -777,7 +793,7 @@ export class SchemaDiffer {
         frames.pop();
         continue;
       }
-      const view = this.view(graph, derefPure(graph, child(f.variants.loc, [f.next], item)));
+      const view = viewOf(graph, derefPure(graph, child(f.variants.loc, [f.next], item)));
       const t = known.get(view);
       if (t === undefined) {
         enter(view);
@@ -1019,7 +1035,7 @@ export class SchemaDiffer {
     // Properties
     const visible = (v: View, name: string, loc: Located) => {
       const g = v === bv ? this.before : this.after;
-      const pv = this.view(g, derefPure(g, loc));
+      const pv = viewOf(g, derefPure(g, loc));
       if (dir === "input" && scalar(pv, "readOnly") === true) return "read-only";
       if (dir === "output" && scalar(pv, "writeOnly") === true) return "write-only";
       void name;
@@ -1031,7 +1047,7 @@ export class SchemaDiffer {
       if (al === undefined) {
         if (bvis !== "visible") continue;
         const req = bv.required.has(name);
-        const deprecated = scalar(this.view(this.before, derefPure(this.before, bl)), "deprecated") === true;
+        const deprecated = scalar(viewOf(this.before, derefPure(this.before, bl)), "deprecated") === true;
         const kind = deprecated ? "deprecated-property-removed" : req ? "required-property-removed" : "optional-property-removed";
         out.push({ kind, path: [name], detail: deprecated ? "was removed (it was deprecated)" : "was removed", before: bl, after: a });
         continue;
@@ -1208,8 +1224,14 @@ function named(discriminator: unknown): Record<string, unknown> {
   return typeof discriminator === "string" ? { propertyName: discriminator } : ((discriminator ?? {}) as Record<string, unknown>);
 }
 
+const trueNodes = new WeakSet<Node>();
+
+/** Its own items are the same node: an array of itself on the other side would go on forever. */
 function trueNode(at: Node): Node {
-  return { kind: "scalar", value: true, range: at.range };
+  if (trueNodes.has(at)) return at;
+  const node: Node = { kind: "scalar", value: true, range: at.range };
+  trueNodes.add(node);
+  return node;
 }
 
 function isFalseNode(n: Node): boolean {
