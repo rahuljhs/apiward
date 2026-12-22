@@ -372,6 +372,17 @@ test("breaking changes are shown where the edit is, and clear when it is undone"
   await e.stop();
 });
 
+test("an API that is too large to compare is in the log, not shown as unchanged", async () => {
+  const { dir } = repo({ ".apiward.yaml": CONFIG, "openapi.yaml": API, "schemas.yaml": PET });
+  const e = new Editor();
+  await e.start();
+  e.open(url(dir, "openapi.yaml"), API);
+  e.open(url(dir, "schemas.yaml"), PET);
+  e.change(url(dir, "schemas.yaml"), `Pet:\n  allOf:\n${"    - type: object\n".repeat(2100)}`);
+  await e.until(() => e.messages.some((m) => m.method === "window/logMessage" && /breaking changes aren't shown: .* more than 2000 parts/.test((m.params as any).message)), "the reason in the log");
+  await e.stop();
+});
+
 test("a change inside a list is shown at that item, also when the list shifted", async () => {
   const { dir } = repo({ ".apiward.yaml": CONFIG, "openapi.yaml": API, "schemas.yaml": PET });
   const e = new Editor();
