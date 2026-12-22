@@ -169,7 +169,6 @@ try {
   }
 
   // The Mock tab
-  const js = (v: unknown) => JSON.stringify(v);
   const sampleOf = async (name: string) => {
     await evaluate(`document.getElementById('status').textContent = ''`);
     await evaluate(`document.querySelector('[data-sample=${name}]').click()`);
@@ -177,10 +176,10 @@ try {
   };
   const answer = "document.querySelector('#mock-result .badge')?.textContent";
   const pick = async (label: string) => {
-    await evaluate(`(() => { const s = document.getElementById('mock-operation'); s.value = [...s.options].find(o => o.textContent.startsWith(${js(label)})).value; s.dispatchEvent(new Event('change')); })()`);
-    await waitFor(`document.querySelector('.mock-fields').dataset.of === ${js(label.replace(/ \/v1/, " "))}`, label);
+    await callWith("function (label) { window.picked = label; const s = document.getElementById('mock-operation'); s.value = [...s.options].find(o => o.textContent.startsWith(label)).value; s.dispatchEvent(new Event('change')); }", label);
+    await waitFor("document.querySelector('.mock-fields').dataset.of === window.picked", label);
   };
-  const type = (selector: string, value: string) => evaluate(`(() => { const e = document.querySelector(${js(selector)}); e.value = ${js(value)}; e.dispatchEvent(new Event('input')); })()`);
+  const type = (selector: string, value: string) => callWith("function ([selector, value]) { const e = document.querySelector(selector); e.value = value; e.dispatchEvent(new Event('input')); }", [selector, value]);
   const sendIt = () => evaluate("document.getElementById('mock-send').click()");
   await sampleOf("graphql");
   expect(await evaluate<boolean>("document.getElementById('tabs').hidden"), "no Mock tab for GraphQL");
@@ -237,13 +236,7 @@ paths:
   expect(await evaluate<boolean>("document.getElementById('tab-problems').getAttribute('aria-selected') === 'true' && !document.getElementById('issues').hidden"), "a marked line shows its problem, also from the Mock tab");
   await evaluate("document.getElementById('tab-mock').click()");
   // Two APIs with the same operation
-  await evaluate(`(() => {
-    const files = new DataTransfer();
-    for (const name of ['one.yaml', 'two.yaml']) files.items.add(new File([${js(spec)}], name));
-    const input = document.getElementById('file-input');
-    input.files = files.files;
-    input.dispatchEvent(new Event('change'));
-  })()`);
+  await callWith("function (spec) { const files = new DataTransfer(); for (const name of ['one.yaml', 'two.yaml']) files.items.add(new File([spec], name)); const input = document.getElementById('file-input'); input.files = files.files; input.dispatchEvent(new Event('change')); }", spec);
   await waitFor("document.querySelectorAll('#mock-operation optgroup').length === 2 && document.querySelector('.mock-fields').dataset.api === 'one'", "two APIs");
   expect((await evaluate<string>("document.getElementById('mock-wants').value")) === "", "a new description starts without a chosen answer");
   await type(".mock-field input", "4");

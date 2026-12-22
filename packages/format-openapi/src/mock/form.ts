@@ -87,7 +87,7 @@ export class FormOf {
     const taken = new Set(media.map((m) => mediaType(m.type)));
     return media.flatMap(({ type, place }) => {
       const range = mediaType(type) ?? "";
-      const sent = !range.includes("*") ? type : /^(?:\*|application)/.test(range) ? "application/json" : range.startsWith("text/") ? "text/plain" : range.replace("*", range.startsWith("image/") ? "png" : "octet-stream");
+      const sent = !range.includes("*") ? type : /^(?:\*|application)/.test(range) ? "application/json" : range.startsWith("text/") ? "text/plain" : range.startsWith("image/") ? "image/png" : `${range.split("/", 1)[0]}/octet-stream`;
       const t = mediaType(sent) ?? "";
       // A type of its own comes before a range
       if (range.includes("*") && taken.has(t)) return [];
