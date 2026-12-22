@@ -9,8 +9,8 @@ import { at, decodePointer, get, isArray, isObject, isString, type Node } from "
 const CHOICES = ["allOf", "oneOf", "anyOf"];
 /** The library doesn't follow a longer chain of references. */
 const MAX_JOURNEY = 100;
-/** decK stops at the first. More than these help nobody, and each costs a search. */
-const MAX_CIRCLES = 20;
+/** For finding the names in all circles together. Without them, a circle is still reported. */
+const MAX_NAMING = 2_000_000;
 /** References can lead to parts of what others lead to, again and again. No real description comes near this many steps. */
 const MAX_STEPS = 5_000_000;
 
@@ -19,11 +19,16 @@ const refOf = (n: Node | undefined): string | undefined => {
   return isString(ref) && ref.value.startsWith("#/") ? ref.value : undefined;
 };
 
+export interface Circle {
+  readonly refs: readonly string[];
+  readonly partly?: true;
+}
+
 export interface Circles {
-  /** Each as the references it goes through. */
-  readonly circles: readonly string[][];
-  /** Why there can be others: this many are enough, or the references are too tangled to follow them all. */
-  readonly stopped?: "many" | "tangled";
+  /** Each as the references it goes through. `partly` when only the first is known. */
+  readonly circles: readonly Circle[];
+  /** There can be others: the references are too tangled to follow them all. */
+  readonly tangled: boolean;
 }
 
 /**
@@ -44,17 +49,18 @@ interface Frame {
 class Tangled extends Error {}
 
 export function endlessCircles(root: Node): Circles {
-  const circles: string[][] = [];
+  const circles: Circle[] = [];
   try {
-    return { circles, ...(search(root, circles) ? { stopped: "many" } : {}) };
+    search(root, circles);
+    return { circles, tangled: false };
   } catch (err) {
-    if (err instanceof Tangled) return { circles, stopped: "tangled" };
+    if (err instanceof Tangled) return { circles, tangled: true };
     throw err;
   }
 }
 
-/** Adds the circles to `circles`. True if it left some out. */
-function search(root: Node, circles: string[][]): boolean {
+/** Adds the circles to `circles`. */
+function search(root: Node, circles: Circle[]): void {
   const targets = memo((ref) => {
     const path = decodePointer(ref.slice(1));
     return path === undefined ? undefined : at(root, path);
@@ -65,8 +71,7 @@ function search(root: Node, circles: string[][]): boolean {
   };
   const all = inOrder(root).filter((ref) => targets(ref) !== undefined);
   let needs: Needs | undefined; // most descriptions have no circle at all
-  let more = false;
-  /** Those in a circle that was found: the same one, from another start, says nothing new. */
+  /** Where a reported circle starts. */
   const reported = new Set<string>();
   const seen = new Set<string>();
   /** Part of a circle that was looked at already, endless or not. */
@@ -75,16 +80,14 @@ function search(root: Node, circles: string[][]): boolean {
   const judge = (ref: string) => {
     circular.add(ref);
     seen.add(ref);
-    if (reported.has(ref)) return;
     needs ??= new Needs(all, (r) => requiredBy(targets(r), spend));
     const circle = needs.endless(ref);
-    if (circle === undefined || (circle.length === 1 && reported.has(circle[0] as string))) return;
-    if (circles.length === MAX_CIRCLES) {
-      more = true;
-      return;
-    }
+    if (circle === undefined) return;
+    // Several can lead to the same schema that needs itself.
+    const first = circle.refs[0] as string;
+    if (reported.has(first)) return;
+    reported.add(first);
     circles.push(circle);
-    for (const r of circle) reported.add(r);
   };
 
   // A list instead of calls: a chain of references through nested schemas can be longer than the stack
@@ -96,7 +99,6 @@ function search(root: Node, circles: string[][]): boolean {
     frames.push({ ref, steps: journey.size > MAX_JOURNEY ? [] : stepsIn(targets(ref), (r) => targets(r) !== undefined, spend), at: 0, later: [], next: 0 });
   };
   for (const start of all) {
-    if (more) break;
     visit(start);
     for (let f = frames.at(-1); f !== undefined; f = frames.at(-1)) {
       const step = f.steps[f.at];
@@ -121,7 +123,6 @@ function search(root: Node, circles: string[][]): boolean {
       else if (!circular.has(next)) judge(next);
     }
   }
-  return more;
 }
 
 function stepsIn(schema: Node | undefined, exists: (ref: string) => boolean, spend: (steps: number) => void): Step[] {
@@ -144,6 +145,7 @@ function stepsIn(schema: Node | undefined, exists: (ref: string) => boolean, spe
         if (key === "$ref" && isString(value)) {
           if (value.value.startsWith("#/") && exists(value.value)) out.push({ ref: value.value, choice: false });
         } else if (CHOICES.includes(key) && get(parent, "properties") === undefined) {
+          if (isArray(value)) spend(value.items.length);
           for (const choice of isArray(value) ? value.items : [get(value, "items") ?? value]) {
             const ref = refOf(choice);
             if (ref === undefined) {
@@ -204,7 +206,9 @@ function requiredBy(schema: Node | undefined, spend: (steps: number) => void, ou
     if (get(value, "properties") !== undefined) requiredBy(value, spend, out);
     for (const key of CHOICES) {
       const choices = get(value, key);
-      if (isArray(choices)) choices.items.forEach(add);
+      if (!isArray(choices)) continue;
+      spend(choices.items.length);
+      choices.items.forEach(add);
     }
   }
   for (const name of required.items) if (isString(name)) add(get(properties, name.value));
@@ -216,6 +220,8 @@ class Needs {
   private readonly next = new Map<string, readonly string[]>();
   /** The same number for schemas that need each other. */
   private readonly group = new Map<string, number>();
+  private readonly size = new Map<number, number>();
+  private steps = 0;
   /** For those that need, at some point, a schema that needs itself: the closest one. */
   private readonly selfish = new Map<string, string>();
 
@@ -250,25 +256,31 @@ class Needs {
       for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
         if (this.group.has(top)) continue;
         this.group.set(top, i);
+        this.size.set(i, (this.size.get(i) ?? 0) + 1);
         for (const b of before.get(top) ?? []) stack.push(b);
       }
     });
   }
 
   /** decK's search from a schema stops when it is back at it, or at a schema that needs itself: the shortest circle, or that schema. */
-  endless(start: string): string[] | undefined {
+  endless(start: string): Circle | undefined {
+    const self = this.selfish.get(start);
+    if (self === start) return { refs: [start] };
+    const group = this.group.get(start);
+    // Alone in its group, it doesn't lead back to itself
+    if (group === undefined || this.size.get(group) === 1) return self === undefined ? undefined : { refs: [self] };
     const from = new Map<string, string | undefined>([[start, undefined]]);
     for (const ref of from.keys()) {
       for (const n of this.next.get(ref) ?? []) {
+        if (++this.steps > MAX_NAMING) return { refs: [start], partly: true };
         if (n === start) {
-          const circle: string[] = [];
-          for (let r: string | undefined = ref; r !== undefined; r = from.get(r)) circle.unshift(r);
-          return circle;
+          const refs: string[] = [];
+          for (let r: string | undefined = ref; r !== undefined; r = from.get(r)) refs.push(r);
+          return { refs: refs.reverse() };
         }
-        if (!from.has(n) && this.group.get(n) === this.group.get(start)) from.set(n, ref);
+        if (!from.has(n) && this.group.get(n) === group) from.set(n, ref);
       }
     }
-    const self = this.selfish.get(start);
-    return self === undefined ? undefined : [self];
+    return undefined;
   }
 }

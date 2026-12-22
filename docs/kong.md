@@ -75,7 +75,7 @@ It also looks at every `$ref` in an extension, an `example`, a `default` or an `
 
 ### kong/circular-schemas
 
-decK stops when schemas need each other without an end, such as an `Order` that requires a `Customer` that requires a list of `Order`. JSON can express that, with an empty list, but decK refuses it. Take one of the properties out of `required`, at least in the copy for Kong. The first 20 circles are listed.
+decK stops when schemas need each other without an end, such as an `Order` that requires a `Customer` that requires a list of `Order`. JSON can express that, with an empty list, but decK refuses it. Take one of the properties out of `required`, at least in the copy for Kong.
 
 ### kong/server
 
@@ -149,6 +149,10 @@ Something in the file isn't checked:
 - A service or route that Apiward can't compare, because the API has names in other scripts than Latin or with symbols, or no title.
 
 A login with such a value or name doesn't count for `kong/security-enforced`.
+
+### kong/circular-schemas-unchecked
+
+The references lead to parts of each other in so many ways that Apiward stopped looking for circles, so `kong/circular-schemas` can have missed one. `deck file openapi2kong` says whether there is one.
 
 ### kong/strip-path
 

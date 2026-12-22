@@ -148,13 +148,14 @@ Locked rules check the specification itself: they can be waived one issue at a t
 | [`apiward/tags-defined`](https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardtags-defined) | warn | docs | The top-level tags list gives each group its description and order in the docs; a tag missing from it is usually a typo or a forgotten entry. | Correct the tag if it is misspelled. Otherwise add it to the top-level `tags` with a `description`. |
 | [`apiward/unused-components`](https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardunused-components) | warn | design | Components that no operation uses still appear in docs and generated SDKs, and they drift out of date because nobody notices them. | Remove it, or refer to it with `$ref` where it was meant to be used. |
 
-## `apiward:kong` (18 rules)
+## `apiward:kong` (19 rules)
 
 For APIs that go to Kong, with `extends: [apiward:kong]`. See [Kong](kong.md).
 
 | Rule | Severity | Category | Why it matters | How to fix |
 |---|---|---|---|---|
 | [`kong/circular-schemas`](https://github.com/rahuljhs/apiward/blob/main/docs/kong.md#kongcircular-schemas) | error | compliance | decK stops when schemas need each other in a circle. An array counts as well, although it could be empty. | Take one of the properties in the circle out of `required`, at least in the copy for Kong. |
+| [`kong/circular-schemas-unchecked`](https://github.com/rahuljhs/apiward/blob/main/docs/kong.md#kongcircular-schemas-unchecked) | warn | governance | decK refuses schemas that need each other in a circle, and Apiward couldn't look at all of them: the references lead to parts of each other in too many ways. | Convert the description with `deck file openapi2kong`, which says whether there is a circle. If there is none, waive this. |
 | [`kong/extension-ignored`](https://github.com/rahuljhs/apiward/blob/main/docs/kong.md#kongextension-ignored) | warn | design | Kong ignores an extension with a misspelled name, or in a place where it doesn't look, without a message: the rate limit or login that it should add is just missing. | Correct the name, or move it to the document itself, a path or an operation. |
 | [`kong/one-file`](https://github.com/rahuljhs/apiward/blob/main/docs/kong.md#kongone-file) | error | compliance | decK reads one file, and stops at a reference to another one. It looks at every `$ref`, also in extensions and examples, where the specification gives it no meaning. | Bundle the files into one before decK, such as with `npx @redocly/cli bundle`. Remove a `$ref` in an extension or example, or write the content there. |
 | [`kong/openapi-3`](https://github.com/rahuljhs/apiward/blob/main/docs/kong.md#kongopenapi-3) | error | compliance | decK converts OpenAPI 3 only, and stops at a Swagger 2.0 description. | Convert it once with `apiward upgrade --to 3.0`, or as a step before decK. |
