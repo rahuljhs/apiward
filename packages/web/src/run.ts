@@ -410,7 +410,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
         const r = spectral(uriOf(ruleset), input.recommended);
         configErrors.push(...r.problems(ruleset));
         groups = [{ rules: r.rules, overrides: new Map(r.overrides), recommended: input.recommended || r.needed, optional: [], apis: [] }];
-        notes.unshift(`The rules of ${ruleset} are used${input.recommended ? ", with Apiward's recommended ones" : ""}.`);
+        notes.unshift(`The rules of ${ruleset} are used${input.recommended ? ", and Apiward's recommended ones too. To use only yours, choose \"Spec compliance only\" at the top" : ""}.`);
       } catch (err) {
         if (!(err instanceof RulesetError)) throw err;
         configErrors.push({ path: ruleset, message: err.message });

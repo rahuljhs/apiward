@@ -103,7 +103,10 @@ apis: { gateway: { entry: g.yaml, ruleset: gw }, pets: { entry: p.yaml } }
     assert.ok(found.includes("apiward/operation-id"), "spectral:oas");
     assert.ok(!found.includes("apiward/info-contact") && !found.includes("apiward/error-responses"), found.join());
     assert.match(out.notes[0]!, /^The rules of \.spectral\.yaml are used\.$/);
-    assert.ok(rules(await check(folder(join(SAMPLES, "spectral")))).includes("apiward/error-responses"), "with the recommended rules");
+    const both = await check(folder(join(SAMPLES, "spectral")));
+    assert.ok(rules(both).includes("apiward/error-responses"), "with the recommended rules");
+    const [, choice] = /, and Apiward's recommended ones too\. To use only yours, choose "([^"]+)" at the top\.$/.exec(both.notes[0]!) ?? [];
+    assert.ok(readFileSync(new URL("../index.html", import.meta.url), "utf8").includes(`<option value="compliance">${choice}</option>`), both.notes[0]);
     const broken = await check({ "a.yaml": pets, ".spectral.yaml": "extends: ./gone.yaml\n" });
     assert.deepEqual(broken.configErrors, [{ path: ".spectral.yaml", message: "ruleset not found: gone.yaml" }]);
   });
