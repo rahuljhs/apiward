@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { check, editFor, fixesFor, MemoryHost, parseWaivers } from "@apiward/engine";
+import { check, editFor, fingerprint, fixesFor, MemoryHost, parseWaivers } from "@apiward/engine";
 import { openapiPack } from "../src/index.ts";
 import { isExact, slug } from "../src/kong/names.ts";
 
@@ -195,20 +195,36 @@ paths:
     assert.deepEqual(await found("route: orders_items_gett", "", "", ""), ['This API has no route "orders_items_gett" in Kong; did you mean "orders_items_get"? decK makes that name from `info.title`, the path and the method']);
     assert.deepEqual(await found("route: orders_items_al", "", "", "x-kong-name: all,"), ['This API has no route "orders_items_al" in Kong; did you mean "orders_items_all"? decK makes that name from `info.title`, the path and the operation\'s `x-kong-name`']);
     assert.deepEqual(await found("route: billing", "", "", "operationId: list,"), ['This API has no route "billing" in Kong; decK makes the names from the description, such as "orders_list" from `info.title` and the `operationId`']);
-    assert.deepEqual(await found("route: orders_list, service: orders", "", own, "operationId: list,"), ['The route "orders_list" belongs to the service "orders_items" (named after `info.title` and the path), so this plugin never runs']);
-    assert.deepEqual(await found("service: orders", "x-kong-plugin-cors: {}", "", ""), ['The description has `x-kong-plugin-cors` for the service "orders" (named after `info.title`) already, and decK refuses a second one']);
+    assert.deepEqual(await found("route: orders_list, service: orders", "", own, "operationId: list,"), ['The route "orders_list" belongs to the service "orders_items", so this plugin never runs. decK makes the service\'s name from `info.title` and the path']);
+    assert.deepEqual(await found("service: orders", "x-kong-plugin-cors: {}", "", ""), ['The description has `x-kong-plugin-cors` for the service "orders" already, and decK refuses a second one. decK makes the service\'s name from `info.title`']);
+    assert.deepEqual(await found("service: 6", "x-kong-name: 5", "", ""), ["`service` must be a name, such as `service: my-service`"]);
+    assert.deepEqual(await found("service: shop", "x-kong-name: 5", "", ""), ['This API has no service "shop" in Kong; it is called "5", from the API\'s `x-kong-name`']);
+    assert.deepEqual(await found("service: orders_lis", "", "", `operationId: list, ${own},`), ['This API has no service "orders_lis" in Kong; did you mean "orders_list"? decK makes that name from `info.title` and the `operationId`']);
+    const untitled = await run(spec("", "", "").replace("title: Orders, ", ""), "plugins:\n  - { name: cors, service: b }\n");
+    assert.deepEqual(untitled.filter((i) => i.ruleId === "kong/plugin-file-unchecked").map((i) => i.message), ['Apiward can\'t tell which service "b" is, so it isn\'t checked: decK makes the names up when there is no title or `x-kong-name`']);
     const twins = (first: string, second: string) => `openapi: 3.0.3\ninfo: { title: A, version: "1" }\nservers: [{ url: "https://a.internal" }]\npaths:\n  /a-b:\n    get: { ${first} responses: { "200": { description: OK } } }\n  /a/b:\n    get: { ${second} responses: { "200": { description: OK } } }\n`;
     const same = async (first: string, second: string) => (await run(twins(first, second))).filter((i) => i.ruleId === "kong/route-names-unique").map((i) => i.message);
-    assert.deepEqual(await same("", ""), ['GET /a-b and GET /a/b get the same route name in Kong ("…_a-b_get", from the path and the method), which refuses that']);
-    assert.deepEqual(await same("x-kong-name: get,", ""), ['GET /a-b and GET /a/b get the same route name in Kong ("…_a-b_get", from the path and the operation\'s `x-kong-name`, and from the path and the method), which refuses that']);
+    assert.deepEqual(await same("", ""), ['GET /a-b and GET /a/b get the same route name in Kong ("…_a-b_get"), which refuses that. decK makes it from the path and the method']);
+    assert.deepEqual(await same("x-kong-name: get,", ""), ['GET /a-b and GET /a/b get the same route name in Kong ("…_a-b_get"), which refuses that. decK makes it from the path and the operation\'s `x-kong-name`, and from the path and the method']);
     const listed = (await run(spec("", "", ""), "services:\n  - { name: orders, host: b.internal }\n")).map((i) => i.message);
-    assert.ok(listed.includes('decK already makes the service "orders" from `info.title`, and refuses it twice; move its plugins to `plugins`, with `service: orders`'), listed.join("\n"));
+    assert.ok(listed.includes('decK already makes the service "orders" from the description, and refuses it twice; move its plugins to `plugins`, with `service: orders`. decK makes that name from `info.title`'), listed.join("\n"));
+  });
+
+  it("keeps a problem in the baseline when only the example of a name changes", async () => {
+    const print = async (first: string) => (await run(`openapi: 3.0.3\ninfo: { title: A, version: "1" }\nservers: [{ url: "https://a.internal" }]\npaths:\n${first}  /b:\n    get: { operationId: list, responses: { "200": { description: OK } } }\n`, "plugins:\n  - { name: cors, route: billing }\n")).filter((i) => i.ruleId === "kong/plugin-scope");
+    const [before] = await print("");
+    const [after] = await print('  /a:\n    get: { operationId: health, responses: { "200": { description: OK } } }\n');
+    assert.match(before?.message ?? "", /such as "a_list"/);
+    assert.match(after?.message ?? "", /such as "a_health"/);
+    assert.equal(before?.fingerprint, after?.fingerprint);
+    // As in 0.30.1, so that nothing accepted then comes back
+    assert.equal(before?.fingerprint, fingerprint(["kong/plugin-scope", before?.api ?? "", before?.location.uri ?? "", before?.location.pointer ?? "", 'This API has no route "billing" in Kong']));
   });
 
   it("says what it can't compare, and doesn't count it as a login", async () => {
     const found = async (file: string, spec: string) => (await run(spec, file)).map((i) => `${i.ruleId.slice(5)}: ${i.message}`);
     const secured = api("security: [{ key: [] }]");
-    const latin = (what: string) => `decK writes some characters in ${what} as other letters, or it is too long to compare`;
+    const latin = (what: string) => `decK writes some characters in the names of this API as other letters, or they are too long to compare. This is about ${what}`;
     assert.deepEqual(await found("plugins:\n  - { name: key-auth, service: zhu-wen }\n", secured.replace("title: A", "title: 注文")), [
       'security-enforced: No Kong plugin checks "key", so Kong lets everyone use 2 operations',
       `plugin-file-unchecked: Apiward can't tell which service "zhu-wen" is, so it isn't checked, and this login doesn't count as one: ${latin("`info.title`")}`,
@@ -217,7 +233,7 @@ paths:
     assert.deepEqual(await found("plugins:\n  - { name: cors, service: b }\n  - { name: cors, route: a_zhu-wen }\n  - { name: cors, route: a_one }\n", one), [
       'security-enforced: No Kong plugin checks "key", so Kong lets everyone use 2 operations',
       'plugin-scope: This API has no service "b" in Kong; it is called "a", from `info.title`',
-      `plugin-file-unchecked: Apiward can't tell which route "a_zhu-wen" is, so it isn't checked: ${latin("the name of a path or operation")}`,
+      `plugin-file-unchecked: Apiward can't tell which route "a_zhu-wen" is, so it isn't checked: ${latin("a path or an operation")}`,
     ]);
     assert.deepEqual(await found('plugins:\n  - name: key-auth\n    enabled: ${{ env "DECK_ON" | toBool }}\n', secured), [
       'security-enforced: No Kong plugin checks "key", so Kong lets everyone use 2 operations',

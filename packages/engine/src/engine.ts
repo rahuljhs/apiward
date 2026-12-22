@@ -316,7 +316,7 @@ function walk(
         const pointer = r.path ? [...visit.pointer, ...r.path] : visit.pointer;
         reporter.rule(rule, severity, visit.doc, pointer, node, r.message, r.onKey, r.fixes);
       },
-      reportAt: (doc, pointer, node, message, keyOf, fixes) => reporter.rule(rule, severity, doc, pointer, node, message, keyOf, fixes),
+      reportAt: (doc, pointer, node, message, keyOf, fixes, detail) => reporter.rule(rule, severity, doc, pointer, node, message, keyOf, fixes, detail),
       resolve: (doc, node) => {
         const ref = pack.refOf(node);
         return ref === undefined ? undefined : graph.resolve(doc, ref);
@@ -576,6 +576,7 @@ class Reporter {
     message: string,
     keyOf?: string,
     fixes?: () => readonly Fix[],
+    detail?: string,
   ): void {
     const range = keyOf !== undefined ? (getEntry(node, keyOf)?.keyRange ?? node.range) : node.range;
     this.add({
@@ -591,6 +592,7 @@ class Reporter {
       start: range.start,
       end: range.end,
       ...(fixes && { fixes }),
+      ...(detail !== undefined && { detail }),
     });
   }
 
@@ -643,6 +645,7 @@ class Reporter {
     start: number;
     end: number;
     fixes?: () => readonly Fix[];
+    detail?: string;
   }): void {
     const relative = this.root !== undefined && f.doc.uri.startsWith(this.root) ? f.doc.uri.slice(this.root.length) : f.doc.uri;
     const fp = fingerprint([f.ruleId, this.api, relative, f.pointer, f.message]);
@@ -651,7 +654,7 @@ class Reporter {
       ruleId: f.ruleId,
       severity: f.severity,
       category: f.category,
-      message: f.message,
+      message: f.message + (f.detail ?? ""),
       why: f.why,
       ...(f.howToFix !== undefined && { howToFix: f.howToFix }),
       docs: f.docs,

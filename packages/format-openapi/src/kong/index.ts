@@ -415,7 +415,7 @@ const routeNames = rule(
         continue;
       }
       const at = (own !== undefined ? child(o, "x-kong-name") : undefined) ?? child(o, "operationId") ?? o;
-      say(api.ctx, at, `${label(first)} and ${label(o)} get the same route name in Kong ("…_${name}", from ${[...new Set([routeSource(first), routeSource(o)])].join(", and from ")}), which refuses that`);
+      say(api.ctx, at, `${label(first)} and ${label(o)} get the same route name in Kong ("…_${name}"), which refuses that`, undefined, undefined, `. decK makes it from ${[...new Set([routeSource(first), routeSource(o)])].join(", and from ")}`);
     }
   },
 );

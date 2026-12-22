@@ -84,7 +84,7 @@ function operations(ctx: RuleContext, root: Place): Operation[] {
 export const label = (o: Operation) => `${o.method} ${o.path}`;
 export const text = (n: Node | undefined) => (isString(n) ? n.value : undefined);
 export const entries = (n: Node | undefined) => (isObject(n) ? n.entries : []);
-export const say = (ctx: RuleContext, p: Place, message: string, keyOf?: string, fixes?: () => readonly Fix[]) => ctx.reportAt(p.doc, p.pointer, p.node, message, keyOf, fixes);
+export const say = (ctx: RuleContext, p: Place, message: string, keyOf?: string, fixes?: () => readonly Fix[], detail?: string) => ctx.reportAt(p.doc, p.pointer, p.node, message, keyOf, fixes, detail);
 
 /** Every place where Kong reads its extensions. A path item that is used twice comes once. */
 export function scopes(api: Api): Place[] {
