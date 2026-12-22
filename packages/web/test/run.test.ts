@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { apiIdFor } from "@apiward/engine";
 import { graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
+import { prepareMocks } from "../src/mock.ts";
 import { fixEdit, fixEverything, globRegex, prepareOld, run, upgradeEverything, type OldVersion, type RunInput } from "../src/run.ts";
 
 const SAMPLES = fileURLToPath(new URL("../samples/", import.meta.url));
@@ -391,5 +392,37 @@ describe("playground upgrade", () => {
   it("says why a file can't be upgraded", async () => {
     const i = input({ "a.yaml": 'openapi: 3.0.0\ninfo: { title: T, version: "1" }\npaths: {}\nx: [1\n' });
     await assert.rejects(upgradeEverything(i, [{ id: "a", entry: "a.yaml", upgrades: ["3.1"], toolErrors: [] }], "3.1"), /^Error: a can't be read/);
+  });
+
+  it("answers requests to every operation of every OpenAPI sample", async () => {
+    let answered = 0;
+    for (const sample of ["petstore-3.0.yaml", "cinema-3.2.yaml", "parcels-2.0.yaml", "orders", "kong", "spectral"]) {
+      const path = join(SAMPLES, sample);
+      const files = statSync(path).isDirectory() ? folder(path) : { [sample]: readFileSync(path, "utf8") };
+      const input: RunInput = { files, recommended: true, useConfig: true, today: "2026-12-22" };
+      const { apis } = await run(input, packs, "test");
+      const mocks = await prepareMocks(input, apis, packs);
+      for (const api of mocks.apis) {
+        assert.equal(api.problem, undefined);
+        for (const [operation, o] of api.operations.entries()) {
+          const form = mocks.form(api.id, operation);
+          const sent = mocks.send({ api: api.id, operation, fields: form?.fields ?? [], ...(form?.bodies[0] ? { body: form.bodies[0] } : {}), prefer: { dynamic: true } });
+          // The pet store has mistakes for people to find
+          if (sample.startsWith("petstore") && /reference that leads nowhere/.test(sent?.answer.reason ?? "")) continue;
+          assert.ok(sent !== undefined && sent.answer.status < 400, `${sample} ${o.method} ${o.path}: ${sent?.answer.status} ${sent?.answer.reason} ${sent?.answer.issues?.[0]?.message}`);
+          answered++;
+        }
+      }
+    }
+    assert.ok(answered > 10, String(answered));
+  });
+
+  it("says why there is no mock", async () => {
+    const of = async (text: string) => {
+      const input: RunInput = { files: { "a.yaml": text }, recommended: true, useConfig: true, today: "2026-12-22" };
+      return (await prepareMocks(input, (await run(input, packs, "test")).apis, packs)).apis;
+    };
+    assert.match((await of("openapi: 3.0\ninfo: { title: A, version: '1' }\npaths: {}\n"))[0]?.problem ?? "", /three numbers/);
+    assert.match((await of("openapi: 3.0.4\ninfo: [\n"))[0]?.problem ?? "", /can't be read/);
   });
 });

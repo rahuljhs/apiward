@@ -161,7 +161,7 @@ export interface RunOutput {
 export const pathOf = (uri: string): string => (uri.startsWith(ROOT) ? decodeURIComponent(uri.slice(ROOT.length)) : uri);
 export const uriOf = (path: string): string => new URL(path.split("/").map(encodeURIComponent).join("/"), ROOT).href;
 
-function hostFor(source: OldVersion): { host: Host; memory: Map<string, string>; fetched: Record<string, string> } {
+export function hostFor(source: OldVersion): { host: Host; memory: Map<string, string>; fetched: Record<string, string> } {
   const memory = new Map(Object.entries(source.files).map(([p, t]) => [uriOf(p), t]));
   const fetched: Record<string, string> = {};
   const doFetch = source.fetch ?? (globalThis.fetch as unknown as RunInput["fetch"]);

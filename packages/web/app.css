@@ -181,6 +181,29 @@ button.link:hover { text-decoration: underline; }
 .dot.info { background: var(--info); }
 .empty { padding: 24px 12px; color: var(--muted); text-align: center; }
 
+/* Mock */
+/* Positioned, so that the hidden label scrolls with it and not with the page */
+.mock { flex: 1; position: relative; }
+.mock-request > .select { width: 100%; font-family: var(--mono); font-size: 12px; }
+.mock-field { display: grid; grid-template-columns: minmax(0, 40%) minmax(0, 1fr); gap: 8px; align-items: center; margin-top: 6px; }
+.mock-field label { overflow-wrap: anywhere; }
+.mock .req { color: var(--err); }
+.text { width: 100%; font: 12px var(--mono); padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--code-bg); color: var(--text); }
+.mock-body { margin-top: 10px; }
+.mock-body .rules { margin-top: 4px; min-height: 110px; }
+.mock-body .select { max-width: 100%; min-width: 0; }
+.mock-go { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 10px; font-size: 12px; }
+.mock-go .btn { margin-left: auto; }
+.mock-wants { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.mock-wants .select { min-width: 0; max-width: 200px; }
+#mock-result:not(:empty) { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px; }
+.mock-line { display: flex; gap: 8px; align-items: baseline; }
+.mock-line code, .mock-reason, .mock-issues, .mock details { overflow-wrap: anywhere; }
+.mock-reason { margin: 6px 0; }
+.mock-issues { margin: 0 0 6px; padding-left: 18px; }
+.mock-answer { margin: 6px 0 0; padding: 8px; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow-y: auto; }
+.mock-cli { margin: 14px 0 0; }
+
 .card { border-top: 1px solid var(--border); }
 .try summary { padding: 8px 12px; cursor: pointer; display: flex; gap: 8px; align-items: baseline; list-style: none; }
 .try summary::before { content: "▸"; color: var(--muted); }

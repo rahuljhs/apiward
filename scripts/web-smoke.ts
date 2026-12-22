@@ -168,7 +168,91 @@ try {
     await shot(`1-${value}`);
   }
 
+  // The Mock tab
+  const js = (v: unknown) => JSON.stringify(v);
+  const sampleOf = async (name: string) => {
+    await evaluate(`document.getElementById('status').textContent = ''`);
+    await evaluate(`document.querySelector('[data-sample=${name}]').click()`);
+    await waitFor(checked, name);
+  };
+  const answer = "document.querySelector('#mock-result .badge')?.textContent";
+  const pick = async (label: string) => {
+    await evaluate(`(() => { const s = document.getElementById('mock-operation'); s.value = [...s.options].find(o => o.textContent.startsWith(${js(label)})).value; s.dispatchEvent(new Event('change')); })()`);
+    await waitFor(`document.querySelector('.mock-fields').dataset.of === ${js(label.replace(/ \/v1/, " "))}`, label);
+  };
+  const type = (selector: string, value: string) => evaluate(`(() => { const e = document.querySelector(${js(selector)}); e.value = ${js(value)}; e.dispatchEvent(new Event('input')); })()`);
+  const sendIt = () => evaluate("document.getElementById('mock-send').click()");
+  await sampleOf("graphql");
+  expect(await evaluate<boolean>("document.getElementById('tabs').hidden"), "no Mock tab for GraphQL");
+  await sampleOf("petstore");
+  await evaluate("document.getElementById('tab-mock').click()");
+  await waitFor("document.querySelectorAll('#mock-operation option').length > 1 && document.querySelector('.mock-fields').dataset.of", "the operations");
+  await sendIt();
+  await waitFor(`${answer} === '200'`, "an answer");
+  expect(true, "the Mock tab answers a request as it is filled in");
+  await shot("1-mock");
+  const operations = await evaluate<string[]>("[...document.querySelectorAll('#mock-operation option')].map(o => o.textContent)");
+  const withPath = operations.find((o) => o.startsWith("GET") && o.includes("{")) as string;
+  await pick(withPath);
+  await sendIt();
+  await waitFor(`${answer} === '500'`, "the mistake in the sample");
+  expect(/leads nowhere/.test(await evaluate<string>("document.getElementById('mock-result').textContent")), "says what is wrong with the description");
+  await type(".mock-field input[data-key^=path]", "");
+  await sendIt();
+  await waitFor(`${answer} === '404'`, "404 without the value in the path");
+  expect(true, "an empty value in the path gives 404");
+  const text = await evaluate<string>("document.getElementById('text').value");
+  await sampleOf("petstore");
+  await waitFor("document.querySelector('.mock-fields').dataset.of && document.getElementById('mock-result').textContent === ''", "a new start");
+  expect(await evaluate<boolean>("document.getElementById('tab-mock').getAttribute('aria-selected') === 'true'"), "the Mock tab stays when something else is loaded");
+  // An edit of the description changes the answer, and what was typed stays
+  const spec = `openapi: 3.1.0
+info: { title: A, version: "1" }
+servers: [{ url: https://a.example.com/v1 }]
+paths:
+  /n:
+    get:
+      parameters: [{ name: q, in: query, required: true, schema: { type: integer, maximum: 5 } }]
+      responses:
+        "200": { description: OK, content: { application/json: { example: before } } }
+        "404": { description: Gone, content: { application/json: { examples: { gone: { value: "<img src=x onerror=alert(1)>" } } } } }
+`;
+  await type("#text", spec);
+  await waitFor("document.querySelector('.mock-fields').dataset.of === 'GET /n'", "the edited description");
+  await type(".mock-field input", "3");
+  await sendIt();
+  await waitFor("document.querySelector('.mock-answer')?.textContent.includes('before')", "the example");
+  await type("#text", spec.replace("before", "after"));
+  await waitFor("document.querySelector('.mock-answer')?.textContent.includes('after')", "the new example");
+  expect((await evaluate<string>("document.querySelector('.mock-field input').value")) === "3" && (await evaluate<string>("document.querySelector('.mock-line code').textContent")) === "GET /v1/n?q=3", "an edit of the description changes the answer, and keeps what was typed");
+  await type(".mock-field input", "77");
+  await sendIt();
+  await waitFor(`${answer} === '422'`, "422");
+  expect(/must be <= 5/.test(await evaluate<string>("document.querySelector('.mock-issues').textContent")), "says what breaks the contract");
+  await shot("1-mock-422");
+  await evaluate("(() => { const s = document.getElementById('mock-wants'); s.selectedIndex = s.options.length - 1; s.dispatchEvent(new Event('change')); })()");
+  await waitFor(`${answer} === '404'`, "the example that was asked for");
+  expect(await evaluate<boolean>("document.querySelector('.mock-answer').textContent.includes('<img') && !document.querySelector('#mock-result img')"), "answers are shown as text");
+  await type("#text", "openapi: [");
+  await waitFor("!document.querySelector('#mock .problem').hidden || document.getElementById('mock').hidden", "why there is no mock");
+  await type("#text", text);
+  await evaluate("document.getElementById('tab-problems').click()");
+  await waitFor(`${checked} && document.querySelectorAll('.issue').length > 0`, "the problems");
+
   await s("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await waitFor("!document.getElementById('tab-mock').hidden", "the tabs");
+  await evaluate("document.getElementById('tab-mock').click()");
+  await waitFor("document.querySelector('.mock-fields').dataset.of && document.querySelectorAll('#mock-operation option').length > 1", "the operations");
+  await sendIt();
+  await waitFor(answer, "an answer on a phone");
+  await evaluate("document.querySelector('#mock').scrollIntoView()");
+  const mockWide = await evaluate<string[]>("[...document.querySelectorAll('#mock *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1 && !e.closest('select')).map(e => e.tagName + '.' + e.className)");
+  expect(mockWide.length === 0, "the Mock tab fits on a phone", mockWide.join());
+  const past = await evaluate<number>("document.scrollingElement.scrollTop");
+  expect(past === 0, "the page doesn't scroll past its footer on a phone", String(past));
+  await shot("1-mock-phone");
+  await evaluate("document.getElementById('tab-problems').click()");
+  await evaluate("document.querySelector('.main').scrollTo(0, 0)");
   const phone = await evaluate<{ panes: number[][]; first: number[]; wide: string[] }>(`({
     panes: [...document.querySelectorAll('.main > .pane')].map(e => e.getBoundingClientRect()).map(r => [Math.round(r.top), Math.round(r.bottom)]),
     first: (e => [e.scrollHeight, e.clientHeight])(document.querySelector('.main > .pane')),
@@ -328,7 +412,7 @@ try {
   await evaluate("document.getElementById('tab-problems').click()");
   expect((await evaluate<string[]>(cards)).every((c) => c.includes("/")), "the other tab has the problems");
   await evaluate("document.getElementById('mode-check').click()");
-  expect(await evaluate<boolean>("document.getElementById('tabs').hidden"), "checking hides the comparison");
+  expect(await evaluate<boolean>("document.getElementById('tab-changes').hidden && document.getElementById('tab-problems').getAttribute('aria-selected') === 'true'"), "checking hides the comparison");
   await evaluate("document.getElementById('mode-compare').click()");
   await waitFor(`${tab} === 'Breaking changes (4)'`, "the comparison to come back");
   await s("Page.navigate", { url: `${origin}/?sample=changes` });
@@ -341,7 +425,7 @@ try {
 
   // Keep the loaded files, then edit them. Fix buttons, and undo.
   await evaluate("document.querySelector('[data-sample=petstore]').click()");
-  await waitFor(`document.getElementById('tabs').hidden && ${checked} && document.querySelector('.fixes button')`, "a Fix button");
+  await waitFor(`document.getElementById('tab-changes').hidden && ${checked} && document.querySelector('.fixes button')`, "a Fix button");
   await evaluate("document.getElementById('mode-compare').click(); document.getElementById('old-change').click(); document.getElementById('old-keep').click()");
   await waitFor(`document.getElementById('issues').textContent.includes('Nothing changed')`, "no changes yet");
   const original = await evaluate<string>("document.getElementById('text').value");
@@ -350,7 +434,7 @@ try {
   expect(true, "an edit to the kept files shows what it breaks");
   await callWith("function (text) { const t = document.getElementById('text'); t.value = text; t.dispatchEvent(new Event('input')); document.getElementById('mode-check').click(); }", original);
   const fixes = "document.querySelectorAll('.fixes button').length";
-  await waitFor(`${checked} && ${fixes} > 0 && document.getElementById('tabs').hidden`, "the Fix buttons again");
+  await waitFor(`${checked} && ${fixes} > 0 && document.getElementById('tab-changes').hidden`, "the Fix buttons again");
   await new Promise((r) => setTimeout(r, 600));
   const count = await evaluate<number>(fixes);
   await shot("7-fixes");

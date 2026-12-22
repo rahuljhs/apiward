@@ -18,6 +18,8 @@ POST /v1/orders 422 1 ms: 1 problem in the request for POST /orders
 
 It works for Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2. When you save a description, the mock uses the new one. If that has a mistake, it says so and keeps the last good one. When it starts, it also names references and security schemes that lead nowhere.
 
+To try it without installing anything, open a description in the [playground](https://rahuljhs.github.io/apiward/) and choose **Mock** above the results. It fills in a request to each operation, and answers it in your browser. When you edit the description, the answer changes too. Other programs can't call that mock; for those, use the command.
+
 ## What it answers
 
 1. The first example of the response, if there is one.
