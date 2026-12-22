@@ -107,6 +107,11 @@ Options for mock:
   --invalid-status <400-499>   Status for a request that breaks the contract (default: 422)
   --max-body <MB>              Largest request (default: 10)
   --config <file|folder>       Use this config instead of searching for .apiward.yaml
+  --uploads <folder>           Take descriptions over HTTP (PUT /mocks/<name>) and keep them here
+  --keep <days>                With --uploads: delete what isn't uploaded again (default: 30)
+  --timeout <seconds>          With --uploads: stop a request that takes longer (default: 30)
+  APIWARD_TOKEN                With --uploads: uploads need "Authorization: Bearer <token>"
+  APIWARD_MOCK_TOKEN           With --uploads: the mocks need "X-Mock-Token: <token>"
 
 Options for import spectral:
   --output <folder>            Where to write the pack (default: spectral-rules)
@@ -149,6 +154,8 @@ async function main(argv: string[]): Promise<number> {
         workers: { type: "string" },
         seed: { type: "string" },
         "invalid-status": { type: "string" },
+        uploads: { type: "string" },
+        keep: { type: "string" },
         successor: { type: "boolean" },
         "show-safe": { type: "boolean" },
         color: { type: "boolean" },
@@ -232,6 +239,8 @@ interface CheckFlags {
   workers?: string;
   seed?: string;
   "invalid-status"?: string;
+  uploads?: string;
+  keep?: string;
   successor?: boolean;
   "show-safe"?: boolean;
 }
@@ -252,7 +261,7 @@ async function loadProject(opts: CheckFlags): Promise<ProjectConfig | undefined>
   return path === undefined ? undefined : readConfig(path);
 }
 
-const numbers = (opts: CheckFlags) => (name: "port" | "timeout" | "max-body" | "workers" | "seed" | "invalid-status", fallback: number, min: number, max: number) => {
+const numbers = (opts: CheckFlags) => (name: "port" | "timeout" | "max-body" | "workers" | "seed" | "invalid-status" | "keep", fallback: number, min: number, max: number) => {
   const value = opts[name] === undefined ? fallback : Number(opts[name]);
   if (!Number.isInteger(value) || value < min || value > max) throw new UsageError(`--${name} must be a whole number from ${min} to ${max}`);
   return value;
@@ -261,28 +270,51 @@ const numbers = (opts: CheckFlags) => (name: "port" | "timeout" | "max-body" | "
 async function runMock(names: string[], opts: CheckFlags): Promise<number> {
   if (opts.api !== undefined) throw new UsageError("mock takes the APIs without --api: apiward mock orders");
   const number = numbers(opts);
-  const config = configPath(opts);
-  // Loaded only here: other commands start faster without it
-  const { mock, MockProblem } = await import("./mock/index.ts");
-  return mock({
-    names,
+  const common = {
     port: number("port", 4010, 0, 65535),
     host: opts.host ?? "127.0.0.1",
     seed: number("seed", 1, 0, 4294967295),
     invalidStatus: number("invalid-status", 422, 400, 499),
     maxBody: number("max-body", 10, 1, 500) * 1024 * 1024,
-    ...(config !== undefined ? { config } : {}),
-  }).catch((err: unknown) => {
+  };
+  // Loaded only here: other commands start faster without it
+  const { MockProblem } = await import("./mock/load.ts");
+  const failed = (err: unknown) => {
     throw err instanceof MockProblem ? new UsageError(err.message) : err;
-  });
+  };
+  if (opts.uploads !== undefined) {
+    if (names.length > 0 || opts.config !== undefined) throw new UsageError("mock --uploads serves only what is uploaded; start another mock for files or a config");
+    if (opts.uploads === "") throw new UsageError("--uploads needs a folder");
+    const token = secretFrom("APIWARD_TOKEN");
+    const mockToken = secretFrom("APIWARD_MOCK_TOKEN");
+    const { uploads } = await import("./mock/uploads.ts");
+    return uploads({
+      ...common,
+      folder: opts.uploads,
+      days: number("keep", 30, 1, 3650),
+      timeoutMs: number("timeout", 30, 1, 3600) * 1000,
+      ...(token !== undefined ? { token } : {}),
+      ...(mockToken !== undefined ? { mockToken } : {}),
+    }).catch(failed);
+  }
+  for (const name of ["keep", "timeout"] as const) if (opts[name] !== undefined) throw new UsageError(`mock takes --${name} only with --uploads`);
+  const config = configPath(opts);
+  const { mock } = await import("./mock/index.ts");
+  return mock({ names, ...common, ...(config !== undefined ? { config } : {}) }).catch(failed);
+}
+
+/** A token from the environment. Programs that are started from here don't get it. */
+function secretFrom(name: string): string | undefined {
+  const token = process.env[name];
+  if (token !== undefined && token.trim() === "") throw new UsageError(`${name} is set but empty; give it a value, or unset it`);
+  delete process.env[name];
+  return token;
 }
 
 async function runServe(opts: CheckFlags): Promise<number> {
   const number = numbers(opts);
   const config = configPath(opts);
-  const token = process.env["APIWARD_TOKEN"];
-  if (token !== undefined && token.trim() === "") throw new UsageError("APIWARD_TOKEN is set but empty; give it a value, or unset it");
-  delete process.env["APIWARD_TOKEN"]; // nothing else needs it
+  const token = secretFrom("APIWARD_TOKEN");
   const { serve, ServeProblem } = await import("./serve/index.ts");
   return serve({
     port: number("port", 8080, 0, 65535),

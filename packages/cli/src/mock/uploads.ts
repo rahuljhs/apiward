@@ -1,0 +1,173 @@
+/** `apiward mock --uploads`: a service that takes descriptions and serves mocks of them. */
+import { createHash, timingSafeEqual } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import { resolve } from "node:path";
+import type { MockAnswer } from "@apiward/engine";
+import { createAnswerServer, isLocal, problem, readBody, type MockHead } from "@apiward/mock";
+import { VERSION } from "../runner.ts";
+import { listen, say, warn } from "./listen.ts";
+import { MockProblem, type MockCommand } from "./load.ts";
+import { NotUsable, Processes } from "./processes.ts";
+import { isName, Store, type Stored } from "./store.ts";
+
+export interface UploadsCommand extends Pick<MockCommand, "port" | "host" | "seed" | "invalidStatus" | "maxBody"> {
+  readonly folder: string;
+  readonly days: number;
+  readonly timeoutMs: number;
+  /** For uploading, listing and deleting. */
+  readonly token?: string;
+  /** For using the mocks. */
+  readonly mockToken?: string;
+}
+
+const MOST_MOCKS = 500;
+const MOST_RUNNING = 8;
+/** How many of the largest requests can be in memory at the same time. */
+const MOST_HELD = 4;
+const HOUR = 60 * 60 * 1000;
+
+/** Runs until the process is told to stop. */
+export async function uploads(command: UploadsCommand): Promise<number> {
+  const local = isLocal(command.host.includes(":") ? `[${command.host}]` : command.host);
+  if (!local && command.token === undefined) throw new MockProblem("other computers could upload to this mock: set APIWARD_TOKEN to a secret that uploads need");
+  const internal = (text: string) => warn(`internal error: ${text}`);
+  let store: Store;
+  try {
+    store = new Store(resolve(command.folder), command.days, warn);
+  } catch (err) {
+    throw new MockProblem(`${command.folder} can't be used for uploads: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const processes = new Processes({ seed: command.seed, invalidStatus: command.invalidStatus, timeoutMs: command.timeoutMs, most: MOST_RUNNING, error: internal });
+  const token = command.token === undefined ? undefined : digest(command.token);
+  const mockToken = command.mockToken === undefined ? undefined : digest(command.mockToken);
+
+  let held = 0; // bytes
+  /** Reads the body, and keeps room for it until `use` is done. */
+  const holding = async (req: IncomingMessage, use: (body: string) => Promise<MockAnswer>): Promise<MockAnswer> => {
+    const said = Number(req.headers["content-length"] ?? (req.headers["transfer-encoding"] === undefined ? 0 : command.maxBody));
+    const size = Math.min(said, command.maxBody); // larger ones are refused before they are read
+    if (held + size > command.maxBody * MOST_HELD) return problem(503, "Not possible at the moment", "there are too many requests; try again soon", { "retry-after": "2", connection: "close" });
+    held += size;
+    try {
+      const body = await readBody(req, command.maxBody);
+      return typeof body === "string" ? await use(body) : body;
+    } finally {
+      held -= size;
+    }
+  };
+
+  // Changes of one mock happen one after the other
+  const changes = new Map<string, Promise<unknown>>();
+  const change = <T>(name: string, run: () => Promise<T>): Promise<T> => {
+    const mine = (changes.get(name) ?? Promise.resolve()).then(run, run);
+    changes.set(name, mine);
+    const done = () => void (changes.get(name) === mine && changes.delete(name));
+    mine.then(done, done);
+    return mine;
+  };
+
+  const remove = async (name: string) => {
+    await store.remove(name);
+    processes.use(name, undefined);
+  };
+  const clean = async () => {
+    for (const { name } of store.expired()) {
+      await change(name, async () => {
+        // It may have been uploaded again in the meantime
+        if (!store.expired().some((s) => s.name === name)) return;
+        await remove(name);
+        say(`Deleted ${name}: it wasn't uploaded again for ${command.days} days`);
+      });
+    }
+  };
+
+  const describe = (stored: Stored, { headers }: MockHead) => {
+    const proto = headers["x-forwarded-proto"] === "https" ? "https" : "http";
+    return {
+      name: stored.name,
+      urls: stored.bases.map((base) => `${proto}://${headers["host"] ?? "localhost"}/m/${stored.name}${base}`),
+      operations: stored.operations,
+      problems: stored.problems,
+      updated: stored.updated,
+      expires: store.expires(stored).toISOString(),
+    };
+  };
+
+  const upload = (name: string, text: string, head: MockHead): Promise<MockAnswer> =>
+    change(name, async () => {
+      if (text.trim() === "") return problem(400, "Nothing was sent", "send the OpenAPI description as the body of the request");
+      const known = store.get(name) !== undefined;
+      if (!known && store.size >= MOST_MOCKS) return problem(507, "There is no room", `this service has ${MOST_MOCKS} mocks, which is the most it can have; delete one first`);
+      const running = processes.start(name, text);
+      if (running === undefined) return problem(503, "Not possible at the moment", "all mocks are busy; try again soon", { "retry-after": "2" });
+      try {
+        const stored = await store.put(name, text, await running.loaded);
+        processes.use(name, running);
+        return json(known ? 200 : 201, describe(stored, head));
+      } catch (err) {
+        running.kill();
+        if (err instanceof NotUsable) return problem(422, "The description can't be used", err.message);
+        throw err;
+      }
+    });
+
+  const manage = async (req: IncomingMessage, head: MockHead): Promise<MockAnswer> => {
+    if (token !== undefined && !same(/^Bearer +(\S+) *$/i.exec(head.headers["authorization"] ?? "")?.[1], token)) {
+      return problem(401, "A token is needed", 'send "Authorization: Bearer <token>" with the token of this service', { "www-authenticate": "Bearer", connection: "close" });
+    }
+    const { method, path } = head;
+    if (path === "/mocks" || path === "/mocks/") return method === "GET" || method === "HEAD" ? json(200, store.list().map((s) => describe(s, head))) : wrongMethod(path, "GET, HEAD");
+    const name = path.slice("/mocks/".length);
+    if (!isName(name)) return problem(400, "This can't be a name", "names have small letters, digits and dashes, and at most 63 of them");
+    if (method === "PUT") return holding(req, (body) => upload(name, body, head));
+    if (method !== "GET" && method !== "HEAD" && method !== "DELETE") return wrongMethod(path, "GET, HEAD, PUT, DELETE");
+    const stored = store.get(name);
+    if (stored === undefined) return problem(404, "Not found", `there is no mock ${name}`);
+    if (method !== "DELETE") return json(200, describe(stored, head));
+    await change(name, () => remove(name));
+    return { status: 204, headers: {}, body: "" };
+  };
+
+  const use = async (req: IncomingMessage, head: MockHead): Promise<MockAnswer> => {
+    const [, name = "", rest = ""] = /^\/m\/([^/]*)(.*)$/s.exec(head.path) ?? [];
+    const { "x-mock-token": given, ...headers } = head.headers;
+    if (mockToken !== undefined && !same(given, mockToken)) return problem(401, "A token is needed", 'send "X-Mock-Token: <token>" with the token for the mocks of this service', { connection: "close" });
+    const missing = () => problem(404, "Not found", isName(name) ? `there is no mock ${name}` : "there is no such mock");
+    if (store.get(name) === undefined) return missing();
+    return holding(req, async (body) => {
+      const text = () => store.text(name);
+      const to = { ...head, path: rest === "" ? "/" : rest, headers: mockToken === undefined ? head.headers : headers };
+      try {
+        return await processes.answer(name, text, to, body);
+      } catch (err) {
+        if (store.get(name) === undefined) return missing(); // deleted just now
+        throw err;
+      }
+    });
+  };
+
+  const server = createAnswerServer({ localOnly: local, maxBody: command.maxBody, log: say, error: internal, pages: (path) => path.startsWith("/m/") }, async (req, head) => {
+    const { path } = head;
+    if (path === "/healthz") return json(200, { status: "ok", version: VERSION });
+    if (path.startsWith("/m/")) return use(req, head);
+    if (path === "/mocks" || path.startsWith("/mocks/")) return manage(req, head);
+    return problem(404, "Not found", "PUT /mocks/<name> takes an OpenAPI description, and its mock is at /m/<name>");
+  });
+
+  await clean();
+  const timer = setInterval(() => void clean().catch((err: unknown) => internal(String(err))), HOUR);
+  try {
+    const { address, stopped } = await listen(server, command);
+    say(`  ${store.size} mock${store.size === 1 ? "" : "s"} in ${command.folder}; upload with: curl -T openapi.yaml ${token === undefined ? "" : '-H "Authorization: Bearer $APIWARD_TOKEN" '}${address}/mocks/<name>`);
+    await stopped(() => undefined);
+    return 0;
+  } finally {
+    clearInterval(timer);
+    processes.close();
+  }
+}
+
+const json = (status: number, value: unknown): MockAnswer => ({ status, headers: { "content-type": "application/json" }, body: `${JSON.stringify(value, null, 2)}\n` });
+const wrongMethod = (path: string, allow: string) => problem(405, "Method not allowed", `${path} takes ${allow}`, { allow });
+const digest = (text: string) => createHash("sha256").update(text).digest();
+const same = (given: string | undefined, secret: Buffer) => given !== undefined && timingSafeEqual(digest(given), secret);

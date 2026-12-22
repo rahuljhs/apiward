@@ -51,6 +51,43 @@ Some descriptions, such as those of AWS, have paths that differ only after a `#`
 
 An API with `status: deprecated` in [`.apiward.yaml`](configuration.md) sends a `Deprecation` header, and `Sunset` if it has a `sunset` date. The date in `Deprecation` is always `@0` (1970), because the config doesn't say since when. APIs with `status: retired` are left out unless you name them.
 
+## A service that takes descriptions
+
+One mock server can serve a whole team, and take descriptions while it runs:
+
+```bash
+APIWARD_TOKEN=<secret> npx apiward mock --uploads ./mocks --host 0.0.0.0
+```
+
+```bash
+curl -T openapi.yaml -H "Authorization: Bearer $APIWARD_TOKEN" http://mocks.example.com:4010/mocks/orders
+```
+
+```json
+{
+  "name": "orders",
+  "urls": ["http://mocks.example.com:4010/m/orders/v1"],
+  "operations": 12,
+  "problems": [],
+  "updated": "2026-12-23T09:00:00.000Z",
+  "expires": "2027-01-22T09:00:00.000Z"
+}
+```
+
+| Request | |
+|---|---|
+| `PUT /mocks/<name>` | Add a mock, or replace it. A description with a mistake gets `422` with the reason, and the old one stays |
+| `GET /mocks`, `GET /mocks/<name>` | What is there |
+| `DELETE /mocks/<name>` | Delete a mock |
+| `/m/<name>/…` | The mock itself. It answers as described above |
+| `GET /healthz` | Whether the service is up |
+
+- **One file.** A description can't refer to other files; `problems` lists the references that lead nowhere. Bundle it first if it has several.
+- **Tokens.** `APIWARD_TOKEN` is for everything under `/mocks`. Without it, the service only starts on `127.0.0.1`. Everyone who can reach the service can use the mocks, unless you set `APIWARD_MOCK_TOKEN`: then requests to them need an `X-Mock-Token` header. (`Authorization` is for the API that is mocked.)
+- **Encryption.** The service speaks HTTP. Put a proxy with HTTPS in front of it if the network isn't private, and let it pass on `Host` and set `X-Forwarded-Proto`.
+- **Limits.** Each description runs in a process of its own, with 512 MB of memory and `--timeout` seconds for each request. One that is too slow or too large is stopped, and the others go on. A service has at most 500 mocks. Eight of them run at the same time; others start when they are asked for something, which takes a moment.
+- **Storage.** The folder has one file for each mock, with the description in it. They are there again after a restart. What isn't uploaded again for `--keep` days (default: 30) is deleted. Only one service can use a folder.
+
 ## Options
 
 | Option | |
@@ -61,6 +98,9 @@ An API with `status: deprecated` in [`.apiward.yaml`](configuration.md) sends a 
 | `--invalid-status <400-499>` | Default: 422 |
 | `--max-body <MB>` | Default: 10, at most 500 |
 | `--config <file\|folder>` | Use this config instead of searching for `.apiward.yaml` |
+| `--uploads <folder>` | Take descriptions over HTTP, and keep them in this folder |
+| `--keep <days>` | With `--uploads`: default 30 |
+| `--timeout <seconds>` | With `--uploads`: default 30 |
 
 Web pages from `localhost` can call the mock (CORS). Pages from elsewhere can't read its answers. The log has paths and the names of fields, but no queries, headers or values, as those can have credentials.
 
