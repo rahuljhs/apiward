@@ -1,12 +1,16 @@
 import { at, decodePointer, get, isArray, isObject, isString, type Node } from "@apiward/engine";
 
 /**
- * Where decK says "infinite circular reference detected" and stops. Its library goes through the
- * references in the order of the document, and looks at each circle when it closes. This does the
- * same, so that circles that decK accepts aren't reported.
+ * Where decK says "infinite circular reference detected" and stops. Whether it does depends on the way
+ * its library (libopenapi, index/resolver_*.go) goes through the references: it visits each once, and
+ * judges a circle only where it closes. So this goes the same way, with the same exceptions.
  */
 
 const CHOICES = ["allOf", "oneOf", "anyOf"];
+/** The library doesn't follow a longer chain of references. */
+const MAX_JOURNEY = 100;
+/** decK stops at the first. More than these help nobody, and each costs a search. */
+const MAX_CIRCLES = 20;
 
 const refOf = (n: Node | undefined): string | undefined => {
   const ref = get(n, "$ref");
@@ -15,60 +19,97 @@ const refOf = (n: Node | undefined): string | undefined => {
 
 /** Circles of references, each as the references it goes through. */
 export function endlessCircles(root: Node): string[][] {
-  const used = memo((ref) => references(target(root, ref)));
-  const needed = memo((ref) => [...requiredBy(target(root, ref))]);
+  const targets = memo((ref) => {
+    const path = decodePointer(ref.slice(1));
+    return path === undefined ? undefined : at(root, path);
+  });
+  const all = inOrder(root).filter((ref) => targets(ref) !== undefined);
+  let needs: Needs | undefined; // most descriptions have no circle at all
   const found = new Map<string, string[]>();
-  const done = new Set<string>();
-  /** Reached again through allOf, oneOf or anyOf: decK takes that as a way out. */
-  const free = new Set<string>();
+  const seen = new Set<string>();
+  /** Part of a circle that was looked at already, endless or not. */
+  const circular = new Set<string>();
 
   const visit = (ref: string, journey: Set<string>) => {
+    if (seen.has(ref)) return;
     journey.add(ref);
-    if (used(ref).some((u) => u.ref === ref && u.choice)) free.add(ref);
-    for (const { ref: next, choice } of used(ref)) {
-      if (journey.has(next)) {
-        if (choice) free.add(next);
-        else if (!free.has(next) && !found.has(next)) {
-          const circle = shortestCircle(next, needed);
-          if (circle !== undefined) found.set(next, circle);
-        }
-      } else if (!done.has(next)) visit(next, journey);
+    for (const next of relatives(ref, targets(ref), undefined, journey)) {
+      if (!journey.has(next)) visit(next, journey);
+      else if (!circular.has(next)) {
+        needs ??= new Needs(all, (r) => requiredBy(targets(r)));
+        const circle = found.size < MAX_CIRCLES ? needs.endless(next) : undefined;
+        if (circle !== undefined) found.set(JSON.stringify(circle), circle); // several can lead to the same one
+        circular.add(next);
+        seen.add(next);
+      }
     }
     journey.delete(ref);
-    done.add(ref);
+    seen.add(ref);
   };
-  for (const { ref } of references(root)) if (!done.has(ref)) visit(ref, new Set());
+
+  /** The references in a schema that are visited after it. Those in a choice are visited at once, and one that leads back is a way out. */
+  const relatives = (ref: string, node: Node | undefined, parent: Node | undefined, journey: Set<string>): string[] => {
+    if (journey.size > MAX_JOURNEY) return [];
+    const nested = (child: Node) => (circular.has(ref) ? [] : relatives(ref, child, node, journey));
+    if (isArray(node)) return node.items.flatMap(nested);
+    if (!isObject(node)) return [];
+    const out: string[] = [];
+    for (const { key, value } of node.entries) {
+      if (key === "example" || key === "examples") continue;
+      if (key === "$ref" && isString(value)) {
+        if (targets(value.value) !== undefined && value.value.startsWith("#/")) out.push(value.value);
+      } else if (CHOICES.includes(key) && get(parent, "properties") === undefined) {
+        for (const choice of isArray(value) ? value.items : [get(value, "items") ?? value]) {
+          const next = refOf(choice);
+          if (next === undefined) {
+            if (isArray(value)) out.push(...relatives(ref, choice, undefined, journey));
+          } else if (targets(next) !== undefined && !circular.has(next)) {
+            if (journey.has(next)) {
+              circular.add(next);
+              seen.add(next);
+            } else visit(next, journey);
+          }
+        }
+      } else out.push(...nested(value));
+    }
+    return out;
+  };
+
+  for (const ref of all) visit(ref, new Set());
   return [...found.values()];
 }
 
 function memo<T>(make: (ref: string) => T): (ref: string) => T {
   const known = new Map<string, T>();
   return (ref) => {
-    let value = known.get(ref);
-    if (value === undefined) known.set(ref, (value = make(ref)));
-    return value;
+    if (!known.has(ref)) known.set(ref, make(ref));
+    return known.get(ref) as T;
   };
 }
 
-function target(root: Node, ref: string): Node | undefined {
-  const path = decodePointer(ref.slice(1));
-  return path === undefined ? undefined : at(root, path);
+/** Every reference once, in the order in which the library starts from them: as in the document, and then those that are only in choices, by name. */
+function inOrder(root: Node): string[] {
+  const plain = new Set<string>();
+  const inChoice = new Set<string>();
+  const collect = (node: Node, choice: boolean) => {
+    if (isArray(node)) for (const item of node.items) collect(item, choice);
+    else if (isObject(node)) {
+      const ref = refOf(node);
+      if (ref !== undefined) (choice ? inChoice : plain).add(ref);
+      else for (const e of node.entries) if (e.key !== "example" && e.key !== "examples") collect(e.value, choice || CHOICES.includes(e.key));
+    }
+  };
+  collect(root, false);
+  return [...new Set([...plain, ...[...inChoice].sort()])];
 }
 
-function references(node: Node | undefined, choice = false, out: { ref: string; choice: boolean }[] = []): { ref: string; choice: boolean }[] {
-  if (isArray(node)) for (const item of node.items) references(item, choice, out);
-  else if (isObject(node)) {
-    const ref = refOf(node);
-    if (ref !== undefined) out.push({ ref, choice });
-    else for (const e of node.entries) if (e.key !== "example" && e.key !== "examples") references(e.value, choice || CHOICES.includes(e.key), out);
-  }
-  return out;
-}
-
-/** The references without which a value isn't complete, as decK sees it: an array may not be empty, for example. */
+/** The references without which a value isn't complete, as decK sees it: an array may not be empty, for example, and each choice counts. */
 function requiredBy(schema: Node | undefined, out = new Set<string>()): Set<string> {
-  const ref = refOf(schema);
-  if (ref !== undefined) out.add(ref);
+  const add = (n: Node | undefined) => {
+    const ref = refOf(n) ?? refOf(get(n, "items"));
+    if (ref !== undefined) out.add(ref);
+  };
+  if (refOf(schema) !== undefined) add(schema);
   const required = get(schema, "required");
   const properties = get(schema, "properties");
   if (!isArray(required) || !isObject(properties)) return out;
@@ -76,32 +117,71 @@ function requiredBy(schema: Node | undefined, out = new Set<string>()): Set<stri
     if (get(value, "properties") !== undefined) requiredBy(value, out);
     for (const key of CHOICES) {
       const choices = get(value, key);
-      if (isArray(choices)) for (const c of choices.items) requiredBy(c, out);
+      if (isArray(choices)) choices.items.forEach(add);
     }
   }
-  for (const name of required.items) {
-    const property = isString(name) ? get(properties, name.value) : undefined;
-    const needed = refOf(property) ?? refOf(get(property, "items"));
-    if (needed !== undefined) out.add(needed);
-  }
+  for (const name of required.items) if (isString(name)) add(get(properties, name.value));
   return out;
 }
 
-function shortestCircle(start: string, next: (ref: string) => readonly string[]): string[] | undefined {
-  const from = new Map<string, string | undefined>([[start, undefined]]);
-  const queue = [start];
-  for (let ref = queue.shift(); ref !== undefined; ref = queue.shift()) {
-    for (const n of next(ref)) {
-      if (n === start) {
-        const circle: string[] = [];
-        for (let r: string | undefined = ref; r !== undefined; r = from.get(r)) circle.unshift(r);
-        return circle;
-      }
-      if (!from.has(n)) {
-        from.set(n, ref);
-        queue.push(n);
+/** Which schemas need which, prepared so that asking about each of them stays quick. */
+class Needs {
+  private readonly next = new Map<string, readonly string[]>();
+  /** The same number for schemas that need each other. */
+  private readonly group = new Map<string, number>();
+  /** For those that need, at some point, a schema that needs itself: the closest one. */
+  private readonly selfish = new Map<string, string>();
+
+  constructor(refs: readonly string[], required: (ref: string) => ReadonlySet<string>) {
+    const known = new Set(refs);
+    const before = new Map<string, string[]>(refs.map((r) => [r, []]));
+    for (const r of refs) {
+      const needed = [...required(r)].filter((n) => known.has(n));
+      this.next.set(r, needed);
+      for (const n of needed) before.get(n)?.push(r);
+      if (needed.includes(r)) this.selfish.set(r, r);
+    }
+    // A Map can grow while it is read
+    for (const [r, self] of this.selfish) for (const b of before.get(r) ?? []) if (!this.selfish.has(b)) this.selfish.set(b, self);
+    // Kosaraju's algorithm: in the reverse order of leaving them, everything that leads to a schema is in its group
+    const left: string[] = [];
+    const entered = new Set<string>();
+    for (const r of refs) {
+      const stack: [string, number][] = entered.has(r) ? [] : [[r, 0]];
+      entered.add(r);
+      for (let top = stack.at(-1); top !== undefined; top = stack.at(-1)) {
+        const n = this.next.get(top[0])?.[top[1]++];
+        if (n === undefined) left.push((stack.pop() as [string, number])[0]);
+        else if (!entered.has(n)) {
+          entered.add(n);
+          stack.push([n, 0]);
+        }
       }
     }
+    left.reverse().forEach((r, i) => {
+      const stack = [r];
+      for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
+        if (this.group.has(top)) continue;
+        this.group.set(top, i);
+        stack.push(...(before.get(top) ?? []));
+      }
+    });
   }
-  return undefined;
+
+  /** decK's search from a schema stops when it is back at it, or at a schema that needs itself: the shortest circle, or that schema. */
+  endless(start: string): string[] | undefined {
+    const from = new Map<string, string | undefined>([[start, undefined]]);
+    for (const ref of from.keys()) {
+      for (const n of this.next.get(ref) ?? []) {
+        if (n === start) {
+          const circle: string[] = [];
+          for (let r: string | undefined = ref; r !== undefined; r = from.get(r)) circle.unshift(r);
+          return circle;
+        }
+        if (!from.has(n) && this.group.get(n) === this.group.get(start)) from.set(n, ref);
+      }
+    }
+    const self = this.selfish.get(start);
+    return self === undefined ? undefined : [self];
+  }
 }

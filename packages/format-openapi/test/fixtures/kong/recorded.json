@@ -195,5 +195,10 @@
   "namesFromKongName": "ok",
   "namesEmptyKongName": "ok",
   "characters": "ok",
-  "titleSymbols": "ok"
+  "titleSymbols": "ok",
+  "circleReachesSelfish": "deck refuses it",
+  "circleFreeByChoice": "ok",
+  "circleChoiceOfRequired": "ok",
+  "circleTwoChoices": "deck refuses it",
+  "circleChoicesLast": "deck refuses it"
 }

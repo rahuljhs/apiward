@@ -1563,5 +1563,15 @@
     "orders-tm-fur-eur": [
       "orders-tm-fur-eur_list"
     ]
+  },
+  "circleFreeByChoice": {
+    "t": [
+      "t_a_get"
+    ]
+  },
+  "circleChoiceOfRequired": {
+    "t": [
+      "t_a_get"
+    ]
   }
 }

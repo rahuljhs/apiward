@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseRange } from "../../engine/src/project/semver.ts";
-import { check, closest, isClearTypo, MemoryHost } from "@apiward/engine";
+import { check, closest, isClearTypo, MemoryHost, parseJson } from "@apiward/engine";
 import { findPrefixes } from "@apiward/format-openapi";
+import { endlessCircles } from "../../format-openapi/src/kong/circular.ts";
 import { normalizeTemplate } from "../../format-openapi/src/diff/catalog.ts";
 import { packs } from "../src/runner.ts";
 
@@ -36,6 +37,22 @@ describe("text made to be slow", () => {
     const without = await time([]);
     const ms = (await time(["mem:///k.json"])) - without;
     assert.ok(ms < 1500, `${ms.toFixed(0)} ms more than without the file (${without.toFixed(0)} ms)`);
+  });
+
+  it("thousands of schemas that need each other, for Kong", async () => {
+    const many = 20_000;
+    const ref = (i: number) => ({ $ref: `#/components/schemas/S${i % many}` });
+    const shapes: Record<string, (i: number) => object> = {
+      "each refers to itself, and needs the next": (i) => ({ required: i === many - 1 ? [] : ["next"], properties: { self: ref(i), next: ref(i + 1) } }),
+      "all in one circle": (i) => ({ required: ["next"], properties: { self: ref(i), next: ref(i + 1) } }),
+      "each needs itself and the next": (i) => ({ required: ["self", "next"], properties: { self: ref(i), next: ref(i + 1) } }),
+      "each has the next as a choice": (i) => ({ required: ["next"], properties: { next: { oneOf: [ref(i + 1), ref(i)] } } }),
+    };
+    for (const [what, shape] of Object.entries(shapes)) {
+      const schemas = Object.fromEntries(Array.from({ length: many }, (_, i) => [`S${i}`, { type: "object", ...shape(i) }]));
+      const { doc } = parseJson(JSON.stringify({ components: { schemas } }), "mem:///a.json");
+      quick(what, () => endlessCircles(doc!.root));
+    }
   });
 
   it("a path that thousands of others refer to, with thousands of headers and Kong plugins", async () => {
