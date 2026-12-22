@@ -21,13 +21,20 @@ export function pairsOf(query: string, separator = "&"): Pairs {
 
 export const plain = (text: string) => decoded(text.replaceAll("+", " "));
 
+const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+
 /** One value: text, or a number, true, false or null if the schema wants that. */
 export function scalar(schemas: Schemas, schema: Place, text: string): Read {
   const { types } = schemas.shape(schema);
   const values: unknown[] = [];
-  if ((types.has("number") || types.has("integer")) && /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(text)) values.push(Number(text));
+  if ((types.has("number") || types.has("integer")) && NUMBER.test(text)) values.push(Number(text));
   if (types.has("boolean") && (text === "true" || text === "false")) values.push(text === "true");
   if (types.size === 0 || types.has("string")) values.push(text);
+  if (types.size === 0) {
+    // An `enum` or `const` can say what it is
+    if (NUMBER.test(text)) values.push(Number(text));
+    if (text === "true" || text === "false") values.push(text === "true");
+  }
   if (text === "" || text === "null") values.push(null);
   return best(schemas, schema, values.length > 0 ? values : [text]);
 }

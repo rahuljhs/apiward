@@ -1,6 +1,6 @@
 import { encodePointer, Schemas, toValue, type ApiGraph, type Document, type PointerSegment, type SchemaAt } from "@apiward/engine";
 import { isOpenApiGraph } from "../assemble.ts";
-import { asThree } from "../rules/util.ts";
+import { asThree, NAMED } from "../rules/util.ts";
 import type { Family } from "../types.ts";
 
 export type Obj = Readonly<Record<string, unknown>>;
@@ -39,7 +39,7 @@ export class Places {
     return this.values.get(doc.uri);
   }
 
-  private resolve(from: string, ref: string): Place | undefined {
+  resolve(from: string, ref: string): Place | undefined {
     const key = `${from} ${ref}`;
     if (this.targets.has(key)) return this.targets.get(key);
     const doc = this.document(from);
@@ -60,6 +60,26 @@ export class Places {
       place = this.resolve(place.uri, ref);
     }
     return undefined;
+  }
+
+  /** References that lead nowhere. Those in examples are data. */
+  lost(): { readonly uri: string; readonly message: string }[] {
+    const out = new Map<string, { uri: string; message: string }>();
+    const data = new Set(["example", "default", "enum", "const", "value", "dataValue"]);
+    const left = [...this.graph.documents.values()].map((doc) => ({ uri: doc.uri, value: this.valueOf(doc), named: false }));
+    for (let next = left.pop(); next !== undefined; next = left.pop()) {
+      const { uri, value, named } = next;
+      if (Array.isArray(value)) for (const v of value) left.push({ uri, value: v, named: false });
+      if (!isObj(value)) continue;
+      const ref = named ? undefined : value["$ref"];
+      if (typeof ref === "string" && this.resolve(uri, ref) === undefined) out.set(`${uri} ${ref}`, { uri, message: `"$ref": ${JSON.stringify(ref)} leads nowhere, so the mock doesn't have what it stands for` });
+      for (const [key, v] of Object.entries(value)) {
+        if (typeof v !== "object" || v === null) continue;
+        if (!named && (data.has(key) || key.startsWith("x-") || (key === "examples" && (this.family === "2.0" || Array.isArray(v))))) continue;
+        left.push({ uri, value: v, named: !named && NAMED.has(key) });
+      }
+    }
+    return [...out.values()].reverse();
   }
 
   list(from: Place | undefined, key: string): Place[] {

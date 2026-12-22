@@ -48,7 +48,8 @@ interface Example {
   readonly written?: string;
 }
 
-type Body = { readonly text: string } | { readonly failed: MockAnswer };
+/** `unwritable`: another media type may work. */
+type Body = { readonly text: string } | { readonly failed: MockAnswer; readonly unwritable?: boolean };
 
 export class Responses {
   private readonly places: Places;
@@ -90,7 +91,7 @@ export class Responses {
       // What was asked for by name may be in another media type
       if ("text" in body) return { status, headers: { ...headers, "content-type": concrete(m.type) }, body: body.text };
       failed ??= body.failed;
-      if (wanted.example === undefined) break;
+      if (wanted.example === undefined && body.unwritable !== true) break;
     }
     return failed as MockAnswer;
   }
@@ -123,7 +124,7 @@ export class Responses {
       const schema = this.family === "2.0" ? place : step(media ?? place, "schema");
       const example = wanted.dynamic ? undefined : this.examples(media ?? place)[0]?.value;
       if (example === undefined && schema === undefined) continue;
-      const { value, errors } = example !== undefined ? { value: example, errors: schema === undefined ? [] : this.places.schemas.validate(schema, example, "output") } : this.generate(schema as Place, wanted);
+      const { value, errors } = example !== undefined ? { value: example, errors: schema === undefined ? [] : this.places.schemas.validateExample(schema, example, "output") } : this.generate(schema as Place, wanted);
       if (errors.length > 0) return this.mistake(`header "${name}"`, example !== undefined, errors, { in: "header", name });
       const written = media !== undefined ? JSON.stringify(value) : simple(value);
       if (written !== "") out[name.toLowerCase()] = written.replace(/[^\t\x20-\x7e]/g, "?");
@@ -167,8 +168,8 @@ export class Responses {
       value = example.value;
       // Of what isn't JSON, an example can be the text as it is sent
       if (typeof value === "string" && !isJson(type)) return { text: value };
-      if (schema !== undefined) errors = schemas.validate(schema, value, "output");
-      else if (item !== undefined && Array.isArray(value)) errors = value.flatMap((v, i) => schemas.validate(item, v, "output").map((e) => ({ ...e, instancePointer: [i, ...e.instancePointer] })));
+      if (schema !== undefined) errors = schemas.validateExample(schema, value, "output");
+      else if (item !== undefined && Array.isArray(value)) errors = value.flatMap((v, i) => schemas.validateExample(item, v, "output").map((e) => ({ ...e, instancePointer: [i, ...e.instancePointer] })));
     } else if (schema !== undefined) ({ value, errors } = this.generate(schema, wanted));
     else if (item !== undefined) {
       const one = this.generate(item, wanted);
@@ -176,7 +177,7 @@ export class Responses {
     } else return { text: "" };
     if (errors.length > 0) return { failed: this.mistake(`response ${status}`, example !== undefined, errors, { in: "response" }) };
     const written = write(type, value);
-    return written !== undefined ? { text: written } : { failed: problem(500, "The mock can't answer", `Apiward can't write ${type}; give the response an example that is the text itself`) };
+    return written !== undefined ? { text: written } : { unwritable: true, failed: problem(500, "The mock can't answer", `Apiward can't write ${type}; give the response an example that is the text itself`) };
   }
 
   private mistake(what: string, given: boolean, errors: readonly SchemaError[], where: { readonly in: string; readonly name?: string }): MockAnswer {

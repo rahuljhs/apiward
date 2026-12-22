@@ -1,5 +1,5 @@
 /** Checks a request against its operation. */
-import { parseJson, type MockIssue, type MockRequest, type SchemaError } from "@apiward/engine";
+import { parseJson, toValue, type MockIssue, type MockRequest, type SchemaError } from "@apiward/engine";
 import { isJson } from "../rules/util.ts";
 import type { Family } from "../types.ts";
 import { flag, isObj, pointerText, step, text, type Place, type Places } from "./place.ts";
@@ -81,7 +81,7 @@ export class RequestCheck {
     const [media] = this.places.entries(p.place, "content");
     const schema = media && step(media[1], "schema");
     if (media === undefined || schema === undefined) return "unchecked";
-    if (/^application\/x-www-form-urlencoded/i.test(media[0])) return record(this.places.schemas, schema, grouped(pairsOf(value)));
+    if (/^application\/x-www-form-urlencoded/i.test(media[0])) return this.form(media[1], schema, pairsOf(value)) ?? "unchecked";
     return isJson(media[0]) ? this.json(schema, plain(value)) : "unchecked";
   }
 
@@ -128,39 +128,89 @@ export class RequestCheck {
 
   /** From the query, cookies or a form. */
   private pairs(p: Parameter, pairs: Pairs): Read | "missing" | "unchecked" {
-    const { schemas } = this.places;
     const schema = this.schemaOf(p);
-    const mine = pairs.filter(([name]) => name === p.name).map(([, value]) => value);
-    if (schema === undefined) return mine[0] === undefined ? "missing" : this.content(p, mine[0]);
-    const { types, properties } = schemas.shape(schema);
-    const style = text(p.place, "style") ?? "form";
-    const explode = isObj(p.place.value) && typeof p.place.value["explode"] === "boolean" ? p.place.value["explode"] : style === "form" || style === "cookie";
-    if (types.has("object")) {
-      if (style === "deepObject") {
-        const inside = pairs.filter(([name]) => name.startsWith(`${p.name}[`) && name.endsWith("]")).map(([name, value]) => [name.slice(p.name.length + 1, -1), value] as const);
-        if (inside.some(([name]) => /[[\]]/.test(name))) return "unchecked"; // OpenAPI doesn't say how deeper ones are written
-        return inside.length === 0 ? "missing" : record(schemas, schema, grouped(inside));
-      }
-      if (style === "form" && explode) {
-        const fields = pairs.filter(([name]) => properties.has(name));
-        return fields.length === 0 ? (properties.size === 0 ? "unchecked" : "missing") : record(schemas, schema, grouped(fields));
-      }
+    if (schema === undefined) {
+      const first = pairs.find(([name]) => name === p.name);
+      return first === undefined ? "missing" : this.content(p, first[1]);
     }
+    const old = this.family === "2.0";
+    const style = text(p.place, "style") ?? "form";
+    return this.styled(
+      {
+        name: p.name,
+        schema,
+        style,
+        explode: old ? text(p.place, "collectionFormat") === "multi" : (choice(p.place, "explode") ?? (style === "form" || style === "cookie")),
+        separator: old ? this.separator(p) : separatorOf(style),
+        empty: flag(p.place, "allowEmptyValue"),
+        // Only in queries and forms is + a space
+        decode: p.in === "cookie" ? decoded : plain,
+      },
+      pairs,
+    );
+  }
+
+  private styled({ name, schema, style, explode, separator, empty, decode }: Styled, pairs: Pairs): Read | "missing" | "unchecked" {
+    const { schemas } = this.places;
+    const { types, properties } = schemas.shape(schema);
+    if (style === "deepObject") {
+      const inside = pairs.filter(([n]) => n.startsWith(`${name}[`) && n.endsWith("]")).map(([n, value]) => [n.slice(name.length + 1, -1), value] as const);
+      // OpenAPI doesn't say how lists and deeper ones are written
+      if (inside.length > 0 && (!types.has("object") || inside.some(([n]) => /[[\]]/.test(n)))) return "unchecked";
+      if (types.has("object")) return inside.length === 0 ? "missing" : record(schemas, schema, grouped(inside));
+    }
+    if (types.has("object") && explode) {
+      const fields = pairs.filter(([n]) => properties.has(n));
+      return fields.length === 0 ? (properties.size === 0 ? "unchecked" : "missing") : record(schemas, schema, grouped(fields, decode));
+    }
+    const mine = pairs.filter(([n]) => n === name).map(([, value]) => value);
     const [first] = mine;
     if (first === undefined) return "missing";
-    if (first === "" && mine.length === 1 && flag(p.place, "allowEmptyValue")) return "unchecked";
-    if (types.has("array")) {
-      const multi = this.family === "2.0" ? text(p.place, "collectionFormat") === "multi" : explode;
-      if (multi) return list(schemas, schema, mine.map(plain));
-      const separator = this.family === "2.0" ? this.separator(p) : style === "spaceDelimited" ? " " : style === "pipeDelimited" ? "|" : ",";
-      const parts = separator === "," ? first.split(",").map(plain) : plain(first).split(separator);
-      return list(schemas, schema, parts);
-    }
+    if (first === "" && mine.length === 1 && empty) return "unchecked";
+    const parts = () => (separator === "," ? first.split(",").map(decode) : decode(first).split(separator));
+    if (types.has("array")) return list(schemas, schema, explode ? mine.map(decode) : parts());
     if (types.has("object")) {
-      const parts = style === "form" ? first.split(",").map(plain) : plain(first).split(style === "spaceDelimited" ? " " : "|");
-      return record(schemas, schema, grouped(parts.flatMap((name, i) => (i % 2 === 0 ? [[name, parts[i + 1] ?? ""] as const] : [])), (t) => t));
+      const all = parts();
+      return record(schemas, schema, grouped(all.flatMap((n, i) => (i % 2 === 0 ? [[n, all[i + 1] ?? ""] as const] : [])), (t) => t));
     }
-    return scalar(schemas, schema, plain(first));
+    return scalar(schemas, schema, decode(first));
+  }
+
+  /** A form, with each field as `encoding` says. Undefined when a field can't be read. */
+  private form(media: Place, schema: Place, pairs: Pairs): Read | undefined {
+    const { schemas } = this.places;
+    const { properties } = schemas.shape(schema);
+    const encoding = this.places.at(media, "encoding");
+    const value = new Map<string, unknown>();
+    const used = new Set<string>();
+    for (const [name, property] of properties) {
+      const { types, items, properties: inner } = schemas.shape(property);
+      const how = this.places.at(encoding, name);
+      const style = text(how, "style");
+      const explode = choice(how, "explode");
+      const styled = style !== undefined || explode !== undefined;
+      const type = text(how, "contentType");
+      const complex = types.has("object") || (types.has("array") && items !== undefined && schemas.shape(items).types.has("object"));
+      let read: Read | "missing" | "unchecked";
+      if (!styled && (complex || (type !== undefined && isJson(type)))) {
+        const mine = pairs.filter(([n]) => n === name).map(([, v]) => jsonValue(plain(v)));
+        if (mine.some((v) => v === undefined)) return undefined;
+        // A list is several fields, or one with all of it
+        const all = mine.map((v) => (v as { value: unknown }).value);
+        read = all.length === 0 ? "missing" : { value: types.has("array") && !(all.length === 1 && Array.isArray(all[0])) ? all : all[0], errors: [] };
+      } else {
+        const s = style ?? "form";
+        read = this.styled({ name, schema: property, style: s, explode: explode ?? s === "form", separator: separatorOf(s), empty: false, decode: plain }, pairs);
+        if (read !== "missing" && types.has("object")) for (const n of s === "deepObject" ? pairs.map(([n]) => n).filter((n) => n.startsWith(`${name}[`)) : inner.keys()) used.add(n);
+      }
+      if (read === "unchecked") return undefined;
+      if (read === "missing") continue;
+      used.add(name);
+      value.set(name, read.value);
+    }
+    for (const [name, texts] of grouped(pairs)) if (!used.has(name) && !value.has(name)) value.set(name, texts.length === 1 ? texts[0] : texts);
+    const whole = Object.fromEntries(value);
+    return { value: whole, errors: schemas.validate(schema, whole, "input") };
   }
 
   private bodyIssues(sent: string, type: string | undefined): MockIssue[] {
@@ -178,12 +228,36 @@ export class RequestCheck {
     if (schema === undefined) return [];
     const actual = type ?? chosen.type;
     const { schemas } = this.places;
-    const read = isJson(actual) ? this.json(schema, sent) : actual === "application/x-www-form-urlencoded" ? record(schemas, schema, grouped(pairsOf(sent))) : actual === "text/plain" ? scalar(schemas, schema, sent) : undefined;
+    const read = isJson(actual) ? this.json(schema, sent) : actual === "application/x-www-form-urlencoded" ? this.form(chosen.place, schema, pairsOf(sent)) : actual === "text/plain" ? scalar(schemas, schema, sent) : undefined;
     return (read?.errors ?? []).map((e) => issue("body-valid", about("The body", e), at(e)));
   }
 }
 
-const about = (label: string, e: SchemaError) => `${label}${e.instancePointer.length > 0 ? ` at ${pointerText(e.instancePointer)}` : ""}: ${e.message}`;
+interface Styled {
+  readonly name: string;
+  readonly schema: Place;
+  readonly style: string;
+  readonly explode: boolean;
+  readonly separator: string;
+  /** Whether it can be there without a value. */
+  readonly empty: boolean;
+  readonly decode: (text: string) => string;
+}
+
+const separatorOf = (style: string) => (style === "spaceDelimited" ? " " : style === "pipeDelimited" ? "|" : ",");
+
+function choice(place: Place | undefined, key: string): boolean | undefined {
+  const v = isObj(place?.value) ? place.value[key] : undefined;
+  return typeof v === "boolean" ? v : undefined;
+}
+
+function jsonValue(text: string): { readonly value: unknown } | undefined {
+  const { doc, diagnostics } = parseJson(text, "request:body");
+  return doc === undefined || diagnostics.some((d) => (d.severity ?? "error") === "error") ? undefined : { value: toValue(doc.root) };
+}
+
+/** Without what was sent: the log has these messages too. */
+const about = (label: string, e: SchemaError) => `${label}${e.instancePointer.length > 0 ? ` at ${pointerText(e.instancePointer)}` : ""}: ${e.message.replace(/ \(got -?[\d.][^)]*\)$/, "")}`;
 const at = (e: SchemaError) => (e.instancePointer.length > 0 ? { pointer: pointerText(e.instancePointer) } : {});
 
 export function strings(place: Place, key: string): string[] | undefined {

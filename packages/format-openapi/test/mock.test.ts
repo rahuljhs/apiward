@@ -141,6 +141,54 @@ describe("mock: requests that break the contract", () => {
   });
 });
 
+describe("mock: more requests", () => {
+  it("reads values whose schema has no type", async () => {
+    const { call } = await mockOf(api({ "/a": { get: { ...OK, parameters: [{ name: "p", in: "query", schema: { enum: [1, true, "x"] } }] } } }));
+    for (const p of ["1", "true", "x"]) assert.equal(call("GET", `/a?p=${p}`).status, 200, p);
+    assert.equal(call("GET", "/a?p=2").status, 422);
+  });
+
+  it("reads forms as their encoding says", async () => {
+    const schema = { type: "object", required: ["address"], additionalProperties: false, properties: { address: { type: "object", required: ["city"], properties: { city: { type: "string" }, no: { type: "integer" } } }, ids: { type: "array", items: { type: "integer" } } } };
+    const post = async (encoding: object | undefined, body: string) => {
+      const { call } = await mockOf(api({ "/a": { post: { ...OK, requestBody: { content: { "application/x-www-form-urlencoded": { schema, ...(encoding ? { encoding } : {}) } } } } } }));
+      return rules(call("POST", "/a", { "content-type": "application/x-www-form-urlencoded" }, body));
+    };
+    const deep = { address: { style: "deepObject", explode: true }, ids: { style: "form", explode: false } };
+    assert.deepEqual(await post(deep, "address[city]=Paris&address[no]=3&ids=1,2"), []);
+    assert.deepEqual((await post(deep, "address[no]=x&ids=1,b")).sort(), ["body-valid body/address", "body-valid body/address/no", "body-valid body/ids/1"]);
+    assert.deepEqual(await post(deep, "ids=1"), ["body-valid body"]);
+    assert.deepEqual(await post(deep, "address[city][x]=1"), [], "nobody says how that is written");
+    assert.deepEqual(await post(undefined, "address=%7B%22city%22%3A%22Paris%22%7D&ids=1&ids=2"), []);
+    assert.deepEqual(await post(undefined, "address=%7B%22city%22%3A1%7D"), ["body-valid body/address/city"]);
+    assert.deepEqual(await post({ address: { style: "form", explode: true } }, "city=Paris&no=1"), []);
+  });
+
+  it("doesn't take a + in a cookie for a space", async () => {
+    const { call } = await mockOf(api({ "/a": { get: { ...OK, parameters: [{ name: "s", in: "cookie", schema: { type: "string", pattern: "^[a-z+=]+$" } }] } } }));
+    assert.equal(call("GET", "/a", { cookie: "s=ab+cd==" }).status, 200);
+  });
+
+  it("finds security schemes by address in 3.2, and names those that don't exist", async () => {
+    const { mock, call } = await mockOf({ ...api({ "/a": { get: { ...OK, security: [{ "#/components/securitySchemes/t": [] }] } }, "/b": { get: { ...OK, security: [{ typo: [] }] } } }, { components: { securitySchemes: { t: { type: "http", scheme: "bearer" } } } }), openapi: "3.2.0" });
+    assert.equal(call("GET", "/a").status, 401);
+    assert.deepEqual(mock.problems.map((p) => p.message), ['there is no security scheme "typo", so the mock doesn\'t ask for it']);
+  });
+
+  it("names references that lead nowhere, but not those in examples", async () => {
+    const { mock } = await mockOf(api({ "/a": { $ref: "nope.json" }, "/b": { get: { parameters: [{ $ref: "#/components/parameters/nope" }], ...answering({ "application/json": { schema: { type: "object", properties: { default: { $ref: "#/gone" } } }, example: { $ref: "#/data" } } }) } } }));
+    assert.deepEqual(mock.problems.map((p) => /"\$ref": "(.*?)"/.exec(p.message)?.[1]).sort(), ["#/components/parameters/nope", "#/gone", "nope.json"]);
+  });
+
+  it("never repeats numbers that were sent, and has no methods that HTTP can't have", async () => {
+    const { mock, call } = await mockOf({ ...api({ "/a": { get: { ...OK, parameters: [{ name: "otp", in: "query", schema: { type: "integer", maximum: 9999, multipleOf: 5 } }] }, additionalOperations: { "COPY\u2192": OK, COPY: OK } } }), openapi: "3.2.0" });
+    const a = call("GET", "/a?otp=884213");
+    assert.equal(a.status, 422);
+    assert.ok(!a.body.includes("884213"), a.body);
+    assert.deepEqual(mock.find("PUT", "/a"), { allow: ["COPY", "GET", "HEAD"] });
+  });
+});
+
 describe("mock: the answer", () => {
   const S = { type: "object", required: ["id"], properties: { id: { type: "integer" }, secret: { type: "string", writeOnly: true } } };
 
@@ -226,5 +274,26 @@ describe("mock: the answer", () => {
     assert.equal(call("COPY", "/s").status, 200);
     assert.equal(call("GET", "/e").body, "event: x\ndata: 1\ndata: 2\n\n");
     assert.deepEqual([call("GET", "/q?n=1").status, rules(call("GET", "/q?n=x")), rules(call("GET", "/q"))], [200, ["parameter-valid q/n"], ["parameter-required q"]]);
+  });
+
+  it("goes on to a media type that it can write", async () => {
+    const { call } = await mockOf(api({ "/a": { get: answering({ "application/json": { schema: S }, "application/xml": { schema: S } }) } }));
+    const a = call("GET", "/a", { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" });
+    assert.deepEqual([a.status, a.headers["content-type"]], [200, "application/json"]);
+  });
+
+  it("accepts the examples that the rule for examples accepts", async () => {
+    const { call } = await mockOf(api({ "/a": { get: answering({ "application/json": { schema: { type: "string", format: "date-time" }, example: "2024-01-01 10:00:00" } }) } }));
+    assert.equal(call("GET", "/a").json, "2024-01-01 10:00:00");
+  });
+
+  it("leaves Swagger 2.0 examples as they are", async () => {
+    const example = { type: "file", "x-nullable": true };
+    const { call } = await mockOf({
+      swagger: "2.0", info: { title: "A", version: "1" },
+      paths: { "/a": { get: { responses: { 200: { description: "OK", schema: { type: "object", properties: { type: { type: "string", enum: ["file"] }, default: { type: "string", "x-nullable": true } } }, examples: { "application/json": example } }, default: { description: "file", schema: { type: "file" } } } } } },
+    });
+    assert.deepEqual(call("GET", "/a").json, example);
+    assert.equal(call("GET", "/a?__code=500").status, 500);
   });
 });

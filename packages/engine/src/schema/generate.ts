@@ -83,17 +83,23 @@ export class Schemas {
     return this.validateNode(schema, fromValue(value), direction);
   }
 
+  /** For examples that people wrote: like the rules for examples, it doesn't look at `format`. */
+  validateExample(schema: SchemaAt, value: unknown, direction?: "input" | "output"): SchemaError[] {
+    return this.validator(schema, false).validate(fromValue(value), direction === undefined ? {} : { direction });
+  }
+
   /** The same for a value that was read from text. */
   validateNode(schema: SchemaAt, value: Node, direction?: "input" | "output"): SchemaError[] {
     return this.validator(schema).validate(value, direction === undefined ? {} : { direction });
   }
 
-  private validator(schema: SchemaAt): CompiledSchema {
+  private validator(schema: SchemaAt, assertFormats = true): CompiledSchema {
     const $ref = `${schema.uri}#${encodePointer(schema.pointer).replaceAll("%", "%25")}`;
-    let v = this.compiled.get($ref);
+    const key = `${assertFormats} ${$ref}`;
+    let v = this.compiled.get(key);
     if (v === undefined) {
       const { dialect, retrieve } = this.source;
-      this.compiled.set($ref, (v = compileSchema({ $ref }, { dialect, baseUri: "apiward:values", retrieve, assertFormats: true })));
+      this.compiled.set(key, (v = compileSchema({ $ref }, { dialect, baseUri: "apiward:values", retrieve, assertFormats })));
     }
     return v;
   }
@@ -140,17 +146,18 @@ export class Schemas {
     const parts: Part[] = [];
     const seen = new Set<unknown>();
     let tag: View["tag"];
-    const left: { at: SchemaAt; name?: string | undefined }[] = schemas.map((at) => ({ at })).toReversed();
+    /** `named` is the schema that `name` is of. */
+    const left: { at: SchemaAt; name?: string | undefined; named?: SchemaAt | undefined }[] = schemas.map((at) => ({ at })).toReversed();
     for (let next = left.pop(); next !== undefined && parts.length < MAX_PARTS; next = left.pop()) {
       const { at } = next;
-      let { name } = next;
+      let { name, named } = next;
       if (!isObj(at.value) || seen.has(at.value)) continue;
       seen.add(at.value);
       const ref = at.value["$ref"];
       if (typeof ref === "string") {
         const to = this.source.resolve(at.uri, ref);
-        name ??= to?.pointer.at(-1)?.toString();
-        if (to !== undefined) left.push({ at: to, name });
+        if (name === undefined && to !== undefined) [name, named] = [to.pointer.at(-1)?.toString(), to];
+        if (to !== undefined) left.push({ at: to, name, named });
         if (this.source.dialect === "oas3.0") continue; // what is next to it doesn't count
       }
       const part = at as Part;
@@ -169,12 +176,12 @@ export class Schemas {
         const to = isObj(chosen.value) && typeof chosen.value["$ref"] === "string" ? this.source.resolve(at.uri, chosen.value["$ref"]) : undefined;
         const variantName = to?.pointer.at(-1)?.toString();
         if (property !== undefined && variantName !== undefined) tag = [property, nameOf(to, variantName)];
-        left.push({ at: chosen, name });
+        left.push({ at: chosen });
       }
       // Without variants, it is about the schemas that extend this one
-      if (property !== undefined && tag === undefined && name !== undefined && !Array.isArray(part.value["oneOf"]) && !Array.isArray(part.value["anyOf"])) tag = [property, nameOf(undefined, name)];
+      if (property !== undefined && tag === undefined && name !== undefined && !Array.isArray(part.value["oneOf"]) && !Array.isArray(part.value["anyOf"])) tag = [property, nameOf(named, name)];
       const all = part.value["allOf"];
-      if (Array.isArray(all)) for (let i = all.length - 1; i >= 0; i--) left.push({ at: below(part, "allOf", i), name });
+      if (Array.isArray(all)) for (let i = all.length - 1; i >= 0; i--) left.push({ at: below(part, "allOf", i), name, named });
     }
     return tag === undefined ? { parts } : { parts, tag };
   }
@@ -293,7 +300,8 @@ class Run {
       const view = this.look(schemas);
       if (hidden !== undefined && view.parts.some((p) => p.value[hidden] === true)) continue;
       if (!must && view.parts.some((p) => inside.has(p.value))) continue; // it would go on forever
-      const value = tag?.[0] === name ? tag[1] : ++this.values > MAX_REQUIRED || depth >= MAX_DEPTH || schemas.some((s) => s.value === false) ? NONE : this.fromView(schemas, view, `${path}/${name}`, depth + 1, inside);
+      const tagged = tag?.[0] === name && schemas.every((s) => this.schemas.validate(s, tag[1]).length === 0);
+      const value = tagged ? tag[1] : ++this.values > MAX_REQUIRED || depth >= MAX_DEPTH || schemas.some((s) => s.value === false) ? NONE : this.fromView(schemas, view, `${path}/${name}`, depth + 1, inside);
       if (value !== NONE) out.set(name, value);
       else if (must) return NONE;
     }
@@ -354,7 +362,7 @@ function text(parts: readonly Part[], random: () => number, fits: (value: string
   if (least > 100_000) return NONE;
   const pattern = parts.map((p) => p.value["pattern"]).find((p) => typeof p === "string");
   const format = parts.map((p) => p.value["format"]).find((f) => typeof f === "string" && Object.hasOwn(FORMATTED, f)) as string | undefined;
-  const formatted = format === undefined ? undefined : (FORMATTED[format] as (r: () => number) => string)(random);
+  const formatted = format === undefined ? undefined : withFormat(format, random, least, most);
   if (formatted !== undefined && (pattern === undefined || fits(formatted))) return formatted;
   if (pattern !== undefined) {
     let first: string | undefined;
@@ -374,34 +382,45 @@ function text(parts: readonly Part[], random: () => number, fits: (value: string
   return out.length <= most ? out : out.slice(0, most).replace(/ $/, "x");
 }
 
+/** Of the right length, if the format has such values. */
+function withFormat(format: string, random: () => number, least: number, most: number): string {
+  const make = FORMATTED[format] as (r: () => number, w: string) => string;
+  const first = make(random, word(random));
+  const right = (s: string) => s.length >= least && s.length <= most;
+  if (right(first)) return first;
+  const short = make(random, "a");
+  const long = short.length < least ? make(random, "a".repeat(1 + least - short.length)) : short;
+  return [...WORDS.map((w) => make(random, w)), short, long].find(right) ?? first;
+}
+
 const digits = (random: () => number, n: number, radix = 10) => Array.from({ length: n }, () => Math.floor(random() * radix).toString(radix)).join("");
 const two = (n: number) => String(n).padStart(2, "0");
 const day = (random: () => number) => `2026-${two(1 + Math.floor(random() * 12))}-${two(1 + Math.floor(random() * 28))}`;
 const time = (random: () => number) => `${two(Math.floor(random() * 24))}:${two(Math.floor(random() * 60))}:${two(Math.floor(random() * 60))}Z`;
 
 /** Names and addresses that are reserved for examples (RFC 2606, 5737 and 3849). */
-const FORMATTED: Readonly<Record<string, (random: () => number) => string>> = {
+const FORMATTED: Readonly<Record<string, (random: () => number, word: string) => string>> = {
   "date-time": (r) => `${day(r)}T${time(r)}`,
   date: day,
   time,
   duration: (r) => `P${1 + Math.floor(r() * 30)}D`,
-  email: (r) => `${word(r)}@example.com`,
-  "idn-email": (r) => `${word(r)}@example.com`,
-  hostname: (r) => `${word(r)}.example.com`,
-  "idn-hostname": (r) => `${word(r)}.example.com`,
+  email: (_r, w) => `${w}@example.com`,
+  "idn-email": (_r, w) => `${w}@example.com`,
+  hostname: (_r, w) => `${w}.example.com`,
+  "idn-hostname": (_r, w) => `${w}.example.com`,
   ipv4: (r) => `192.0.2.${1 + Math.floor(r() * 254)}`,
   ipv6: (r) => `2001:db8::${1 + Math.floor(r() * 9)}`,
-  uri: (r) => `https://example.com/${word(r)}`,
-  url: (r) => `https://example.com/${word(r)}`,
-  "uri-reference": (r) => `/${word(r)}`,
-  iri: (r) => `https://example.com/${word(r)}`,
-  "iri-reference": (r) => `/${word(r)}`,
-  "uri-template": (r) => `/${word(r)}/{id}`,
+  uri: (_r, w) => `https://example.com/${w}`,
+  url: (_r, w) => `https://example.com/${w}`,
+  "uri-reference": (_r, w) => `/${w}`,
+  iri: (_r, w) => `https://example.com/${w}`,
+  "iri-reference": (_r, w) => `/${w}`,
+  "uri-template": (_r, w) => `/${w}/{id}`,
   uuid: (r) => `${digits(r, 8, 16)}-${digits(r, 4, 16)}-4${digits(r, 3, 16)}-8${digits(r, 3, 16)}-${digits(r, 12, 16)}`,
   byte: () => "YXBpd2FyZA==",
-  "json-pointer": (r) => `/${word(r)}`,
+  "json-pointer": (_r, w) => `/${w}`,
   "relative-json-pointer": () => "0",
-  regex: (r) => `^${word(r)}$`,
+  regex: (_r, w) => `^${w}$`,
 };
 
 function number(parts: readonly Part[], whole: boolean, random: () => number): unknown {

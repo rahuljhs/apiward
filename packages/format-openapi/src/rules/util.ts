@@ -60,12 +60,16 @@ export function mediaTypeName(visit: Visit): string | undefined {
 
 export const isJson = (mediaType: string) => /(^|[/+])json(;|$)|^\*\/\*$/i.test(mediaType.trim());
 
-/** A Swagger 2.0 document whose schemas can be read as OpenAPI 3.0 ones: `x-nullable` is what people used before `nullable`. */
-export function asThree(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(asThree);
+/** Keys whose value has names that people chose. */
+export const NAMED: ReadonlySet<string> = new Set(["properties", "definitions", "parameters", "responses", "paths", "headers", "securityDefinitions", "patternProperties", "$defs", "dependentSchemas", "schemas", "examples", "requestBodies", "securitySchemes", "links", "callbacks", "pathItems", "mediaTypes", "content", "encoding", "webhooks", "additionalOperations"]);
+const DATA: ReadonlySet<string> = new Set(["example", "examples", "default", "enum"]);
+
+/** A Swagger 2.0 document whose schemas can be read as OpenAPI 3.0 ones: `x-nullable` is what people used before `nullable`. Examples stay as they are. */
+export function asThree(value: unknown, named = false): unknown {
+  if (Array.isArray(value)) return value.map((v) => asThree(v));
   if (typeof value !== "object" || value === null) return value;
-  const out = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, asThree(v)]));
-  if (out["x-nullable"] === true) out["nullable"] = true;
-  if (out["type"] === "file") out["type"] = "string";
+  const out = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, !named && DATA.has(k) ? v : asThree(v, !named && NAMED.has(k))]));
+  if (!named && out["x-nullable"] === true) out["nullable"] = true;
+  if (!named && out["type"] === "file") out["type"] = "string";
   return out;
 }

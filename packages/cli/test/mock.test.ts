@@ -131,4 +131,11 @@ paths:
     busy.close();
     assert.match(err, /is in use; choose another one with --port/);
   });
+
+  it("gives files with the same name different addresses, and says what leads nowhere", async () => {
+    const lost = (n: number) => spec(n).replace("  /n:", "  /lost: { $ref: nope.yaml }\n  /n:");
+    const m = await start({ "api.yaml": lost(1), "api.yml": spec(2) }, ["api.yaml", "api.yml"]);
+    assert.deepEqual([await (await m.get("/api/v1/n")).json(), await (await m.get("/api-2/v1/n")).json()], [1, 2]);
+    assert.match(m.output(), /api\.yaml: "\$ref": "nope\.yaml" leads nowhere/);
+  });
 });

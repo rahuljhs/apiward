@@ -124,11 +124,19 @@ async function loadApis(command: MockCommand, inputs: Inputs, cwd: string): Prom
     });
   }
   const apis: MockApi[] = [];
-  for (const source of sources) {
+  const ids = new Set<string>();
+  for (const named of sources) {
+    let source = named;
+    for (let i = 2; ids.has(source.id); i++) source = { ...named, id: `${named.id}-${i}` };
+    ids.add(source.id);
     const api = await loadApi(source, host, command, cwd);
     if (typeof api !== "string") apis.push(api);
     else if (files.length > 0) throw new MockProblem(api);
     else notes.push(`${api}, so it is left out`);
+  }
+  for (const { id, mock } of apis) {
+    notes.push(...mock.problems.slice(0, 10).map((p) => `${displayPath(p.uri, cwd)}: ${p.message}`));
+    if (mock.problems.length > 10) notes.push(`${id} has ${mock.problems.length - 10} more such problems; apiward check shows them`);
   }
   if (apis.length === 0) throw new MockProblem(["there is no API to mock", ...notes].join("\n  "));
   return { apis, notes };

@@ -6,19 +6,24 @@ import { Places, step, text, type Place } from "./place.ts";
 import { RequestCheck } from "./request.ts";
 import { problem, Responses, wantedBy } from "./response.ts";
 import { match, template } from "./route.ts";
-import { missingCredentials } from "./security.ts";
+import { missingCredentials, unknownSchemes } from "./security.ts";
 
 export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOptions): ApiMock {
   const places = new Places(graph, family);
+  const unknown = new Set(unknownSchemes(places, places.root));
   const paths = places.entries(places.root, "paths").flatMap(([path, item]) => {
     if (!path.startsWith("/")) return [];
     const operations = new Map<string, Operation>();
-    for (const [method, place] of operationsIn(places, item, family)) operations.set(method, new Operation(`${method} ${path}`, places, family, item, place, options));
+    for (const [method, place] of operationsIn(places, item, family)) {
+      for (const name of unknownSchemes(places, place)) unknown.add(name);
+      operations.set(method, new Operation(`${method} ${path}`, places, family, item, place, options));
+    }
     return operations.size === 0 ? [] : [template(path, operations)];
   });
   return {
     operations: paths.reduce((n, p) => n + p.target.size, 0),
     bases: basesOf(places, family),
+    problems: [...places.lost(), ...[...unknown].map((name) => ({ uri: places.root.uri, message: `there is no security scheme ${JSON.stringify(name)}, so the mock doesn't ask for it` }))],
     find(method, path) {
       const found = match(paths, path);
       if (found.length === 0) return undefined;
@@ -36,7 +41,7 @@ export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOption
 
 function operationsIn(places: Places, item: Place, family: Family): (readonly [string, Place])[] {
   const methods = family === "3.2" ? [...HTTP_METHODS, "query"] : HTTP_METHODS;
-  const more = family === "3.2" ? places.entries(item, "additionalOperations") : [];
+  const more = family === "3.2" ? places.entries(item, "additionalOperations").filter(([method]) => /^[\w!#$%&'*+.^`|~-]+$/.test(method)) : [];
   return [...methods.flatMap((m) => {
     const place = step(item, m);
     return place === undefined ? [] : [[m.toUpperCase(), place] as const];

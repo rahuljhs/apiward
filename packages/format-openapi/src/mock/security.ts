@@ -2,6 +2,18 @@ import type { MockRequest } from "@apiward/engine";
 import { isObj, text, type Place, type Places } from "./place.ts";
 import { pairsOf } from "./read.ts";
 
+/** By its name or, from 3.2, by its address. */
+function schemeOf(places: Places, name: string): Place | undefined {
+  const { root } = places;
+  return places.at(root, "components", "securitySchemes", name) ?? places.at(root, "securityDefinitions", name) ?? (name.includes("/") ? places.at(places.resolve(root.uri, name)) : undefined);
+}
+
+/** Names of security schemes that don't exist: nobody can tell what a request needs. */
+export function unknownSchemes(places: Places, owner: Place): string[] {
+  const list = isObj(owner.value) ? owner.value["security"] : undefined;
+  return (Array.isArray(list) ? list.filter(isObj) : []).flatMap((r) => Object.keys(r)).filter((name) => schemeOf(places, name) === undefined);
+}
+
 /** What is missing from a request, if it has none of the credentials that the operation takes. It can't tell whether they are right. */
 export function missingCredentials(places: Places, operation: Place, request: MockRequest): { readonly names: readonly string[]; readonly challenge?: string } | undefined {
   const own = isObj(operation.value) ? operation.value["security"] : undefined;
@@ -11,7 +23,7 @@ export function missingCredentials(places: Places, operation: Place, request: Mo
   let first: { names: string[]; challenge?: string } | undefined;
   for (const requirement of either) {
     const missing = Object.keys(requirement).flatMap((name) => {
-      const scheme = places.at(places.root, "components", "securitySchemes", name) ?? places.at(places.root, "securityDefinitions", name);
+      const scheme = schemeOf(places, name);
       const wants = scheme === undefined ? undefined : lacks(scheme, request);
       return wants === undefined ? [] : [{ name, ...wants }];
     });

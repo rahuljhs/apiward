@@ -270,7 +270,7 @@ async function runMock(names: string[], opts: CheckFlags): Promise<number> {
     host: opts.host ?? "127.0.0.1",
     seed: number("seed", 1, 0, 4294967295),
     invalidStatus: number("invalid-status", 422, 400, 499),
-    maxBody: number("max-body", 10, 1, 1024) * 1024 * 1024,
+    maxBody: number("max-body", 10, 1, 500) * 1024 * 1024,
     ...(config !== undefined ? { config } : {}),
   }).catch((err: unknown) => {
     throw err instanceof MockProblem ? new UsageError(err.message) : err;

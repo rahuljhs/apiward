@@ -8,7 +8,7 @@ import { createMockServer, isLocal, mountsOf, type MockApi } from "../src/index.
 const answer = (over: Partial<MockAnswer> = {}): MockAnswer => ({ status: 200, headers: { "content-type": "text/plain" }, body: "hé", ...over });
 /** An API with GET and POST at one path. */
 const api = (id: string, bases: string[], path = "/a", reply: (r: MockRequest) => MockAnswer = () => answer({ body: id }), more: Partial<MockApi> = {}): MockApi => {
-  const mock: ApiMock = { operations: 2, bases, find: (method, p) => (p !== path ? undefined : ["GET", "HEAD", "POST"].includes(method) ? { label: `${method} ${p}`, answer: reply } : { allow: ["GET", "HEAD", "POST"] }) };
+  const mock: ApiMock = { operations: 2, bases, problems: [], find: (method, p) => (p !== path ? undefined : ["GET", "HEAD", "POST"].includes(method) ? { label: `${method} ${p}`, answer: reply } : { allow: ["GET", "HEAD", "POST"] }) };
   return { id, mock, deprecated: false, ...more };
 };
 const servers: { close(): void; closeAllConnections(): void }[] = [];
@@ -105,6 +105,28 @@ describe("mock server", () => {
     const res = await call("GET", "/a");
     assert.equal(res.status, 500);
     assert.ok(!res.body.includes("oops") && errors[0]?.includes("oops"));
+    assert.equal((await call("GET", "/a")).status, 500);
+  });
+
+  it("answers a browser's question before a request itself, not with the API's OPTIONS", async () => {
+    const asks = { origin: "http://localhost:3000", "access-control-request-method": "POST" };
+    const mock: ApiMock = { operations: 1, bases: [""], problems: [], find: () => ({ label: "OPTIONS /a", answer: () => answer({ status: 401 }) }) };
+    const { call } = await start([{ id: "a", mock, deprecated: false }]);
+    assert.equal((await call("OPTIONS", "/a", asks)).status, 204);
+    assert.equal((await call("OPTIONS", "/a", { ...asks, origin: "https://evil.com" })).status, 401);
+    assert.equal((await call("OPTIONS", "/a")).status, 401);
+  });
+
+  it("doesn't let the contract open the mock to every website", async () => {
+    const { call } = await start([api("a", [""], "/a", () => answer({ headers: { "access-control-allow-origin": "*", "Access-Control-Allow-Credentials": "true" } }))]);
+    const res = await call("GET", "/a", { origin: "https://evil.com" });
+    assert.deepEqual([res.status, res.headers["access-control-allow-origin"], res.headers["access-control-allow-credentials"]], [200, undefined, undefined]);
+  });
+
+  it("stays up when an answer has a header that can't be sent", async () => {
+    const { call, errors } = await start([api("a", [""], "/a", () => answer({ headers: { "x-a": "\u2192" } }))]);
+    assert.equal((await call("GET", "/a")).status, 500);
+    assert.equal(errors.length, 1);
     assert.equal((await call("GET", "/a")).status, 500);
   });
 });

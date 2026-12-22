@@ -16,7 +16,7 @@ POST /v1/orders 422 1 ms: 1 problem in the request for POST /orders
   ✖ The body at /quantity: must be integer (got string)  mock/body-valid
 ```
 
-It works for Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2. When you save a description, the mock uses the new one. If that has a mistake, it says so and keeps the last good one.
+It works for Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2. When you save a description, the mock uses the new one. If that has a mistake, it says so and keeps the last good one. When it starts, it also names references and security schemes that lead nowhere.
 
 ## What it answers
 
@@ -55,10 +55,10 @@ An API with `status: deprecated` in [`.apiward.yaml`](configuration.md) sends a 
 | `--host <address>` | Default: `127.0.0.1`, which only this computer can reach. In a container, use `0.0.0.0` |
 | `--seed <number>` | Default: 1 |
 | `--invalid-status <400-499>` | Default: 422 |
-| `--max-body <MB>` | Default: 10 |
+| `--max-body <MB>` | Default: 10, at most 500 |
 | `--config <file\|folder>` | Use this config instead of searching for `.apiward.yaml` |
 
-Web pages from `localhost` can call the mock (CORS). Pages from elsewhere can't read its answers. The log has no queries, headers or bodies, as they can have credentials.
+Web pages from `localhost` can call the mock (CORS). Pages from elsewhere can't read its answers. The log has paths and the names of fields, but no queries, headers or values, as those can have credentials.
 
 ## What it doesn't do
 

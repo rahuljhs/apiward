@@ -48,6 +48,8 @@ export function createMockServer(options: MockServerOptions): MockServer {
   const answer = async (req: IncomingMessage, path: string, query: string): Promise<MockAnswer> => {
     if (options.localOnly && !isLocal(req.headers.host)) return problem(403, "Not allowed", "this mock only answers to localhost; --host makes it answer to other names");
     const method = req.method ?? "GET";
+    // A browser asks first whether a page may call the API. That isn't a request for the API's own OPTIONS
+    if (method === "OPTIONS" && req.headers["access-control-request-method"] !== undefined && localOrigin(req) !== undefined) return { status: 204, headers: {}, body: "" };
     const here = mounts.filter(({ base }) => path === base || path.startsWith(`${base}/`)).sort((a, b) => b.base.length - a.base.length);
     const allow = new Set<string>();
     for (const { api, base } of here) {
@@ -87,10 +89,19 @@ export function createMockServer(options: MockServerOptions): MockServer {
       result = problem(500, "Something went wrong in the mock", "internal error; the log of the mock has the details");
     }
     const empty = result.status === 204 || result.status === 304;
+    // Who can read the answers is up to the mock, not to the API's gateway
+    const headers = Object.fromEntries(Object.entries(result.headers).filter(([name]) => !/^access-control-/i.test(name)));
     if (!res.destroyed) {
       const length = empty ? {} : { "content-length": String(Buffer.byteLength(result.body)) };
-      res.writeHead(result.status, { "cache-control": "no-store", ...result.headers, ...length, ...cors(req) });
-      res.end(req.method === "HEAD" || empty ? undefined : result.body);
+      try {
+        res.writeHead(result.status, { "cache-control": "no-store", ...headers, ...length, ...cors(req) });
+        res.end(req.method === "HEAD" || empty ? undefined : result.body);
+      } catch (err) {
+        options.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
+        result = { status: 500, headers: {}, body: "" };
+        if (res.headersSent) res.destroy();
+        else res.writeHead(500, { "content-length": "0" }).end();
+      }
       if (!req.complete) req.resume(); // what isn't read would keep the connection busy
     }
     // Without the query, which can have credentials
@@ -129,7 +140,13 @@ async function read(req: IncomingMessage, most: number): Promise<string | MockAn
       if (size > most) resolve(tooLarge());
       else chunks.push(chunk);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("end", () => {
+      try {
+        resolve(Buffer.concat(chunks).toString("utf8"));
+      } catch {
+        resolve(tooLarge()); // more than a string can hold
+      }
+    });
     req.on("error", reject);
     req.on("close", () => reject(new Error("the client went away")));
   });
@@ -138,10 +155,15 @@ async function read(req: IncomingMessage, most: number): Promise<string | MockAn
 const LOCAL = /^(?:localhost|[a-z0-9-]{1,63}\.localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d{1,5})?$/i;
 export const isLocal = (host: string | undefined): boolean => LOCAL.test(host ?? "");
 
+function localOrigin(req: IncomingMessage): string | undefined {
+  const { origin } = req.headers;
+  return origin !== undefined && /^https?:\/\//.test(origin) && isLocal(origin.slice(origin.indexOf("//") + 2)) ? origin : undefined;
+}
+
 /** Pages that are being developed on this computer can use the mock. */
 function cors(req: IncomingMessage): Record<string, string> {
-  const { origin } = req.headers;
-  if (origin === undefined || !/^https?:\/\//.test(origin) || !isLocal(origin.slice(origin.indexOf("//") + 2))) return {};
+  const origin = localOrigin(req);
+  if (origin === undefined) return {};
   const asked = req.headers["access-control-request-headers"];
   const method = req.headers["access-control-request-method"];
   return {

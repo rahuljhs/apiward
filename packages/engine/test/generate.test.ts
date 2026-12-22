@@ -119,4 +119,31 @@ describe("example data from a schema", () => {
     const value = good({ type: "object", required: ["__proto__", "constructor"], properties: JSON.parse('{"__proto__":{"type":"integer"},"constructor":{"type":"string"}}') });
     assert.deepEqual(Object.keys(value).sort(), ["__proto__", "constructor"]);
   });
+
+  it("uses the mapping's name also for a schema that extends the one with the discriminator", () => {
+    const more = (petType: object) => ({ Pet: { type: "object", required: ["petType"], properties: { petType }, discriminator: { propertyName: "petType", mapping: { dog: "#/Dog", cat: "#/Cat" } } }, Dog: { allOf: [{ $ref: "#/Pet" }] }, Cat: { allOf: [{ $ref: "#/Pet" }] } });
+    for (const petType of [{ type: "string" }, { type: "string", enum: ["cat", "dog"] }]) assert.equal(good({ $ref: "#/Dog" }, {}, more(petType)).petType, "dog");
+    assert.equal(good({ $ref: "#/Pet" }, {}, more({ type: "string", enum: ["cat", "dog"] })).petType, "cat");
+    assert.equal(good({ oneOf: [{ $ref: "#/Cat" }] }, {}, more({ type: "string" })).petType, "cat");
+  });
+
+  it("knows across allOf what doesn't belong in the direction", () => {
+    const parts = { P: { type: "object", properties: { password: { type: "string", writeOnly: true }, id: { type: "integer", readOnly: true } } } };
+    for (const schema of [{ allOf: [{ $ref: "#/P" }, { required: ["password", "id"] }] }, { allOf: [{ $ref: "#/P" }, { oneOf: [{ required: ["password", "id"] }] }] }, { required: ["password", "id"], allOf: [{ $ref: "#/P" }] }]) {
+      assert.deepEqual(Object.keys(good(schema, { direction: "output" }, parts)), ["id"]);
+      assert.deepEqual(Object.keys(good(schema, { direction: "input" }, parts)), ["password"]);
+      const { schemas, at } = use({ s: schema, ...parts });
+      assert.equal(schemas.validate(at("/s"), {}, "input").length, 1, "password is still required");
+      assert.equal(schemas.validate(at("/s"), {}).length, 2);
+    }
+    const { schemas, at } = use({ s: { allOf: [{ $ref: "#/P" }, { properties: { inner: { required: ["id"] } } }] }, ...parts });
+    assert.equal(schemas.validate(at("/s"), { inner: {} }, "input").length, 1, "another object");
+  });
+
+  it("has formats of the right length", () => {
+    good({ type: "string", format: "email", maxLength: 15 });
+    good({ type: "string", format: "email", minLength: 40 });
+    good({ type: "string", format: "uri", maxLength: 22 });
+    good({ type: "string", format: "hostname", minLength: 18, maxLength: 19 });
+  });
 });

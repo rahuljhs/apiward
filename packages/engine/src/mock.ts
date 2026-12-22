@@ -47,6 +47,8 @@ export interface ApiMock {
   readonly operations: number;
   /** Where the API is, from its servers: "" or "/v1". */
   readonly bases: readonly string[];
+  /** What doesn't work, such as a reference that leads nowhere. */
+  readonly problems: readonly { readonly uri: string; readonly message: string }[];
   /** The operation for a request, or the methods that this path has. Undefined when the path isn't in the API. */
   find(method: string, path: string): MockOperation | { readonly allow: readonly string[] } | undefined;
 }
