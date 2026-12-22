@@ -112,6 +112,11 @@ export function diffApis(before: ApiGraph, after: ApiGraph, pack: FormatPack, op
     const why = reason(graph, options.root);
     toolErrors.push(why === "" ? `could not determine the ${pack.id} version of the ${which} revision` : `the ${which} revision could not be read${why}`);
   }
+  for (const [which, graph, version] of [["base", before, beforeVersion], ["new", after, afterVersion]] as const) {
+    if (toolErrors.length === 0 && version !== undefined && !pack.supports(version) && pack.misspelledVersion?.(graph, version) === undefined) {
+      toolErrors.push(`the ${which} revision is ${pack.id} ${version}, which is not supported yet`);
+    }
+  }
   if (toolErrors.length > 0 || beforeVersion === undefined || afterVersion === undefined) {
     return { ...base, beforeVersion, afterVersion, changes: [], summary: empty, toolErrors };
   }

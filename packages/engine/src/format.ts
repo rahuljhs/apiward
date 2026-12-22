@@ -1,3 +1,4 @@
+import type { Fix } from "./fix.ts";
 import type { Host } from "./host.ts";
 import type { Severity } from "./issue.ts";
 import type { Document, Node, PointerSegment } from "./model.ts";
@@ -106,6 +107,15 @@ export interface SemanticTypeTree {
   readonly types: Readonly<Record<string, TypeDef>>;
 }
 
+export interface VersionProblem {
+  readonly message: string;
+  readonly why: string;
+  readonly howToFix: string;
+  readonly docs: string;
+  readonly node: Node;
+  readonly fixes: () => readonly Fix[];
+}
+
 export interface FormatPack {
   readonly id: string;
   /** Confidence 0–1 that this text is in this format. */
@@ -117,6 +127,8 @@ export interface FormatPack {
   version(graph: ApiGraph): string | undefined;
   /** Versions this pack understands; others produce an "unsupported version" issue. */
   supports(version: string): boolean;
+  /** What is wrong with a version that isn't supported, when it is only written wrong. */
+  misspelledVersion?(graph: ApiGraph, version: string): VersionProblem | undefined;
   types(version: string): SemanticTypeTree;
   /** The reference string if this node is a reference (e.g. OpenAPI `$ref`). */
   refOf(node: Node): string | undefined;

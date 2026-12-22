@@ -5,8 +5,9 @@ import { kongRules } from "./kong/index.ts";
 import { recommendedRules } from "./recommended/index.ts";
 import { complianceRules } from "./rules/index.ts";
 import { familyOf, typesFor } from "./types.ts";
+import { wholeVersion, writtenVersion } from "./version.ts";
 
-const OPENAPI_3 = /"openapi"\s*:\s*"3\.|^openapi\s*:\s*["']?3\./m;
+const OPENAPI_3 = /"openapi"\s*:\s*"?3\.|^openapi\s*:\s*["']?3\./m;
 const SWAGGER_2 = /"swagger"\s*:\s*"2\.0"|^swagger\s*:\s*["']?2\.0/m;
 
 function isYaml(uri: string): boolean {
@@ -55,16 +56,22 @@ export const openapiPack: FormatPack = {
   },
   parse,
   assemble: (entryUri, host) => assemble(entryUri, host, parse),
-  version(graph) {
-    const root = graph.entry?.root;
-    const openapi = get(root, "openapi");
-    if (isString(openapi)) return openapi.value;
-    const swagger = get(root, "swagger");
-    if (isString(swagger)) return swagger.value;
-    if (swagger?.kind === "scalar" && swagger.value === 2) return "2.0"; // no quotes in YAML: required-fields says so
-    return undefined;
-  },
+  version: (graph) => writtenVersion(graph.entry),
   supports: (version) => familyOf(version) !== undefined,
+  misspelledVersion(graph, version) {
+    const doc = graph.entry;
+    const node = get(doc?.root, "openapi");
+    const full = wholeVersion(version);
+    if (doc === undefined || node === undefined || full === undefined) return undefined;
+    return {
+      message: `The version must have three numbers, such as ${full}, not ${version}`,
+      why: `The specification asks for the whole version, and tools can refuse ${version}. The last number changes nothing for an API.`,
+      howToFix: `Write ${full}.`,
+      docs: `https://spec.openapis.org/oas/v${full}#openapi-object`,
+      node,
+      fixes: () => [{ title: `Change to ${full}`, doc, change: { set: full, at: ["openapi"] }, safe: true }],
+    };
+  },
   types: (version) => typesFor(family(version)),
   refOf(node) {
     if (node.kind !== "object") return undefined;

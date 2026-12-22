@@ -1,5 +1,6 @@
 import { checkApi, diffApis, type DiffResult, type Host, type Issue } from "@apiward/engine";
 import { openapiPack } from "../pack.ts";
+import { wholeVersion } from "../version.ts";
 import { upgradeOpenApi, upgradesFrom, type Upgrade } from "./index.ts";
 
 export interface UpgradePlan {
@@ -33,6 +34,10 @@ export async function planUpgrade(entry: string, disk: Host, wanted: string | un
   if (unread !== undefined) return no(`can't be read: ${unread.message} (apiward check shows where)`);
   const from = openapiPack.version(graph);
   if (from === undefined) return no("doesn't say which version of OpenAPI it uses");
+  if (!openapiPack.supports(from)) {
+    const whole = wholeVersion(from);
+    return no(whole === undefined ? `is OpenAPI ${from}, which Apiward can't read yet` : `has the version ${from}, which must have three numbers, such as ${whole} (apiward check --fix writes that)`);
+  }
   const possible = upgradesFrom(from);
   const to = wanted ?? possible[0];
   if (to === undefined || from.startsWith(to)) return no(`is OpenAPI ${from} already`, false);

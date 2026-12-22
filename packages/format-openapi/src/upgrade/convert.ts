@@ -1,6 +1,7 @@
 import { get, isString, rewrite, type ApiGraph, type Document, type Entry, type Node, type ObjectNode, type Plan, type PlanEntry, type PointerSegment, type SemanticTypeTree } from "@apiward/engine";
 import { fragmentToPointer, isRemote, isUnchecked, splitRef } from "../assemble.ts";
-import { familyOf, type Family } from "../types.ts";
+import type { Family } from "../types.ts";
+import { meantFamily, writtenVersion } from "../version.ts";
 
 /** Something a person should look at after an upgrade. */
 export interface UpgradeNote {
@@ -209,7 +210,7 @@ export class Conversion {
   private isOwn(doc: Document): boolean {
     if (isRemote(doc.uri, this.graph.entry?.uri)) return false;
     const v = get(doc.root, "openapi") ?? get(doc.root, "swagger");
-    return v?.kind !== "scalar" || v.value === null || familyOf(String(v.value) === "2" ? "2.0" : String(v.value)) === this.family;
+    return v?.kind !== "scalar" || v.value === null || meantFamily(writtenVersion(doc) ?? "") === this.family;
   }
 }
 
