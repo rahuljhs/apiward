@@ -128,7 +128,7 @@ export function loadConfig(text: string, uri: string, options: { readonly settin
   if (errors.length > 0) return { errors: dedupe(errors) };
 
   const raw = toValue(doc.root) as RawConfig;
-  const root = uri.replace(/[^/]*$/, "");
+  const root = uri.slice(0, uri.lastIndexOf("/") + 1);
   const apis: ApiConfig[] = [];
   const ids = new Set(Object.keys(raw.apis ?? {}));
   for (const [id, a] of Object.entries(raw.apis ?? {})) {

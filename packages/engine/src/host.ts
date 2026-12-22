@@ -36,6 +36,14 @@ export class MemoryHost implements Host {
 }
 
 /** Resolve a (possibly relative) reference against a base URI, dropping any fragment. */
+/** The URI without its query and fragment. */
+export function withoutQuery(uri: string): string {
+  const q = uri.indexOf("?");
+  const h = uri.indexOf("#");
+  const end = q === -1 ? h : h === -1 ? q : Math.min(q, h);
+  return end === -1 ? uri : uri.slice(0, end);
+}
+
 export function resolveUri(base: string, ref: string): string {
   const url = new PortableURL(ref, base);
   url.hash = "";

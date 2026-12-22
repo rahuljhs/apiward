@@ -4,6 +4,7 @@
  */
 import {
   resolveUri,
+  withoutQuery,
   at,
   check,
   compileRules,
@@ -561,12 +562,12 @@ export async function upgradeEverything(input: RunInput, apis: readonly ApiSumma
 
   // Fetched files become files of their own, named as they are next to each other
   let base = ROOT;
-  const nameIn = (uri: string) => (uri.startsWith(base) ? decodeURIComponent(uri.slice(base.length).replace(/[?#].*$/, "")) : pathOf(uri));
+  const nameIn = (uri: string) => (uri.startsWith(base) ? decodeURIComponent(withoutQuery(uri.slice(base.length))) : pathOf(uri));
   if (input.url !== undefined) {
     for (const a of apis) if (a.entry !== undefined) await openapiPack.assemble(a.entry, host);
-    const folders = Object.keys(source.fetched).map((u) => u.replace(/[?#].*$/, "").replace(/[^/]*$/, ""));
+    const folders = Object.keys(source.fetched).map((u) => withoutQuery(u)).map((u) => u.slice(0, u.lastIndexOf("/") + 1));
     base = folders.reduce((x, y) => {
-      while (!y.startsWith(x)) x = x.replace(/[^/]*\/$/, "");
+      while (!y.startsWith(x)) x = x.slice(0, x.lastIndexOf("/", x.length - 2) + 1);
       return x;
     }, folders[0] ?? ROOT);
   }

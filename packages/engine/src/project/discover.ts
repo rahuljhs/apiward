@@ -215,7 +215,9 @@ export function apiIdFor(path: string, project?: string): string {
     .filter((w) => w !== undefined)
     .join("-")
     .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^[-.]+|[-.]+$/g, "");
-  return id || "api";
+    .replace(/[^a-z0-9._-]+/g, "-");
+  let [from, to] = [0, id.length];
+  while (from < to && (id[from] === "-" || id[from] === ".")) from++;
+  while (to > from && (id[to - 1] === "-" || id[to - 1] === ".")) to--;
+  return id.slice(from, to) || "api";
 }
