@@ -16,6 +16,7 @@ import {
   resolveUri,
   discoverApis,
   viewPointer,
+  unusedCompanions,
   unusedFields,
   type CustomRule,
   type DiscoveredApi,
@@ -95,7 +96,7 @@ export async function prepareProject(
   packIds: readonly string[] = [],
   packSet?: PackSet,
 ): Promise<ProjectRun> {
-  const notes: string[] = [...unusedFields(config), ...(packSet?.notes ?? [])];
+  const notes: string[] = [...unusedFields(config), ...unusedCompanions(config, packSet?.optional ?? []), ...(packSet?.notes ?? [])];
   const errors: ConfigError[] = [...(packSet?.errors ?? [])];
   const unknown = only.filter((id) => !config.apis.some((a) => a.id === id));
   if (unknown.length > 0) {
@@ -141,6 +142,7 @@ export async function prepareProject(
     const spec: { -readonly [K in keyof ApiSpec]: ApiSpec[K] } = { id: api.id };
     if (api.format !== undefined) spec.format = api.format;
     if (api.entry !== undefined) spec.entry = api.entry;
+    if (api.kong !== undefined) spec.companions = api.kong;
     if (api.files !== undefined) spec.files = await expandGlobs(config.root, api.files);
     if (compiled.overrides.size > 0) spec.overrides = compiled.overrides;
     if (compiled.rules.length > 0) spec.rules = compiled.rules;

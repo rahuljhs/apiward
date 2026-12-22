@@ -190,5 +190,10 @@
   "secondServerPort": "kong refuses it",
   "secondServerAngle": "kong refuses it",
   "secondServerWord": "deck refuses it",
-  "secondServerNoUrl": "deck refuses it"
+  "secondServerNoUrl": "deck refuses it",
+  "namesOfServices": "ok",
+  "namesFromKongName": "ok",
+  "namesEmptyKongName": "ok",
+  "characters": "ok",
+  "titleSymbols": "ok"
 }

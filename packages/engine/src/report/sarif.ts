@@ -6,6 +6,8 @@ export interface SarifOptions {
   readonly toolVersion: string;
   /** Project root URI (ending in "/"); artifact URIs are made relative to it. */
   readonly root?: string;
+  /** What was left out, in sentences. */
+  readonly notChecked?: readonly string[];
 }
 
 const level: Record<Severity, "error" | "warning" | "note"> = { error: "error", warn: "warning", info: "note", hint: "note" };
@@ -45,6 +47,7 @@ export function formatSarif(result: CheckResult, options: SarifOptions): string 
             }),
           },
         },
+        ...(options.notChecked !== undefined && options.notChecked.length > 0 && { invocations: [{ executionSuccessful: true, toolExecutionNotifications: options.notChecked.map((text) => ({ level: "warning", message: { text } })) }] }),
         ...(options.root !== undefined && { originalUriBaseIds: { "%SRCROOT%": { uri: options.root } } }),
         results: result.issues.map((i) => ({
           ruleId: i.ruleId,

@@ -355,21 +355,34 @@ export function isClearTypo(word: string, meant: string, real: ReadonlySet<strin
   return typos(word, meant, allowed) <= allowed;
 }
 
-/** Letters added, removed, changed or swapped with the next one; anything over `max` is `max + 1`. */
+/**
+ * Letters added, removed, changed or swapped with the next one; anything over `max` is `max + 1`. Only looks
+ * at places up to `max` apart, so the time grows with the length and not with its square.
+ */
 function typos(a: string, b: string, max: number): number {
   if (Math.abs(a.length - b.length) > max) return max + 1;
+  const over = max + 1;
+  const width = 2 * max + 1;
+  // row[k] is for j = i - max + k
+  const at = (row: readonly number[], i: number, j: number) => row[j - i + max] ?? over;
   let before: number[] = [];
-  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  let prev = Array.from({ length: width }, (_, k) => (k >= max ? k - max : over));
   for (let i = 1; i <= a.length; i++) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j++) {
-      const same = a[i - 1] === b[j - 1];
-      let d = Math.min((prev[j] as number) + 1, (row[j - 1] as number) + 1, (prev[j - 1] as number) + (same ? 0 : 1));
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d = Math.min(d, (before[j - 2] as number) + 1);
-      row.push(d);
+    const row: number[] = [];
+    for (let k = 0; k < width; k++) {
+      const j = i - max + k;
+      if (j < 0 || j > b.length) row.push(over);
+      else if (j === 0) row.push(Math.min(i, over));
+      else {
+        const same = a[i - 1] === b[j - 1];
+        let d = Math.min(at(prev, i - 1, j) + 1, (row[k - 1] ?? over) + 1, at(prev, i - 1, j - 1) + (same ? 0 : 1));
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d = Math.min(d, at(before, i - 2, j - 2) + 1);
+        row.push(Math.min(d, over));
+      }
     }
+    if (row.every((d) => d >= over)) return over;
     before = prev;
     prev = row;
   }
-  return Math.min(prev[b.length] as number, max + 1);
+  return at(prev, a.length, b.length);
 }

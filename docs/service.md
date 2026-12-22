@@ -105,6 +105,16 @@ rulesets:
     extends: [apiward:kong]
 ```
 
+### Kong's plugins
+
+If the plugins for Kong are in [a decK file](kong.md#plugins-in-a-file-of-their-own) and not in the description, send that too. `precheck` and `check` take it:
+
+```json
+{ "api": "orders", "ruleset": "kong", "spec": "…", "kong": "…" }
+```
+
+Several files go into `"kong": { "files": { "global.yaml": "…", "orders.yaml": "…" } }`. The rules must have `apiward:kong`: otherwise the answer is an error, and not a result that leaves the file out. The service never reads the files that `kong` names in `.apiward.yaml`, so send them with each request. If one is missing, `notChecked` in the result has `kong`, and the report of a precheck says so; SARIF has it in `toolExecutionNotifications`. With several files, or [waivers](configuration.md#waivers) for them, use the same paths as in the config. A single text counts as the only file of the API.
+
 ### Breaking changes
 
 The service stores nothing, so it can only compare with what the request has in `base`. A request without one passes if the rules do, and the report says what was not checked. To make it fail instead:

@@ -79,6 +79,8 @@ rulesets:
    deck file patch -s openapi.yaml -o gateway.yaml kong-tags.yaml
    ```
 
+   If the plugins are in a decK file of their own instead, send that as `kong` in step 3: see [Kong's plugins](service.md#kongs-plugins).
+
 3. **Check the result** with `POST /v1/precheck` and `"ruleset": "kong"`.
 4. **Compare the two**, if you want, with `POST /v1/compare`. It lists `/internal/health` as not published.
 5. **Deploy:**
@@ -87,6 +89,13 @@ rulesets:
    deck file openapi2kong -s gateway.yaml -o kong.yaml
    deck file validate kong.yaml
    deck gateway sync --select-tag orders kong.yaml
+   ```
+
+   With plugins in a file of their own, put them in before `validate`. Otherwise they were checked and aren't deployed, and an API can be open to everyone:
+
+   ```bash
+   deck file openapi2kong -s gateway.yaml -o api.yaml
+   deck file merge api.yaml kong/plugins.yaml -o kong.yaml
    ```
 
    `sync` removes what isn't in the file. `--select-tag` limits that to this API.

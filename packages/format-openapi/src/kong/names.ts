@@ -4,6 +4,14 @@ const words = (s: string): ReadonlySet<string> => new Set(s.split(/\s+/).filter(
 
 export const PLUGIN_FIELDS = words("condition config consumer consumer_group created_at enabled expressions id instance_name model name ordering partials protocols route run_on service tags");
 
+/** In a decK file, a plugin can also name shared settings. */
+export const FILE_PLUGIN_FIELDS: ReadonlySet<string> = new Set([...PLUGIN_FIELDS, "_config"]);
+
+/** What a decK file can have, from decK's schema. */
+export const DECK_FIELDS = words(`
+  _format_version _info _konnect _plugin_configs _transform _workspace ai_models ca_certificates certificates cloned_plugins consumer_groups consumers custom_entities custom_plugins
+  filter_chains key_sets keys licenses partials plugins rbac_roles routes service_packages services upstreams vaults`);
+
 export const DEFAULTS: Readonly<Record<string, ReadonlySet<string>>> = {
   "x-kong-service-defaults": words(
     "ca_certificates client_certificate connect_timeout created_at enabled filter_chains host id name path plugins port protocol read_timeout retries routes tags tls_sans tls_verify tls_verify_depth updated_at url write_timeout",
@@ -33,6 +41,15 @@ export const isLogin = (plugin: string): boolean => plugin !== "upstream-oauth" 
 const LETTERS: Readonly<Record<string, string>> = { ß: "ss", æ: "ae", ø: "o", œ: "oe", đ: "d", ł: "l" };
 
 /** How decK makes a name of a text: "List Orders!" → "list-orders". Other scripts than Latin, which it transliterates, stay. */
+/**
+ * Whether `slug` gives what decK does. decK writes other scripts and many symbols in Latin letters, such as
+ * `tm` for ™. Compared for each character of these ranges: ASCII, letters with accents, and punctuation.
+ */
+export function isExact(text: string): boolean {
+  if (!/^[\0-\x7f¡¦¨«¬¯´·¸»¿\xc0-\u024f\u0300-\u036f\u1e00-\u1eff\u2010-\u2027\u2032-\u2044]*$/.test(text)) return false;
+  return !/[^\0-\x7f¡¦¨«¬¯´·¸»¿\u0300-\u036f\u2010-\u2027\u2032-\u2044ßẞæÆøØœŒđĐłŁ]/.test(text.normalize("NFD"));
+}
+
 export function slug(text: string, separator = "-"): string {
   return text
     .normalize("NFD")

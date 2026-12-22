@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseRange } from "../../engine/src/project/semver.ts";
+import { check, closest, isClearTypo, MemoryHost } from "@apiward/engine";
 import { findPrefixes } from "@apiward/format-openapi";
 import { normalizeTemplate } from "../../format-openapi/src/diff/catalog.ts";
 import { packs } from "../src/runner.ts";
@@ -18,6 +19,66 @@ describe("text made to be slow", () => {
   it("is recognised (or not) at once by every format", () => {
     for (const text of ['""'.repeat(MB / 2), '"""'.repeat(MB / 3), "#\n".repeat(MB / 2), " ".repeat(MB), "{".repeat(MB)])
       for (const pack of packs) quick(`${pack.id} ${JSON.stringify(text.slice(0, 6))}…`, () => pack.detect(`mem:///${"?".repeat(MB)}`, text));
+  });
+
+  it("thousands of Kong plugins for thousands of routes", async () => {
+    const many = 5000;
+    const header = { name: "X", in: "header", required: true, schema: { enum: Array.from({ length: 1000 }, (_, i) => String(i)) } };
+    const paths = Object.fromEntries(Array.from({ length: many }, (_, i) => [`/p${i}`, { get: { responses: { 200: { description: "OK" } }, ...(i < 5 ? { parameters: [header, { ...header, name: "Y" }, { ...header, name: "Z" }] } : {}) } }]));
+    const api = { openapi: "3.0.3", info: { title: "A", version: "1" }, servers: [{ url: "https://a.internal" }], security: [{ k: [] }], paths };
+    const plugins = Array.from({ length: many }, (_, i) => ({ name: `key-auth-${i}`, route: `a_p${i % 2 === 0 ? i : `${i}x`}_get${i % 7 === 0 ? "_0" : ""}` }));
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api), "mem:///k.json": JSON.stringify({ plugins }) });
+    const time = async (companions: string[]) => {
+      const start = performance.now();
+      await check([{ id: "a", entry: "mem:///a.json", companions }], { host, packs, optional: ["kong"] });
+      return performance.now() - start;
+    };
+    const without = await time([]);
+    const ms = (await time(["mem:///k.json"])) - without;
+    assert.ok(ms < 1500, `${ms.toFixed(0)} ms more than without the file (${without.toFixed(0)} ms)`);
+  });
+
+  it("a path that thousands of others refer to, with thousands of headers and Kong plugins", async () => {
+    const many = 4000;
+    const each = <T>(make: (i: number) => T) => Array.from({ length: many }, (_, i) => make(i));
+    const kong = async (item: object, plugins?: object[]) => {
+      const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, servers: [{ url: "https://a.internal" }], security: [{ k: [] }], paths: Object.fromEntries(each((i) => [`/p${i}`, { $ref: "#/components/pathItems/x" }])), components: { pathItems: { x: item } } };
+      const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api), "mem:///k.json": JSON.stringify({ plugins }) });
+      const time = async (overrides?: Map<string, "off">) => {
+        const start = performance.now();
+        await check([{ id: "a", entry: "mem:///a.json", ...(plugins !== undefined ? { companions: ["mem:///k.json"] } : {}) }], { host, packs, optional: ["kong"], ...(overrides ? { overrides } : {}) });
+        return performance.now() - start;
+      };
+      const off = new Map(["security-enforced", "plugin-scope", "plugin-twice", "plugin-file-unchecked"].map((r) => [`kong/${r}`, "off"] as const));
+      await time(off);
+      const ms = (await time()) - (await time(off));
+      assert.ok(ms < 500, `${ms.toFixed(0)} ms`);
+    };
+    const get = { operationId: "x", responses: { 200: { description: "OK" } } };
+    await kong({ parameters: [{ name: "X", in: "header", required: true, schema: { enum: each(String) } }], get }, [{ name: "key-auth", route: "a_x" }, ...each((i) => ({ name: "key-auth", route: `a_x_${i}` }))]);
+    await kong({ parameters: each((i) => ({ name: `X${i}`, in: "header" })), get });
+    const enums = each((i) => ({ name: `X${i}`, in: "header", required: true, schema: { enum: ["a"] } }));
+    await kong({ parameters: enums, get: { parameters: enums, responses: get.responses } }, []);
+    await kong({ get: { ...get, operationId: "a".repeat(400_000) } }, []);
+    await kong({ "x-kong-name": "a".repeat(400_000), get: { responses: get.responses } }, []);
+    await kong({ ...Object.fromEntries(each((i) => [`x-kong-plugin-auth-${i}`, { enabled: false }])), get });
+  });
+
+  it("a path with thousands of parameters that thousands of others refer to", async () => {
+    const each = <T>(make: (i: number) => T) => Array.from({ length: 8000 }, (_, i) => make(i));
+    const item = { parameters: each((i) => ({ name: `X${i}`, in: "header", schema: {} })), get: { responses: { 200: { description: "OK" } } } };
+    const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: Object.fromEntries(each((i) => [`/p${i}`, { $ref: "#/components/pathItems/x" }])), components: { pathItems: { x: item } } };
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api) });
+    const start = performance.now();
+    await check([{ id: "a", entry: "mem:///a.json" }], { host, packs });
+    const ms = performance.now() - start;
+    assert.ok(ms < 1500, `${ms.toFixed(0)} ms`);
+  });
+
+  it("names with one letter that differs", () => {
+    const long = "a".repeat(MB);
+    quick("closest", () => assert.deepEqual(closest(`${long}b`, [`${long}c`]), [`${long}c`]));
+    quick("typo", () => assert.ok(isClearTypo(`x${long}`, long)));
   });
 
   it("paths, ranges and base paths too", () => {

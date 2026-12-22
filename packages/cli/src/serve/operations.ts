@@ -26,20 +26,29 @@ const ROOT = "mem:///request/";
 /** A description as it was sent: one file, or several by name. */
 export interface Source {
   readonly host: Host;
+  /** The names of the files, as they were sent. */
+  readonly paths: ReadonlySet<string>;
   readonly pack: FormatPack;
   readonly entry?: string;
   readonly files?: readonly string[];
+  /** decK files with the plugins, in the same host. */
+  readonly companions?: readonly string[];
+  /** The decK files that the config has for the API, and that the request doesn't have. */
+  readonly missing?: readonly string[];
 }
 
 export type Operation = "check" | "diff" | "precheck" | "compare" | "upgrade" | "rules/test";
 export const OPERATIONS: Readonly<Record<Operation, readonly string[]>> = {
-  check: ["spec", "api", "ruleset"],
+  check: ["spec", "api", "ruleset", "kong"],
   diff: ["spec", "base", "api", "ruleset"],
-  precheck: ["spec", "base", "api", "ruleset", "acceptBreaking"],
+  precheck: ["spec", "base", "api", "ruleset", "kong", "acceptBreaking"],
   compare: ["backend", "gateway", "gatewayPrefix", "backendPrefix"],
   upgrade: ["spec", "to"],
   "rules/test": ["rules", "specs"],
 };
+
+/** In `notChecked`: the API has plugin files, and the request didn't send all of them. */
+const KONG = "kong";
 
 export const bad = (detail: string) => new RequestProblem(400, detail);
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -68,18 +77,21 @@ export async function perform(operation: Exclude<Operation, "rules/test">, reque
   const name = text("api");
   const rules = rulesFor(service, name, text("ruleset"));
   const used = { revision: rules.revision, ruleset: rules.ruleset ?? null };
-  const spec = await readSource(request["spec"], "spec");
+  const spec = withPlugins(await readSource(request["spec"], "spec"), request["kong"], rules, name);
   const given = request["base"] === undefined || request["base"] === null ? undefined : await readSource(request["base"], "base");
   if (given !== undefined && given.pack !== spec.pack) throw new RequestProblem(422, `"base" is ${given.pack.id} and "spec" is ${spec.pack.id}, so they can't be compared`);
 
   const gate = gateFor(rules.config, name);
+  const missing = spec.missing ?? [];
+  const withoutPlugins = missing.length > 0 ? [KONG] : [];
+  const pluginsNote = missing.length === 0 ? [] : [spec.companions === undefined ? `Kong's plugins were not checked: this API has ${missing.join(", ")}, and the request has no "kong"` : `Kong's plugins were not all checked: this API also has ${missing.join(", ")}, and "kong" in the request doesn't`];
 
   switch (operation) {
     case "check": {
       const result = await checkSource(spec, name, rules);
-      if (options.sarif) return { body: JSON.parse(clean(formatSarif(result, { toolVersion: VERSION, root: ROOT }))), pass: gatedExitCode(result, rules.config) === 0 };
+      if (options.sarif) return { body: JSON.parse(clean(formatSarif(result, { toolVersion: VERSION, root: ROOT, notChecked: pluginsNote }))), pass: gatedExitCode(result, rules.config) === 0 };
       const report = checkReport(result, rules.config);
-      return { body: { version: 1, ...report, rules: used }, pass: report.pass };
+      return { body: { version: 1, ...report, notChecked: withoutPlugins, rules: used }, pass: report.pass };
     }
     case "diff": {
       if (given === undefined) throw bad('"base" is missing: the version to compare with');
@@ -113,8 +125,8 @@ export async function perform(operation: Exclude<Operation, "rules/test">, reque
       ];
       const pass = checked.pass && (compared?.pass ?? true) && !needsBase;
       const decided = gate === undefined ? null : { mandatory: gate.mandatory, failed: [...(failed ?? []).map((f) => f.rule), ...(breaking > 0 || needsBase ? [BREAKING_CHANGES] : [])] };
-      const report = printable(name, pass, { ruleset: rules.ruleset, uncompared, blocking: checked.issues.filter((_, n) => (failed === undefined ? result.issues[n]?.severity === "error" && result.issues[n]?.suppressed === undefined : failed.some((f) => f.issues.includes(result.issues[n] as Issue)))), checked, compared, advice, problems: [...new Set([...checked.problems, ...(compared?.problems ?? [])])] });
-      return { body: { version: 1, pass, reasons, advice, report, notChecked: uncompared ? [BREAKING_CHANGES] : [], gate: decided, check: checked, diff: compared ?? null, rules: used }, pass };
+      const report = printable(name, pass, { ruleset: rules.ruleset, uncompared, pluginsNote, blocking: checked.issues.filter((_, n) => (failed === undefined ? result.issues[n]?.severity === "error" && result.issues[n]?.suppressed === undefined : failed.some((f) => f.issues.includes(result.issues[n] as Issue)))), checked, compared, advice, problems: [...new Set([...checked.problems, ...(compared?.problems ?? [])])] });
+      return { body: { version: 1, pass, reasons, advice, report, notChecked: [...(uncompared ? [BREAKING_CHANGES] : []), ...withoutPlugins], gate: decided, check: checked, diff: compared ?? null, rules: used }, pass };
     }
     case "upgrade":
       return { body: await upgrade(spec, text("to")) };
@@ -149,6 +161,15 @@ export function rulesFor(service: Service, api: string | undefined, wanted: stri
 const uriOf = (path: string) => new URL(path.split("/").map(encodeURIComponent).join("/"), ROOT).href;
 const DEFINITION = /^\s*(?:extend\s+)?(?:type|schema|interface|enum|input|scalar|union|directive)\b[^:]*$/m;
 
+function readFiles(files: unknown, field: string, shape: string): Record<string, string> {
+  if (!isRecord(files) || Object.keys(files).length === 0) throw bad(shape);
+  for (const [path, text] of Object.entries(files)) {
+    if (typeof text !== "string") throw bad(`"${path}" in "${field}" must have the text of the file`);
+    if (path === "" || /^[/\\]|^[a-z][a-z0-9+.-]*:|\\/i.test(path) || path.split("/").some((s) => s === ".." || s === "." || s === "")) throw bad(`"${path}" in "${field}" must be a relative path with "/", such as "specs/openapi.yaml"`);
+  }
+  return files as Record<string, string>;
+}
+
 export async function readSource(value: unknown, field: string): Promise<Source> {
   if (value === undefined || value === null) throw bad(`"${field}" is missing: the API description`);
   const shape = `"${field}" must be the text of the description, or { "files": { "openapi.yaml": "…" }, "entry": "openapi.yaml" }`;
@@ -162,25 +183,21 @@ export async function readSource(value: unknown, field: string): Promise<Source>
     if (value["openapi"] !== undefined || value["swagger"] !== undefined) throw bad(`${shape}. Send the description as text, not as JSON inside JSON, so that results have the right line numbers`);
     const extra = Object.keys(value).find((k) => k !== "files" && k !== "entry");
     if (extra !== undefined) throw bad(`unknown field "${extra}" in "${field}"; ${shape}`);
-    if (!isRecord(value["files"]) || Object.keys(value["files"]).length === 0) throw bad(shape);
-    for (const [path, text] of Object.entries(value["files"])) {
-      if (typeof text !== "string") throw bad(`"${path}" in "${field}" must have the text of the file`);
-      if (path === "" || /^[/\\]|^[a-z][a-z0-9+.-]*:|\\/i.test(path) || path.split("/").some((s) => s === ".." || s === "." || s === "")) throw bad(`"${path}" in "${field}" must be a relative path with "/", such as "specs/openapi.yaml"`);
-    }
-    files = value["files"] as Record<string, string>;
+    files = readFiles(value["files"], field, shape);
     if (value["entry"] !== undefined) {
       if (typeof value["entry"] !== "string" || !Object.hasOwn(files, value["entry"])) throw bad(`"entry" in "${field}" must be the name of one of its files`);
       entry = value["entry"];
     }
   } else throw bad(shape);
 
+  const paths = new Set(Object.keys(files));
   const host = new MemoryHost(new Map(Object.entries(files).map(([p, t]) => [uriOf(p), t])));
   const unknown = (what: string) => new RequestProblem(422, `${what} in "${field}" is not an OpenAPI or Swagger description, or a GraphQL schema`);
   if (entry !== undefined) {
     const pack = packFor(entry, files[entry] as string);
     if (pack === undefined) throw unknown(typeof value === "string" ? "the text" : `"${entry}"`);
-    if (pack.assembleFiles !== undefined) return { host, pack, files: entryOnly(files, pack) };
-    return { host, pack, entry: uriOf(entry) };
+    if (pack.assembleFiles !== undefined) return { host, paths, pack, files: entryOnly(files, pack) };
+    return { host, paths, pack, entry: uriOf(entry) };
   }
 
   // The descriptions that no other one refers to
@@ -191,13 +208,40 @@ export async function readSource(value: unknown, field: string): Promise<Source>
   const whole = found.filter((f) => f.pack.assembleFiles === undefined);
   const first = found[0];
   if (first === undefined) throw unknown("none of the files");
-  if (whole.length === 0) return { host, pack: first.pack, files: found.map((f) => f.uri) };
+  if (whole.length === 0) return { host, paths, pack: first.pack, files: found.map((f) => f.uri) };
   const used = new Set<string>();
   if (whole.length > 1) for (const f of whole) for (const uri of (await f.pack.assemble(f.uri, host)).documents.keys()) if (uri !== f.uri) used.add(uri);
   const roots = whole.filter((f) => !used.has(f.uri));
   const [root] = roots;
   if (root === undefined || roots.length > 1 || whole.length < found.length) throw bad(`"${field}" has several API descriptions (${(roots.length > 1 ? roots : found).map((f) => f.path).join(", ")}); name the one to use in "entry"`);
-  return { host, pack: root.pack, entry: root.uri };
+  return { host, paths, pack: root.pack, entry: root.uri };
+}
+
+/** The description with the decK files that were sent as `kong`. */
+function withPlugins(source: Source, value: unknown, rules: Rules, api: string | undefined): Source {
+  // The service has the names of an API's plugin files, and not what is in them
+  const configured = rules.run.optional.includes("kong") ? (rules.run.apis.find((a) => a.id === api)?.companions ?? []).map((uri) => pathOf(uri, rules.config?.root)) : [];
+  if (value === undefined || value === null) return { ...source, missing: configured };
+  const shape = '"kong" must be the text of a decK file, or { "files": { "plugins.yaml": "…" } }';
+  // Ignoring it would pass what nobody looked at
+  if (!rules.run.optional.includes("kong")) throw bad(`"kong" needs rules with apiward:kong in extends${rules.ruleset === undefined ? '; name a rule set that has it in "ruleset"' : `, and the rule set "${rules.ruleset}" doesn't have it`}`);
+  if (source.entry === undefined) throw new RequestProblem(422, '"kong" is only for OpenAPI and Swagger descriptions');
+  if (value === "" || (typeof value !== "string" && !(isRecord(value) && Object.keys(value).every((k) => k === "files")))) throw bad(shape);
+  const files = readFiles(typeof value === "string" ? { [nameFor(value, configured, source)]: value } : value["files"], "kong", shape);
+  const sent = Object.keys(files);
+  const missing = configured.length === 1 && sent.length === 1 ? [] : configured.filter((path) => !sent.includes(path));
+  const plugins = new Map(Object.entries(files).map(([path, text]) => [uriOf(path), text]));
+  for (const path of Object.keys(files)) if (source.paths.has(path)) throw bad(`"${path}" is in "spec" and in "kong"; give one of them another name`);
+  const own = new MemoryHost(plugins);
+  return { ...source, missing, companions: [...plugins.keys()], host: { readText: (uri) => (plugins.has(uri) ? own : source.host).readText(uri) } };
+}
+
+/** A text is the API's only plugin file, so that waivers for that file count. */
+function nameFor(text: string, configured: readonly string[], source: Source): string {
+  const isJson = /^\s*\{/.test(text);
+  const [only] = configured;
+  if (configured.length === 1 && only !== undefined && !/^[a-z]+:/i.test(only) && !source.paths.has(only) && /\.json$/i.test(only) === isJson) return only;
+  return isJson ? "kong.json" : "kong.yaml";
 }
 
 /** Every file of the same format is part of a GraphQL schema. */
@@ -216,7 +260,14 @@ function packFor(path: string, text: string): FormatPack | undefined {
 function clean(text: string): string {
   return text.replaceAll(ROOT, "");
 }
-const pathOf = (uri: string) => (uri.startsWith(ROOT) ? decodeURIComponent(uri.slice(ROOT.length)) : decodeURIComponent(uri));
+function pathOf(uri: string, root = ROOT): string {
+  const path = uri.startsWith(root) ? uri.slice(root.length) : uri;
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path; // a name with a % of its own
+  }
+}
 
 async function checkSource(source: Source, name: string | undefined, rules: Rules): Promise<CheckResult> {
   return withProjectRules(rules.run, (all) => checkWith(source, name, rules, all), { timeoutMs: rules.ruleTimeoutMs });
@@ -225,8 +276,8 @@ async function checkSource(source: Source, name: string | undefined, rules: Rule
 /** `all`: the rules of the project, with the ones in TypeScript started. */
 export async function checkWith(source: Source, name: string | undefined, rules: Rules, all: readonly Rule[]): Promise<CheckResult> {
   const { run } = rules;
-  const own = run.apis.find((a) => a.id === name);
-  const api: ApiSpec = { ...own, id: name ?? "api", format: source.pack.id, ...(source.files !== undefined ? { files: source.files } : { entry: source.entry as string }) };
+  const { companions: _sentWithTheRequest, ...own } = run.apis.find((a) => a.id === name) ?? { id: "" };
+  const api: ApiSpec = { ...own, id: name ?? "api", format: source.pack.id, ...(source.files !== undefined ? { files: source.files } : { entry: source.entry as string }), ...(source.companions !== undefined ? { companions: source.companions } : {}) };
   return check([api], { host: source.host, packs, context: rules.context, root: ROOT, rules: all, overrides: run.overrides, waivers: run.waivers, today: today(), recommended: run.recommended, optional: run.optional });
 }
 
@@ -262,9 +313,9 @@ const PLACES = 10;
 function printable(
   name: string | undefined,
   pass: boolean,
-  found: { readonly ruleset: string | undefined; readonly uncompared: boolean; readonly blocking: ReturnType<typeof checkReport>["issues"]; readonly checked: ReturnType<typeof checkReport>; readonly compared: ReturnType<typeof diffReport> | undefined; readonly advice: readonly string[]; readonly problems: readonly string[] },
+  found: { readonly ruleset: string | undefined; readonly uncompared: boolean; readonly pluginsNote: readonly string[]; readonly blocking: ReturnType<typeof checkReport>["issues"]; readonly checked: ReturnType<typeof checkReport>; readonly compared: ReturnType<typeof diffReport> | undefined; readonly advice: readonly string[]; readonly problems: readonly string[] },
 ): string {
-  const { ruleset, uncompared, blocking, checked, compared, advice, problems } = found;
+  const { ruleset, uncompared, pluginsNote, blocking, checked, compared, advice, problems } = found;
   const at = (p: { file: string; line: number; column: number } | undefined) => (p === undefined ? "" : `${p.file}:${p.line}:${p.column}  `);
   const places = (list: readonly string[]) => [...list.slice(0, PLACES).map((l) => `  ${l}`), ...(list.length > PLACES ? [`  … and ${list.length - PLACES} more`] : [])];
   const rules = new Map<string, typeof checked.issues>();
@@ -284,6 +335,7 @@ function printable(
     ...[...rules].map(([rule, issues]) => [rule, ...places(issues.map((i) => `${at(i)}${i.message}`)), ...(issues[0]?.howToFix !== undefined ? [`  How to fix: ${issues[0].howToFix}`] : [])].join("\n")),
     ...(changes.length > 0 ? [["Breaking changes", ...places(changes.map((c) => `${c.after === undefined && c.before !== undefined ? "base " : ""}${at(c.after ?? c.before)}${c.message}`)), ...advice.map((a) => `  ${a}`)].join("\n")] : []),
     ...(uncompared ? [["Breaking changes were not checked: there was no previous version in \"base\"", ...advice.map((a) => `  ${a}`)].join("\n")] : []),
+    ...pluginsNote,
     ...(others.length > 0 ? [`Also found, but not a reason to stop: ${others.join(", ")}`] : []),
   ];
   return `${blocksOfText.join("\n\n")}\n`;

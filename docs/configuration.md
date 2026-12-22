@@ -53,6 +53,7 @@ Each API has:
 |---|---|
 | `entry` | The main file of an OpenAPI description. Files it refers to are included |
 | `files` | For GraphQL: the schema files. Use `entry` or `files`, not both |
+| `kong` | [decK files](kong.md#plugins-in-a-file-of-their-own) with this API's plugins, such as `[kong/plugins.yaml]`. `apiward:kong` reads them with the description |
 | `format` | `openapi` or `graphql`. Usually detected |
 | `rules` | Severities for this API only |
 | `ruleset` | The [rule set](#rule-sets) for this API, instead of the rules above |
@@ -108,7 +109,7 @@ A waiver accepts one problem in one place, with a reason. Put it in `.apiward/wa
   expires: 2027-03-31
 ```
 
-`pointer` covers that place and everything inside it. In it, `/` inside a name is written `~1`. `api`, `owner` and `expires` are optional. An expired waiver stops working and is reported.
+`pointer` covers that place and everything inside it. In it, `/` inside a name is written `~1`. `api`, `owner` and `expires` are optional. A problem in one of the API's [`kong` files](kong.md#plugins-in-a-file-of-their-own) also needs `file`, such as `file: kong/plugins.yaml`. An expired waiver stops working and is reported.
 
 Or write it next to the problem in the API description:
 
