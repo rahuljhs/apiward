@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { formatJson, formatSarif, formatText, type CheckResult, type Issue } from "../src/index.ts";
+import { formatJson, formatJunit, formatSarif, formatText, type CheckResult, type Issue } from "../src/index.ts";
 
 const root = "file:///repo/";
 
@@ -101,5 +101,38 @@ describe("sarif report", () => {
   it("keeps absolute URIs outside the root", () => {
     const log = JSON.parse(formatSarif(result, { toolVersion: "0.1.0", root: "file:///elsewhere/" }));
     assert.deepEqual(log.runs[0].results[0].locations[0].physicalLocation.artifactLocation, { uri: `${root}specs/orders.json` });
+  });
+});
+
+describe("junit report", () => {
+  const relativize = (u: string) => u.slice(root.length);
+  const of = (issues: Issue[], toolErrors: string[] = []): CheckResult => ({ apis: [{ api: "orders", issues, toolErrors, stats: { documents: 1, nodesVisited: 1 } }], issues });
+
+  it("fails what fails the run, skips the rest and leaves out accepted issues", () => {
+    const out = formatJunit(
+      of([
+        issue({ ruleId: "a/error", severity: "error", message: "Wrong", howToFix: "Correct it." }),
+        issue({ ruleId: "a/warning", severity: "warn", message: "Odd" }),
+        issue({ ruleId: "a/accepted", severity: "error", message: "Known", suppressed: { kind: "baseline" } }),
+      ]),
+      { relativize },
+    );
+    assert.match(out, /^<\?xml version="1\.0" encoding="UTF-8"\?>\n<testsuites name="apiward check" tests="2" failures="1" errors="0" skipped="1">/);
+    assert.match(out, /<testcase classname="orders" name="a\/error \/paths\/~1orders~1\{id\}\/get" file="specs\/orders\.json" line="12">\n +<failure type="a\/error" message="Wrong">specs\/orders\.json:12:5\nWhy this matters\.\nHow to fix: Correct it\./);
+    assert.match(out, /<skipped message="warn: Odd">/);
+    assert.doesNotMatch(out, /accepted/);
+    assert.match(formatJunit(of([issue({ ruleId: "a/warning", severity: "warn", message: "Odd" })]), { fails: () => true }), /<failure type="a\/warning" message="Odd">/);
+  });
+
+  it("has a test for an API without problems, and an error for one that can't be read", () => {
+    assert.match(formatJunit(clean), /<testsuite name="a" tests="1" failures="0" errors="0" skipped="0">\n +<testcase classname="a" name="no problems"\/>/);
+    assert.match(formatJunit(of([], ["not found"])), /errors="1"[^]*<error type="input" message="not found"><\/error>/);
+  });
+
+  it("gives cases different names, and stays readable whatever a description contains", () => {
+    const twice = formatJunit(of([issue({ ruleId: "a/b", severity: "error", message: "1" }), issue({ ruleId: "a/b", severity: "error", message: "2" })]));
+    assert.match(twice, /get \(2\)"/);
+    const out = formatJunit(of([issue({ ruleId: "a/b", severity: "error", message: '<a> & "b"\n\u0000\u001b\ud800 ]]> \u{1F600}' })]));
+    assert.ok(out.includes('message="&lt;a&gt; &amp; &quot;b&quot;&#10;\uFFFD\uFFFD\uFFFD ]]&gt; \u{1F600}"'), out);
   });
 });

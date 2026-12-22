@@ -56,6 +56,10 @@ describe("apiward diff", () => {
     assert.equal(r.status, 2, r.stdout + r.stderr);
     assert.match(r.stdout, /breaking GET \/orders was removed +operation-removed .*\(in HEAD\)/);
     assert.match(r.stdout, /breaking Required query parameter "region" was added to GET \/orders\/\{id\}/);
+    const junit = run("diff", "--base", "HEAD", "--format", "junit");
+    assert.equal(junit.status, 2);
+    assert.match(junit.stdout, /<testsuites name="apiward diff" tests="2" failures="2" errors="0" skipped="0">/);
+    assert.match(junit.stdout, /<testcase classname="v1" name="operation-removed GET \/orders" file="specs\/v1\.json" line="\d+">/);
   });
 
   it("a new API that supersedes an old one is compared with it, and its breaks are allowed", () => {
