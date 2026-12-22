@@ -20,6 +20,15 @@ export interface Base {
 }
 
 /**
+ * What `findBase` depends on, with one call of git: which commits HEAD and the branches are at. While it is
+ * the same, so is the base. Undefined without a commit, or when there is no `wanted`.
+ */
+export function baseState(cwd: string, wanted: string): Promise<string | undefined> {
+  if (wanted.startsWith("-")) return Promise.resolve(undefined);
+  return wanted !== "" ? git(cwd, "rev-parse", "HEAD", `${wanted}^{commit}`) : git(cwd, "show-ref", "--head", "origin/HEAD", "main", "master");
+}
+
+/**
  * Where the current branch left `wanted`, or the main branch when that is empty. The tip of
  * the branch would be wrong: what others merged since would look like it's being undone here.
  * Undefined when there is nothing to compare with.
