@@ -587,6 +587,10 @@ export async function upgradeEverything(input: RunInput, apis: readonly ApiSumma
     done.push({ api: a.id, from: plan.from, to: plan.to });
     for (const r of plan.upgrade.remarks) note(r.text, r.places);
     for (const i of plan.newErrors) note(`OpenAPI ${to} is stricter: ${i.message}`, [{ uri: i.location.uri, line: i.location.range.start.line }]);
+    for (const e of plan.diff.toolErrors) {
+      same = false;
+      note(`The new version could not be compared with the old one: ${e}`, []);
+    }
     for (const c of plan.diff.changes) {
       if (c.class === "safe") continue;
       same = false;

@@ -144,6 +144,10 @@ describe("apiward serve: without a config", () => {
     assert.deepEqual([u.body.from, u.body.to, Object.keys(u.body.files), u.body.changesForClients], ["2.0", "3.1.0", ["openapi.yaml"], []]);
     follows("UpgradeResult", u.body);
     assert.equal((await s.call("/v1/upgrade?to=3.2", spec())).body.to, "3.2.0");
+    const large = { openapi: "3.0.3", info: { title: "T", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: { allOf: Array.from({ length: 2100 }, () => ({ type: "object" })) } } } } } } } } };
+    const l = await s.call("/v1/upgrade", { spec: JSON.stringify(large), to: "3.1" });
+    assert.match(l.body.remarks.map((r: { message: string }) => r.message).join(), /could not be compared with the old one: .* more than 2000 parts/);
+    follows("UpgradeResult", l.body);
     assert.equal((await s.call("/v1/upgrade", { spec: spec(), to: "3.0" })).status, 422);
   });
 
