@@ -49,13 +49,22 @@
         </div>
         <div class="samples">
           <h3>Samples</h3>
-          <button type="button" class="chip" data-sample="petstore">Pet store (3.0, one file)</button>
-          <button type="button" class="chip" data-sample="orders">Orders (3.1, multi-file + config)</button>
-          <button type="button" class="chip" data-sample="cinema">Cinema (3.2, new features)</button>
-          <button type="button" class="chip" data-sample="swagger">Parcels (Swagger 2.0)</button>
-          <button type="button" class="chip" data-sample="graphql">GraphQL schema</button>
-          <button type="button" class="chip" data-sample="kong">Kong gateway (rule pack)</button>
-          <button type="button" class="chip" data-sample="spectral">Library (your Spectral ruleset)</button>
+          <div role="group" aria-labelledby="samples-openapi">
+            <h4 id="samples-openapi">OpenAPI</h4>
+            <button type="button" class="sample" data-sample="petstore"><span>Pet store</span> <span class="what">One file</span> <span class="ver">3.0</span></button>
+            <button type="button" class="sample" data-sample="orders"><span>Orders</span> <span class="what">Several files + config</span> <span class="ver">3.1</span></button>
+            <button type="button" class="sample" data-sample="cinema"><span>Cinema</span> <span class="what">New in 3.2</span> <span class="ver">3.2</span></button>
+            <button type="button" class="sample" data-sample="swagger"><span>Parcels</span> <span class="what">Swagger</span> <span class="ver">2.0</span></button>
+          </div>
+          <div role="group" aria-labelledby="samples-graphql">
+            <h4 id="samples-graphql">GraphQL</h4>
+            <button type="button" class="sample" data-sample="graphql"><span>Schema</span> <span class="what">Types and fields</span> <span class="ver">SDL</span></button>
+          </div>
+          <div role="group" aria-labelledby="samples-rules">
+            <h4 id="samples-rules">Your rules</h4>
+            <button type="button" class="sample" data-sample="kong"><span>Kong gateway</span> <span class="what">Kong rule pack</span> <span class="ver">3.0</span></button>
+            <button type="button" class="sample" data-sample="spectral"><span>Library</span> <span class="what">Spectral ruleset</span> <span class="ver">3.0</span></button>
+          </div>
         </div>
         </div>
         <div id="compare-panel" hidden>

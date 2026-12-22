@@ -200,8 +200,10 @@ async function runCheck() {
 }
 
 // ---------- loading ----------
-function load(files: Record<string, string>, options: { url?: string; select?: string } = {}) {
+function load(files: Record<string, string>, options: { url?: string; select?: string; sample?: string } = {}) {
   state.edited = true;
+  // Until something else is loaded, also when it is edited
+  for (const b of document.querySelectorAll<HTMLElement>("[data-sample]")) b.setAttribute("aria-current", String(b.dataset["sample"] === options.sample));
   delete state.fixed;
   delete state.upgraded;
   state.files = stripCommonFolder(files);
@@ -290,10 +292,10 @@ async function loadSample(name: string) {
   const old = part("old/");
   if (Object.keys(old).length > 0) {
     oldFrom(old);
-    load(part("new/"));
+    load(part("new/"), { sample: name });
   } else {
     setMode("check");
-    load(files);
+    load(files, { sample: name });
   }
 }
 

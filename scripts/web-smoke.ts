@@ -151,6 +151,10 @@ try {
   expect(p.issues.some((i) => i.startsWith("oas3.0/operation-id-unique")), "reports a duplicate operationId", p.issues.join("\n    "));
   expect(p.issues.some((i) => i.startsWith("oas3.0/path-params-declared")), "reports an undeclared path parameter");
   expect(p.issues.some((i) => i.startsWith("apiward/")), "runs apiward:recommended");
+  const current = "[...document.querySelectorAll('.sample[aria-current=true]')].map(e => e.dataset.sample).join()";
+  expect((await evaluate<string>(current)) === "petstore", "marks the sample that is loaded", await evaluate<string>(current));
+  const cut = "[...document.querySelectorAll('.sample .what')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.textContent).join()";
+  expect((await evaluate<string>(cut)) === "", "shows the whole text of every sample", await evaluate<string>(cut));
   await shot("1-petstore");
   for (const value of ["dark", "light"]) {
     await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
@@ -175,6 +179,7 @@ try {
   await evaluate("document.querySelector('[data-sample=orders]').click()");
   await waitFor(`document.getElementById('status').textContent.includes('.apiward.yaml')`, "the orders sample");
   p = await page();
+  expect((await evaluate<string>(current)) === "orders", "marks the other sample instead", await evaluate<string>(current));
   expect(p.files.length === 5, "loads 5 files of the orders sample", p.files.join());
   expect(p.title === "Results · orders-v2", "takes the API from .apiward.yaml", p.title);
   expect(p.issues.some((i) => i.startsWith("acme/operation-tags")), "runs the config's custom rule", p.issues.join("\n    "));
@@ -247,6 +252,7 @@ try {
   await waitFor(`document.getElementById('editor-title').textContent === 'api.yaml' && ${checked}`, "the shared link");
   p = await page();
   expect(p.files.join() === "api.yaml" && (await evaluate<string>("document.getElementById('ruleset').value")) === "compliance", "share links restore files and settings", p.files.join());
+  expect((await evaluate<string>(current)) === "", "marks no sample for files of your own", await evaluate<string>(current));
 
   // Breaking changes: the sample, an edit, and a share link with both versions.
   const cards = "[...document.querySelectorAll('.issue .rid')].map(e => e.textContent)";
