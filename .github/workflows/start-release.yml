@@ -40,9 +40,9 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false # no caches in a release
-      - run: npm ci
+      # This job may write, so nothing from the dependencies runs in it: no "npm ci". The pull request's CI has the checks
       - id: start
-        name: Set the version, run the checks and open the pull request
+        name: Set the version and open the pull request
         env:
           GH_TOKEN: ${{ github.token }}
           STEP: ${{ inputs.step }}
@@ -50,27 +50,37 @@ jobs:
           # Whoever pressed the button: main wants another approval for commits that belong to nobody
           git config user.name "$GITHUB_ACTOR"
           git config user.email "$GITHUB_ACTOR_ID+$GITHUB_ACTOR@users.noreply.github.com"
-          npm run --silent release "$STEP"
+          node scripts/release.ts "$STEP" --no-checks
           branch="$(git for-each-ref --format='%(refname:short)' 'refs/heads/release-*')"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
-          gh workflow run ci.yml --ref "$branch"
-      - name: Wait until it has merged
+          if ! gh workflow run ci.yml --ref "$branch"; then
+            git push origin --delete "$branch" # closes the pull request, so that the next attempt can start again
+            exit 1
+          fi
+      - id: merged
+        name: Wait until it has merged
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ steps.start.outputs.branch }}
         run: |
           url="$(gh pr view "$BRANCH" --json url --jq .url)"
           echo "$url" >> "$GITHUB_STEP_SUMMARY"
-          for _ in $(seq 1 90); do
-            sleep 30
-            case "$(gh pr view "$url" --json state --jq .state)" in
-              MERGED) exit 0 ;;
-              CLOSED) echo "::error::$url was closed, so nothing is released"; exit 1 ;;
-            esac
+          merged() {
+            [ "$(gh pr view "$url" --json state --jq .state)" = MERGED ] || return 1
+            echo "commit=$(gh pr view "$url" --json mergeCommit --jq .mergeCommit.oid)" >> "$GITHUB_OUTPUT"
+          }
+          for _ in $(seq 1 270); do
+            sleep 10
+            if merged; then exit 0; fi
+            if [ "$(gh pr view "$url" --json state --jq .state)" = CLOSED ]; then
+              git push origin --delete "$BRANCH" || true # so that the next attempt can start again
+              echo "::error::$url was closed, so nothing is released"
+              exit 1
+            fi
             if [ "$(gh run list --workflow ci.yml --branch "$BRANCH" --event workflow_dispatch --limit 1 --json conclusion --jq '.[0].conclusion')" = failure ]; then
               # A job that main doesn't require can fail and the pull request merges all the same
               sleep 30
-              [ "$(gh pr view "$url" --json state --jq .state)" = MERGED ] && exit 0
+              if merged; then exit 0; fi
               echo "::error::CI failed for $url. Re-run its failed jobs; when it has merged, run the workflow Release by hand"
               exit 1
             fi
@@ -80,7 +90,9 @@ jobs:
       - name: Publish, and update the playground
         env:
           GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.merged.outputs.commit }}
         run: |
-          gh workflow run release.yml --ref main
+          test -n "$COMMIT"
+          gh workflow run release.yml --ref main -f commit="$COMMIT"
           gh workflow run pages.yml --ref main
           echo "Publishing: https://github.com/$GH_REPO/actions/workflows/release.yml" >> "$GITHUB_STEP_SUMMARY"

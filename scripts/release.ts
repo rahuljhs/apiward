@@ -4,6 +4,7 @@
 //
 //   npm run release patch              0.2.2 → 0.2.3 (or: minor, major, 1.0.0-rc.1)
 //   npm run release patch -- --dry-run   show what would change; writes nothing
+//   npm run release patch -- --no-checks  leave the checks to the pull request (start-release.yml)
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -68,7 +69,7 @@ function main(args: readonly string[]): void {
   try {
     for (const f of changed) writeFileSync(`${ROOT}${f.path}`, f.after);
     npm("install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error");
-    npm("run", "--silent", "ci");
+    if (!args.includes("--no-checks")) npm("run", "--silent", "ci");
   } catch {
     git("restore", ".");
     throw new Error("the checks failed, so nothing was released and the version is unchanged");
@@ -79,8 +80,17 @@ function main(args: readonly string[]): void {
   git("commit", "--quiet", "--all", "-m", `Release ${version}`, ...(trailer !== undefined ? [trailer] : []));
   git("push", "--quiet", "-u", "origin", branch);
   const gh = (...a: string[]) => execFileSync("gh", a, { cwd: ROOT, encoding: "utf8" }).trim();
-  const url = gh("pr", "create", "--base", "main", "--head", branch, "--title", `Release ${version}`, "--body", `Publishes ${version} once CI has passed and this is merged.`);
-  gh("pr", "merge", url, "--auto", "--merge", "--delete-branch");
+  let url: string;
+  try {
+    url = gh("pr", "create", "--base", "main", "--head", branch, "--title", `Release ${version}`, "--body", `Publishes ${version} once CI has passed and this is merged.`);
+    gh("pr", "merge", url, "--auto", "--merge", "--delete-branch");
+  } catch {
+    // Without the branch, which also closes the pull request, the next attempt can start again
+    git("push", "--quiet", "origin", "--delete", branch);
+    git("switch", "--quiet", "main");
+    git("branch", "--quiet", "-D", branch);
+    throw new Error("the pull request could not be opened (see above), so nothing was released");
+  }
   git("switch", "--quiet", "main");
   console.log(`\n✔ ${url}\n  merges itself when CI passes. Then GitHub publishes and tags ${version}:\n  https://github.com/rahuljhs/apiward/actions/workflows/release.yml`);
 }

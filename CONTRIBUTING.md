@@ -40,7 +40,7 @@ npm run release patch               # or minor, major, or a version such as 1.0.
 npm run release patch -- --dry-run  # only show what would change
 ```
 
-Or press the button: Actions → [Start a release](https://github.com/rahuljhs/apiward/actions/workflows/start-release.yml) → Run workflow. It does the same on GitHub.
+Or press the button: Actions → [Start a release](https://github.com/rahuljhs/apiward/actions/workflows/start-release.yml) → Run workflow. It does the same on GitHub, and stops if something else is merged right after the release's pull request.
 
 This sets the version everywhere, runs the checks, and opens a pull request that merges itself when CI passes. [`release.yml`](.github/workflows/release.yml) then tests and builds again, publishes to npm, creates the GitHub release and its tag, and moves the `v0.2`-style tag that GitHub Action users follow. Versions with a suffix (`-rc.1`) go to npm's `next` tag and don't move it.
 
