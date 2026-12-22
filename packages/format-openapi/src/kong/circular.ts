@@ -10,9 +10,9 @@ const CHOICES = ["allOf", "oneOf", "anyOf"];
 /** The library doesn't follow a longer chain of references. */
 const MAX_JOURNEY = 100;
 /** For finding the names in all circles together. Without them, a circle is still reported. */
-const MAX_NAMING = 2_000_000;
-/** References can lead to parts of what others lead to, again and again. No real description comes near this many steps. */
-const MAX_STEPS = 5_000_000;
+const MAX_NAMING = 200_000;
+/** References can lead to parts of what others lead to, again and again. GitHub's description takes 150,000 steps. */
+const MAX_STEPS = 2_000_000;
 
 const refOf = (n: Node | undefined): string | undefined => {
   const ref = get(n, "$ref");
