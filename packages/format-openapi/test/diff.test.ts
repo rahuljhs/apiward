@@ -582,3 +582,80 @@ describe("openapi diff: how the fields of a form are written", () => {
     assert.deepEqual(await messages("application/json", undefined, { tags: { explode: false } }), []);
   });
 });
+
+describe("schemas with many parts", () => {
+  const compare = async (make: (last: string) => Record<string, unknown>) => {
+    const of = async (last: string) => {
+      const schemas = make(last);
+      const text = JSON.stringify({ openapi: "3.0.3", info: { title: "T", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "ok", content: { "application/json": { schema: { $ref: "#/components/schemas/S0" } } } } } } } }, components: { schemas } });
+      return openapiPack.assemble("file:///a.json", new MemoryHost({ "file:///a.json": text }));
+    };
+    const { changes, toolErrors } = diffApis(await of("string"), await of("integer"), pack);
+    return toolErrors.length > 0 ? toolErrors : changes.map((c) => c.kind);
+  };
+  const ref = (i: number) => ({ $ref: `#/components/schemas/S${i}` });
+  const chain = (n: number, link: (i: number) => object) => (last: string) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`S${i}`, i < n - 1 ? link(i + 1) : { type: "object", properties: { x: { type: last } } }]));
+
+  it("finds a change behind any number of references", async () => {
+    assert.deepEqual(await compare(chain(300, ref)), ["type-changed"]);
+    assert.deepEqual(await compare(chain(300, (i) => ({ allOf: [ref(i)] }))), ["type-changed"]);
+  });
+
+  it("finds a change in any allOf member", async () => {
+    assert.deepEqual(await compare((last) => ({ S0: { allOf: Array.from({ length: 100 }, (_, i) => ({ type: "object", properties: { [`p${i}`]: { type: i === 99 ? last : "string" } } })) } })), ["type-changed"]);
+  });
+
+  it("reads a schema that is shared by many paths once", async () => {
+    assert.deepEqual(await compare(chain(60, (i) => ({ allOf: [ref(i), ref(i)] }))), ["type-changed"]);
+  });
+
+  it("says so when there is too much to compare", async () => {
+    assert.match(String(await compare(chain(3000, (i) => ({ allOf: [ref(i)] })))), /^the schema at a\.json#\/.* has more than 2000 parts/);
+  });
+
+  it("ends on references in a circle", async () => {
+    assert.deepEqual(await compare(() => ({ S0: ref(1), S1: ref(0) })), []);
+    assert.deepEqual(await compare(() => ({ S0: { allOf: [ref(1)] }, S1: { allOf: [ref(0)] } })), []);
+  });
+});
+
+it("Swagger 2.0: finds a change behind any number of references", async () => {
+  const of = async (last: string) => {
+    const definitions = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`S${i}`, i < 99 ? { $ref: `#/definitions/S${i + 1}` } : { type: last }]));
+    const parameters = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`P${i}`, i < 99 ? { $ref: `#/parameters/P${i + 1}` } : { name: "q", in: "query", type: last }]));
+    const text = JSON.stringify({ swagger: "2.0", info: { title: "T", version: "1" }, paths: { "/a": { get: { parameters: [{ $ref: "#/parameters/P0" }], responses: { 200: { description: "ok", schema: { $ref: "#/definitions/S0" } } } } } }, parameters, definitions });
+    return openapiPack.assemble("file:///a.json", new MemoryHost({ "file:///a.json": text }));
+  };
+  const { changes, toolErrors } = diffApis(await of("string"), await of("integer"), pack);
+  assert.deepEqual([toolErrors, changes.length], [[], 2]);
+});
+
+it("compares many operations whose variants lead to the same schemas", async () => {
+  const many = 150;
+  const of = (last: string) => {
+    const ref = (i: number) => ({ $ref: `#/components/schemas/S${i % many}` });
+    const schemas = Object.fromEntries(Array.from({ length: many }, (_, i) => [`S${i}`, { type: "object", properties: Object.fromEntries(Array.from({ length: 8 }, (_, k) => [`p${k}`, ref(i * 8 + k + 1)])) }]));
+    const oneOf = (n: number) => [0, 1, 2].map((v) => ({ type: "object", properties: { [`v${v}`]: { type: "string" }, x: ref(n + v) } }));
+    const response = (schema: object) => ({ get: { responses: { 200: { description: "ok", content: { "application/json": { schema } } } } } });
+    const paths = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`/p${i}`, response({ oneOf: oneOf(i) })]));
+    const text = JSON.stringify({ openapi: "3.0.3", info: { title: "T", version: "1" }, paths: { ...paths, "/z": response({ type: last }) }, components: { schemas } });
+    return openapiPack.assemble("file:///a.json", new MemoryHost({ "file:///a.json": text }));
+  };
+  const { changes, toolErrors } = diffApis(await of("string"), await of("integer"), pack);
+  assert.deepEqual([toolErrors, changes.map((c) => c.kind)], [[], ["type-changed"]]);
+});
+
+it("compares an array with an array of itself, and large unions with an edit in every variant", async () => {
+  const kinds = async (before: object, after: object) => {
+    const of = (T: object) => openapiPack.assemble("file:///a.json", new MemoryHost({ "file:///a.json": JSON.stringify({ openapi: "3.0.3", info: { title: "T", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "ok", content: { "application/json": { schema: { $ref: "#/components/schemas/T" } } } } } } } }, components: { schemas: { T } } }) }));
+    const { changes, toolErrors } = diffApis(await of(before), await of(after), pack);
+    assert.deepEqual(toolErrors, []);
+    return changes.map((c) => c.kind);
+  };
+  const self = { type: "array", items: { $ref: "#/components/schemas/T" } };
+  assert.ok((await kinds({ type: "array" }, self)).length > 0);
+  assert.ok((await kinds(self, { type: "array" })).length > 0);
+  assert.ok((await kinds({}, self)).length > 0);
+  const union = (extra: object) => ({ oneOf: Array.from({ length: 350 }, (_, i) => ({ type: "object", properties: { kind: { type: "string", enum: [`k${i}`] }, ...extra } })) });
+  assert.equal((await kinds(union({}), union({ x: { type: "string" } }))).length, 350);
+});

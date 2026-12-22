@@ -36,7 +36,16 @@ export interface Visit {
   /** Set when the visit is for a shared concept (`concept:<name>` visitors). */
   readonly concept?: Concept;
   /** Semantic types of the ancestors, outermost first (excluding this node). */
-  readonly ancestors: readonly { readonly type: string; readonly node: Node; readonly key: PointerSegment }[];
+  readonly ancestors: readonly Ancestor[];
+  /** The last of `ancestors`, without listing them all. */
+  readonly parent?: Ancestor | undefined;
+}
+
+export interface Ancestor {
+  readonly type: string;
+  readonly node: Node;
+  /** Where the next one down is in `node`. */
+  readonly key: PointerSegment;
 }
 
 export interface Report {

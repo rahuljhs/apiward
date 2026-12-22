@@ -426,6 +426,8 @@ async function upgrade(source: Source, to: string | undefined) {
     remarks: [
       ...plan.upgrade.remarks.map((r) => ({ message: clean(r.text), places: r.places.map((p) => ({ file: pathOf(p.uri), line: p.line })) })),
       ...plan.upgrade.files.filter((f) => !f.kept).map((f) => ({ message: "The comments could not be kept", places: [{ file: pathOf(f.uri), line: 1 }] })),
+      // No changes for clients doesn't mean that there are none then
+      ...plan.diff.toolErrors.map((e) => ({ message: `The new version could not be compared with the old one: ${clean(e)}`, places: [] })),
     ],
     newErrors: plan.newErrors.map((i) => ({ rule: i.ruleId, message: clean(i.message), file: pathOf(i.location.uri), line: i.location.range.start.line })),
     changesForClients: changes,

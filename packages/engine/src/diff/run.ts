@@ -86,6 +86,9 @@ const UNKNOWN_KIND: ChangeKind = {
   why: "Unknown change kinds are treated as breaking until the catalog describes them.",
 };
 
+/** Thrown by a pack that can't compare everything: no result is better than one that misses something. */
+export class DiffProblem extends Error {}
+
 /** Compare two assembled revisions of one API (FR-BC-1/2/3/4). */
 export function diffApis(before: ApiGraph, after: ApiGraph, pack: FormatPack, options: DiffOptions = {}): DiffResult {
   const lineage = options.lineage ?? "same-version";
@@ -114,7 +117,13 @@ export function diffApis(before: ApiGraph, after: ApiGraph, pack: FormatPack, op
   }
 
   const kinds = new Map(pack.diff.kinds.map((k) => [k.id, k]));
-  const raw = pack.diff.diff({ before, after, beforeVersion, afterVersion });
+  let raw: readonly RawChange[];
+  try {
+    raw = pack.diff.diff({ before, after, beforeVersion, afterVersion });
+  } catch (err) {
+    if (!(err instanceof DiffProblem)) throw err;
+    return { ...base, beforeVersion, afterVersion, changes: [], summary: empty, toolErrors: [err.message] };
+  }
   const changes = mergeShared(raw, options).map(({ usedBy, ...r }) => ({
     ...toChange(r, kinds.get(r.kind) ?? UNKNOWN_KIND, lineage, options),
     ...(usedBy !== undefined ? { usedBy } : {}),

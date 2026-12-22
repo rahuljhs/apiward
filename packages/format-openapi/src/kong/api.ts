@@ -40,12 +40,25 @@ export function rule(name: string, category: Category, severity: Severity, why: 
   };
 }
 
+const followed = new WeakMap<ApiGraph, Map<Node, Place>>();
+
+/** What the `$ref`s of a place lead to; the last one that can be followed if that is nothing, or a circle. */
 export function follow(ctx: RuleContext, p: Place): Place {
-  for (let i = 0; i < 20 && get(p.node, "$ref") !== undefined; i++) {
+  let known = followed.get(ctx.graph);
+  if (known === undefined) followed.set(ctx.graph, (known = new Map()));
+  const passed = new Set<Node>();
+  while (get(p.node, "$ref") !== undefined && !passed.has(p.node)) {
+    const end = known.get(p.node);
+    if (end !== undefined) {
+      p = end;
+      break;
+    }
     const t = ctx.resolve(p.doc, p.node);
     if (t === undefined) break;
+    passed.add(p.node);
     p = { doc: t.doc, pointer: t.pointer, node: t.node };
   }
+  for (const node of passed) known.set(node, p);
   return p;
 }
 

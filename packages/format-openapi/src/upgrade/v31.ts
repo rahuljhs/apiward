@@ -1,4 +1,5 @@
 import { get, getEntry, isObject, isString, toValue, type Entry, type Node, type ObjectNode, type PlanEntry } from "@apiward/engine";
+import { holds } from "../solve.ts";
 import { made, objectOf, type Conversion, type Conversions } from "./convert.ts";
 
 /** OpenAPI 3.0 → 3.1: Schema Objects become JSON Schema 2020-12. */
@@ -48,20 +49,26 @@ export function planMoves(c: Conversion): void {
   }
 }
 
-function allowsNull(node: Node, c: Conversion, depth = 0): boolean {
-  const s = c.target(node);
-  if (!isObject(s) || depth > 10) return false;
-  if (isTrue(get(s, "nullable"))) return true;
-  const type = get(s, "type");
-  if (type !== undefined) return type.kind === "array" && type.items.some((t) => t.kind === "scalar" && t.value === "null");
-  const enumeration = get(s, "enum");
-  if (enumeration?.kind === "array") return enumeration.items.some((v) => v.kind === "scalar" && v.value === null);
-  for (const key of ["oneOf", "anyOf"]) {
-    const list = get(s, key);
-    if (list?.kind === "array") return list.items.some((v) => allowsNull(v, c, depth + 1));
-  }
-  const allOf = get(s, "allOf");
-  return allOf?.kind !== "array" || allOf.items.every((v) => allowsNull(v, c, depth + 1));
+const nullable = new WeakMap<Conversion, Map<Node, boolean>>();
+
+function allowsNull(node: Node, c: Conversion): boolean {
+  let known = nullable.get(c);
+  if (known === undefined) nullable.set(c, (known = new Map()));
+  return holds<Node>(node, known, (n) => {
+    const s = c.target(n);
+    if (!isObject(s)) return false;
+    if (isTrue(get(s, "nullable"))) return true;
+    const type = get(s, "type");
+    if (type !== undefined) return type.kind === "array" && type.items.some((t) => t.kind === "scalar" && t.value === "null");
+    const enumeration = get(s, "enum");
+    if (enumeration?.kind === "array") return enumeration.items.some((v) => v.kind === "scalar" && v.value === null);
+    for (const key of ["oneOf", "anyOf"]) {
+      const list = get(s, key);
+      if (list?.kind === "array") return { need: "any", of: list.items };
+    }
+    const allOf = get(s, "allOf");
+    return allOf?.kind !== "array" || { need: "all", of: allOf.items };
+  });
 }
 
 /** The fields of a schema, without `nullable` and with everything else as 3.1 writes it. */

@@ -1,10 +1,10 @@
-import { CONCEPTS, conceptKey, type ApiGraph, type Concept, type Diagnostic, type FormatPack, type Target } from "./format.ts";
+import { CONCEPTS, conceptKey, type ApiGraph, type Concept, type Diagnostic, type FormatPack, type Target, type TypeDef } from "./format.ts";
 import { HostError, type Host } from "./host.ts";
 import { setFixes, type Fix } from "./fix.ts";
 import { compareIssues, fingerprint, type Category, type Issue, type Severity } from "./issue.ts";
-import { encodePointer, getEntry, positionAt, type Document, type Node, type PointerSegment } from "./model.ts";
+import { encodePointer, getEntry, positionAt, type ArrayNode, type Document, type ObjectNode, type Node, type PointerSegment } from "./model.ts";
 import { applyBaseline, applyWaivers, inlineWaivers, versionless, type Baseline, type BaselineEntry, type Waiver, type WaiverProblem } from "./project/suppress.ts";
-import { severityFor, type SeveritySetting, type Rule, type RuleContext, type RuleVisitors, type Visit } from "./rules.ts";
+import { severityFor, type Ancestor, type SeveritySetting, type Rule, type RuleContext, type RuleVisitors, type Visit } from "./rules.ts";
 
 export interface ApiSpec {
   readonly id: string;
@@ -246,6 +246,48 @@ interface ActiveRule {
   readonly visitors: RuleVisitors;
 }
 
+interface Above extends Ancestor {
+  readonly above: Above | undefined;
+}
+
+/** A node whose children are being visited, or the pointer to go back to after a reference. */
+type Frame =
+  | { readonly doc: Document; readonly node: ObjectNode | ArrayNode; readonly type: string; readonly def: TypeDef; readonly above: Above | undefined; next: number; inside?: boolean }
+  | { readonly pointer: PointerSegment[] };
+
+/** Few rules look at the ancestors, and after a chain of references there are many: they are listed when asked for. */
+class WalkVisit implements Visit {
+  readonly doc: Document;
+  readonly node: Node;
+  readonly type: string;
+  readonly pointer: readonly PointerSegment[];
+  declare readonly concept?: Concept;
+  readonly #above: Above | undefined;
+  #ancestors: Visit["ancestors"] | undefined;
+
+  constructor(doc: Document, node: Node, type: string, pointer: readonly PointerSegment[], above: Above | undefined, concept: Concept | undefined) {
+    this.doc = doc;
+    this.node = node;
+    this.type = type;
+    this.pointer = pointer;
+    this.#above = above;
+    if (concept !== undefined) this.concept = concept;
+  }
+
+  get parent(): Ancestor | undefined {
+    return this.#above;
+  }
+
+  get ancestors(): Visit["ancestors"] {
+    if (this.#ancestors === undefined) {
+      const list: Ancestor[] = [];
+      for (let a = this.#above; a !== undefined; a = a.above) list.push(a);
+      this.#ancestors = list.reverse();
+    }
+    return this.#ancestors;
+  }
+}
+
 function walk(
   graph: ApiGraph,
   entry: Document,
@@ -304,8 +346,9 @@ function walk(
   const conceptSeen = new WeakMap<Node, Set<Concept>>();
 
   const seen = new WeakMap<Node, Set<string>>();
-  const pointer: PointerSegment[] = [];
-  const ancestors: { type: string; node: Node; key: PointerSegment }[] = [];
+  let pointer: PointerSegment[] = [];
+  let above: Above | undefined;
+  const frames: Frame[] = [];
   let count = 0;
 
   /** Each concept fires once per node, however many routes reach it. */
@@ -318,12 +361,16 @@ function walk(
       if (done === undefined) conceptSeen.set(node, (done = new Set()));
       if (done.has(c)) continue;
       done.add(c);
-      const v: Visit = { ...makeVisit(doc, node, type), concept: c };
+      const v = makeVisit(doc, node, type, c);
       for (const l of listeners) l.visitor(node, v);
     }
   };
 
-  const visitNode = (doc: Document, node: Node, declared: string, via: readonly Concept[] | undefined): void => {
+  /**
+   * Everything about one node except its children, which go on the list. Where it refers to another node, that one
+   * comes next. No calls for either: a chain of references can be longer than the stack.
+   */
+  const enter = (doc: Document, node: Node, declared: string, via: readonly Concept[] | undefined): Target | undefined => {
     // Discriminated types (ADR 0009): the node's own key picks the type.
     let type = declared;
     let def = tree.types[type];
@@ -343,7 +390,7 @@ function walk(
     if (types.has(type)) {
       // Reached again by another route that adds concepts (a component schema used as a property).
       if (wantsConcepts && via !== undefined && pack.refOf(node) === undefined) dispatchConcepts(doc, node, type, via);
-      return;
+      return undefined;
     }
     types.add(type);
 
@@ -354,12 +401,7 @@ function walk(
         const v = makeVisit(doc, node, type);
         for (const l of refListeners) l(node, ref, v, target);
       }
-      if (target !== undefined) {
-        const saved = pointer.splice(0, pointer.length, ...target.pointer);
-        visitNode(target.doc, target.node, declared, via);
-        pointer.splice(0, pointer.length, ...saved);
-      }
-      return;
+      return target;
     }
     count++;
 
@@ -373,42 +415,69 @@ function walk(
       dispatchConcepts(doc, node, type, via);
     }
 
-    if (def === undefined) return;
-    if (node.kind === "object") {
-      for (const entry of node.entries) {
-        const own = def.properties?.[entry.key];
-        const childType =
-          own ??
-          (def.additionalProperties !== undefined && (def.keyPattern === undefined || def.keyPattern.test(entry.key))
-            ? def.additionalProperties
-            : undefined);
-        if (childType === undefined) continue;
-        pointer.push(entry.key);
-        ancestors.push({ type, node, key: entry.key });
-        visitNode(doc, entry.value, childType, own === undefined ? def.childConcepts : undefined);
-        ancestors.pop();
-        pointer.pop();
-      }
-    } else if (node.kind === "array" && def.items !== undefined) {
-      for (let i = 0; i < node.items.length; i++) {
-        pointer.push(i);
-        ancestors.push({ type, node, key: i });
-        visitNode(doc, node.items[i] as Node, def.items, def.childConcepts);
-        ancestors.pop();
-        pointer.pop();
-      }
+    if (def !== undefined && (node.kind === "object" || (node.kind === "array" && def.items !== undefined))) frames.push({ doc, node, type, def, next: 0, above });
+    return undefined;
+  };
+
+  const visitNode = (doc: Document, node: Node, declared: string, via: readonly Concept[] | undefined): void => {
+    for (let target = enter(doc, node, declared, via); target !== undefined; target = enter(target.doc, target.node, declared, via)) {
+      frames.push({ pointer });
+      pointer = [...target.pointer];
     }
   };
 
-  const makeVisit = (doc: Document, node: Node, type: string): Visit => ({
-    doc,
-    node,
-    type,
-    pointer: pointer.slice(),
-    ancestors: ancestors.slice(),
-  });
+  const visitAll = (root: Document): void => {
+    visitNode(root, root.root, tree.root, undefined);
+    for (let f = frames.at(-1); f !== undefined; f = frames.at(-1)) {
+      if ("pointer" in f) {
+        pointer = f.pointer;
+        frames.pop();
+        continue;
+      }
+      const { doc, node, type, def } = f;
+      if (f.inside) {
+        pointer.pop();
+        f.inside = false;
+      }
+      let key: PointerSegment;
+      let child: Node;
+      let childType: string | undefined;
+      let concepts = def.childConcepts;
+      if (node.kind === "object") {
+        const entry = node.entries[f.next++];
+        if (entry === undefined) {
+          frames.pop();
+          continue;
+        }
+        key = entry.key;
+        child = entry.value;
+        const own = def.properties?.[entry.key];
+        if (own !== undefined) {
+          childType = own;
+          concepts = undefined;
+        } else if (def.keyPattern === undefined || def.keyPattern.test(entry.key)) childType = def.additionalProperties;
+      } else {
+        const item = node.items[f.next];
+        if (item === undefined) {
+          frames.pop();
+          continue;
+        }
+        key = f.next++;
+        child = item;
+        childType = def.items;
+      }
+      if (childType === undefined) continue;
+      pointer.push(key);
+      f.inside = true;
+      above = { type, node, key, above: f.above };
+      visitNode(doc, child, childType, concepts);
+    }
+    above = undefined;
+  };
 
-  for (const root of graph.roots ?? [entry]) visitNode(root, root.root, tree.root, undefined);
+  const makeVisit = (doc: Document, node: Node, type: string, concept?: Concept): Visit => new WalkVisit(doc, node, type, pointer.slice(), above, concept);
+
+  for (const root of graph.roots ?? [entry]) visitAll(root);
 
   // Concepts the type tree can't express (they depend on names): computed by the pack.
   if (wantsConcepts && pack.concepts !== undefined) {

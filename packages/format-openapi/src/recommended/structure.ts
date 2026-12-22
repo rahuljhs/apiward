@@ -180,7 +180,7 @@ export const schemaExample: Rule = {
         const type = get(schema, "type");
         const isObjectSchema = get(schema, "properties") !== undefined || (isString(type) && type.value === "object");
         if (!isObjectSchema) return; // enums and scalars are usually self-explanatory
-        const map = visit.ancestors[visit.ancestors.length - 1]?.node ?? schema;
+        const map = visit.parent?.node ?? schema;
         const name = String(p.at(-1));
         ctx.reportAt(visit.doc, p.slice(0, -1), map, `Schema "${name}" has no example`, name);
       },
@@ -336,7 +336,7 @@ export const mediaTypeSchema: Rule = {
         const inRequest = visit.ancestors.some((a) => a.type === "RequestBody");
         const inParamOrHeader = visit.ancestors.some((a) => a.type === "Parameter" || a.type === "Header");
         const what = inParamOrHeader ? "Parameter content" : inRequest ? "Request body" : "Response";
-        ctx.reportAt(visit.doc, visit.pointer.slice(0, -1), visit.ancestors[visit.ancestors.length - 1]?.node ?? media, `${what} "${type}" has no schema`, type);
+        ctx.reportAt(visit.doc, visit.pointer.slice(0, -1), visit.parent?.node ?? media, `${what} "${type}" has no schema`, type);
       },
     },
   }),

@@ -1,5 +1,7 @@
-import { get, isArray, isObject, isString, type Document, type Node, type Rule, type RuleContext, type Visit } from "@apiward/engine";
+import { get, isArray, isObject, isString, type ApiGraph, type Document, type Node, type Rule, type RuleContext, type Visit } from "@apiward/engine";
 import type { Family } from "../types.ts";
+import { follow } from "../kong/api.ts";
+import { holds } from "../solve.ts";
 import { complianceMeta } from "./meta.ts";
 import { discriminatorMessage } from "./swagger2.ts";
 import { mediaTypeName, str } from "./util.ts";
@@ -179,16 +181,16 @@ export function discriminatorPropertyRequired(family: Family): Rule {
           if (name === undefined) return;
           // 3.2 allows an optional property with a defaultMapping; discriminator-default-mapping reports a missing one.
           if (family === "3.2" && (get(get(schema, "discriminator"), "defaultMapping") !== undefined || definesOptional(ctx, visit.doc, schema, name))) return;
-          if (requiresProperty(ctx, visit.doc, schema, name, 0)) return;
+          if (requiresProperty(ctx, visit.doc, schema, name)) return;
           // With oneOf/anyOf, every branch must require it.
           for (const k of ["oneOf", "anyOf"]) {
             const list = get(schema, k);
-            if (isArray(list) && list.items.length > 0 && list.items.every((b) => requiresProperty(ctx, visit.doc, b, name, 0))) return;
+            if (isArray(list) && list.items.length > 0 && list.items.every((b) => requiresProperty(ctx, visit.doc, b, name))) return;
           }
           ctx.report(visit, {
             node: family === "2.0" ? get(schema, "discriminator") : get(get(schema, "discriminator"), "propertyName"),
             path: family === "2.0" ? ["discriminator"] : ["discriminator", "propertyName"],
-            message: family === "2.0" ? discriminatorMessage(schema, name, definesProperty(ctx, visit.doc, schema, name, 0)) : `Discriminator property "${name}" should be listed in "required"`,
+            message: family === "2.0" ? discriminatorMessage(schema, name, definesProperty(ctx, visit.doc, schema, name)) : `Discriminator property "${name}" should be listed in "required"`,
             fixes: () => {
               if (get(get(schema, "properties"), name) === undefined) return []; // in the schemas that it chooses from
               const title = `Add "${name}" to "required"`;
@@ -203,40 +205,66 @@ export function discriminatorPropertyRequired(family: Family): Rule {
 
 /** Whether the schema, or a oneOf/anyOf branch, clearly defines the property without requiring it. */
 export function definesOptional(ctx: RuleContext, doc: Document, schema: Node, name: string): boolean {
-  if (requiresProperty(ctx, doc, schema, name, 0)) return false;
-  if (definesProperty(ctx, doc, schema, name, 0)) return true;
+  if (requiresProperty(ctx, doc, schema, name)) return false;
+  if (definesProperty(ctx, doc, schema, name)) return true;
   return ["oneOf", "anyOf"].some((k) => {
     const list = get(schema, k);
-    return isArray(list) && list.items.some((b) => definesProperty(ctx, doc, b, name, 0) && !requiresProperty(ctx, doc, b, name, 0));
+    return isArray(list) && list.items.some((b) => definesProperty(ctx, doc, b, name) && !requiresProperty(ctx, doc, b, name));
   });
 }
 
-function definesProperty(ctx: RuleContext, doc: Document, schema: Node, name: string, depth: number): boolean {
-  if (depth > 16) return false;
-  const t = isString(get(schema, "$ref")) ? ctx.resolve(doc, schema) : undefined;
-  if (t !== undefined && definesProperty(ctx, t.doc, t.node, name, depth + 1)) return true;
-  if (get(get(schema, "properties"), name) !== undefined) return true;
-  const allOf = get(schema, "allOf");
-  return isArray(allOf) && allOf.items.some((s) => definesProperty(ctx, doc, s, name, depth + 1));
+interface Lookups {
+  readonly of: Map<string, Map<Node, boolean>>;
+  readonly docs: Map<Node, Document>;
+  steps: number;
+}
+const lookups = new WeakMap<ApiGraph, Lookups>();
+const MAX_STEPS = 2_000_000;
+
+function lookup(ctx: RuleContext, doc: Document, schema: Node, what: "defines" | "requires" | "declares" | "is open", name: string, own: (s: Node) => boolean): boolean {
+  let l = lookups.get(ctx.graph);
+  if (l === undefined) lookups.set(ctx.graph, (l = { of: new Map(), docs: new Map(), steps: 0 }));
+  const { of, docs } = l;
+  let known = of.get(`${what} ${name}`);
+  if (known === undefined) of.set(`${what} ${name}`, (known = new Map()));
+  docs.set(schema, doc);
+  const before = known.size;
+  const found = holds(schema, known, (s) => {
+    const from = docs.get(s) as Document;
+    const parts: Node[] = [];
+    if (isString(get(s, "$ref"))) {
+      const t = ctx.resolve(from, s);
+      if (t !== undefined) {
+        docs.set(t.node, t.doc);
+        parts.push(t.node);
+      }
+      // References that lead nowhere, or only back to each other, say nothing
+      if (what === "is open" && get(follow(ctx, { doc: from, pointer: [], node: s }).node, "$ref") !== undefined) return true;
+      if (what !== "defines") return { need: "any", of: parts };
+    }
+    if (own(s)) return true;
+    const allOf = get(s, "allOf");
+    if (isArray(allOf)) {
+      for (const m of allOf.items) {
+        docs.set(m, from);
+        parts.push(m);
+      }
+    }
+    return { need: "any", of: parts };
+  });
+  l.steps += known.size - before;
+  // Thousands of names, each looked for in thousands of schemas
+  if (l.steps > MAX_STEPS) throw new Error("the description has too many discriminators, encodings and schemas to check them all");
+  return found;
 }
 
-function requiresProperty(
-  ctx: RuleContext,
-  doc: Document,
-  schema: Node,
-  name: string,
-  depth: number,
-): boolean {
-  if (depth > 16) return false;
-  if (isString(get(schema, "$ref"))) {
-    const t = ctx.resolve(doc, schema);
-    return t !== undefined && requiresProperty(ctx, t.doc, t.node, name, depth + 1);
-  }
-  const req = get(schema, "required");
-  if (isArray(req) && req.items.some((n) => isString(n) && n.value === name)) return true;
-  const allOf = get(schema, "allOf");
-  return isArray(allOf) && allOf.items.some((s) => requiresProperty(ctx, doc, s, name, depth + 1));
-}
+const definesProperty = (ctx: RuleContext, doc: Document, schema: Node, name: string) => lookup(ctx, doc, schema, "defines", name, (s) => get(get(s, "properties"), name) !== undefined);
+
+const requiresProperty = (ctx: RuleContext, doc: Document, schema: Node, name: string) =>
+  lookup(ctx, doc, schema, "requires", name, (s) => {
+    const req = get(s, "required");
+    return isArray(req) && req.items.some((n) => isString(n) && n.value === name);
+  });
 
 const MULTIPART_OR_FORM = /^(multipart\/[^;]+|application\/x-www-form-urlencoded)\s*(;.*)?$/i;
 
@@ -262,18 +290,11 @@ export function encodingValid(family: Family): Rule {
           // Where encoding doesn't apply, encoding-ignored says so; checking its keys would be noise.
           const mediaType = mediaTypeName(visit);
           if (!encodingApplies(family, visit) || mediaType === undefined || !MULTIPART_OR_FORM.test(mediaType)) return;
-          let schema = get(media, "schema");
-          let doc = visit.doc;
-          for (let i = 0; schema !== undefined && isString(get(schema, "$ref")) && i < 16; i++) {
-            const t = ctx.resolve(doc, schema);
-            schema = t?.node;
-            if (t) doc = t.doc;
-          }
+          const schema = get(media, "schema");
           if (schema === undefined) return;
-          const props = collectProperties(ctx, doc, schema, 0);
-          if (props === undefined) return; // can't tell (e.g. additionalProperties or composition we don't follow)
+          if (isOpenEnded(ctx, visit.doc, schema)) return; // can't tell (e.g. additionalProperties or composition we don't follow)
           for (const e of encoding.entries) {
-            if (props.has(e.key)) continue;
+            if (declaresProperty(ctx, visit.doc, schema, e.key)) continue;
             ctx.reportAt(visit.doc, [...visit.pointer, "encoding"], encoding, `Encoding "${e.key}" is not a property of the media type's schema`, e.key);
           }
         },
@@ -282,31 +303,17 @@ export function encodingValid(family: Family): Rule {
   };
 }
 
-/** Property names a schema declares (through $ref and allOf); undefined when open-ended. */
-function collectProperties(ctx: RuleContext, doc: Document, schema: Node, depth: number): Set<string> | undefined {
-  if (depth > 16) return undefined;
-  if (isString(get(schema, "$ref"))) {
-    const t = ctx.resolve(doc, schema);
-    return t === undefined ? undefined : collectProperties(ctx, t.doc, t.node, depth + 1);
-  }
-  if (!isObject(schema)) return undefined;
-  for (const k of ["oneOf", "anyOf", "patternProperties", "additionalProperties", "dependentSchemas", "if", "$dynamicRef"]) {
-    const v = get(schema, k);
-    if (v !== undefined && !(k === "additionalProperties" && v.kind === "scalar" && v.value === false)) return undefined;
-  }
-  const out = new Set<string>();
-  const props = get(schema, "properties");
-  if (isObject(props)) for (const e of props.entries) out.add(e.key);
-  const allOf = get(schema, "allOf");
-  if (isArray(allOf)) {
-    for (const s of allOf.items) {
-      const sub = collectProperties(ctx, doc, s, depth + 1);
-      if (sub === undefined) return undefined;
-      for (const p of sub) out.add(p);
-    }
-  }
-  return out;
-}
+/** Whether a schema declares the property (through $ref and allOf). What is beside a $ref doesn't count. */
+const declaresProperty = (ctx: RuleContext, doc: Document, schema: Node, name: string) => lookup(ctx, doc, schema, "declares", name, (s) => get(get(s, "properties"), name) !== undefined);
+
+const OPEN = ["oneOf", "anyOf", "patternProperties", "additionalProperties", "dependentSchemas", "if", "$dynamicRef"];
+
+/** Whether a schema can have properties that it doesn't declare in a way that we follow. */
+const isOpenEnded = (ctx: RuleContext, doc: Document, schema: Node) =>
+  lookup(ctx, doc, schema, "is open", "", (s) => !isObject(s) || OPEN.some((k) => {
+    const v = get(s, k);
+    return v !== undefined && !(k === "additionalProperties" && v.kind === "scalar" && v.value === false);
+  }));
 
 export function encodingIgnored(family: Family): Rule {
   return {

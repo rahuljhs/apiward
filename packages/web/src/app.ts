@@ -751,7 +751,7 @@ function renderUpgrade() {
   el.upgraded.replaceChildren(
     h("strong", {}, one ? `✔ Upgraded from ${one.from} to ${one.to}` : `✔ Upgraded ${plural(result.done.length, "API")} to ${result.done[0]?.to ?? ""}`),
     ...(button ? [button] : []),
-    h("span", {}, result.same ? "Nothing changes for clients." : "Something changes for clients, see below."),
+    h("span", {}, result.same ? "Nothing changes for clients." : "Something changes for clients, or could not be compared: see below."),
     ...(result.notes.length > 0 ? [h("span", {}, "Have a look at these:"), h("ul", { class: "look" }, ...result.notes.map(upgradeNote))] : []),
   );
 }

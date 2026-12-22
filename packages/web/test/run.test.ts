@@ -342,6 +342,14 @@ describe("playground upgrade", () => {
     }
   });
 
+  it("says when the new version can't be compared with the old one", async () => {
+    const schemas = { S: { allOf: Array.from({ length: 2100 }, () => ({ type: "object" })) } };
+    const json = JSON.stringify({ openapi: "3.0.3", info: { title: "T", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: { $ref: "#/components/schemas/S" } } } } } } } }, components: { schemas } });
+    const r = await upgrade(input({ "a.json": json }), "3.1");
+    assert.equal(r.same, false);
+    assert.ok(r.notes.some((n) => /could not be compared with the old one: .* more than 2000 parts/.test(n.text)));
+  });
+
   it("keeps pasted JSON as JSON, whatever the tab is called", async () => {
     const json = JSON.stringify({ swagger: "2.0", info: { title: "T", version: "1" }, host: "a.test", schemes: ["https"], paths: {}, definitions: { A: { type: "string", "x-nullable": true } } }, null, 2);
     const r = await upgrade(input({ "openapi.yaml": json }), "3.1");

@@ -113,21 +113,21 @@ export function passesFilters(filters: readonly Filter[], node: Node, visit: Vis
         break;
       }
       case "parent":
-        if (visit.ancestors.at(-1)?.type !== f.value) return false;
+        if (visit.parent?.type !== f.value) return false;
         break;
       case "key": {
-        const key = visit.ancestors.at(-1)?.key;
+        const key = visit.parent?.key;
         if (typeof key !== "string" || !f.values.includes(key)) return false;
         break;
       }
       case "method": {
         // Any case: methods are lower-case keys, except under OpenAPI 3.2's additionalOperations
-        const key = visit.ancestors.at(-1)?.key;
+        const key = visit.parent?.key;
         if (typeof key !== "string" || !f.values.includes(key.toLowerCase())) return false;
         break;
       }
       case "keyMatch": {
-        const key = visit.ancestors.at(-1)?.key;
+        const key = visit.parent?.key;
         if (typeof key !== "string" || !f.re.test(key)) return false;
         break;
       }
