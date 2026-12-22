@@ -155,6 +155,11 @@ try {
   expect((await evaluate<string>(current)) === "petstore", "marks the sample that is loaded", await evaluate<string>(current));
   const cut = "[...document.querySelectorAll('.sample .what')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.textContent).join()";
   expect((await evaluate<string>(cut)) === "", "shows the whole text of every sample", await evaluate<string>(cut));
+  const columns = await evaluate<{ starts: number[]; tight: string[] }>(`({
+    starts: [...new Set([...document.querySelectorAll('.sample .what')].map(e => Math.round(e.getBoundingClientRect().left)))],
+    tight: [...document.querySelectorAll('.sample > :first-child')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.textContent),
+  })`);
+  expect(columns.starts.length === 1 && columns.tight.length === 0, "the samples' descriptions are in one column", JSON.stringify(columns));
   await shot("1-petstore");
   for (const value of ["dark", "light"]) {
     await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
