@@ -1,7 +1,7 @@
 /** Uploaded descriptions, each in a file of its own. */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { open, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Loaded } from "./child.ts";
 
@@ -14,6 +14,7 @@ export interface Stored extends Loaded {
 const NAME = /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/;
 export const isName = (name: string): boolean => NAME.test(name);
 
+const TEMP = /^\.apiward-[\da-f-]{36}\.tmp$/;
 const DAY = 24 * 60 * 60 * 1000;
 
 export class Store {
@@ -26,6 +27,15 @@ export class Store {
     this.days = days;
     mkdirSync(folder, { recursive: true });
     for (const file of readdirSync(folder)) {
+      if (TEMP.test(file)) {
+        // An upload that was cut off
+        try {
+          rmSync(join(folder, file));
+        } catch (err) {
+          warn(`${file} can't be deleted: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        continue;
+      }
       const name = /^mock-(.+)\.json$/.exec(file)?.[1];
       if (name === undefined || !isName(name)) continue; // not ours
       try {
@@ -66,9 +76,15 @@ export class Store {
   async put(name: string, text: string, loaded: Loaded): Promise<Stored> {
     const stored: Stored = { name, updated: new Date().toISOString(), ...loaded };
     // Complete or not at all, also when the computer stops in between
-    const temp = join(this.folder, `.${randomUUID()}.tmp`);
+    const temp = join(this.folder, `.apiward-${randomUUID()}.tmp`);
     try {
-      await writeFile(temp, JSON.stringify({ ...stored, text }), { mode: 0o600 });
+      const file = await open(temp, "wx", 0o600);
+      try {
+        await file.writeFile(JSON.stringify({ ...stored, text }));
+        await file.sync(); // or the new name could be on the disk before the text is
+      } finally {
+        await file.close();
+      }
       await rename(temp, this.file(name));
     } catch (err) {
       await rm(temp, { force: true });

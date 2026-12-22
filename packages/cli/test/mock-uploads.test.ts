@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Processes } from "../src/mock/processes.ts";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const NODE = process.execPath; // one test changes it
 const temp = realpathSync(mkdtempSync(join(tmpdir(), "apiward-uploads-test-")));
 const running: ChildProcess[] = [];
 after(async () => {
@@ -18,7 +20,7 @@ after(async () => {
 let n = 0;
 const folder = () => join(temp, String(n++));
 async function start({ dir = folder(), args = [], env = {} }: { dir?: string; args?: string[]; env?: Record<string, string> } = {}) {
-  const proc = spawn(process.execPath, [MAIN, "mock", "--uploads", dir, "--port", "0", ...args], { cwd: temp, env: { ...process.env, ...env } });
+  const proc = spawn(NODE, [MAIN, "mock", "--uploads", dir, "--port", "0", ...args], { cwd: temp, env: { ...process.env, ...env } });
   running.push(proc);
   let out = "";
   for (const s of [proc.stdout, proc.stderr]) s.on("data", (d) => (out += d));
@@ -42,7 +44,7 @@ paths:
       responses: { "200": { description: OK, content: { application/json: { example: ${JSON.stringify(value)} } } } }
 ${more}`;
 
-describe("apiward mock --uploads", () => {
+describe("apiward mock --uploads", { concurrency: 2 }, () => {
   it("takes a description, serves it, replaces it and deletes it", async () => {
     const m = await start();
     const made = await m.put("orders", spec(1));
@@ -100,7 +102,7 @@ describe("apiward mock --uploads", () => {
     assert.equal((await m.put("a", spec(1), { authorization: "Bearer up" })).status, 201);
     assert.equal((await m.get("/m/a/v1/n")).status, 401);
     assert.equal((await m.get("/m/a/v1/n", { headers: { "x-mock-token": "use" } })).status, 200);
-    const r = spawnSync(process.execPath, [MAIN, "mock", "--uploads", folder(), "--host", "0.0.0.0", "--port", "0"], { cwd: temp, encoding: "utf8", timeout: 20_000, env: { ...process.env, APIWARD_TOKEN: undefined } });
+    const r = spawnSync(NODE, [MAIN, "mock", "--uploads", folder(), "--host", "0.0.0.0", "--port", "0"], { cwd: temp, encoding: "utf8", timeout: 20_000, env: { ...process.env, APIWARD_TOKEN: undefined } });
     assert.equal(r.status, 3);
     assert.match(r.stderr, /set APIWARD_TOKEN/);
   });
@@ -146,8 +148,129 @@ describe("apiward mock --uploads", () => {
     assert.deepEqual(readdirSync(m.dir), ["mock-good.json"]);
   });
 
+  it("reads UTF-8 with a byte order mark, and refuses other encodings", async () => {
+    const m = await start();
+    assert.equal((await m.put("a", `\ufeff${spec("café")}`)).status, 201);
+    assert.equal(await (await m.get("/m/a/v1/n")).json(), "café");
+    const r = await m.get("/mocks/b", { method: "PUT", body: Buffer.from(spec("café"), "latin1") });
+    assert.equal(r.status, 422);
+    assert.match(await r.text(), /not valid UTF-8/);
+  });
+
+  it("isn't blocked by clients that don't send what they promised", async () => {
+    const m = await start({ args: ["--timeout", "5"] });
+    await m.put("a", spec(1).replace("get:", "post:"));
+    const { port } = new URL(m.url);
+    const stalled = Array.from({ length: 12 }, () => {
+      const req = request({ port, host: "127.0.0.1", method: "POST", path: "/m/a/v1/n", headers: { "content-length": 10 * 1024 * 1024 } });
+      req.write("x");
+      return new Promise((done) => (req.on("response", (res) => (res.resume(), done(res.statusCode))), req.on("error", done)));
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal((await m.get("/m/a/v1/n", { method: "POST", body: "x" })).status, 200);
+    assert.equal((await m.put("b", spec(2))).status, 201);
+    assert.deepEqual(new Set(await Promise.all(stalled)), new Set([408]));
+  });
+
+  it("limits what one description can take from the others", async () => {
+    const m = await start({ args: ["--max-body", "50"] });
+    const servers = Array.from({ length: 5000 }, (_, i) => `{ url: /v${i} }`).join(", ");
+    const lost = Array.from({ length: 25 }, (_, i) => `  /l${i}: { $ref: "x${i}${"y".repeat(5000)}.yaml" }\n`).join("");
+    const r = await m.put("a", spec("x".repeat(11 * 1024 * 1024), lost).replace(/servers: .*/, `servers: [${servers}]`));
+    assert.equal(r.status, 201, JSON.stringify(r.body).slice(0, 500));
+    assert.equal(r.body.urls.length, 20);
+    assert.equal(r.body.problems.length, 22);
+    assert.ok(r.body.problems.every((p) => p.length < 310));
+    assert.match(r.body.problems[20] as string, /and 5 more/);
+    assert.match(r.body.problems[21] as string, /5000 servers/);
+    const large = await m.get("/m/a/v0/n");
+    assert.equal(large.status, 500);
+    assert.match(await large.text(), /more than 10 MB/);
+  });
+
+  it("answers behind a proxy when it has a token, and keeps pages of descriptions apart", async () => {
+    const m = await start({ env: { APIWARD_TOKEN: "up" } });
+    const { port } = new URL(m.url);
+    const ask = (path: string) =>
+      new Promise<{ status: number | undefined; policy: unknown; text: string }>((done) =>
+        request({ port, host: "127.0.0.1", path, headers: { host: "mocks.example.com", "x-forwarded-proto": "https", authorization: "Bearer up" } }, (res) => {
+          let text = "";
+          res.on("data", (d) => (text += d)).on("end", () => done({ status: res.statusCode, policy: res.headers["content-security-policy"], text }));
+        }).end(),
+      );
+    await m.put("a", spec("<script>").replace("application/json", "text/html"), { authorization: "Bearer up" });
+    assert.match((await ask("/mocks/a")).text, /"https:\/\/mocks\.example\.com\/m\/a\/v1"/);
+    assert.deepEqual(await ask("/m/a/v1/n"), { status: 200, policy: "sandbox", text: "<script>" });
+  });
+
+  it("stops while uploads are waiting", { skip: process.platform === "win32" }, async () => {
+    const m = await start();
+    const large = spec(1, Array.from({ length: 30_000 }, (_, i) => `  /p${i}: { get: { responses: { "200": { description: OK } } } }\n`).join(""));
+    const all = Array.from({ length: 4 }, () => m.put("a", large).catch(() => undefined));
+    await new Promise((r) => setTimeout(r, 200));
+    const start2 = performance.now();
+    m.proc.kill("SIGTERM");
+    assert.equal(await new Promise((done) => m.proc.on("exit", done)), 0);
+    assert.ok(performance.now() - start2 < 10_000);
+    await Promise.all(all);
+  });
+
+  it("starts when an old mock can't be deleted, and deletes what an upload left behind", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+    const dir = folder();
+    const first = await start({ dir });
+    for (const name of ["a", "b"]) await first.put(name, spec(name));
+    const temp2 = join(dir, ".apiward-00000000-0000-0000-0000-000000000000.tmp");
+    writeFileSync(temp2, "");
+    await new Promise((done) => (first.proc.on("exit", done), first.proc.kill("SIGKILL")));
+    for (const name of ["a", "b"]) {
+      const file = join(dir, `mock-${name}.json`);
+      writeFileSync(file, readFileSync(file, "utf8").replace(/"updated":"[^"]+"/, '"updated":"2020-01-01T00:00:00.000Z"'));
+    }
+    chmodSync(dir, 0o500);
+    try {
+      const m = await start({ dir });
+      assert.match(m.output(), /a is too old, but can't be deleted[^]*b is too old, but can't be deleted/);
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+    await start({ dir });
+    assert.deepEqual(readdirSync(dir), []);
+  });
+
+  it("ends what waits when a process can't be started, and counts only the time of each answer", async () => {
+    const options = { seed: 1, invalidStatus: 422, timeoutMs: 20_000, most: 1, error: () => undefined };
+    const real = process.execPath;
+    try {
+      process.execPath = join(temp, "no-such-program");
+      const lost = new Processes(options);
+      for (let i = 0; i < 3; i++) await assert.rejects(lost.start("a", spec(1))?.loaded ?? Promise.resolve(), /can't be started/);
+      const head = { method: "GET", path: "/v1/n", query: "", headers: {} };
+      assert.equal((await lost.answer("a", async () => spec(1), head, "")).status, 503);
+    } finally {
+      process.execPath = real;
+    }
+    // Together they take longer than one may
+    const body = JSON.stringify(Array.from({ length: 400_000 }, (_, i) => i));
+    const text = spec(1).replace("get:", "post:\n      requestBody: { content: { application/json: { schema: { type: array, items: { type: integer } } } } }");
+    const head = { method: "POST", path: "/v1/n", query: "", headers: { "content-type": "application/json" } };
+    const probe = new Processes(options);
+    const one = probe.start("a", text);
+    await one?.loaded;
+    const began = performance.now();
+    assert.equal((await one?.answer(head, body))?.status, 200);
+    const each = performance.now() - began;
+    probe.close();
+    const queue = new Processes({ ...options, timeoutMs: Math.max(1500, each * 5) });
+    const running2 = queue.start("a", text);
+    await running2?.loaded;
+    const answers = await Promise.all(Array.from({ length: 49 }, () => running2?.answer(head, body)));
+    queue.close();
+    assert.ok(answers.every((a) => a?.status === 200), answers.find((a) => a?.status !== 200)?.reason);
+    assert.equal(queue.start("a", text), undefined);
+  });
+
   it("says why it can't start", () => {
-    const refused = (args: string[], env: Record<string, string> = {}) => spawnSync(process.execPath, [MAIN, "mock", "--port", "0", ...args], { cwd: temp, encoding: "utf8", timeout: 20_000, env: { ...process.env, ...env } });
+    const refused = (args: string[], env: Record<string, string> = {}) => spawnSync(NODE, [MAIN, "mock", "--port", "0", ...args], { cwd: temp, encoding: "utf8", timeout: 20_000, env: { ...process.env, ...env } });
     writeFileSync(join(temp, "file"), "");
     for (const [args, why] of [[["a.yaml", "--uploads", "x"], /only what is uploaded/], [["--uploads", "file"], /can't be used for uploads/], [["--keep", "3"], /only with --uploads/], [["--uploads", "x", "--keep", "0"], /--keep must be/]] as const) {
       const r = refused([...args]);

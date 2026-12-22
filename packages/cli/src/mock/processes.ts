@@ -27,25 +27,36 @@ const busy = () => problem(503, "Not possible at the moment", "there are too man
 export class Running {
   readonly loaded: Promise<Loaded>;
   private readonly process: ChildProcess;
-  private readonly waiting = new Map<number, { readonly resolve: (answer: MockAnswer) => void; readonly timer: NodeJS.Timeout }>();
+  private readonly waiting = new Map<number, { readonly resolve: (answer: MockAnswer) => void }>();
   private readonly options: ProcessOptions;
   private why = "the mock of this description stopped, which happens when it needs too much memory";
   private next = 0;
   private ending = false;
   private starting = true;
+  private timer: NodeJS.Timeout | undefined;
   used = performance.now();
 
   constructor(name: string, text: string, options: ProcessOptions, gone: () => void) {
     this.options = options;
     this.process = fork(CHILD, [], { execArgv: [`--max-old-space-size=${MEMORY_MB}`], stdio: ["ignore", "ignore", "inherit", "ipc"], serialization: "advanced" });
     this.loaded = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.tooLong(), options.timeoutMs);
-      const done = () => {
-        clearTimeout(timer);
+      let over = false;
+      // A process that can't be started has an "error", and no "exit"
+      const ended = () => {
+        if (over) return;
+        over = true;
         this.starting = false;
+        gone();
+        reject(new NotUsable(this.why));
+        for (const id of [...this.waiting.keys()]) this.finish(id, problem(503, "The mock stopped", this.why));
+        clearTimeout(this.timer);
       };
       this.process.on("message", (message: FromChild) => {
-        if ("loaded" in message) return done(), resolve(message.loaded);
+        if ("loaded" in message) {
+          this.starting = false;
+          this.watch();
+          return resolve(message.loaded);
+        }
         if ("failed" in message) {
           this.why = message.failed;
           return this.kill();
@@ -53,15 +64,16 @@ export class Running {
         if ("error" in message) options.error(message.error);
         this.finish(message.id, "answer" in message ? message.answer : problem(500, "Something went wrong in the mock", "internal error; the log of the mock has the details"));
       });
-      this.process.on("error", (err) => (options.error(String(err)), this.kill()));
-      this.process.on("exit", () => {
-        done();
-        gone();
-        reject(new NotUsable(this.why));
-        for (const id of [...this.waiting.keys()]) this.finish(id, problem(503, "The mock stopped", this.why));
+      this.process.on("error", (err) => {
+        options.error(String(err));
+        if (this.process.pid === undefined) this.why = "the mock can't be started at the moment; the log of the service has the details";
+        this.kill();
+        if (this.process.pid === undefined) ended();
       });
+      this.process.on("exit", ended);
     });
     this.loaded.catch(() => undefined); // who asks for it gets it
+    this.watch();
     this.send({ load: { name, text, seed: options.seed, invalidStatus: options.invalidStatus } });
   }
 
@@ -75,7 +87,8 @@ export class Running {
     if (this.waiting.size >= MOST_WAITING) return Promise.resolve(busy());
     return new Promise((resolve) => {
       const id = this.next++;
-      this.waiting.set(id, { resolve, timer: setTimeout(() => this.tooLong(), this.options.timeoutMs) });
+      this.waiting.set(id, { resolve });
+      if (this.waiting.size === 1 && !this.starting) this.watch();
       this.send({ id, head, body });
     });
   }
@@ -95,16 +108,21 @@ export class Running {
     if (this.process.connected) this.process.send(message, () => undefined);
   }
 
-  private tooLong(): void {
-    this.why = `it took longer than ${this.options.timeoutMs / 1000} seconds and was stopped; --timeout sets the limit`;
-    this.kill();
+  /** The time for what it does now. It does one thing after the other, so waiting for others doesn't count. */
+  private watch(): void {
+    clearTimeout(this.timer);
+    if (!this.starting && this.waiting.size === 0) return;
+    this.timer = setTimeout(() => {
+      this.why = `${this.starting ? "reading the description" : "an answer"} took longer than ${this.options.timeoutMs / 1000} seconds, so the mock was stopped; --timeout sets the limit`;
+      this.kill();
+    }, this.options.timeoutMs);
   }
 
   private finish(id: number, answer: MockAnswer): void {
     const task = this.waiting.get(id);
     if (task === undefined) return;
-    clearTimeout(task.timer);
     this.waiting.delete(id);
+    this.watch();
     task.resolve(answer);
     if (this.ending && this.waiting.size === 0) this.kill();
   }
@@ -115,6 +133,7 @@ export class Processes {
   private readonly options: ProcessOptions;
   private readonly all = new Set<Running>();
   private readonly named = new Map<string, Running>();
+  private closed = false;
 
   constructor(options: ProcessOptions) {
     this.options = options;
@@ -122,6 +141,7 @@ export class Processes {
 
   /** Undefined when there is no room at the moment. */
   start(name: string, text: string): Running | undefined {
+    if (this.closed) return undefined;
     if (this.all.size >= this.options.most) {
       const [oldest] = [...this.all].filter((r) => r.idle).sort((a, b) => a.used - b.used);
       if (oldest === undefined) return undefined;
@@ -156,7 +176,9 @@ export class Processes {
     return running.answer(head, body);
   }
 
+  /** Nothing starts any more. */
   close(): void {
+    this.closed = true;
     for (const running of this.all) running.kill();
   }
 

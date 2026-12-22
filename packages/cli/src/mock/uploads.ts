@@ -1,9 +1,9 @@
 /** `apiward mock --uploads`: a service that takes descriptions and serves mocks of them. */
 import { createHash, timingSafeEqual } from "node:crypto";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import type { MockAnswer } from "@apiward/engine";
-import { createAnswerServer, isLocal, problem, readBody, type MockHead } from "@apiward/mock";
+import { createAnswerServer, isLocal, problem, readBytes, type MockHead } from "@apiward/mock";
 import { VERSION } from "../runner.ts";
 import { listen, say, warn } from "./listen.ts";
 import { MockProblem, type MockCommand } from "./load.ts";
@@ -24,6 +24,8 @@ const MOST_MOCKS = 500;
 const MOST_RUNNING = 8;
 /** How many of the largest requests can be in memory at the same time. */
 const MOST_HELD = 4;
+/** Bytes of answers that clients have not read yet. */
+const ANSWERS = 100 * 1024 * 1024;
 const HOUR = 60 * 60 * 1000;
 
 /** Runs until the process is told to stop. */
@@ -41,18 +43,18 @@ export async function uploads(command: UploadsCommand): Promise<number> {
   const token = command.token === undefined ? undefined : digest(command.token);
   const mockToken = command.mockToken === undefined ? undefined : digest(command.mockToken);
 
-  let held = 0; // bytes
+  // Uploads have room of their own, so that who only uses the mocks can't keep them out
+  const uploadRoom = new Room(command.maxBody * MOST_HELD);
+  const requestRoom = new Room(command.maxBody * MOST_HELD);
+  const answerRoom = new Room(ANSWERS);
   /** Reads the body, and keeps room for it until `use` is done. */
-  const holding = async (req: IncomingMessage, use: (body: string) => Promise<MockAnswer>): Promise<MockAnswer> => {
-    const said = Number(req.headers["content-length"] ?? (req.headers["transfer-encoding"] === undefined ? 0 : command.maxBody));
-    const size = Math.min(said, command.maxBody); // larger ones are refused before they are read
-    if (held + size > command.maxBody * MOST_HELD) return problem(503, "Not possible at the moment", "there are too many requests; try again soon", { "retry-after": "2", connection: "close" });
-    held += size;
+  const holding = async (req: IncomingMessage, room: Room, use: (body: Buffer) => Promise<MockAnswer>): Promise<MockAnswer> => {
+    let mine = 0;
     try {
-      const body = await readBody(req, command.maxBody);
-      return typeof body === "string" ? await use(body) : body;
+      const body = await readBytes(req, { most: command.maxBody, timeoutMs: command.timeoutMs, room: (bytes) => room.take(bytes) && ((mine += bytes), true) });
+      return Buffer.isBuffer(body) ? await use(body) : body;
     } finally {
-      held -= size;
+      room.give(mine);
     }
   };
 
@@ -77,7 +79,7 @@ export async function uploads(command: UploadsCommand): Promise<number> {
         if (!store.expired().some((s) => s.name === name)) return;
         await remove(name);
         say(`Deleted ${name}: it wasn't uploaded again for ${command.days} days`);
-      });
+      }).catch((err: unknown) => warn(`${name} is too old, but can't be deleted: ${err instanceof Error ? err.message : String(err)}`));
     }
   };
 
@@ -93,8 +95,14 @@ export async function uploads(command: UploadsCommand): Promise<number> {
     };
   };
 
-  const upload = (name: string, text: string, head: MockHead): Promise<MockAnswer> =>
+  const upload = (name: string, body: Buffer, head: MockHead): Promise<MockAnswer> =>
     change(name, async () => {
+      let text: string;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(body); // without a byte order mark
+      } catch {
+        return problem(422, "The description can't be used", "it is not valid UTF-8");
+      }
       if (text.trim() === "") return problem(400, "Nothing was sent", "send the OpenAPI description as the body of the request");
       const known = store.get(name) !== undefined;
       if (!known && store.size >= MOST_MOCKS) return problem(507, "There is no room", `this service has ${MOST_MOCKS} mocks, which is the most it can have; delete one first`);
@@ -119,7 +127,7 @@ export async function uploads(command: UploadsCommand): Promise<number> {
     if (path === "/mocks" || path === "/mocks/") return method === "GET" || method === "HEAD" ? json(200, store.list().map((s) => describe(s, head))) : wrongMethod(path, "GET, HEAD");
     const name = path.slice("/mocks/".length);
     if (!isName(name)) return problem(400, "This can't be a name", "names have small letters, digits and dashes, and at most 63 of them");
-    if (method === "PUT") return holding(req, (body) => upload(name, body, head));
+    if (method === "PUT") return holding(req, uploadRoom, (body) => upload(name, body, head));
     if (method !== "GET" && method !== "HEAD" && method !== "DELETE") return wrongMethod(path, "GET, HEAD, PUT, DELETE");
     const stored = store.get(name);
     if (stored === undefined) return problem(404, "Not found", `there is no mock ${name}`);
@@ -128,17 +136,29 @@ export async function uploads(command: UploadsCommand): Promise<number> {
     return { status: 204, headers: {}, body: "" };
   };
 
-  const use = async (req: IncomingMessage, head: MockHead): Promise<MockAnswer> => {
+  const use = async (req: IncomingMessage, head: MockHead, res: ServerResponse): Promise<MockAnswer> => {
     const [, name = "", rest = ""] = /^\/m\/([^/]*)(.*)$/s.exec(head.path) ?? [];
     const { "x-mock-token": given, ...headers } = head.headers;
     if (mockToken !== undefined && !same(given, mockToken)) return problem(401, "A token is needed", 'send "X-Mock-Token: <token>" with the token for the mocks of this service', { connection: "close" });
     const missing = () => problem(404, "Not found", isName(name) ? `there is no mock ${name}` : "there is no such mock");
     if (store.get(name) === undefined) return missing();
-    return holding(req, async (body) => {
+    return holding(req, requestRoom, async (body) => {
       const text = () => store.text(name);
       const to = { ...head, path: rest === "" ? "/" : rest, headers: mockToken === undefined ? head.headers : headers };
       try {
-        return await processes.answer(name, text, to, body);
+        const answer = await processes.answer(name, text, to, body.toString("utf8"));
+        const size = Buffer.byteLength(answer.body);
+        if (!answerRoom.take(size)) return busy();
+        // Until the client has read it, which can't take forever
+        const timer = setTimeout(() => res.destroy(), command.timeoutMs);
+        const sent = () => {
+          clearTimeout(timer);
+          answerRoom.give(size);
+        };
+        if (res.destroyed) sent();
+        else res.once("close", sent);
+        // A page from a description must not act as a page of this service, which could change other mocks
+        return { ...answer, headers: { ...answer.headers, "content-security-policy": "sandbox" } };
       } catch (err) {
         if (store.get(name) === undefined) return missing(); // deleted just now
         throw err;
@@ -146,10 +166,10 @@ export async function uploads(command: UploadsCommand): Promise<number> {
     });
   };
 
-  const server = createAnswerServer({ localOnly: local, maxBody: command.maxBody, log: say, error: internal, pages: (path) => path.startsWith("/m/") }, async (req, head) => {
+  const server = createAnswerServer({ localOnly: local && token === undefined, maxBody: command.maxBody, log: say, error: internal, pages: (path) => path.startsWith("/m/") }, async (req, head, res) => {
     const { path } = head;
     if (path === "/healthz") return json(200, { status: "ok", version: VERSION });
-    if (path.startsWith("/m/")) return use(req, head);
+    if (path.startsWith("/m/")) return use(req, head, res);
     if (path === "/mocks" || path.startsWith("/mocks/")) return manage(req, head);
     return problem(404, "Not found", "PUT /mocks/<name> takes an OpenAPI description, and its mock is at /m/<name>");
   });
@@ -167,6 +187,23 @@ export async function uploads(command: UploadsCommand): Promise<number> {
   }
 }
 
+/** How many bytes can be in memory at the same time. */
+class Room {
+  private left: number;
+  constructor(bytes: number) {
+    this.left = bytes;
+  }
+  take(bytes: number): boolean {
+    if (bytes > this.left) return false;
+    this.left -= bytes;
+    return true;
+  }
+  give(bytes: number): void {
+    this.left += bytes;
+  }
+}
+
+const busy = () => problem(503, "Not possible at the moment", "there are too many requests; try again soon", { "retry-after": "2" });
 const json = (status: number, value: unknown): MockAnswer => ({ status, headers: { "content-type": "application/json" }, body: `${JSON.stringify(value, null, 2)}\n` });
 const wrongMethod = (path: string, allow: string) => problem(405, "Method not allowed", `${path} takes ${allow}`, { allow });
 const digest = (text: string) => createHash("sha256").update(text).digest();

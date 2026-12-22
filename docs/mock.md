@@ -82,10 +82,11 @@ curl -T openapi.yaml -H "Authorization: Bearer $APIWARD_TOKEN" http://mocks.exam
 | `/m/<name>/…` | The mock itself. It answers as described above |
 | `GET /healthz` | Whether the service is up |
 
-- **One file.** A description can't refer to other files; `problems` lists the references that lead nowhere. Bundle it first if it has several.
+- **One file.** A description can't refer to other files; `problems` lists the references that lead nowhere (the first 20, and how many more there are). Bundle it first if it has several.
 - **Tokens.** `APIWARD_TOKEN` is for everything under `/mocks`. Without it, the service only starts on `127.0.0.1`. Everyone who can reach the service can use the mocks, unless you set `APIWARD_MOCK_TOKEN`: then requests to them need an `X-Mock-Token` header. (`Authorization` is for the API that is mocked.)
-- **Encryption.** The service speaks HTTP. Put a proxy with HTTPS in front of it if the network isn't private, and let it pass on `Host` and set `X-Forwarded-Proto`.
-- **Limits.** Each description runs in a process of its own, with 512 MB of memory and `--timeout` seconds for each request. One that is too slow or too large is stopped, and the others go on. A service has at most 500 mocks. Eight of them run at the same time; others start when they are asked for something, which takes a moment.
+- **Encryption.** The service speaks HTTP. Put a proxy with HTTPS in front of it if the network isn't private, and let it pass on `Host` and set `X-Forwarded-Proto`. If the proxy is on the same computer, leave out `--host`. Without `APIWARD_TOKEN`, a service on `127.0.0.1` only answers to `localhost`.
+- **Limits.** Each description runs in a process of its own, with 512 MB of memory and `--timeout` seconds for each answer. One that is too slow or too large is stopped, and the others go on. An answer can have 10 MB, and a mock is at the paths of at most 20 servers. A service has at most 500 mocks. Eight of them run at the same time; others start when they are asked for something, which takes a moment.
+- **Web pages.** Answers have `Content-Security-Policy: sandbox`, so that a page in a description can't change other mocks. The description's own policy is replaced.
 - **Storage.** The folder has one file for each mock, with the description in it. They are there again after a restart. What isn't uploaded again for `--keep` days (default: 30) is deleted. Only one service can use a folder.
 
 ## Options

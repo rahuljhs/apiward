@@ -85,7 +85,7 @@ export async function answerFrom(mounts: readonly Mount[], { method, path, query
 }
 
 /** Sends the answers that `answer` gives, and logs them. */
-export function createAnswerServer(options: MockServerOptions, answer: (req: IncomingMessage, head: MockHead) => Promise<MockAnswer>): Server {
+export function createAnswerServer(options: MockServerOptions, answer: (req: IncomingMessage, head: MockHead, res: ServerResponse) => Promise<MockAnswer>): Server {
   const pages = options.pages ?? (() => true);
   return createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const start = performance.now();
@@ -99,7 +99,7 @@ export function createAnswerServer(options: MockServerOptions, answer: (req: Inc
       if (options.localOnly && !isLocal(req.headers.host)) result = problem(403, "Not allowed", "this mock only answers to localhost; --host makes it answer to other names");
       // A browser asks first whether a page may call the API. That isn't a request for the API's own OPTIONS
       else if (method === "OPTIONS" && req.headers["access-control-request-method"] !== undefined && localOrigin(req) !== undefined && pages(path)) result = { status: 204, headers: {}, body: "" };
-      else result = await answer(req, { method, path, query: at === -1 ? "" : url.slice(at + 1), headers });
+      else result = await answer(req, { method, path, query: at === -1 ? "" : url.slice(at + 1), headers }, res);
     } catch (err) {
       if (res.destroyed) return; // the client went away
       options.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
@@ -136,29 +136,53 @@ const line = (issue: MockIssue) => `✖ ${visible(issue.message)}  ${issue.ruleI
 /** Text from a request or a description can't move the cursor or make lines of its own. */
 const visible = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
+export interface ReadLimits {
+  readonly most: number;
+  /** Told about each part that arrives. When it returns false, there is no room for more. */
+  readonly room?: (bytes: number) => boolean;
+  /** For all of it. */
+  readonly timeoutMs?: number;
+}
+
+/** The body as text, or why it can't be read. */
 export async function readBody(req: IncomingMessage, most: number): Promise<string | MockAnswer> {
+  const body = await readBytes(req, { most });
+  if (!Buffer.isBuffer(body)) return body;
+  try {
+    return body.toString("utf8");
+  } catch {
+    return tooLarge(most); // more than a string can hold
+  }
+}
+
+const tooLarge = (most: number) => problem(413, "The request is too large", `a request can have ${most / 1024 / 1024} MB; --max-body sets the limit`, { connection: "close" });
+
+export async function readBytes(req: IncomingMessage, { most, room, timeoutMs }: ReadLimits): Promise<Buffer | MockAnswer> {
   if ((req.headers["content-encoding"] ?? "identity") !== "identity") return problem(415, "Unsupported encoding", "the mock doesn't read compressed requests", { connection: "close" });
-  const tooLarge = () => problem(413, "The request is too large", `a request can have ${most / 1024 / 1024} MB; --max-body sets the limit`, { connection: "close" });
-  if (Number(req.headers["content-length"] ?? 0) > most) return tooLarge();
-  const chunks: Buffer[] = [];
+  if (Number(req.headers["content-length"] ?? 0) > most) return tooLarge(most);
+  let chunks: Buffer[] = [];
   let size = 0;
+  let timer: NodeJS.Timeout | undefined;
   // Not `for await`, which would close the connection when it stops early
-  return new Promise((resolve, reject) => {
+  return new Promise<Buffer | MockAnswer>((resolve, reject) => {
+    let refused = false;
+    const refuse = (why: MockAnswer) => {
+      refused = true;
+      chunks = [];
+      resolve(why);
+    };
+    if (timeoutMs !== undefined) timer = setTimeout(() => refuse(problem(408, "The request took too long", `the body of the request didn't arrive within ${timeoutMs / 1000} seconds`, { connection: "close" })), timeoutMs);
     req.on("data", (chunk: Buffer) => {
+      if (refused) return;
       size += chunk.length;
-      if (size > most) resolve(tooLarge());
+      if (size > most) refuse(tooLarge(most));
+      else if (room?.(chunk.length) === false) refuse(problem(503, "Not possible at the moment", "there are too many requests; try again soon", { "retry-after": "2", connection: "close" }));
       else chunks.push(chunk);
     });
-    req.on("end", () => {
-      try {
-        resolve(Buffer.concat(chunks).toString("utf8"));
-      } catch {
-        resolve(tooLarge()); // more than a string can hold
-      }
-    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
     req.on("close", () => reject(new Error("the client went away")));
-  });
+  }).finally(() => clearTimeout(timer));
 }
 
 const LOCAL = /^(?:localhost|[a-z0-9-]{1,63}\.localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d{1,5})?$/i;
