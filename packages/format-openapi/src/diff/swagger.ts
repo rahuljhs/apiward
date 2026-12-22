@@ -137,16 +137,27 @@ class Converter {
     return this.object(use, [["$ref", this.scalar(use, `${from}#${fragment}`)]]);
   }
 
+  private readonly followed = new Map<Node, Located | undefined>();
+
+  /** What the `$ref`s of `use` lead to; undefined if that is nothing, or a circle. */
   private follow(use: Located): Located | undefined {
-    let l: Located = use;
-    for (let hops = 0; hops < 32; hops++) {
+    const passed = new Set<Node>();
+    let l: Located | undefined = use;
+    while (l !== undefined) {
+      if (this.followed.has(l.node)) {
+        l = this.followed.get(l.node);
+        break;
+      }
       const ref = getString(l.node, "$ref");
-      if (ref === undefined) return l;
-      const target = this.graph.resolve(l.doc, ref);
-      if (target === undefined) return undefined;
-      l = target;
+      if (ref === undefined) break;
+      if (passed.has(l.node)) l = undefined;
+      else {
+        passed.add(l.node);
+        l = this.graph.resolve(l.doc, ref);
+      }
     }
-    return undefined;
+    for (const node of passed) this.followed.set(node, l);
+    return l;
   }
 
   // -------------------------------------------------------------------------

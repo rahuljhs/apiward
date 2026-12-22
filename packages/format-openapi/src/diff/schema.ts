@@ -1,4 +1,4 @@
-import { at, get, PairGuard, PairMemo, toValue, type ApiGraph, type Located, type Node, type ObjectNode } from "@apiward/engine";
+import { at, DiffProblem, encodePointer, get, PairGuard, PairMemo, toValue, type ApiGraph, type Located, type Node, type ObjectNode } from "@apiward/engine";
 
 import { isUnchecked, splitRef } from "../assemble.ts";
 
@@ -28,7 +28,11 @@ const LOWER = ["minLength", "minItems", "minimum", "minProperties", "minContains
 const UPPER_KEYS: ReadonlySet<string> = new Set([...UPPER, "exclusiveMaximum"]);
 const LOWER_KEYS: ReadonlySet<string> = new Set([...LOWER, "exclusiveMinimum"]);
 const ANNOTATION_KEYS = new Set(["$ref", "description", "summary", "title", "example", "examples", "externalDocs"]);
-const MAX_LAYERS = 64;
+/** More parts than this in one schema aren't compared, and the result says so. */
+const MAX_LAYERS = 2000;
+/** So many parts a schema may have on average, and so many more all schemas together: thousands can share a long chain. */
+const USUAL_LAYERS = 64;
+const SPARE_LAYERS = 2_000_000;
 const NULLABILITY: ReadonlySet<string> = new Set(["nullable-added", "nullable-removed"]);
 /**
  * Keywords without a change kind of their own: adding one restricts, removing
@@ -58,18 +62,29 @@ export function lostRef(graph: ApiGraph, loc: Located): { loc: Located; detail: 
   return { loc: child(loc, ["$ref"], get(loc.node, "$ref") as Node), detail: remote ? `can't be compared: its $ref "${ref}" is remote and wasn't loaded` : `can't be compared: its $ref "${ref}" doesn't lead anywhere` };
 }
 
+const followed = new WeakMap<ApiGraph, WeakMap<Node, Located>>();
+
 /** Follow `$ref`s whose object has nothing else that matters (a "pure" reference). */
 export function derefPure(graph: ApiGraph, loc: Located): Located {
+  let known = followed.get(graph);
+  if (known === undefined) followed.set(graph, (known = new WeakMap()));
+  const passed = new Set<Node>();
   let current = loc;
-  for (let hops = 0; hops < 64; hops++) {
-    const node = current.node;
+  while (!passed.has(current.node)) {
+    const { node } = current;
+    const end = known.get(node);
+    if (end !== undefined) {
+      current = end;
+      break;
+    }
     const ref = refOf(node);
-    if (ref === undefined || node.kind !== "object") return current;
-    if (node.entries.some((e) => !ANNOTATION_KEYS.has(e.key))) return current;
+    if (ref === undefined || node.kind !== "object" || node.entries.some((e) => !ANNOTATION_KEYS.has(e.key))) break;
     const target = graph.resolve(current.doc, ref);
-    if (target === undefined) return current;
+    if (target === undefined) break;
+    passed.add(node);
     current = target;
   }
+  for (const node of passed) known.set(node, current);
   return current;
 }
 
@@ -81,6 +96,8 @@ export function derefPure(graph: ApiGraph, loc: Located): Located {
  */
 interface View {
   readonly layers: readonly Located[];
+  /** The layers that set a keyword, by keyword. */
+  readonly setting: ReadonlyMap<string, readonly { readonly node: Node; readonly layer: Located }[]>;
   readonly properties: Map<string, Located>;
   /** Further definitions of a property by other `allOf` members; they apply as well. */
   readonly more: Map<string, Located[]>;
@@ -153,26 +170,32 @@ function withoutNull(loc: Located): { readonly rest: Located; readonly value: Lo
   return { rest: { ...loc, node: rest }, value: value === undefined || list?.kind !== "array" ? undefined : child(loc, [keyword, value], list.items[value] as Node) };
 }
 
-function layersOf(graph: ApiGraph, loc: Located, out: Located[], seen: Set<Node>): void {
-  if (out.length >= MAX_LAYERS || seen.has(loc.node) || loc.node.kind !== "object") return;
-  seen.add(loc.node);
-  const parts = combined.get(loc.node);
-  if (parts !== undefined) return parts.forEach((p) => layersOf(graph, p, out, seen));
-  const orNull = withoutNull(loc);
-  if (orNull !== undefined) {
-    out.push(orNull.rest);
-    if (orNull.value !== undefined) layersOf(graph, orNull.value, out, seen);
-    loc = orNull.rest;
-  } else out.push(loc);
-  const ref = refOf(loc.node);
-  if (ref !== undefined) {
-    const t = graph.resolve(loc.doc, ref);
-    if (t !== undefined) layersOf(graph, t, out, seen);
+/** The parts of a schema, in the order in which they are written. */
+function layersOf(graph: ApiGraph, start: Located): Located[] {
+  const out: Located[] = [];
+  const seen = new Set<Node>();
+  const left = [start];
+  for (let loc = left.pop(); loc !== undefined; loc = left.pop()) {
+    if (seen.has(loc.node) || loc.node.kind !== "object") continue;
+    seen.add(loc.node);
+    const parts = combined.get(loc.node);
+    const next: Located[] = [];
+    if (parts !== undefined) next.push(...parts);
+    else {
+      if (out.length === MAX_LAYERS) throw new DiffProblem(`the schema at ${start.doc.uri.split("/").pop()}#${encodePointer(start.pointer)} has more than ${MAX_LAYERS} parts (allOf and $ref), which is too many to compare`);
+      const orNull = withoutNull(loc);
+      if (orNull?.value !== undefined) next.push(orNull.value);
+      const own: Located = orNull?.rest ?? loc;
+      out.push(own);
+      const ref = refOf(own.node);
+      const target = ref === undefined ? undefined : graph.resolve(own.doc, ref);
+      if (target !== undefined) next.push(target);
+      const allOf = get(own.node, "allOf");
+      if (allOf?.kind === "array") allOf.items.forEach((item, i) => next.push(child(own, ["allOf", i], item)));
+    }
+    for (const n of next.reverse()) left.push(n);
   }
-  const allOf = get(loc.node, "allOf");
-  if (allOf?.kind === "array") {
-    allOf.items.forEach((item, i) => layersOf(graph, child(loc, ["allOf", i], item), out, seen));
-  }
+  return out;
 }
 
 function child(loc: Located, segs: readonly (string | number)[], node: Node): Located {
@@ -180,18 +203,27 @@ function child(loc: Located, segs: readonly (string | number)[], node: Node): Lo
 }
 
 function viewOf(graph: ApiGraph, loc: Located): View {
-  const layers: Located[] = [];
-  layersOf(graph, loc, layers, new Set());
+  const layers = layersOf(graph, loc);
   const properties = new Map<string, Located>();
   const more = new Map<string, Located[]>();
   const required = new Set<string>();
+  const setting = new Map<string, { node: Node; layer: Located }[]>();
   for (const l of layers) {
+    for (const e of l.node.kind === "object" ? l.node.entries : []) {
+      const others = setting.get(e.key);
+      if (others === undefined) setting.set(e.key, [{ node: e.value, layer: l }]);
+      else if (others.at(-1)?.layer !== l) others.push({ node: e.value, layer: l }); // the first of a repeated key counts
+    }
     const props = get(l.node, "properties");
     if (props?.kind === "object") {
       for (const e of props.entries) {
         const loc = child(l, ["properties", e.key], e.value);
         if (!properties.has(e.key)) properties.set(e.key, loc);
-        else more.set(e.key, [...(more.get(e.key) ?? []), loc]);
+        else {
+          const others = more.get(e.key);
+          if (others === undefined) more.set(e.key, [loc]);
+          else others.push(loc);
+        }
       }
     }
     const req = get(l.node, "required");
@@ -199,7 +231,7 @@ function viewOf(graph: ApiGraph, loc: Located): View {
   }
   let lost: View["lost"];
   for (const l of layers) lost ??= lostRef(graph, l);
-  return { layers, properties, more, required, nullable: allowsNull(graph, loc) === true, lost };
+  return { layers, setting, properties, more, required, nullable: allowsNull(graph, loc) === true, lost };
 }
 
 const says = (node: Node, key: string) => {
@@ -213,29 +245,80 @@ const saysNullable = (node: Node) => says(node, "nullable") || says(node, "x-nul
  * everything inside its schema, as tools read it, also when it is an `allOf` member of its own.
  * Otherwise all parts have to allow null.
  */
-function allowsNull(graph: ApiGraph, loc: Located, depth = 0): boolean | undefined {
-  const { node } = loc;
-  if (depth > MAX_LAYERS || node.kind !== "object") return undefined;
-  if (saysNullable(node)) return true;
-  const union = withoutNull(loc);
-  // Exactly one variant of a `oneOf` may match, so null is out when two allow it
-  if (union !== undefined) return !(get(node, "oneOf") !== undefined && union.value !== undefined && allowsNull(graph, union.value, depth + 1) === true);
-  let parts = combined.get(node);
-  let own: boolean | undefined;
-  if (parts === undefined) {
-    const type = get(node, "type");
-    const names = type?.kind === "array" ? type.items : type === undefined ? [] : [type];
-    if (names.length > 0) own = names.some((t) => t.kind === "scalar" && t.value === "null");
-    if (own === false) return false;
-    const ref = refOf(node);
-    const target = ref === undefined ? undefined : graph.resolve(loc.doc, ref);
-    const allOf = get(node, "allOf");
-    const members = allOf?.kind === "array" ? allOf.items.map((item, i) => child(loc, ["allOf", i], item)) : [];
-    if (members.some((m) => saysNullable(m.node) && ["type", "$ref", "allOf", "oneOf", "anyOf"].every((k) => get(m.node, k) === undefined))) return true;
-    parts = target === undefined ? members : [target, ...members];
+function allowsNull(graph: ApiGraph, start: Located): boolean | undefined {
+  let known = nullable.get(graph);
+  if (known === undefined) nullable.set(graph, (known = new WeakMap()));
+  /** What this call found. In a circle it can depend on where the call started, so only the rest is kept for others. */
+  const found = new Map<Node, boolean | undefined>();
+  const open = new Set<Node>();
+  const frames: NullFrame[] = [];
+  const answer = (value: boolean | undefined) => frames.at(-1)?.answers.push(value);
+  let result: boolean | undefined;
+  const look = (loc: Located) => {
+    const { node } = loc;
+    const earlier = known.get(node);
+    if (earlier !== undefined) return void answer(earlier.value);
+    if (found.has(node) || open.has(node)) {
+      for (const f of frames) f.circular = true;
+      return void answer(found.get(node));
+    }
+    open.add(node);
+    frames.push({ node, ...nullParts(graph, loc), answers: [], circular: false });
+  };
+  look(start);
+  if (frames.length === 0) return known.get(start.node)?.value;
+  for (let f = frames.at(-1); f !== undefined; f = frames.at(-1)) {
+    const part = f.parts[f.answers.length];
+    if (part !== undefined) {
+      look(part);
+      continue;
+    }
+    frames.pop();
+    // Exactly one variant of a `oneOf` may match, so null is out when two allow it
+    result = f.eitherOr ? f.answers[0] !== true : f.answers.includes(false) ? false : f.answers.includes(true) ? true : f.own;
+    open.delete(f.node);
+    found.set(f.node, result);
+    if (!f.circular) known.set(f.node, { value: result });
+    answer(result);
   }
-  const all = parts.map((p) => allowsNull(graph, p, depth + 1));
-  return all.includes(false) ? false : all.includes(true) ? true : own;
+  return result;
+}
+
+const nullable = new WeakMap<ApiGraph, WeakMap<Node, { readonly value: boolean | undefined }>>();
+
+interface NullParts {
+  readonly own: boolean | undefined;
+  readonly parts: readonly Located[];
+  /** The only part is the other variant next to null in a `oneOf`. */
+  readonly eitherOr?: true;
+}
+
+interface NullFrame extends NullParts {
+  readonly node: Node;
+  readonly answers: (boolean | undefined)[];
+  circular: boolean;
+}
+
+/** What a schema says about null itself, and the parts that have a say as well. */
+function nullParts(graph: ApiGraph, loc: Located): NullParts {
+  const { node } = loc;
+  const only = (own: boolean | undefined): NullParts => ({ own, parts: [] });
+  if (node.kind !== "object") return only(undefined);
+  if (saysNullable(node)) return only(true);
+  const union = withoutNull(loc);
+  if (union !== undefined) return get(node, "oneOf") !== undefined && union.value !== undefined ? { own: undefined, parts: [union.value], eitherOr: true } : only(true);
+  const combination = combined.get(node);
+  if (combination !== undefined) return { own: undefined, parts: combination };
+  const type = get(node, "type");
+  const names = type?.kind === "array" ? type.items : type === undefined ? [] : [type];
+  const own = names.length > 0 ? names.some((t) => t.kind === "scalar" && t.value === "null") : undefined;
+  if (own === false) return only(false);
+  const ref = refOf(node);
+  const target = ref === undefined ? undefined : graph.resolve(loc.doc, ref);
+  const allOf = get(node, "allOf");
+  const members = allOf?.kind === "array" ? allOf.items.map((item, i) => child(loc, ["allOf", i], item)) : [];
+  if (members.some((m) => saysNullable(m.node) && ["type", "$ref", "allOf", "oneOf", "anyOf"].every((k) => get(m.node, k) === undefined))) return only(true);
+  return { own, parts: target === undefined ? members : [target, ...members] };
 }
 
 export type Shape = "primitive" | "array" | "object";
@@ -276,19 +359,13 @@ export function propertiesOf(graph: ApiGraph, loc: Located): ReadonlyMap<string,
 
 /** First layer that sets `key`. */
 function first(view: View, key: string): { node: Node; loc: Located } | undefined {
-  for (const l of view.layers) {
-    const n = get(l.node, key);
-    if (n !== undefined) return { node: n, loc: child(l, [key], n) };
-  }
-  return undefined;
+  const f = view.setting.get(key)?.[0];
+  return f && { node: f.node, loc: child(f.layer, [key], f.node) };
 }
 
 /** Every layer that sets `key`. */
 function all(view: View, key: string): { node: Node; loc: Located; layer: Located }[] {
-  return view.layers.flatMap((layer) => {
-    const node = get(layer.node, key);
-    return node === undefined ? [] : [{ node, loc: child(layer, [key], node), layer }];
-  });
+  return (view.setting.get(key) ?? []).map(({ node, layer }) => ({ node, layer, loc: child(layer, [key], node) }));
 }
 
 const FLAGS = new Set(["nullable", "readOnly", "writeOnly", "deprecated", "uniqueItems"]);
@@ -437,6 +514,7 @@ export class SchemaDiffer {
   /** Nested shared components already reported, per direction, across all operations. */
   private readonly anchored = new PairGuard();
   private readonly views = new WeakMap<Node, View>();
+  private spareParts = SPARE_LAYERS;
   /** Compared components with a `discriminator`: a value can be any schema that extends them with `allOf`. */
   private readonly parents: { readonly b: Located; readonly a: Located; readonly dir: Dir }[] = [];
   private readonly before: ApiGraph;
@@ -571,7 +649,11 @@ export class SchemaDiffer {
 
   private view(graph: ApiGraph, loc: Located): View {
     let v = this.views.get(loc.node);
-    if (v === undefined) this.views.set(loc.node, (v = viewOf(graph, loc)));
+    if (v === undefined) {
+      this.views.set(loc.node, (v = viewOf(graph, loc)));
+      this.spareParts += USUAL_LAYERS - v.layers.length;
+      if (this.spareParts < 0) throw new DiffProblem("the schemas have too many parts (allOf and $ref) in common to compare them all");
+    }
     return v;
   }
 

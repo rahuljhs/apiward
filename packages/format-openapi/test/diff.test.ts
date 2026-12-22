@@ -582,3 +582,39 @@ describe("openapi diff: how the fields of a form are written", () => {
     assert.deepEqual(await messages("application/json", undefined, { tags: { explode: false } }), []);
   });
 });
+
+describe("schemas with many parts", () => {
+  const compare = async (make: (last: string) => Record<string, unknown>) => {
+    const of = async (last: string) => {
+      const schemas = make(last);
+      const text = JSON.stringify({ openapi: "3.0.3", info: { title: "T", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "ok", content: { "application/json": { schema: { $ref: "#/components/schemas/S0" } } } } } } } }, components: { schemas } });
+      return openapiPack.assemble("file:///a.json", new MemoryHost({ "file:///a.json": text }));
+    };
+    const { changes, toolErrors } = diffApis(await of("string"), await of("integer"), pack);
+    return toolErrors.length > 0 ? toolErrors : changes.map((c) => c.kind);
+  };
+  const ref = (i: number) => ({ $ref: `#/components/schemas/S${i}` });
+  const chain = (n: number, link: (i: number) => object) => (last: string) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`S${i}`, i < n - 1 ? link(i + 1) : { type: "object", properties: { x: { type: last } } }]));
+
+  it("finds a change behind any number of references", async () => {
+    assert.deepEqual(await compare(chain(300, ref)), ["type-changed"]);
+    assert.deepEqual(await compare(chain(300, (i) => ({ allOf: [ref(i)] }))), ["type-changed"]);
+  });
+
+  it("finds a change in any allOf member", async () => {
+    assert.deepEqual(await compare((last) => ({ S0: { allOf: Array.from({ length: 100 }, (_, i) => ({ type: "object", properties: { [`p${i}`]: { type: i === 99 ? last : "string" } } })) } })), ["type-changed"]);
+  });
+
+  it("reads a schema that is shared by many paths once", async () => {
+    assert.deepEqual(await compare(chain(60, (i) => ({ allOf: [ref(i), ref(i)] }))), ["type-changed"]);
+  });
+
+  it("says so when there is too much to compare", async () => {
+    assert.match(String(await compare(chain(3000, (i) => ({ allOf: [ref(i)] })))), /^the schema at a\.json#\/.* has more than 2000 parts/);
+  });
+
+  it("ends on references in a circle", async () => {
+    assert.deepEqual(await compare(() => ({ S0: ref(1), S1: ref(0) })), []);
+    assert.deepEqual(await compare(() => ({ S0: { allOf: [ref(1)] }, S1: { allOf: [ref(0)] } })), []);
+  });
+});
