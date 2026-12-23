@@ -290,6 +290,23 @@ paths:
   await pick("POST /orders");
   expect((await evaluate<string>(answer)) === "201" && (await evaluate<string>("location.search")) === "?sample=coffee&view=docs&op=POST+/orders", "the docs have examples to play with", await evaluate<string>("location.search"));
   await shot("1-docs-coffee");
+  // Back, to the other example and to files that are nowhere else
+  await evaluate("history.go(-2)");
+  await waitFor(`${title} === 'Train tickets' && location.search.startsWith('?sample=trains')`, "the example before");
+  await evaluate("history.back()");
+  await waitFor(`${D}.querySelector('[role=alert]') && document.getElementById('text').value === 'openapi: ['`, "the text before the examples");
+  expect(true, "Back shows the description that was open");
+  // The operation at the cursor, in a text that isn't checked yet, with the list left open on a phone
+  await evaluate("document.getElementById('mode-check').click()");
+  await sampleOf("petstore");
+  await s("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await evaluate("document.getElementById('mode-docs').click()");
+  await waitFor(`${title} === 'Pet Store'`, "the pet store");
+  await evaluate(`${D}.querySelector('.menu button').click(); document.getElementById('mode-check').click()`);
+  await callWith("function (text) { const t = document.getElementById('text'); t.value = t.value.replace('paths:\\n', text); t.dispatchEvent(new Event('input')); const at = t.value.indexOf('/new'); t.setSelectionRange(at, at); document.getElementById('to-docs').click(); }", "paths:\n  /new:\n    get:\n      summary: Just written\n      responses: { '204': { description: Done } }\n");
+  await waitFor(`${title} === 'Just written'`, "the new operation");
+  expect(await evaluate<boolean>(`getComputedStyle(${D}.querySelector('.page')).visibility === 'visible' && history.state.operation === 'GET /new' && location.search === ''`), "Open in Docs knows what was just written, and closes the list", await evaluate<string>("JSON.stringify([history.state, location.search])"));
+  await s("Emulation.clearDeviceMetricsOverride");
   await evaluate("document.getElementById('mode-check').click()");
   await sampleOf("petstore");
   await waitFor(`${checked} && document.querySelectorAll('.issue').length > 0`, "the problems");

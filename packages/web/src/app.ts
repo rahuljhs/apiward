@@ -188,7 +188,7 @@ const docsSource: DocsSource = {
 /** Well-made descriptions, to try the docs with. */
 const examples = [["coffee", "Coffee shop"], ["trains", "Trains"]].map(([name = "", label = ""]) => {
   const button = h("button", { class: "btn small", type: "button", "data-example": name, "aria-pressed": "false" }, label);
-  button.addEventListener("click", () => void loadSample(name));
+  button.addEventListener("click", () => void loadSample(name, { push: true }));
   return button;
 });
 const docsView = new DocsView(el.docs.attachShadow({ mode: "open" }), docsSource, {
@@ -199,7 +199,7 @@ const docsView = new DocsView(el.docs.attachShadow({ mode: "open" }), docsSource
   },
   extra: h("div", { class: "examples", role: "group", "aria-label": "Examples" }, h("span", { class: "small muted" }, "Examples:"), ...examples),
   nothing: "The docs show Swagger 2.0 and OpenAPI descriptions. Open one in Check, or choose an example.",
-  opened: (operation, api) => history.pushState({ docs: true, operation, api }, "", address()),
+  opened: (operation, api) => history.pushState(entryOf(operation, api), "", address()),
   href: (operation) => address(operation),
 });
 /** What the docs show is about an older check. */
@@ -289,7 +289,16 @@ interface Opened {
 }
 const openedOf = (operation: unknown, api: unknown): Opened => ({ ...(typeof operation === "string" ? { operation } : {}), ...(typeof api === "string" ? { api } : {}) });
 
-function load(files: Record<string, string>, options: { url?: string; select?: string; sample?: string; operation?: string; api?: string } = {}) {
+/** What was open before, for the Back button. Files that were dropped are nowhere else. */
+const before = new Map<string, { readonly files: Record<string, string>; readonly url?: string; readonly sample?: string; readonly select?: string }>();
+let description = crypto.randomUUID() as string;
+/** An entry of the browser's history: in the docs, and of which description. */
+const entryOf = (operation?: string, api?: string) => ({ docs: true, of: description, ...openedOf(operation, api) });
+
+/** `push`: Back goes to what is open now. `back`: this is where it went. */
+function load(files: Record<string, string>, options: { url?: string; select?: string; sample?: string; push?: boolean; back?: string } & Opened = {}) {
+  before.set(description, { files: state.files, ...(state.url !== undefined ? { url: state.url } : {}), ...(state.sample !== undefined ? { sample: state.sample } : {}), ...(state.selected !== undefined ? { select: state.selected } : {}) });
+  description = options.back ?? crypto.randomUUID();
   state.edited = true;
   // Until something else is loaded, also when it is edited
   for (const b of document.querySelectorAll<HTMLElement>("[data-sample]")) b.setAttribute("aria-current", String(b.dataset["sample"] === options.sample));
@@ -299,15 +308,17 @@ function load(files: Record<string, string>, options: { url?: string; select?: s
   docsView.reset(options.operation, options.api);
   if (options.sample !== undefined) state.sample = options.sample;
   else delete state.sample;
-  state.files = stripCommonFolder(files);
+  state.files = options.back === undefined ? stripCommonFolder(files) : files;
   if (options.url !== undefined) state.url = options.url;
   else delete state.url;
   state.focus = undefined;
   const paths = Object.keys(state.files);
   state.selected = options.select ?? pickEntry(paths);
   // What was open before isn't in the new files
-  const at = state.mode === "docs" ? { docs: true, ...openedOf(options.operation, options.api) } : history.state;
-  history.replaceState(at, "", options.url || options.sample ? address(options.operation, options.api) : location.pathname);
+  const at = state.mode === "docs" ? entryOf(options.operation, options.api) : { of: description };
+  const to = options.url || options.sample ? address(options.operation, options.api) : location.pathname;
+  if (options.push) history.pushState(at, "", to);
+  else if (options.back === undefined) history.replaceState(at, "", to);
   renderTree();
   renderEditor();
   schedule(0);
@@ -378,7 +389,7 @@ async function entriesFromDrop(items: DataTransferItemList): Promise<Record<stri
   return readFiles(files, (f) => paths.get(f) ?? f.name);
 }
 
-async function loadSample(name: string, open: Opened = {}) {
+async function loadSample(name: string, open: Opened & { readonly push?: boolean } = {}) {
   const res = await fetch(new URL(`../../../samples/${name}.json`, import.meta.url));
   if (!res.ok) return toast(`Couldn't load the ${name} sample (HTTP ${res.status})`);
   const files = (await res.json()) as Record<string, string>;
@@ -1171,22 +1182,35 @@ document.addEventListener("drop", async (e) => {
 function switchTo(mode: State["mode"]) {
   if (mode === state.mode) return;
   setMode(mode);
-  const at = mode === "docs" ? { docs: true, operation: docsView.operation, api: docsView.chosen } : null;
+  const at = mode === "docs" ? entryOf(docsView.operation, docsView.chosen) : { of: description };
   if (mode === "docs") history.pushState(at, "", address());
   else history.replaceState(at, "", address());
 }
 /** The docs of the operation at the cursor. Elsewhere, the docs as they were. */
 el.toDocs.addEventListener("click", async () => {
+  // The line is one of the text as it is now
+  if (state.edited) {
+    clearTimeout(timer);
+    await runCheck();
+  }
   const line = el.text.value.slice(0, el.text.selectionStart).split("\n").length;
   const found = state.selected === undefined ? undefined : await docsAsk<{ api: string; operation: string } | undefined>({ at: { path: state.selected, line } }).catch(() => undefined);
   if (found === undefined) return switchTo("docs");
   docsOld = false; // `show` asks for the newest
   setMode("docs");
+  const several = (state.output?.apis.filter((a) => a.format === "openapi").length ?? 0) > 1;
+  history.pushState(entryOf(found.operation, found.api), "", address(found.operation, several ? found.api : undefined));
   await docsView.show(found.operation, found.api);
-  history.pushState({ docs: true, ...found }, "", address());
 });
 window.addEventListener("popstate", (e) => {
-  const at = e.state as ({ docs?: boolean } & Opened) | null;
+  const at = e.state as ({ docs?: boolean; of?: string } & Opened) | null;
+  if (at?.of !== undefined && at.of !== description) {
+    const was = before.get(at.of);
+    // From before a reload: the address says what it was
+    if (was === undefined) return location.reload();
+    if ((state.mode === "docs") !== (at.docs === true)) setMode(at.docs === true ? "docs" : "check");
+    return load(was.files, { ...was, ...openedOf(at.operation, at.api), back: at.of });
+  }
   if (at?.docs !== true) {
     if (state.mode === "docs") setMode("check");
     return;
@@ -1245,7 +1269,7 @@ el.version.textContent = `Engine ${VERSION}`;
       if (data.old) setOld({ files: data.old.files ?? {}, ...(data.old.url ? { url: data.old.url } : {}) }, data.old.name ?? "the old version");
       if (data.docs) setMode("docs");
       load(data.files ?? {}, { ...(data.selected ? { select: data.selected } : {}), ...openedOf(data.docs?.operation, data.docs?.api) });
-      history.replaceState(data.docs ? { docs: true, ...openedOf(data.docs.operation, data.docs.api) } : null, "", location.pathname + hash);
+      history.replaceState(history.state, "", location.pathname + hash);
       return;
     } catch {
       toast("That share link is damaged; loaded a sample instead");
@@ -1256,7 +1280,6 @@ el.version.textContent = `Engine ${VERSION}`;
   const open = openedOf(params.get("op"), params.get("api"));
   if (params.get("view") === "docs") {
     setMode("docs");
-    history.replaceState({ docs: true, ...open }, "");
   }
   if (url) return void loadUrl(url, open);
   // ?sample=changes, for links from elsewhere
