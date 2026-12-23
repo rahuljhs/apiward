@@ -24,8 +24,8 @@ export interface OpenApiGraph extends ApiGraph {
   readonly bySelf: ReadonlyMap<string, Document>;
   /** The loaded document that a reference's URI part names, if any. */
   documentFor(from: Document, uriPart: string): Document | undefined;
-  /** Every schema with this `$dynamicAnchor`: a `$dynamicRef` can lead to each of them (OAS 3.1). */
-  dynamicAnchors(name: string): readonly Target[];
+  /** Every schema with this `$dynamicAnchor`: a `$dynamicRef` can lead to each of them. Undefined before OAS 3.1, which has none. */
+  dynamicAnchors(name: string): readonly Target[] | undefined;
 }
 
 export function isOpenApiGraph(graph: ApiGraph): graph is OpenApiGraph {
@@ -110,9 +110,9 @@ interface Anchors {
   readonly dynamic: ReadonlyMap<string, readonly Target[]>;
 }
 
-/** Keys whose value is data, unless it is the name of a property or a component. */
+/** Keys whose value is data, unless they are names, such as the `default` response. */
 const DATA = new Set(["enum", "const", "default", "example", "examples"]);
-const NAMES = new Set(["properties", "patternProperties", "dependentSchemas", "$defs", "definitions", "schemas"]);
+const NAMES = new Set(["properties", "patternProperties", "dependentSchemas", "$defs", "definitions", "schemas", "responses", "headers", "parameters", "requestBodies", "callbacks", "pathItems", "mediaTypes", "content", "encoding"]);
 
 /** The names that schemas of a document give themselves. The first one counts. */
 function anchorsOf(doc: Document): Anchors {
@@ -134,7 +134,9 @@ function anchorsOf(doc: Document): Anchors {
       for (const key of names ? [] : ["$anchor", "$dynamicAnchor"]) {
         const name = get(node, key);
         if (!isString(name)) continue;
-        const target = { doc, node, pointer: pointerOf(step) };
+        const place = step;
+        // Made when it is asked for: thousands of anchors can be deep inside
+        const target: Target = { doc, node, get pointer() { return pointerOf(place); } };
         if (!named.has(name.value)) named.set(name.value, target);
         if (key === "$anchor") continue;
         const others = dynamic.get(name.value);
@@ -316,8 +318,9 @@ export async function assemble(
       return node === undefined ? undefined : { doc, node, pointer };
     },
     dynamicAnchors(name) {
+      if (!withAnchors) return undefined;
       let known = dynamic.get(name);
-      if (known === undefined) dynamic.set(name, (known = withAnchors ? [...documents.values()].flatMap((doc) => anchorsIn(doc).dynamic.get(name) ?? []) : []));
+      if (known === undefined) dynamic.set(name, (known = [...documents.values()].flatMap((doc) => anchorsIn(doc).dynamic.get(name) ?? [])));
       return known;
     },
   };

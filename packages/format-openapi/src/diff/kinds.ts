@@ -31,6 +31,7 @@ export const OPENAPI_CHANGE_KINDS: readonly ChangeKind[] = [
   k("operation-id-changed", "risky", "An operationId changed", "Generated SDKs name methods after operationIds; regenerating renames them."),
   k("path-parameter-renamed", "safe", "A path parameter was renamed (same position)", "The URL clients send is unchanged."),
 
+  k("deprecated-callback-removed", "risky", "A deprecated callback was removed from an operation", "Clients were warned, but any that still wait for its requests won't get them."),
   k("callback-removed", "breaking", "A callback was removed from an operation", "Clients stop receiving the requests they wait for."),
   k("callback-added", "safe", "A callback was added to an operation", "Existing clients are unaffected."),
   k("payload-removed", "breaking", "The payload of a webhook or callback was removed", "Subscribers get a request without the data they read."),

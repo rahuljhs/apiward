@@ -6,6 +6,7 @@ export const INSTEAD: Readonly<Record<string, string>> = {
   "operation-removed": "Keep it, mark it `deprecated: true` and say what replaces it. Remove it when nobody calls it any more, or in a new major version.",
   "deprecated-operation-removed": "Check that nobody calls it any more. Until then, keep it and announce the date.",
   "webhook-removed": "Keep sending it, mark it deprecated and tell subscribers when it stops.",
+  "deprecated-callback-removed": "Check that no client needs it any more. Until then, keep sending it and announce the date.",
   "callback-removed": "Keep sending it, mark the operation in it `deprecated: true` and tell clients when it stops.",
   "payload-removed": "Keep sending the data, and describe its fields as deprecated.",
   "server-removed": "Keep the old address working, for example with a redirect, and list both until clients have moved.",

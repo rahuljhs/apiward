@@ -200,7 +200,7 @@ Found by comparing the project's config with the base revision's. Allowed when t
 |---|---|---|---|---|
 | `api-removed` | breaking | An API was removed from the project | Nothing checks or publishes this contract any more, so its clients can lose every operation at once. | Set `status: retired` on the API and merge that first. Remove it later, when nobody uses it any more. |
 
-## OpenAPI breaking-change kinds (88)
+## OpenAPI breaking-change kinds (89)
 
 Directions: `input` is data clients send (requests), `output` is data clients receive (responses). Inputs may widen but not narrow; outputs may grow but not shrink.
 
@@ -214,6 +214,7 @@ Directions: `input` is data clients send (requests), `output` is data clients re
 | `constraint-loosened` | input: safe, output: breaking, both: breaking | A validation constraint got looser | Responses may contain values outside the old limits that clients don't handle. | Keep responses within the old limits, or put the larger values in a new property. |
 | `constraint-tightened` | input: breaking, output: safe, both: breaking | A validation constraint got stricter (length, range, items, uniqueItems, multipleOf) | Requests valid before may now be rejected. | Keep accepting what was valid, and adjust it on the server, for example by using the highest value allowed. |
 | `default-changed` | input: risky, output: safe, both: risky | A default value changed | Requests that omit the value now get different behaviour. | Keep the old default. Clients that want the new behaviour can send the value themselves. |
+| `deprecated-callback-removed` | risky | A deprecated callback was removed from an operation | Clients were warned, but any that still wait for its requests won't get them. | Check that no client needs it any more. Until then, keep sending it and announce the date. |
 | `deprecated-operation-removed` | risky | A deprecated operation was removed | Clients were warned, but any that still call it will fail. | Check that nobody calls it any more. Until then, keep it and announce the date. |
 | `deprecated-property-removed` | risky | A deprecated property was removed | Clients were warned, but any that still use it will break. | Check that clients no longer use it. Until then, keep it and announce the date. |
 | `discriminator-changed` | risky | A discriminator changed | Clients choose variants by the discriminator property and mapping. | Keep the old property and its values, and add the new ones next to them. |

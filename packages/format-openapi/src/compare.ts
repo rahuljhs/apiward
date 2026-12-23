@@ -1,4 +1,5 @@
 import { diffApis, get, type ApiGraph, type Change, type Document, type Node } from "@apiward/engine";
+import { gatewayChangeCatalog } from "./diff/catalog.ts";
 import { derefPure } from "./diff/schema.ts";
 import { openapiPack } from "./pack.ts";
 import { operationsOf } from "./types.ts";
@@ -41,7 +42,7 @@ export function compareWithGateway(backend: ApiGraph, gateway: ApiGraph, given: 
   const backendPrefix = given.backendPrefix ?? found.backendPrefix ?? "";
   const g = withoutPrefix(gateway, gatewayPrefix, given.gatewayPrefix !== undefined);
   const b = withoutPrefix(backend, backendPrefix, false);
-  const result = diffApis(g.graph, b.graph, openapiPack, given.root !== undefined ? { root: given.root } : {});
+  const result = diffApis(g.graph, b.graph, { ...openapiPack, diff: gatewayChangeCatalog }, given.root !== undefined ? { root: given.root } : {});
   const { toolErrors } = result;
   const changes = result.changes.map((c) => ({ ...c, ...(c.before !== undefined ? { before: g.place(c.before) } : {}), ...(c.after !== undefined ? { after: b.place(c.after) } : {}) }));
   const of = (...kinds: string[]) => changes.filter((c) => kinds.includes(c.kind));
@@ -63,7 +64,7 @@ export function compareWithGateway(backend: ApiGraph, gateway: ApiGraph, given: 
     shared: read ? operations(g.graph) - removed.length : 0,
     withoutBackend: placed(removed, "before", g),
     notPublished: placed(added, "after", b),
-    differences: changes.filter((c) => !apart.has(c) && !IRRELEVANT.has(c.kind) && !/^(?:webhook|callback|payload)-/.test(c.kind)),
+    differences: changes.filter((c) => !apart.has(c) && !IRRELEVANT.has(c.kind)),
     security,
     outside: g.outside,
     problems: toolErrors.map((e) => e.replace("the base revision", "the gateway's description").replace("the new revision", "the backend's description")),

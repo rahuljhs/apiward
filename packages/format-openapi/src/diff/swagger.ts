@@ -175,14 +175,21 @@ class Converter {
   }
 
   /** As `apiward upgrade` writes them. */
-  private servers(root: Located): Node | undefined {
+  private servers(root: Located, op?: Located): Node | undefined {
     const host = getString(root.node, "host");
     const base = getString(root.node, "basePath") ?? "";
     const path = base === "" || base.startsWith("/") ? base : `/${base}`;
-    const origin = child(root, "host") ?? child(root, "basePath");
+    const list = (at: Located) => {
+      const schemes = child(at, "schemes")?.node;
+      return schemes?.kind === "array" ? schemes.items.flatMap((n) => (n.kind === "scalar" ? [`${String(n.value)}:`] : [])) : [];
+    };
+    const names = list(op ?? root);
+    if (op !== undefined) {
+      const all = list(root);
+      if (names.length === 0 || host === undefined || (names.length === all.length && names.every((n) => all.includes(n)))) return undefined;
+    }
+    const origin = (op && child(op, "schemes")) ?? child(root, "host") ?? child(root, "basePath");
     if (origin === undefined) return undefined;
-    const schemes = child(root, "schemes");
-    const names = schemes?.node.kind === "array" ? schemes.node.items.flatMap((n) => (n.kind === "scalar" ? [`${String(n.value)}:`] : [])) : [];
     const urls = host === undefined ? [path] : (names.length > 0 ? names : [""]).map((scheme) => `${scheme}//${host}${path}`);
     return this.list(origin, urls.map((url) => this.object(origin, [["url", this.scalar(origin, url)]])));
   }
@@ -211,6 +218,7 @@ class Converter {
       ["operationId", this.keep(child(op, "operationId"))],
       ["deprecated", this.keep(child(op, "deprecated"))],
       ["security", this.keep(child(op, "security"))],
+      ["servers", this.servers({ doc: this.entry, pointer: [], node: this.entry.root }, op)],
       ["parameters", this.parameterList(op, own)],
       ["requestBody", this.requestBody(op, own, shared)],
       ["responses", this.entries(child(op, "responses"), (l, key) => (key.startsWith("x-") ? undefined : this.response(l, op)))],

@@ -32,11 +32,11 @@ Direction matters. **Requests** may accept more than before, and **responses** m
 | Enum value removed | breaking | safe |
 | Property removed from an object with `additionalProperties: false` | breaking | breaking or risky |
 
-**Callbacks and webhooks** are requests that the API sends, so what clients receive is their body. Removing one, or its body, is breaking.
+**Callbacks and webhooks** are requests that the API sends, so what clients receive is their body. Removing one, or its body, is breaking. If it was marked `deprecated: true` before, removing it is risky.
 
-**Servers:** when an address is removed or changed (`/v1` to `/v2`), that is risky and not breaking: the old one can still work, for example with a redirect, and a description can't say that.
+**Servers:** when an address is removed or changed (`/v1` to `/v2`), that is risky and not breaking: the old one can still work, for example with a redirect, and a description can't say that. Variables count with their default and with each value in their `enum`.
 
-The [reference](reference.md#openapi-breaking-change-kinds-88) lists every kind of change, for OpenAPI and GraphQL.
+The [reference](reference.md#openapi-breaking-change-kinds-89) lists every kind of change, for OpenAPI and GraphQL.
 
 An API can be split into several files. Moving a part to another file, or renaming a file together with the references to it, isn't a change. When a `$ref` no longer leads anywhere, nobody can tell what changed behind it, so that is reported as breaking (`reference-lost`). One that was broken before too is listed once as risky (`reference-unresolved`) when anything in the files changed, because what is behind it wasn't compared. A remote file that isn't loaded is only mentioned when its address changes.
 

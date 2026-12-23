@@ -16,7 +16,7 @@ import {
 import { isUnchecked, splitRef } from "../assemble.ts";
 import { operationsOf } from "../types.ts";
 import { OPENAPI_CHANGE_KINDS } from "./kinds.ts";
-import { derefPure, json, lostRef, plainProperties, propertiesOf, SchemaDiffer, shapeOf, typesAt, type Dir, type SchemaChange } from "./schema.ts";
+import { canHaveText, derefPure, json, lostRef, plainProperties, propertiesOf, SchemaDiffer, shapeOf, typesAt, type Dir, type SchemaChange } from "./schema.ts";
 import { asOpenApi3, UNKNOWN_MEDIA_TYPE } from "./swagger.ts";
 
 /** Media type without parameters, lower-cased: "application/json; charset=utf-8" → "application/json". */
@@ -25,23 +25,36 @@ function essence(mediaType: string): string {
 }
 
 /** OpenAPI change catalog: what changed between two revisions of one API. */
-export const openapiChangeCatalog: ChangeCatalog = {
-  kinds: OPENAPI_CHANGE_KINDS,
-  diff: (input) => {
+export const openapiChangeCatalog: ChangeCatalog = catalog(true);
+/** Without the requests that the API sends, in webhooks and callbacks: they don't go through a gateway. */
+export const gatewayChangeCatalog: ChangeCatalog = catalog(false);
+
+function catalog(sends: boolean): ChangeCatalog {
+  const diff: ChangeCatalog["diff"] = (input) => {
     const before = input.beforeVersion === "2.0" ? asOpenApi3(input.before) : undefined;
     const after = input.afterVersion === "2.0" ? asOpenApi3(input.after) : undefined;
-    const changes = new OpenApiDiff({ ...input, before: before?.graph ?? input.before, after: after?.graph ?? input.after }).run();
+    const changes = new OpenApiDiff({ ...input, before: before?.graph ?? input.before, after: after?.graph ?? input.after }, sends).run();
     if (before === undefined && after === undefined) return changes;
     return changes.map((c) => ({
       ...c,
       ...(c.before && before && { before: before.origin(c.before) }),
       ...(c.after && after && { after: after.origin(c.after) }),
     }));
-  },
-};
+  };
+  return { kinds: OPENAPI_CHANGE_KINDS, diff };
+}
 
 /** The scopes that one security requirement needs, by scheme. */
 type Scopes = ReadonlyMap<string, ReadonlySet<string>>;
+/** The requests of a callback. */
+interface Requests {
+  readonly list: readonly { readonly key: string; readonly expression: string; readonly deprecated: boolean; readonly loc: Located }[];
+  readonly expressions: ReadonlySet<string>;
+  /** Path items that can't be followed, by their expression. */
+  readonly lost: ReadonlyMap<string, NonNullable<ReturnType<typeof lostRef>>>;
+}
+/** An address with its variables filled in isn't longer. */
+const LONGEST_ADDRESS = 10_000;
 /** Security requirements, servers and callbacks to look at for all operations together: each can have those that all others share. */
 const MOST_SHARED = 1_000_000;
 /** A callback's request counts as so many: its payload is compared too. */
@@ -94,8 +107,10 @@ class OpenApiDiff {
   /** One of the two is a Swagger 2.0 document, and the other one isn't. */
   private readonly fromSwagger: boolean;
   private readonly out: RawChange[] = [];
+  private readonly sends: boolean;
 
-  constructor(input: DiffInput) {
+  constructor(input: DiffInput, sends: boolean) {
+    this.sends = sends;
     this.before = input.before;
     this.after = input.after;
     this.fromSwagger = (input.beforeVersion === "2.0") !== (input.afterVersion === "2.0");
@@ -106,8 +121,8 @@ class OpenApiDiff {
     const b = this.before.entry;
     const a = this.after.entry;
     if (b === undefined || a === undefined) return [];
-    const bOps = [...this.operations(this.before, "paths"), ...this.operations(this.before, "webhooks")];
-    const aOps = [...this.operations(this.after, "paths"), ...this.operations(this.after, "webhooks")];
+    const operations = (graph: ApiGraph) => [...this.operations(graph, "paths"), ...(this.sends ? this.operations(graph, "webhooks") : [])];
+    const [bOps, aOps] = [operations(this.before), operations(this.after)];
     const m = matchBy(bOps, aOps, (o) => `${o.method} ${o.key}`);
     const lostBefore = this.lostPaths(this.before);
     const lostAfter = this.lostPaths(this.after);
@@ -132,7 +147,9 @@ class OpenApiDiff {
       if (lostBefore.has(op.key)) continue;
       this.push({ kind: op.webhook ? "webhook-added" : "operation-added", direction: "none", message: `${label(op)} was added`, subject: subjectOf(op), group: label(op), after: op.loc });
     }
-    this.servers(b, a);
+    // Operations with servers of their own are compared one by one
+    const called = m.matched.filter(([x]) => !x.webhook);
+    if (called.length === 0 || called.some(([x, y]) => this.ownAddresses(x) === undefined && this.ownAddresses(y) === undefined)) this.servers(b, a);
     for (const [key, { template, at }] of lostBefore) {
       const is = lostAfter.get(key);
       if (is !== undefined) this.unresolved(at.loc, is.at.loc, template);
@@ -171,7 +188,7 @@ class OpenApiDiff {
     const key = `${a.doc.uri} ${is}`;
     if (this.told.has(key)) return;
     this.told.add(key);
-    this.push({ kind: "reference-unresolved", direction: "none", message: `What is behind the $ref "${is}" wasn't compared: it can't be followed in either version`, subject: is, ...(group !== undefined ? { group } : {}), before: b, after: a });
+    this.push({ kind: "reference-unresolved", direction: "none", message: `What is behind the ${String(a.pointer.at(-1))} "${is}" wasn't compared: it can't be followed in either version`, subject: is, ...(group !== undefined ? { group } : {}), before: b, after: a });
   }
 
   // -------------------------------------------------------------------------
@@ -185,10 +202,12 @@ class OpenApiDiff {
     if (known === undefined) {
       this.addressesOf.set(list, (known = new Map()));
       for (const [i, item] of list.items.entries()) {
-        const url = getString(item, "url");
-        // Host names are the same in capitals; a slash at the end makes no difference
-        const key = url?.replace(/^(?:[a-z][a-z\d+.-]*:)?\/\/[^/{}]+/i, (host) => host.toLowerCase());
-        if (key !== undefined) known.set(key.endsWith("/") ? key.slice(0, -1) : key, loc(owner, ["servers", i], item));
+        for (const url of this.filled(item)) {
+          // Host names are the same in capitals; a slash at the end makes no difference
+          const key = url.replace(/^(?:[a-z][a-z\d+.-]*:)?\/\/[^/{}]+/i, (host) => host.toLowerCase());
+          const address = key.endsWith("/") ? key.slice(0, -1) : key;
+          if (!known.has(address)) known.set(address, loc(owner, ["servers", i], item));
+        }
       }
     }
     return known;
@@ -196,13 +215,43 @@ class OpenApiDiff {
 
   private readonly addressesOf = new WeakMap<Node, Map<string, Located>>();
 
+  /** The URL of a server with the defaults of its variables, and with each other value that one of them can have. */
+  private filled(server: Node): string[] {
+    const url = getString(server, "url");
+    if (url === undefined) return [];
+    const variables = get(server, "variables");
+    if (variables === undefined || !url.includes("{")) return [url];
+    const parts = url.split(/\{([^{}]*)\}/); // names at odd places
+    const text = (n: Node | undefined) => (n?.kind === "scalar" && n.value !== null ? String(n.value) : undefined);
+    const names = new Set(parts.filter((_, i) => i % 2 === 1));
+    const defaults = new Map([...names].map((name) => [name, text(get(get(variables, name), "default")) ?? `{${name}}`]));
+    const out: string[] = [];
+    const add = (name?: string, value?: string) => {
+      this.count(parts.length, "servers");
+      const all = parts.map((p, i) => (i % 2 === 0 ? p : p === name ? (value as string) : (defaults.get(p) as string)));
+      if (all.reduce((n, p) => n + p.length, 0) <= LONGEST_ADDRESS) out.push(all.join(""));
+    };
+    add();
+    for (const name of names) {
+      const values = get(get(variables, name), "enum");
+      for (const v of values?.kind === "array" ? values.items : []) {
+        const value = text(v);
+        if (value !== undefined && value !== defaults.get(name)) add(name, value);
+      }
+    }
+    return out.length > 0 ? out : [url];
+  }
+
+  private ownAddresses({ loc: at, pathItem }: Operation): Map<string, Located> | undefined {
+    return this.addresses(at) ?? this.addresses(pathItem);
+  }
+
   private servers(b: Located | Document, a: Located | Document, op?: { readonly was: Operation; readonly is: Operation; readonly group: string; readonly subject: string }): void {
     const root = (l: Located | Document): Located => ("root" in l ? { doc: l, pointer: [], node: l.root } : l);
     const [wasRoot, isRoot] = [this.addresses(root(b)), this.addresses(root(a))];
     let [was, is] = [wasRoot, isRoot];
     if (op !== undefined) {
-      const own = ({ loc: at, pathItem }: Operation) => this.addresses(at) ?? this.addresses(pathItem);
-      const [x, y] = [own(op.was), own(op.is)];
+      const [x, y] = [this.ownAddresses(op.was), this.ownAddresses(op.is)];
       if (x === undefined && y === undefined) return; // compared for the whole API
       [was, is] = [x ?? wasRoot, y ?? isRoot];
       if (was !== undefined && is !== undefined && was === wasRoot && is === isRoot) return;
@@ -239,32 +288,60 @@ class OpenApiDiff {
   /** Callbacks without a change, so that thousands of operations can share one. */
   private readonly sameCallbacks = new PairMemo<true>();
 
+  private readonly requestsOf = new WeakMap<Node, Requests>();
+
+  private requests(graph: ApiGraph, callback: Located): Requests {
+    let known = this.requestsOf.get(callback.node);
+    if (known === undefined) {
+      const list: Requests["list"][number][] = [];
+      const lost = new Map<string, NonNullable<ReturnType<typeof lostRef>>>();
+      for (const e of callback.node.kind === "object" ? callback.node.entries : []) {
+        if (e.key.startsWith("x-") || e.key === "$ref") continue;
+        const item = derefPure(graph, loc(callback, [e.key], e.value));
+        const at = lostRef(graph, item);
+        if (at !== undefined) lost.set(e.key, at);
+        for (const { method, path, node } of operationsOf(item.node)) {
+          if (node.kind === "object") list.push({ key: `${method} ${e.key}`, expression: e.key, deprecated: isTrue(get(node, "deprecated")), loc: loc(item, path, node) });
+        }
+      }
+      this.requestsOf.set(callback.node, (known = { list, expressions: new Set(list.map((o) => o.expression)), lost }));
+    }
+    return known;
+  }
+
   private callbacks(bo: Operation, ao: Operation, group: string, opSubject: string): void {
     const list = (graph: ApiGraph, op: Located) => {
       const c = get(op.node, "callbacks");
-      return c?.kind === "object" ? c.entries.filter((e) => !e.key.startsWith("x-")).map((e) => ({ name: e.key, loc: derefPure(graph, loc(op, ["callbacks", e.key], e.value)) })) : [];
+      return c?.kind === "object" ? c.entries.map((e) => ({ name: e.key, loc: derefPure(graph, loc(op, ["callbacks", e.key], e.value)) })) : [];
     };
-    const requests = (graph: ApiGraph, callback: Located) =>
-      callback.node.kind !== "object" ? [] : callback.node.entries.flatMap((e) => {
-        if (e.key.startsWith("x-") || e.key === "$ref") return [];
-        const item = derefPure(graph, loc(callback, [e.key], e.value));
-        return operationsOf(item.node).flatMap(({ method, path, node }) => (node.kind === "object" ? [{ key: `${method} ${e.key}`, method, loc: loc(item, path, node) }] : []));
-      });
     const m = matchBy(list(this.before, bo.loc), list(this.after, ao.loc), (c) => c.name);
-    const push = (kind: "callback-removed" | "callback-added", name: string, detail: string, before: Located, after: Located) =>
-      this.push({ kind, direction: "none", message: `Callback "${name}"${detail} was ${kind === "callback-removed" ? "removed from" : "added to"} ${group}`, subject: `${opSubject} callback ${name}`, group, before, after });
-    for (const c of m.removed) push("callback-removed", c.name, "", c.loc, ao.loc);
-    for (const c of m.added) push("callback-added", c.name, "", bo.loc, c.loc);
+    const push = (kind: string, message: string, name: string, before: Located, after: Located) => this.push({ kind, direction: "none", message, subject: `${opSubject} callback ${name}`, group, before, after });
+    const removed = (name: string, detail: string, requests: Requests["list"], before: Located, after: Located) => {
+      const deprecated = requests.length > 0 && requests.every((o) => o.deprecated);
+      push(deprecated ? "deprecated-callback-removed" : "callback-removed", `Callback "${name}"${detail} was removed from ${group}${deprecated ? " (it was deprecated)" : ""}`, name, before, after);
+    };
+    const added = (name: string, detail: string, before: Located, after: Located) => push("callback-added", `Callback "${name}"${detail} was added to ${group}`, name, before, after);
+    for (const c of m.removed) {
+      const { list } = this.requests(this.before, c.loc);
+      this.count(list.length, "callbacks");
+      removed(c.name, "", list, c.loc, ao.loc);
+    }
+    for (const c of m.added) added(c.name, "", bo.loc, c.loc);
     for (const [x, y] of m.matched) {
       const subject = `${opSubject} callback ${y.name}`;
       if (this.sameCallbacks.get(x.loc.node, y.loc.node) === true) continue;
       const before = this.out.length;
       if (this.lost(x.loc, y.loc, "output", `Callback "${y.name}"`, group, subject)) continue;
-      const [was, is] = [requests(this.before, x.loc), requests(this.after, y.loc)];
-      this.count((was.length + is.length) * PAYLOAD_COST, "callbacks");
-      const r = matchBy(was, is, (o) => o.key);
-      for (const o of r.removed) push("callback-removed", y.name, ` (${o.key})`, o.loc, y.loc);
-      for (const o of r.added) push("callback-added", y.name, ` (${o.key})`, x.loc, o.loc);
+      const [was, is] = [this.requests(this.before, x.loc), this.requests(this.after, y.loc)];
+      this.count((was.list.length + is.list.length + is.lost.size) * PAYLOAD_COST, "callbacks");
+      for (const [expression, at] of is.lost) {
+        const had = was.lost.get(expression);
+        if (had !== undefined) this.unresolved(had.loc, at.loc, group);
+        else if (was.expressions.has(expression)) this.push({ kind: "reference-lost", direction: "output", message: `Callback "${y.name}" (${expression}) of ${group} ${at.detail}`, subject, group, before: x.loc, after: at.loc });
+      }
+      const r = matchBy(was.list, is.list, (o) => o.key);
+      for (const o of r.removed) if (!is.lost.has(o.expression)) removed(y.name, ` (${o.key})`, [o], o.loc, y.loc);
+      for (const o of r.added) if (!was.lost.has(o.expression)) added(y.name, ` (${o.key})`, x.loc, o.loc);
       for (const [p, q] of r.matched) this.payload(p.loc, q.loc, "callback", `${group} callback "${y.name}"`, `${subject} ${q.key}`);
       if (this.out.length === before) this.sameCallbacks.set(x.loc.node, y.loc.node, "", true);
     }
@@ -338,7 +415,7 @@ class OpenApiDiff {
     this.parameters(bo, ao, group, subject);
     this.requestBody(bo, ao, group, subject);
     this.responses(bo, ao, group, subject);
-    this.callbacks(bo, ao, group, subject);
+    if (this.sends) this.callbacks(bo, ao, group, subject);
     this.security(bo, ao, group, subject);
   }
 
@@ -405,11 +482,13 @@ class OpenApiDiff {
     const [bps, aps] = this.alignQuery(this.params(this.before, bo), this.params(this.after, ao));
     const m = matchBy(bps, aps, (p) => p.key);
     // A parameter whose `$ref` can't be followed has no name: there is no telling which one it is
-    const lostBefore = this.lostParams(this.before, bo);
-    const lostAfter = this.lostParams(this.after, ao);
-    for (const [i, at] of lostAfter.entries()) {
-      const was = lostBefore[i];
-      if (was !== undefined) this.unresolved(was.loc, at.loc, group);
+    const lost = matchBy(this.lostParams(this.before, bo), this.lostParams(this.after, ao), (at) => String(toValue(at.loc.node)));
+    const [lostBefore, lostAfter] = [lost.removed, lost.added];
+    const became = lostAfter.slice(0, lostBefore.length).map((at, i) => [lostBefore[i] as typeof at, at] as const);
+    for (const [was, is] of [...lost.matched, ...became]) this.unresolved(was.loc, is.loc, group);
+    // Unless it is one of those that are new
+    for (const at of m.added.length > 0 ? [] : lostBefore.slice(lostAfter.length)) {
+      this.push({ kind: "request-parameter-removed", direction: "input", message: `The parameter behind the $ref "${String(toValue(at.loc.node))}" was removed from ${group}`, subject: `${opSubject} parameters`, group, before: at.loc, after: ao.loc });
     }
     if (lostBefore.length === 0) {
       for (const at of lostAfter) this.push({ kind: "reference-lost", direction: "input", message: `A parameter of ${group} ${at.detail}`, subject: `${opSubject} parameters`, group, before: bo.loc, after: at.loc });
@@ -453,7 +532,7 @@ class OpenApiDiff {
         if (was !== undefined && is !== undefined && was.shape === is.shape && was.text !== is.text) {
           this.push({ kind: "request-parameter-style-changed", direction: "input", message: `${cap(desc(ap))} of ${group} is now sent as ${is.text} instead of ${was.text}`, ...sides });
         }
-        if (bp.in === "query" && ap.in === "query" && isTrue(get(bp.loc.node, "allowReserved")) && !isTrue(get(ap.loc.node, "allowReserved")) && typesAt(this.after, as)?.has("string") !== false) {
+        if (bp.in === "query" && ap.in === "query" && isTrue(get(bp.loc.node, "allowReserved")) && !isTrue(get(ap.loc.node, "allowReserved")) && canHaveText(this.after, as)) {
           this.push({ kind: "request-parameter-encoding-changed", direction: "input", message: `${cap(desc(ap))} of ${group} no longer takes reserved characters such as "/" and "?" as they are`, ...sides });
         }
       }
@@ -660,12 +739,28 @@ class OpenApiDiff {
   // -------------------------------------------------------------------------
   // Security
 
+  private readonly alternativesOf = new WeakMap<Node, ReadonlyMap<string, readonly Scopes[]>>();
+  /** Lists without a change, so that thousands of operations can share a long one. */
+  private readonly sameSecurity = new PairMemo<true>();
+
   private security(bo: Operation, ao: Operation, group: string, subject: string): void {
+    const list = (graph: ApiGraph, op: Located) => get(op.node, "security") ?? get(graph.entry?.root, "security");
+    const [bn, an] = [list(this.before, bo.loc), list(this.after, ao.loc)];
+    if (bn !== undefined && an !== undefined && this.sameSecurity.get(bn, an) === true) return;
+    this.count((bn?.kind === "array" ? bn.items.length : 0) + (an?.kind === "array" ? an.items.length : 0), "alternatives under security");
+    const before = this.out.length;
+    this.alternatives(bo, ao, bn, an, group, subject);
+    if (bn !== undefined && an !== undefined && this.out.length === before) this.sameSecurity.set(bn, an, "", true);
+  }
+
+  private alternatives(bo: Operation, ao: Operation, bn: Node | undefined, an: Node | undefined, group: string, subject: string): void {
     /** Requirement alternatives by their scheme names, each with the scopes per scheme. */
-    const reqs = (graph: ApiGraph, op: Located) => {
-      const n = get(op.node, "security") ?? get(graph.entry?.root, "security");
+    const reqs = (graph: ApiGraph, n: Node | undefined): ReadonlyMap<string, readonly Scopes[]> => {
       const out = new Map<string, Scopes[]>();
       if (n?.kind !== "array") return out;
+      const known = this.alternativesOf.get(n);
+      if (known !== undefined) return known;
+      this.alternativesOf.set(n, out);
       for (const r of n.items) {
         if (r.kind !== "object") continue;
         const nameOf = (k: string) => {
@@ -683,8 +778,8 @@ class OpenApiDiff {
       }
       return out;
     };
-    const b = reqs(this.before, bo.loc);
-    const a = reqs(this.after, ao.loc);
+    const b = reqs(this.before, bn);
+    const a = reqs(this.after, an);
     const name = (k: string) => (k === "" ? "anonymous access" : k);
     const sides = { group, before: bo.loc, after: ao.loc };
     if (b.size === 0 && a.size > 0) {
@@ -911,9 +1006,10 @@ function asContent(graph: ApiGraph, p: Param, schema: Located, shape: string | u
   const content = get(p.loc.node, "content");
   const type = content?.kind === "object" ? content.entries[0]?.key : undefined;
   if (type === undefined) return undefined;
-  const media = essence(type);
+  // The name of the media type is never sent
+  const media = essence(type).replace(/^.*[/+]json$/, "application/json");
   // A number is the same in JSON; a text gets quotes
-  const same = shape === "primitive" && (media === "text/plain" || (/[/+]json$/.test(media) && typesAt(graph, schema)?.has("string") === false));
+  const same = shape === "primitive" && (media === "text/plain" || (media === "application/json" && typesAt(graph, schema)?.has("string") === false));
   const name = p.in === "query" || p.in === "cookie" ? `${p.name}=` : "";
   return { shape: shape ?? "", text: same ? `\`${name}a\`` : media };
 }
