@@ -23,6 +23,8 @@ export interface CompileOptions {
   readonly baseUri: string;
   /** Load another schema document by URI (no fragment). Return undefined if unknown. Results are cached per compile. */
   readonly retrieve?: (uri: string) => unknown | undefined;
+  /** Where an `$anchor` is that no schema of the document leads to, such as one under `components` of an OpenAPI document. */
+  readonly anchor?: (uri: string, name: string) => readonly PointerSegment[] | undefined;
   /** Treat `format` as an assertion instead of an annotation. */
   readonly assertFormats?: boolean;
 }
@@ -390,6 +392,14 @@ class Compiler {
     }
     let target: unknown;
     let pointer = "";
+    if (fragment !== "" && !fragment.startsWith("/")) {
+      target = res.anchors.get(fragment);
+      if (target === undefined) {
+        const place = this.options.anchor?.(res.uri, fragment);
+        if (place === undefined) return undefined;
+        fragment = place.map((s) => `/${escapePtr(String(s))}`).join("");
+      }
+    }
     if (fragment === "") target = res.root;
     else if (fragment.startsWith("/")) {
       target = res.root;
@@ -401,9 +411,6 @@ class Compiler {
         if (target === undefined) return undefined;
       }
       pointer = fragment;
-    } else {
-      target = res.anchors.get(fragment);
-      if (target === undefined) return undefined;
     }
     const info = (isObj(target) && this.infos.get(target)) || { resource: res, pointer };
     return { schema: target, info };

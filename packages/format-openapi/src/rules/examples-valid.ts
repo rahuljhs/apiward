@@ -40,9 +40,14 @@ export function examplesValid(family: Family): Rule {
       const docValues = new Map<string, unknown>();
       const validators = new Map<string, CompiledSchema>();
 
+      const documentAt = (uri: string) => ctx.graph.documents.get(uri) ?? (isOpenApiGraph(ctx.graph) ? ctx.graph.bySelf.get(uri) : undefined);
+      const anchor = (uri: string, name: string) => {
+        const doc = documentAt(uri);
+        return doc && ctx.graph.resolve(doc, `#${name}`)?.pointer;
+      };
       const retrieve = (uri: string): unknown => {
         if (!docValues.has(uri)) {
-          const doc = ctx.graph.documents.get(uri) ?? (isOpenApiGraph(ctx.graph) ? ctx.graph.bySelf.get(uri) : undefined);
+          const doc = documentAt(uri);
           docValues.set(uri, doc === undefined ? undefined : family === "2.0" ? asThree(toValue(doc.root)) : toValue(doc.root));
         }
         return docValues.get(uri);
@@ -53,7 +58,7 @@ export function examplesValid(family: Family): Rule {
         const key = `${doc.uri}#${encodePointer(pointer)}`;
         let v = validators.get(key);
         if (v === undefined) {
-          v = compileSchema({ $ref: key }, { dialect, baseUri: "apiward:examples", retrieve });
+          v = compileSchema({ $ref: key }, { dialect, baseUri: "apiward:examples", retrieve, anchor });
           validators.set(key, v);
         }
         return v;
