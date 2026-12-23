@@ -176,6 +176,50 @@ What was typed stays when they switch, and their browser remembers the choice fo
 <apiward-docs src="openapi.yaml" layout="client"></apiward-docs>
 ```
 
+## Versions, or several APIs
+
+Give a list instead of `src`, and readers get a menu to choose from. The first one is shown at first:
+
+```html
+<apiward-docs apis="v2/openapi.yaml v1/openapi.yaml"></apiward-docs>
+```
+
+They are called by what tells their addresses apart, here `v2` and `v1`. In JavaScript you can give them names:
+
+```js
+renderDocs(document.getElementById("docs"), {
+  apis: [
+    { src: "/v2/openapi.yaml", name: "v2" },
+    { src: "/v1/openapi.yaml", name: "v1 (ends in June)" },
+  ],
+});
+```
+
+- Only the one that is shown is loaded, so a long list costs nothing.
+- Who reads an operation and chooses another version stays on that operation. If it isn't there, the overview opens. A version in the path, such as `/v1/pets`, doesn't matter.
+- [Your own pages](#your-own-pages) are the same for all of them.
+- `api` is the name of the one that is shown. Set it to open another one.
+
+For links that name the version too, use this script in [a page of its own](#a-page-of-its-own):
+
+```html
+<script>
+  const docs = document.querySelector("apiward-docs");
+  const names = ["api", "operation", "page"];
+  const open = () => {
+    const at = new URLSearchParams(location.hash.slice(1));
+    for (const name of names) docs[name] = at.get(name);
+  };
+  if (location.hash) open();
+  addEventListener("hashchange", open);
+  docs.addEventListener("apiward-operation", (e) => {
+    location.hash = new URLSearchParams(names.flatMap((name) => (e.detail[name] ? [[name, e.detail[name]]] : [])));
+  });
+</script>
+```
+
+Try it in the [playground](https://rahuljhs.github.io/apiward/?sample=versions&view=docs), with the two versions of a small API.
+
 ## A collection for Postman or Bruno
 
 Below the list, **Export for** saves all operations as a file that [Postman](https://www.postman.com/) or [Bruno](https://www.usebruno.com/) can import. It is made in the browser.
@@ -262,6 +306,8 @@ To publish it on GitHub Pages, set **Settings → Pages** to the branch and fold
 |---|---|---|
 | `src` | `src` | The address of the description, in YAML or JSON |
 | `spec` | (property only) | The description itself, as text or as an object, instead of `src`. It can't refer to other files |
+| `apis` | `apis` | [Several descriptions](#versions-or-several-apis) to choose from, instead of `src` |
+| `api` | `api` | The name of the one to show. It changes when a reader chooses another |
 | `operation` | `operation` | The operation to open, such as `GET /pets/{petId}`. It changes when a reader opens another |
 | `pages` | `pages` | [Your own pages](#your-own-pages) in Markdown |
 | `page` | `page` | The one of them to open, as it is in `pages`, or its title if it is a text. It changes like `operation` |
@@ -272,8 +318,8 @@ To publish it on GitHub Pages, set **Settings → Pages** to the branch and fold
 
 | Event | `detail` |
 |---|---|
-| `apiward-ready` | `title`, and `operations` as a list of names |
-| `apiward-operation` | `operation` or `page`: what a reader opened. Both are `null` for the overview |
+| `apiward-ready` | `title`, `operations` as a list of names, and `api` if there are several |
+| `apiward-operation` | `operation` or `page`: what a reader opened. Both are `null` for the overview. With several descriptions, `api` is the name of the one |
 | `apiward-theme` | `theme`: `light` or `dark`, when a reader changes it with the button. The page around can follow |
 | `apiward-error` | `message`: why the description can't be shown |
 
