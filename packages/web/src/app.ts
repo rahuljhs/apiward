@@ -152,9 +152,17 @@ const mockAsk = ((mock: object) =>
 const mockPanel = new MockPanel(el.mock, mockAsk, {
   show: (place) => focusSpot(place, ""),
   fixes(place) {
-    const all = state.output?.issues ?? [];
-    const index = all.findIndex((i) => i.fixes !== undefined && i.suppressed === undefined && i.path === place.path && (i.pointer === place.pointer || i.pointer.startsWith(`${place.pointer}/`)));
-    return (all[index]?.fixes ?? []).map((title, n) => ({ title, apply: () => void applyFix(index, n) }));
+    // Another problem at the same place would not get an answer
+    const about = /\/(?:ref-resolvable|examples-valid)$/;
+    const issue = state.output?.issues.find((i) => i.fixes !== undefined && i.suppressed === undefined && i.path === place.path && i.pointer === place.pointer && about.test(i.ruleId));
+    return (issue?.fixes ?? []).map((title, n) => ({
+      title,
+      apply() {
+        // After another check, the button is about to be replaced
+        const index = issue === undefined ? -1 : (state.output?.issues.indexOf(issue) ?? -1);
+        if (index !== -1) void applyFix(index, n);
+      },
+    }));
   },
   command(api) {
     const entry = state.output?.configUsed ? "" : (state.output?.apis.find((a) => a.format === "openapi" && (api === undefined || a.id === api))?.entry ?? "");

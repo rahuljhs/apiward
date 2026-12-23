@@ -40,8 +40,6 @@ export class MockPanel {
   private readonly wants = h("select", { class: "select small", id: "mock-wants" });
   /** Set when data is wanted that is made up, and not the example. */
   private made: number | undefined;
-  /** Whether there is an example to go back to. */
-  private given = false;
   private readonly go = h("button", { class: "btn primary", type: "submit", id: "mock-send" }, "Send");
   private readonly result = h("div", { id: "mock-result", role: "status" });
   private readonly note = h("div", { class: "problem err", hidden: "" });
@@ -113,8 +111,10 @@ export class MockPanel {
     const old = this.current;
     const now = all.find((o) => o.api.id === old?.api && o.name === old.name) ?? all[0];
     if (now === undefined) return;
-    if (old !== undefined && now.name !== old.name) {
+    if (old !== undefined && (now.name !== old.name || now.api.id !== old.api)) {
       this.sent = false;
+      this.made = undefined;
+      this.wants.value = "";
       this.result.replaceChildren();
     }
     const option = (o: (typeof all)[number]) => h("option", { value: `${o.api.id}\n${o.operation}`, ...(o.about !== undefined ? { title: o.about } : {}) }, `${o.name.replace(" ", ` ${o.api.base}`)}`);
@@ -229,9 +229,8 @@ export class MockPanel {
     else this.renderAnswer(current.name.split(" ", 1)[0] ?? "", sent);
   }
 
-  private renderAnswer(method: string, { url, answer, mistake, next }: MockSent): void {
+  private renderAnswer(method: string, { url, answer, mistake, next, given }: MockSent): void {
     const { status, headers, body, reason, issues = [], source } = answer;
-    if (this.made === undefined) this.given = source === "example";
     const button = (label: string, title: string, run: () => void) => {
       const b = h("button", { class: "btn small", type: "button", title }, label);
       b.addEventListener("click", run);
@@ -241,27 +240,24 @@ export class MockPanel {
       this.made = made;
       void this.send();
     });
-    const makeUp = next !== undefined && source === "example" && data("Make up data", "Data that fits the schema, instead of the example", next);
-    const from = h(
-      "div",
-      { class: "mock-from small" },
-      h("span", { class: "muted" }, source === "example" ? "An example from the description" : "Made up from the schema"),
-      makeUp || (next !== undefined && data("New data", "Other data that fits the schema", next)),
-      this.made !== undefined && this.given && data("Use the example", "The example from the description", undefined),
-    );
-    const wrong = status === 500 && issues.length > 0;
+    const buttons = [
+      next !== undefined && (source === "generated" ? data("New data", "Other data that fits the schema", next) : data("Make up data", "Data that fits the schema, instead of examples", next)),
+      given && data("Use the example", "What the description has", undefined),
+    ];
+    const from = { example: "An example from the description", "schema-examples": "Made up from the schema and its examples", generated: "Made up from the schema" };
+    const wrong = status === 500 && source !== undefined && issues.length > 0;
     const place = mistake === undefined ? [] : [button(`Show line ${mistake.line}`, `${mistake.path}, line ${mistake.line}`, () => this.page.show(mistake)), ...this.page.fixes(mistake).map((f) => button(`Fix: ${f.title}`, "Change it in the editor. Undo works.", () => f.apply()))];
     const shown = h("pre", { class: "mock-answer", tabindex: "0", "aria-label": "Response body" }, body.length > MOST_SHOWN ? `${body.slice(0, MOST_SHOWN)}\n… (${body.length - MOST_SHOWN} more characters)` : body);
     const headerRows = Object.entries(headers).map(([k, v]) => h("div", {}, h("span", { class: "muted" }, `${k}: `), v));
     this.result.replaceChildren(
       h("div", { class: "mock-line" }, h("span", { class: `badge ${status < 300 ? "b-ok" : status < 400 ? "b-info" : status < 500 ? "b-warn" : "b-err"}` }, String(status)), h("code", {}, `${method} ${url.length > 300 ? `${url.slice(0, 300)}…` : url}`)),
-      ...(wrong ? [h("p", { class: "mock-reason" }, h("strong", {}, "The description has a mistake, so there is no answer."))] : []),
+      // Without a mistake, it is Apiward that can't make data
+      ...(wrong && mistake !== undefined ? [h("p", { class: "mock-reason" }, h("strong", {}, "The description has a mistake, so there is no answer."))] : []),
       ...(reason !== undefined ? [h("p", { class: "mock-reason" }, `${reason.charAt(0).toUpperCase()}${reason.slice(1)}${issues.length > 0 ? ":" : "."}`)] : []),
       ...(issues.length > 0 ? [h("ul", { class: "mock-issues" }, ...issues.map((i) => h("li", {}, i.message)))] : []),
-      ...(wrong && (place.length > 0 || makeUp !== false) ? [h("div", { class: "mock-from" }, ...place, makeUp)] : []),
-      ...(source !== undefined && !wrong ? [from] : []),
+      ...(source !== undefined ? [h("div", { class: `mock-from${wrong ? "" : " small"}` }, ...(wrong ? place : [h("span", { class: "muted" }, from[source])]), ...buttons)] : []),
       ...(headerRows.length > 0 ? [h("details", { class: "small mono" }, h("summary", {}, `${headerRows.length} header${headerRows.length === 1 ? "" : "s"}`), ...headerRows)] : []),
-// The problems are listed above already
+      // The problems are listed above already
       body === "" ? h("p", { class: "muted small" }, "No body") : issues.length > 0 ? h("details", { class: "small" }, h("summary", {}, "Body of the answer"), shown) : shown,
     );
   }

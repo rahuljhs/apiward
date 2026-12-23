@@ -10,6 +10,9 @@ export interface MockedApi {
   readonly operations: readonly { readonly method: string; readonly path: string; readonly about?: string }[];
 }
 
+/** A 500 can also be what was asked for. */
+const works = (answer: MockAnswer) => answer.source !== undefined && answer.issues === undefined;
+
 /** Some schemas allow only a few values, which come again. */
 const TRIES = [1, 2, 3, 4, 5, 6, 7, 8];
 
@@ -43,6 +46,8 @@ export interface MockSent {
   readonly mistake?: Mistake;
   /** What to set `made` to for data that is not the same as this. Without it, there is none. */
   readonly next?: number;
+  /** This is made up, and without `made` there would be an example. */
+  readonly given: boolean;
 }
 
 /** Mocks of the APIs that were checked. `fetched` are the files that the check has already loaded. */
@@ -89,9 +94,11 @@ export async function prepareMocks(input: RunInput, apis: readonly ApiSummary[],
       const { mistake, ...answer } = ask(prefer.made);
       const next = answer.source === undefined ? undefined : TRIES.map((n) => (prefer.made ?? 1) + n).find((made) => {
         const other = ask(made);
-        return other.source === "generated" && other.status < 500 && other.body !== answer.body;
+        return other.source === "generated" && works(other) && other.body !== answer.body;
       });
-      return { url: `${mock.bases[0] ?? ""}${request.path}${request.query === "" ? "" : `?${request.query}`}`, answer, ...placeOf(graphs.get(api), mistake), ...(next !== undefined ? { next } : {}) };
+      const usual = prefer.made === undefined ? undefined : ask(undefined);
+      const given = usual !== undefined && works(usual) && usual.source !== "generated";
+      return { url: `${mock.bases[0] ?? ""}${request.path}${request.query === "" ? "" : `?${request.query}`}`, answer, ...placeOf(graphs.get(api), mistake), ...(next !== undefined ? { next } : {}), given };
     },
   };
 }

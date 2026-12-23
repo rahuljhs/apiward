@@ -228,6 +228,28 @@ try {
   await button("Use the example");
   await waitFor("document.querySelector('.mock-answer')?.textContent.includes('MUG-RED')", "the example again");
   expect(true, "changes between the example and made-up data");
+  // What was chosen for one operation isn't for the one that takes its place
+  await button("Make up data");
+  await waitFor("[...document.querySelectorAll('#mock-result button')].some(b => b.textContent === 'Use the example')", "made-up data");
+  const two = (first: string) => `openapi: 3.1.0
+info: { title: A, version: "1" }
+paths:
+  /b: { get: { responses: { "200": { description: OK, content: { application/json: { schema: { type: string }, example: Rex } } } } } }
+  ${first}: { get: { responses: { "200": { description: OK, content: { application/json: { schema: { type: string } } } } } } }
+`;
+  await sampleOf("petstore");
+  await type("#text", two("/a"));
+  await waitFor("document.querySelectorAll('#mock-operation option').length === 2 && document.querySelector('.mock-fields').dataset.of === 'GET /b'", "two operations");
+  await pick("GET /a");
+  await sendIt();
+  await waitFor("document.querySelector('.mock-answer')", "made-up text");
+  await button("New data");
+  await type("#text", two("/c"));
+  await waitFor("document.querySelector('.mock-fields').dataset.of === 'GET /b' && document.getElementById('mock-result').textContent === ''", "the other operation");
+  await sendIt();
+  await waitFor("document.querySelector('.mock-answer')", "its answer");
+  expect(/Rex/.test(await shownBody()), "an operation that takes the place of another starts with its example");
+  await sampleOf("petstore");
   // An edit of the description changes the answer, and what was typed stays
   const spec = `openapi: 3.1.0
 info: { title: A, version: "1" }
