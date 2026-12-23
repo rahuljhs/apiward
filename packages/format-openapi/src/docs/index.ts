@@ -40,6 +40,9 @@ class Docs implements ApiDocs {
     const { root } = places;
     const info = places.at(root, "info");
     const schemes = this.family === "2.0" ? places.entries(root, "securityDefinitions") : places.entries(places.at(root, "components"), "securitySchemes");
+    const [contact, license, more] = [places.at(info, "contact"), places.at(info, "license"), places.at(root, "externalDocs")];
+    const [name, url] = [text(license, "name"), text(more, "url")];
+    const asked = { ...optional("name", text(contact, "name")), ...optional("url", text(contact, "url")), ...optional("email", text(contact, "email")) };
     return {
       title: text(info, "title") ?? "",
       ...optional("version", written(info, "version")),
@@ -49,6 +52,10 @@ class Docs implements ApiDocs {
       security: schemes.map(([name, scheme]) => ({ name, how: howOf(scheme), ...optional("about", text(scheme, "description")) })),
       groups: this.groups(),
       operations: this.found.map((f) => f.entry),
+      ...(Object.keys(asked).length > 0 ? { contact: asked } : {}),
+      ...(name !== undefined ? { license: { name, ...optional("url", text(license, "url")) } } : {}),
+      ...optional("terms", text(info, "termsOfService")),
+      ...(url !== undefined ? { more: { url, ...optional("about", text(more, "description")) } } : {}),
     };
   }
 

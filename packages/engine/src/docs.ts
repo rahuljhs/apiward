@@ -13,6 +13,11 @@ export interface DocsOverview {
   readonly security: readonly { readonly name: string; readonly how: string; readonly about?: string }[];
   readonly groups: readonly DocsGroup[];
   readonly operations: readonly DocsEntry[];
+  /** Whom to ask, and what is allowed. Addresses are as they are written, and can be anything. */
+  readonly contact?: { readonly name?: string; readonly url?: string; readonly email?: string };
+  readonly license?: { readonly name: string; readonly url?: string };
+  readonly terms?: string;
+  readonly more?: { readonly url: string; readonly about?: string };
 }
 
 export interface DocsGroup {

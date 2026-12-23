@@ -187,7 +187,7 @@ const docsSource: DocsSource = {
   mock: mockAsk,
 };
 /** Well-made descriptions, to try the docs with. */
-const examples = [["coffee", "Coffee shop"], ["trains", "Trains"], ["versions", "v1 and v2"]].map(([name = "", label = ""]) => {
+const examples = [["coffee", "Coffee"], ["trains", "Trains"], ["versions", "v1, v2"]].map(([name = "", label = ""]) => {
   const button = h("button", { class: "btn small", type: "button", "data-example": name, "aria-pressed": "false" }, label);
   button.addEventListener("click", () => void loadSample(name, { push: true }));
   return button;
@@ -1225,8 +1225,10 @@ const THEMES = { auto: "◐ Auto", light: "☀ Light", dark: "☾ Dark" };
 type Theme = keyof typeof THEMES;
 function setTheme(theme: Theme) {
   document.documentElement.dataset["theme"] = theme;
-  el.theme.textContent = THEMES[theme];
+  const [icon = "", name = ""] = THEMES[theme].split(" ");
+  el.theme.replaceChildren(icon, h("span", { class: "label" }, ` ${name}`));
   el.theme.title = `Colours: ${theme === "auto" ? "as your system has them" : theme}`;
+  el.theme.setAttribute("aria-label", el.theme.title);
 }
 const stored = (value?: Theme): string | null => {
   try {

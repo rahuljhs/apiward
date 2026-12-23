@@ -18,7 +18,7 @@ buildDocs(OUT);
 
 const HOSTILE = {
   openapi: "3.1.0",
-  info: { title: "<img src=x onerror=alert(1)>", version: "1", description: "<script>window.hacked = 1</script> [a](javascript:window.hacked=1) ![p](https://example.com/track.png) **bold**" },
+  info: { title: "<img src=x onerror=alert(1)>", version: "1", description: "<script>window.hacked = 1</script> [a](javascript:window.hacked=1) ![p](https://example.com/track.png) **bold**", contact: { name: "Us", url: "javascript:window.hacked=1", email: "us@a.test?bcc=x@a.test" }, license: { name: "MIT", url: "https://a.test/mit" }, termsOfService: "javascript:window.hacked=1" },
   paths: { "/a": { get: { summary: "<b>A</b>", description: "<img src=x onerror=window.hacked=1>", responses: { "200": { description: "OK", content: { "application/json": { schema: { $ref: "#/components/schemas/Node" } } } } } } } },
   components: { schemas: { Node: { type: "object", properties: { name: { type: "string", description: "<svg onload=window.hacked=1>" }, next: { $ref: "#/components/schemas/Node" } } } } },
 };
@@ -130,6 +130,8 @@ try {
   expect(true, "takes what was set before the script came");
   await evaluate(`(() => { const s = ${root}.querySelector('input[type=search]'); s.value = 'a'; s.dispatchEvent(new Event('input')); docs.operation = null; })()`);
   await waitFor(`${heading} === ${JSON.stringify(HOSTILE.info.title)}`, "the first page");
+  const about = await evaluate<string>(`[...${root}.querySelectorAll('.article li')].map((li) => li.textContent + ' ' + [...li.querySelectorAll('a')].map((a) => a.getAttribute('href'))).join(' | ')`);
+  expect(about === "Contact: Us, us@a.test?bcc=x@a.test mailto:us@a.test%3Fbcc%3Dx%40a.test | Licence: MIT https://a.test/mit | Terms of service: javascript:window.hacked=1 ", "says whom to ask, with links only to safe addresses", about);
   await evaluate("docs.operation = 'GET /a'");
   await waitFor(`${heading} === '<b>A</b>'`, "the operation again");
   expect(await evaluate<boolean>("scrollY === 0 && document.activeElement.id === 'mine'"), "doesn't scroll the page around it or take the focus", await evaluate("[scrollY, document.activeElement.id]"));

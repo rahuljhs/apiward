@@ -11,6 +11,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inFolder, openChrome, serve } from "./chrome.ts";
+import { UNREADABLE } from "./readable.ts";
 
 const SITE = fileURLToPath(new URL("../build/site/", import.meta.url));
 const arg = (name: string) => {
@@ -45,7 +46,10 @@ const page = () =>
     notes: document.getElementById('notes').textContent,
     files: [...document.querySelectorAll('#tree li')].map(e => e.title),
   })`);
+/** In every state that has a picture. */
+const unreadable = new Set<string>();
 const shot = async (name: string) => {
+  for (const problem of await evaluate<string[]>(UNREADABLE)) unreadable.add(`${problem} (${name})`);
   if (!SHOTS) return;
   const { data } = await s<{ data: string }>("Page.captureScreenshot", { format: "png" });
   writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(data, "base64"));
@@ -334,6 +338,8 @@ paths:
   const apart = phone.panes.every(([top = 0], i) => i === 0 || top >= (phone.panes[i - 1]?.[1] ?? 0));
   expect(phone.panes.length === 3 && apart && phone.first[0] === phone.first[1] && phone.wide.length === 0, "shows everything below each other on a phone", JSON.stringify(phone));
   await shot("1-phone");
+  const top = await evaluate<{ rows: number; rules: number }>("(() => { const seen = [...document.querySelectorAll('.topbar button, .topbar select')].map((e) => e.getBoundingClientRect()).filter((b) => b.width > 1); return { rows: new Set(seen.map((b) => Math.round((b.top + b.height / 2) / 12))).size, rules: document.getElementById('ruleset').getBoundingClientRect().width }; })()");
+  expect(top.rows <= 2 && top.rules > 200, "on a phone, the header has two rows at most, and the rules can be read", JSON.stringify(top));
   const inView = "(() => { const m = document.querySelector('.main').getBoundingClientRect(), e = document.querySelector('.editor-pane').getBoundingClientRect(); return e.top >= m.top - 1 && e.bottom <= m.bottom + 1; })()";
   await evaluate("[...document.querySelectorAll('.issue')].at(-1).scrollIntoView()");
   const away = !(await evaluate<boolean>(inView));
@@ -551,6 +557,7 @@ paths:
     await shot("5-big");
   }
 
+  expect(unreadable.size === 0, "all text has enough contrast, and all controls have a name", [...unreadable].slice(0, 12).join("\n      "));
   expect(errors.length === 0, "no errors in the browser console", errors.join("\n    "));
 
   // 10. A page that can't load the engine must say so, not look as if there were no problems.
