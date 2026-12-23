@@ -244,6 +244,8 @@ The first page is made from the description. To change it, change these parts:
 | Servers | `servers`, with the `description` of each | `schemes`, `host` and `basePath` |
 | Security | `components.securitySchemes`, with the `description` of each | `securityDefinitions` |
 | Text about each group of operations | `tags`, with the `description` of each | the same |
+| Contact, licence and terms, at the end | `info.contact`, `info.license`, `info.termsOfService` | the same |
+| A link to more, at the end | `externalDocs` | the same |
 
 For example:
 

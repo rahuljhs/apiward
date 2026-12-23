@@ -14,7 +14,7 @@
 <body>
 <div class="app">
   <header class="topbar">
-    <div class="brand"><span class="logo">A</span>Apiward <span class="muted light">Playground</span></div>
+    <div class="brand"><span class="logo">A</span><span>Apiward</span> <span class="muted light">Playground</span></div>
     <div class="modes" role="group" aria-label="View">
       <button type="button" id="mode-check" aria-pressed="true" title="Find problems, and fix them">Check</button>
       <button type="button" id="mode-docs" aria-pressed="false" title="Read the API, and try it with a mock">Docs</button>
@@ -28,7 +28,7 @@
       <option value="compliance">Spec compliance only</option>
     </select>
     <button id="theme" class="btn ghost" type="button"></button>
-    <button id="share" class="btn" type="button" title="Copy a link that contains the loaded files">Share link</button>
+    <button id="share" class="btn" type="button" title="Copy a link that contains the loaded files">Share<span class="label"> link</span></button>
     <a class="btn ghost guide" href="https://github.com/rahuljhs/apiward/blob/main/docs/getting-started.md" target="_blank" rel="noopener">Guide</a>
     <a class="btn ghost guide" href="https://github.com/rahuljhs/apiward" target="_blank" rel="noopener">GitHub</a>
   </header>
@@ -147,7 +147,7 @@
         <label><input type="checkbox" data-sev="warn" checked> warnings</label>
         <label><input type="checkbox" data-sev="info" checked> info</label>
         <button id="fix-all" class="btn small" type="button" title="Makes the fixes that are most likely right. Choices such as whether an operation is public stay with you." hidden>Fix all</button>
-        <input id="search" class="search" type="search" placeholder="Filter by rule or text">
+        <input id="search" class="search" type="search" placeholder="Filter by rule or text" aria-label="Filter by rule or text">
       </div>
       <div id="upgraded" class="pane-b fixed" role="status" hidden></div>
       <div id="fixed" class="pane-b fixed" role="status" hidden></div>

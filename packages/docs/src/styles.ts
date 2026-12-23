@@ -71,9 +71,9 @@ export const DOCS_CSS = `
   --err-soft: light-dark(#fbe9e8, #3a1f1f);
   --warn: light-dark(#955800, #e3a64a);
   --warn-soft: light-dark(#fdf2e0, #3a2d17);
-  --info: light-dark(#3b6ea8, #79b0f0);
+  --info: light-dark(#32639b, #79b0f0);
   --info-soft: light-dark(#e7f0fa, #1b2a3c);
-  --ok: light-dark(#2b7a3d, #6cc983);
+  --ok: light-dark(#256c36, #6cc983);
   --ok-soft: light-dark(#e5f4e8, #18301f);
   --code-bg: var(--apiward-code-background, light-dark(#f7f8fa, #17191c));
   --radius: var(--apiward-radius, 6px);

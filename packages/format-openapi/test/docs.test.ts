@@ -61,6 +61,16 @@ describe("documentation of an API", () => {
     }
   });
 
+  it("says whom to ask, and what is allowed", async () => {
+    const all = { ...info, contact: { name: "Us", url: "https://a.test/help", email: "us@a.test" }, license: { name: "MIT", url: "https://a.test/mit" }, termsOfService: "https://a.test/terms" };
+    for (const version of [{ openapi: "3.1.0" }, { swagger: "2.0" }]) {
+      const { contact, license, terms, more } = (await docs({ ...version, info: all, paths: {}, externalDocs: { url: "https://a.test/wiki", description: "Wiki" } })).overview();
+      assert.deepEqual({ contact, license, terms, more }, { contact: all.contact, license: all.license, terms: all.termsOfService, more: { url: "https://a.test/wiki", about: "Wiki" } });
+      const none = (await docs({ ...version, info: { ...info, contact: {}, license: { url: "x" }, termsOfService: 1 }, paths: {}, externalDocs: [] })).overview();
+      assert.deepEqual(Object.keys(none).filter((k) => ["contact", "license", "terms", "more"].includes(k)), []);
+    }
+  });
+
   it("knows where an operation is written, also in a file of its own", async () => {
     const d = await docs({ openapi: "3.1.0", info, paths: { "/a": { get: { responses: {} } }, "/b": { $ref: "b.json" } } }, { "b.json": { post: { responses: {} } } });
     assert.deepEqual(d.writtenAt(0), [{ uri: "file:///api.json", pointer: ["paths", "/a", "get"] }, { uri: "file:///api.json", pointer: ["paths", "/a"] }, { uri: "file:///api.json", pointer: ["paths", "/a"] }]);

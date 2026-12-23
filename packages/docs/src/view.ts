@@ -513,6 +513,7 @@ export class DocsView {
       ...serverList(o.servers),
       ...(o.security.length > 0 ? [h("h2", {}, "Security"), h("ul", { class: "facts-list" }, ...o.security.map((s) => h("li", {}, h("code", {}, s.name), ` ${s.how}`, s.about !== undefined && h("div", { class: "small" }, markdown(s.about)))))] : []),
       ...o.groups.filter((g) => g.about !== undefined).flatMap((g) => [h("h2", {}, g.name), markdown(g.about as string)]),
+      ...aboutList(o),
     ];
   }
 
@@ -661,6 +662,36 @@ export class DocsView {
 
 const serverList = (servers: DocsOverview["servers"]): Node[] =>
   servers.length === 0 ? [] : [h("h2", {}, "Servers"), h("ul", { class: "facts-list" }, ...servers.map((s) => h("li", {}, h("code", {}, s.url), s.about !== undefined && h("div", { class: "small" }, markdown(s.about)))))];
+
+/** Whom to ask, and what is allowed. An address that isn't one for a link is text. */
+function aboutList({ contact, license, terms, more }: DocsOverview): Node[] {
+  const link = (url: string | undefined, name: string): Node | string => {
+    const href = url === undefined ? undefined : safeLink(url);
+    // Such as one that starts from the description, whose place isn't known here
+    return href !== undefined ? outside(href, name) : url === undefined || url === name ? name : `${name} (${url})`;
+  };
+  const mailTo = (mail: string): Node | string => {
+    try {
+      // Only the address: what comes after it could fill in the mail
+      return outside(`mailto:${mail.split("@").map(encodeURIComponent).join("@")}`, mail);
+    } catch {
+      return mail;
+    }
+  };
+  const row = (what: string, ...content: (Node | string)[]) => h("li", {}, h("span", { class: "muted" }, `${what}: `), ...content);
+  const mail = contact?.email;
+  const who = contact === undefined ? [] : [
+    ...(contact.name !== undefined || contact.url !== undefined ? [link(contact.url, contact.name ?? contact.url ?? "")] : []),
+    ...(mail !== undefined ? [mailTo(mail)] : []),
+  ];
+  const rows = [
+    ...(who.length > 0 ? [row("Contact", ...who.flatMap((w, i) => (i === 0 ? [w] : [", ", w])))] : []),
+    ...(license !== undefined ? [row("Licence", link(license.url, license.name))] : []),
+    ...(terms !== undefined ? [row("Terms of service", link(terms, terms))] : []),
+    ...(more !== undefined ? [row("More", link(more.url, more.about ?? more.url))] : []),
+  ];
+  return rows.length === 0 ? [] : [h("h2", {}, "About this API"), h("ul", { class: "facts-list small" }, ...rows)];
+}
 
 // ---------- Markdown ----------
 

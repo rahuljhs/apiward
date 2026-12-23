@@ -10,16 +10,16 @@
   --accent-soft: light-dark(#e6edfb, #1f2a44);
   --err: light-dark(#c9302c, #ff7b72);
   --err-soft: light-dark(#fbe9e8, #3a1f1f);
-  --warn: light-dark(#a86400, #e3a64a);
+  --warn: light-dark(#955800, #e3a64a);
   --warn-soft: light-dark(#fdf2e0, #3a2d17);
-  --info: light-dark(#3b6ea8, #79b0f0);
+  --info: light-dark(#32639b, #79b0f0);
   --info-soft: light-dark(#e7f0fa, #1b2a3c);
-  --ok: light-dark(#2b7a3d, #6cc983);
+  --ok: light-dark(#256c36, #6cc983);
   --ok-soft: light-dark(#e5f4e8, #18301f);
   --break: light-dark(#8e2bb0, #d79bf0);
   --break-soft: light-dark(#f4e8fa, #33203d);
   --code-bg: light-dark(#fbfbfc, #17191c);
-  --line-no: light-dark(#9aa0a8, #5c626b);
+  --line-no: light-dark(#6b727c, #8b929c);
   --radius: 6px;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -50,7 +50,7 @@ h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: v
 .app { display: flex; flex-direction: column; height: 100vh; }
 .topbar { display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--border); }
 .brand { font-weight: 700; display: flex; align-items: center; gap: 8px; font-size: 14px; }
-.brand .logo { width: 20px; height: 20px; border-radius: 5px; background: var(--accent); display: inline-grid; place-items: center; color: #fff; font-size: 12px; }
+.brand .logo { width: 20px; height: 20px; border-radius: 5px; background: var(--accent); display: inline-grid; place-items: center; color: light-dark(#fff, #10131a); font-size: 12px; }
 .privacy { font-size: 12px; color: var(--ok); }
 .select, .btn { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 10px; cursor: pointer; }
 .btn:hover { background: var(--panel-2); text-decoration: none; }
@@ -113,7 +113,7 @@ button.link:hover { text-decoration: underline; }
 .editor { flex: 1; display: flex; min-height: 0; background: var(--code-bg); }
 .gutter { width: 56px; overflow: hidden; position: relative; border-right: 1px solid var(--border); flex: none; }
 #gutter-lines { position: relative; padding-top: 8px; }
-.ln { position: absolute; right: 8px; left: 0; height: var(--line); line-height: var(--line); text-align: right; font: 12px var(--mono); color: var(--line-no); padding-right: 6px; margin-top: 8px; }
+.ln { position: absolute; right: 8px; left: 0; height: var(--line); text-align: right; font: 12px/var(--line) var(--mono); color: var(--line-no); padding-right: 6px; margin-top: 8px; }
 .ln.err, .ln.warn, .ln.info, .ln.brk { cursor: pointer; font-weight: 700; }
 .ln.err { color: var(--err); border-right: 3px solid var(--err); }
 .ln.warn { color: var(--warn); border-right: 3px solid var(--warn); }
@@ -187,8 +187,10 @@ dialog input[type=url] { width: 100%; font: inherit; padding: 6px 8px; border: 1
 }
 @media (max-width: 600px) {
   .topbar { padding: 6px 10px; }
-  .topbar .light, .topbar .guide, .statusbar .where { display: none; }
+  .topbar .light, .topbar .guide, .statusbar .where, .topbar .label { display: none; }
+  .brand > :not(.logo) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .topbar .spacer { display: none; }
+  .topbar .select { order: 1; flex: 1 0 100%; }
   .topbar .modes { flex: 1 0 auto; }
   .statusbar { white-space: nowrap; overflow: hidden; }
   .statusbar > :first-child { overflow: hidden; text-overflow: ellipsis; }

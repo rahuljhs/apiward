@@ -1,6 +1,6 @@
 # Apiward
 
-**Guards your API contracts.** Apiward is an open-source API contract validator for API developers and reviewers. It tells you whether a contract is spec-compliant, *what it is missing*, and whether a change breaks consumers, and it mocks the API before it exists. It runs on the command line, in CI and in the browser, with the same results.
+**Guards your API contracts.** Apiward is an open-source API contract validator for API developers and reviewers. It tells you whether a contract is spec-compliant, *what it is missing*, and whether a change breaks consumers. It also mocks the API before it exists, and shows it as [documentation in your own pages](docs/embed.md). It runs on the command line, in CI and in the browser, with the same results.
 
 **OpenAPI first, not OpenAPI only.** The engine is format-neutral; OpenAPI and GraphQL work today, and AsyncAPI is planned ([ADR 0007](docs/adr/0007-format-packs.md)).
 
