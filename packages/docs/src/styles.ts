@@ -139,12 +139,16 @@ h1:focus-visible { outline: none; }
 .md > :last-child { margin-bottom: 0; }
 .md p, .md ul, .md ol, .md pre, .md blockquote, .md .scroll { margin: 8px 0; }
 .md h4 { margin: 16px 0 4px; font-size: 14px; }
+.md.own { margin-top: 14px; line-height: 1.6; }
+.md.own h3 { margin: 20px 0 6px; font-size: 14px; }
+.md.own img { max-width: 100%; height: auto; }
+.md .to { padding: 0; border: 0; background: none; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; text-align: left; }
 .md code { background: var(--panel-2); border-radius: 4px; padding: 1px 4px; }
 .md pre { padding: 10px; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); overflow: auto; }
 .md pre code { background: none; padding: 0; }
 .md blockquote { padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted); }
 .md ul, .md ol { padding-left: 22px; }
-.scroll { overflow-x: auto; }
+.scroll { overflow-x: auto; overflow-wrap: normal; }
 table { border-collapse: collapse; }
 th, td { border: 1px solid var(--border); padding: 4px 8px; text-align: start; vertical-align: top; }
 

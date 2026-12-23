@@ -4,6 +4,7 @@ import { MemoryHost } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 import { literal } from "../../../scripts/build-docs.ts";
 import { answerWith, type Turn } from "../src/data.ts";
+import { readPage } from "../src/pages.ts";
 import { curlOf, openSession, parseInline, parseMarkdown, safeLink } from "../src/index.ts";
 
 describe("Markdown of descriptions", () => {
@@ -27,6 +28,33 @@ describe("Markdown of descriptions", () => {
     assert.deepEqual(parseInline("see [docs](https://a.test/x) or https://b.test/y."), ["see ", { kind: "link", href: "https://a.test/x", list: ["docs"] }, " or ", { kind: "link", href: "https://b.test/y", list: ["https://b.test/y"] }, "."]);
     for (const url of ["javascript:alert(1)", " javascript:alert(1)", "java\nscript:x", "data:text/html,x", "/local", "vbscript:x", "//a.test"]) assert.equal(safeLink(url), undefined, url);
     assert.ok(!JSON.stringify(parseMarkdown("[a](javascript:alert(1)) ![b](data:x)")).includes('"link"'));
+  });
+});
+
+describe("pages of the team (packages/docs/src/pages.ts)", () => {
+  const base = "https://a.test/docs/guides/start.md";
+  const title = (name: string, text: string, given?: string) => readPage(name, text, base, given).title;
+
+  it("has the title that is nearest", () => {
+    assert.equal(title("guides/getting-started.md?v=2", "Text"), "Getting started");
+    assert.equal(title("a.md", "\uFEFF# The *first* `one`\n\nText"), "The first one");
+    assert.equal(title("a.md", "---\r\nlayout: x\r\ntitle: \"Front\"\r\n---\r\n# Heading"), "Front");
+    assert.equal(title("a.md", "---\ntitle: Front\n---\n# Heading", "Given"), "Given");
+    // The heading isn't there twice, and other rules and headings stay
+    assert.deepEqual(readPage("a.md", "# A\n\n## B", base).blocks, [{ kind: "h", level: 2, list: ["B"] }]);
+    assert.deepEqual(readPage("a.md", "---\nno end", base).blocks.map((b) => b.kind), ["rule", "p"]);
+  });
+
+  it("has links and pictures that start from its file, and none that run something", () => {
+    const [p] = readPage("a.md", "[b](errors.md#retries) ![c d](/x.png) [e](#POST%20/orders) [f](javascript:alert(1)) ![g](data:x) [h](../up.md)", base).blocks;
+    assert.deepEqual(p?.kind === "p" && p.list.filter((n) => typeof n !== "string"), [
+      { kind: "link", href: "https://a.test/docs/guides/errors.md#retries", list: ["b"] },
+      { kind: "image", src: "https://a.test/x.png", text: "c d" },
+      { kind: "link", href: `${base}#POST%20/orders`, list: ["e"] },
+      { kind: "link", href: "https://a.test/docs/up.md", list: ["h"] },
+    ]);
+    // A description still loads nothing
+    assert.ok(!JSON.stringify(parseMarkdown("![a](https://a.test/x.png)")).includes("image"));
   });
 });
 

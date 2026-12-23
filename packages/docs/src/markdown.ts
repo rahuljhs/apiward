@@ -2,8 +2,11 @@
  * The Markdown that API descriptions use, as a tree. Descriptions aren't
  * trusted: HTML stays text, links go to web pages and mail only, and pictures
  * become links, so that nothing is loaded from elsewhere. Takes linear time.
+ *
+ * Pages of the team have a `base`, the address of their file: links can start
+ * from it, and pictures are shown.
  */
-export type Inline = string | { readonly kind: "code"; readonly text: string } | { readonly kind: "strong" | "em"; readonly list: readonly Inline[] } | { readonly kind: "link"; readonly href: string; readonly list: readonly Inline[] } | { readonly kind: "break" };
+export type Inline = string | { readonly kind: "code"; readonly text: string } | { readonly kind: "strong" | "em"; readonly list: readonly Inline[] } | { readonly kind: "link"; readonly href: string; readonly list: readonly Inline[] } | { readonly kind: "image"; readonly src: string; readonly text: string } | { readonly kind: "break" };
 
 export type Block =
   | { readonly kind: "p"; readonly list: readonly Inline[] }
@@ -20,14 +23,14 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+|$)/;
 const RULE = /^ {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$/;
 
-export function parseMarkdown(text: string): Block[] {
-  return blocks(text.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n"), 0);
+export function parseMarkdown(text: string, base?: string): Block[] {
+  return blocks(text.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n"), 0, base);
 }
 
 const isTable = (lines: readonly string[], i: number) => (lines[i] ?? "").includes("|") && /^[\s|:-]+$/.test(lines[i + 1] ?? "") && (lines[i + 1] ?? "").includes("-") && (lines[i + 1] ?? "").includes("|");
 const starts = (line: string) => FENCE.test(line) || HEADING.test(line) || RULE.test(line) || BULLET.test(line) || /^ {0,3}>/.test(line);
 
-function blocks(lines: readonly string[], depth: number): Block[] {
+function blocks(lines: readonly string[], depth: number, base: string | undefined): Block[] {
   const out: Block[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -50,7 +53,7 @@ function blocks(lines: readonly string[], depth: number): Block[] {
     }
     const heading = HEADING.exec(line);
     if (heading !== null) {
-      out.push({ kind: "h", level: (heading[1] as string).length, list: parseInline(line.slice(heading[0].length).trim()) });
+      out.push({ kind: "h", level: (heading[1] as string).length, list: parseInline(line.slice(heading[0].length).trim(), 0, base) });
       i++;
       continue;
     }
@@ -62,7 +65,7 @@ function blocks(lines: readonly string[], depth: number): Block[] {
     if (depth < MOST_DEPTH && /^ {0,3}>/.test(line)) {
       const inner: string[] = [];
       for (; i < lines.length && /^ {0,3}>/.test(lines[i] as string); i++) inner.push((lines[i] as string).replace(/^ {0,3}> ?/, ""));
-      out.push({ kind: "quote", blocks: blocks(inner, depth + 1) });
+      out.push({ kind: "quote", blocks: blocks(inner, depth + 1, base) });
       continue;
     }
     const bullet = depth < MOST_DEPTH ? BULLET.exec(line) : null;
@@ -86,27 +89,27 @@ function blocks(lines: readonly string[], depth: number): Block[] {
           else if (starts(next) || (lines[i - 1] as string).trim() === "") break;
           else inner.push(next);
         }
-        items.push(blocks(inner, depth + 1));
+        items.push(blocks(inner, depth + 1, base));
         if ((lines[i] ?? "").trim() === "" && BULLET.test(lines[i + 1] ?? "")) i++;
       }
       out.push({ kind: "list", ordered, start: Number.parseInt(bullet[2] as string, 10) || 1, items });
       continue;
     }
     if (isTable(lines, i)) {
-      const head = cells(line);
+      const head = cells(line, base);
       const rows: Inline[][][] = [];
-      for (i += 2; i < lines.length && (lines[i] as string).includes("|"); i++) rows.push(cells(lines[i] as string).slice(0, head.length));
+      for (i += 2; i < lines.length && (lines[i] as string).includes("|"); i++) rows.push(cells(lines[i] as string, base).slice(0, head.length));
       out.push({ kind: "table", head, rows });
       continue;
     }
     const text = [line.trim()];
     for (i++; i < lines.length && (lines[i] as string).trim() !== "" && !starts(lines[i] as string) && !isTable(lines, i); i++) text.push(/ {2}$/.test(lines[i - 1] as string) ? `\n${(lines[i] as string).trim()}` : (lines[i] as string).trim());
-    out.push({ kind: "p", list: parseInline(text.join(" ").replaceAll(" \n", "\n")) });
+    out.push({ kind: "p", list: parseInline(text.join(" ").replaceAll(" \n", "\n"), 0, base) });
   }
   return out;
 }
 
-function cells(line: string): Inline[][] {
+function cells(line: string, base: string | undefined): Inline[][] {
   const inner: string = line.trim().replace(/^\|/, "").replace(/\|$/, "");
   const out: string[] = [];
   let cell = "";
@@ -119,7 +122,7 @@ function cells(line: string): Inline[][] {
       cell = "";
     } else cell += inner[i];
   }
-  return [...out, cell].map((c) => parseInline(c.trim()));
+  return [...out, cell].map((c) => parseInline(c.trim(), 0, base));
 }
 
 /** Where the next place is that `is` accepts, for each place. */
@@ -132,7 +135,7 @@ function nexts(text: string, is: (i: number) => boolean): Int32Array {
 const isWord = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 const isSpace = (c: string | undefined) => c === undefined || /\s/.test(c);
 
-export function parseInline(text: string, depth = 0): Inline[] {
+export function parseInline(text: string, depth = 0, base?: string): Inline[] {
   const out: Inline[] = [];
   let plain = "";
   const add = (node: Inline) => {
@@ -176,7 +179,7 @@ export function parseInline(text: string, depth = 0): Inline[] {
       const w = mark.length;
       const end = isSpace(text[i + w]) || (c === "_" && isWord(text[i - 1])) ? -1 : next(mark, i + w + 1, (j) => text.startsWith(mark, j) && !isSpace(text[j - 1]) && (w === 2 || (text[j - 1] !== c && text[j + 1] !== c)) && (c === "*" || !isWord(text[j + w])));
       if (end !== -1) {
-        add({ kind: w === 2 ? "strong" : "em", list: parseInline(text.slice(i + w, end), depth + 1) });
+        add({ kind: w === 2 ? "strong" : "em", list: parseInline(text.slice(i + w, end), depth + 1, base) });
         i = end + w;
       } else {
         plain += mark;
@@ -189,10 +192,11 @@ export function parseInline(text: string, depth = 0): Inline[] {
       const from = i + (image ? 2 : 1);
       const middle = next("](", from, (j) => text[j] === "]" && text[j + 1] === "(");
       const end = middle === -1 ? -1 : next(")", middle + 2, (j) => text[j] === ")");
-      const href = end === -1 ? undefined : safeLink(text.slice(middle + 2, end).trim().split(/\s/, 1)[0] ?? "");
+      const href = end === -1 ? undefined : safeLink(text.slice(middle + 2, end).trim().split(/\s/, 1)[0] ?? "", base);
       if (end !== -1) {
-        const inner = parseInline(text.slice(from, middle), depth + 1);
-        if (href !== undefined) add({ kind: "link", href, list: inner.length > 0 ? inner : [href] });
+        const inner = parseInline(text.slice(from, middle), depth + 1, base);
+        if (href !== undefined && image && base !== undefined && !href.startsWith("mailto:")) add({ kind: "image", src: href, text: text.slice(from, middle) });
+        else if (href !== undefined) add({ kind: "link", href, list: inner.length > 0 ? inner : [href] });
         else for (const node of inner) add(node);
         i = end + 1;
         continue;
@@ -223,8 +227,12 @@ export function parseInline(text: string, depth = 0): Inline[] {
   return out;
 }
 
-/** Only addresses that can't run anything. */
-export function safeLink(url: string): string | undefined {
+/** Only addresses that can't run anything. With a `base`, they can start from there. */
+export function safeLink(url: string, base?: string): string | undefined {
   const href = url.replace(/^<|>$/g, "");
+  if (base !== undefined && href !== "" && URL.canParse(href, base)) {
+    const to = new URL(href, base);
+    return ["http:", "https:", "mailto:"].includes(to.protocol) ? to.href : undefined;
+  }
   return /^(?:https?:\/\/|mailto:)[^\s]/i.test(href) ? href : undefined;
 }

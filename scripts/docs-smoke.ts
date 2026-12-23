@@ -40,8 +40,13 @@ document.getElementById("docs").operation = "GET /a";
 // The whole pages of the guide, as people copy them: the first one to try, and the one with addresses
 const [first = "", guide = ""] = [...readFileSync(join(ROOT, "docs/embed.md"), "utf8").matchAll(/```html\n(<!doctype html>[\s\S]*?)```/g)].map((m) => (m[1] as string).replace(/https:\/\/cdn\.jsdelivr\.net\/npm\/apiward@[\d.]+\/docs\/apiward-docs\.js/, "/apiward-docs.js"));
 PAGES["/first/"] = first.replace('src="openapi.yaml"', 'src="/coffee-3.1.yaml"');
+PAGES["/own/"] = `<!doctype html><html><body><apiward-docs src="/coffee-3.1.yaml" pages="start.md, errors.md
+  gone.md" page="errors.md"></apiward-docs><script type="module" src="/apiward-docs.js"></script></body></html>`;
+PAGES["/own/start.md"] = `# Getting started\n\nSee [what fails](errors.md#retry-later) or [order](#POST%20/orders), <img src=x onerror=alert(1)>.\n\n![A cup](cup.svg)\n`;
+PAGES["/own/errors.md"] = `---\ntitle: When it fails\n---\n${"Text\n\n".repeat(80)}## Retry later\n\nWait.\n`;
+PAGES["/own/cup.svg"] = `<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>`;
 PAGES["/guide/"] = guide.replace('src="openapi.yaml"', 'src="/cinema-3.2.yaml"');
-const { origin, server } = await serve((path) => (PAGES[path] !== undefined ? { type: "text/html", text: PAGES[path] } : (inFolder(OUT, path) ?? inFolder(join(ROOT, "packages/web/samples"), path))));
+const { origin, server } = await serve((path) => (PAGES[path] !== undefined ? { type: path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".md") ? "text/markdown" : "text/html", text: PAGES[path] } : (inFolder(OUT, path) ?? inFolder(join(ROOT, "packages/web/samples"), path))));
 const { page, evaluate, errors, close } = await openChrome(process.argv.includes("--chrome") ? process.argv[process.argv.indexOf("--chrome") + 1] : undefined);
 
 let failures = 0;
@@ -82,7 +87,7 @@ renderDocs(document.body, { theme: "blue" });
 
 const root = "document.querySelector('apiward-docs').shadowRoot";
 const heading = `${root}.querySelector('h1')?.textContent`;
-const ours = () => errors.filter((e) => !e.includes("favicon"));
+const ours = () => errors.filter((e) => !e.includes("gone.md") && !e.includes("favicon"));
 
 try {
   await page("Page.navigate", { url: `${origin}/tag` });
@@ -108,7 +113,7 @@ try {
   }
   expect(true, "opens a schema that contains itself, level by level");
   expect(await evaluate<boolean>(`window.hacked === undefined && ${root}.querySelectorAll('img, script, svg, a[href^="javascript"]').length === 0`), "runs and loads nothing that is in a description");
-  expect((await evaluate<string>("JSON.stringify(events.at(-1))")) === '["apiward-operation",{"operation":"GET /a"}]' && (await evaluate<string>("docs.operation")) === "GET /a", "tells the page what was opened");
+  expect((await evaluate<string>("JSON.stringify(events.at(-1))")) === '["apiward-operation",{"operation":"GET /a","page":null}]' && (await evaluate<string>("docs.operation")) === "GET /a", "tells the page what was opened");
   const look = await evaluate<{ size: string; color: string; fits: boolean; dark: string; aside: boolean }>(`({ size: getComputedStyle(${root}.querySelector('h1')).fontSize, color: getComputedStyle(${root}.querySelector('h1')).color, fits: ${root}.querySelector('.docs').getBoundingClientRect().width <= 500 && ${root}.querySelector('.article').scrollWidth <= 500, dark: getComputedStyle(docs).backgroundColor, aside: ${root}.querySelector('.aside').hidden })`);
   expect(look.size === "20px" && look.color !== "rgb(1, 2, 3)", "the page's styles stay outside", look);
   expect(look.fits, "fits into a part of a page", look);
@@ -133,6 +138,29 @@ try {
   await evaluate(`${root}.querySelector('[data-operation="POST /orders"]').click()`);
   await waitFor(`${heading} === 'Place an order' && ${root}.querySelector('.mock-line')?.textContent.includes('201')`, "the mock's answer there");
   expect(ours().length === 0, "the page to try first works, with the mock", ours());
+
+  await page("Page.navigate", { url: `${origin}/own/` });
+  await waitFor(`${heading} === 'When it fails'`, "the page of the team that is asked for");
+  const names = `[...${root}.querySelectorAll('.nav-list > .op')].map(e => e.textContent).join()`;
+  expect((await evaluate(names)) === "Overview,Getting started,When it fails,Gone", "lists the pages of the team, with their titles", await evaluate(names));
+  const link = (text: string) => evaluate(`[...${root}.querySelectorAll('.own .to, .nav-list > .op')].find(e => e.textContent === ${JSON.stringify(text)}).click()`);
+  await link("Getting started");
+  await waitFor(`${heading} === 'Getting started' && ${root}.querySelector('.own img')?.naturalWidth === 9`, "a page with a picture");
+  expect(await evaluate<boolean>(`${root}.querySelectorAll('.own img').length === 1 && document.querySelector('apiward-docs').page === 'start.md'`), "HTML in a page is text");
+  await link("what fails");
+  await waitFor(`${heading} === 'When it fails' && (() => { const at = ${root}.querySelector('[data-slug=retry-later]').getBoundingClientRect(); return at.top >= 0 && at.top < innerHeight; })()`, "the heading in another page");
+  await link("Getting started");
+  await waitFor(`${heading} === 'Getting started'`, "the page before");
+  await link("order");
+  await waitFor(`${heading} === 'Place an order'`, "the operation from a page");
+  expect(await evaluate<boolean>("(d => d.page === null && d.operation === 'POST /orders')(document.querySelector('apiward-docs'))"), "links lead to other pages, headings and operations");
+  await evaluate("document.querySelector('apiward-docs').page = 'gone.md'");
+  await waitFor(`${root}.querySelector('[role=alert]')?.textContent.includes('404')`, "why a page isn't there");
+  await evaluate(`(() => { const s = ${root}.querySelector('input[type=search]'); s.value = 'retry'; s.dispatchEvent(new Event('input')); })()`);
+  expect((await evaluate(names)) === "When it fails", "the search finds headings of pages", await evaluate(names));
+  await evaluate("document.querySelector('apiward-docs').pages = [{ title: 'Limits', text: 'At most **100**.' }]; document.querySelector('apiward-docs').page = 'Limits'");
+  await waitFor(`${heading} === 'Limits' && ${root}.querySelector('.own strong')?.textContent === '100'`, "a page that is given as text");
+  expect(ours().length === 0, "pages of the team work, also as text", ours());
 
   await page("Page.navigate", { url: `${origin}/guide/#${encodeURIComponent("QUERY /films")}` });
   await waitFor(`${heading} === 'Search films'`, "the operation from the address of the guide's page");

@@ -1,7 +1,8 @@
 /** `<apiward-docs>`: the documentation as a part of any page. Importing this defines the element. */
 import { HostError, type Host } from "@apiward/engine";
 import { reading } from "@apiward/format-openapi/reading";
-import type { ApiwardDocsElement, ApiwardDocsEventMap, DocsOptions } from "./public.ts";
+import { PAGE, readPage, titleOf, type OwnPage } from "./pages.ts";
+import type { ApiwardDocsElement, ApiwardDocsEventMap, DocsOptions, DocsOwnPage } from "./public.ts";
 import { openSession } from "./session.ts";
 import { sourceOf } from "./source.ts";
 import { DocsView } from "./view.ts";
@@ -12,16 +13,26 @@ const HERE = "mem:///openapi";
 // Pages that are first made on a server import this too, where there are no elements
 const Base = (globalThis.HTMLElement ?? class {}) as typeof HTMLElement;
 
+async function load(uri: string): Promise<string> {
+  const res = await fetch(uri).catch(() => undefined);
+  if (res === undefined) throw new HostError("io", uri, `${uri} can't be loaded: it is offline, or its server doesn't let this page read it (CORS)`);
+  if (!res.ok) throw new HostError(res.status === 404 ? "not-found" : "io", uri, `${uri} answered HTTP ${res.status}`);
+  return res.text();
+}
+
 export class ApiwardDocs extends Base implements ApiwardDocsElement {
-  static readonly observedAttributes = ["src", "operation", "try-it"];
+  static readonly observedAttributes = ["src", "operation", "pages", "page", "try-it"];
   private view: DocsView | undefined;
   private given: string | object | undefined;
+  private own: readonly DocsOwnPage[] | undefined;
+  /** While both attributes for what is open change. */
+  private telling = false;
   private turn = 0;
   private waiting = false;
 
   connectedCallback(): void {
     // What was set before this script was there hides the setters
-    for (const name of ["src", "spec", "theme", "operation", "tryIt"] as const) {
+    for (const name of ["src", "spec", "theme", "operation", "pages", "page", "tryIt"] as const) {
       if (!Object.hasOwn(this, name)) continue;
       const value: unknown = this[name];
       delete (this as Partial<ApiwardDocs>)[name];
@@ -32,8 +43,24 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
 
   attributeChangedCallback(name: string, before: string | null, now: string | null): void {
     if (before === now || !this.isConnected) return;
-    if (name !== "operation") this.reload();
-    else if ((now ?? undefined) !== this.view?.operation) void this.view?.open(now ?? undefined, undefined, false);
+    if (this.telling) return;
+    if (name === "pages") this.own = undefined;
+    if (name !== "operation" && name !== "page") return this.reload();
+    // Only one of them is open: the last one that was set
+    if (now !== null) this.tellWhat(name === "page" ? `${PAGE}${now}` : now);
+    if (this.wanted !== this.view?.operation) void this.view?.open(this.wanted, undefined, false);
+  }
+
+  private get wanted(): string | undefined {
+    return this.page ? `${PAGE}${this.page}` : (this.operation ?? undefined);
+  }
+
+  private tellWhat(open: string | undefined): void {
+    this.telling = true;
+    const page = open?.startsWith(PAGE) === true ? open.slice(PAGE.length) : null;
+    this.page = page;
+    this.operation = page === null ? (open ?? null) : null;
+    this.telling = false;
   }
 
   get src(): string | null {
@@ -61,6 +88,20 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
   set operation(value: string | null) {
     this.put("operation", value);
   }
+  get pages(): readonly DocsOwnPage[] {
+    // Between spaces or lines, also with commas
+    return this.own ?? (this.getAttribute("pages") ?? "").split(/\s+/).map((p) => (p.endsWith(",") ? p.slice(0, -1) : p)).filter((p) => p !== "");
+  }
+  set pages(value: readonly DocsOwnPage[] | undefined) {
+    this.own = value;
+    if (this.isConnected) this.reload();
+  }
+  get page(): string | null {
+    return this.getAttribute("page");
+  }
+  set page(value: string | null) {
+    this.put("page", value);
+  }
   get tryIt(): boolean {
     return this.getAttribute("try-it") !== "false";
   }
@@ -87,6 +128,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     const turn = ++this.turn;
     const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
     try {
+      const pages = this.ownPages();
       const { host, entry } = this.files();
       // First on its own: the reason why it can't be loaded would be lost otherwise
       const text = await host.readText(entry);
@@ -97,10 +139,12 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
       const session = openSession([{ id: "api", pack: reading, graph }], (uri) => uri);
       const problem = session.apis[0]?.problem;
       if (problem !== undefined) throw new Error(problem);
-      const operation = this.operation ?? undefined;
-      const view = this.fresh(root, session);
+      const own = await pages;
+      if (turn !== this.turn) return;
+      const open = this.wanted;
+      const view = this.fresh(root, session, own);
       await view.refresh();
-      if (operation !== undefined) await view.open(operation, undefined, false);
+      if (open !== undefined) await view.open(open, undefined, false);
       if (turn !== this.turn) return;
       const overview = session.docs()[0]?.overview;
       this.tell("apiward-ready", { title: overview?.title ?? "", operations: overview?.operations.map((o) => `${o.method} ${o.path}`) ?? [] });
@@ -112,15 +156,32 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     }
   }
 
-  private fresh(root: ShadowRoot, session: ReturnType<typeof openSession>): DocsView {
+  private fresh(root: ShadowRoot, session: ReturnType<typeof openSession>, pages: readonly OwnPage[] = []): DocsView {
     root.replaceChildren();
     return (this.view = new DocsView(root, sourceOf(session), {
       withoutTry: !this.tryIt,
-      opened: (operation) => {
-        this.operation = operation ?? null;
-        this.tell("apiward-operation", { operation: operation ?? null });
+      pages,
+      opened: (open) => {
+        this.tellWhat(open);
+        this.tell("apiward-operation", { operation: this.operation, page: this.page });
       },
     }));
+  }
+
+  /** One that can't be loaded says so when it is opened; the others are there. */
+  private ownPages(): Promise<OwnPage[]> {
+    return Promise.all(
+      this.pages.map(async (page): Promise<OwnPage> => {
+        if (typeof page === "object" && "text" in page) return readPage(page.title, page.text, document.baseURI, page.title, false);
+        const { src, title } = typeof page === "string" ? { src: page, title: undefined } : page;
+        try {
+          const address = new URL(src, document.baseURI).href;
+          return readPage(src, await load(address), address, title);
+        } catch (err) {
+          return { name: src, title: title ?? titleOf(src), blocks: [], problem: err instanceof Error ? err.message : String(err) };
+        }
+      }),
+    );
   }
 
   private files(): { readonly host: Host; readonly entry: string } {
@@ -143,12 +204,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     return {
       entry,
       host: {
-        async readText(uri) {
-          const res = await fetch(uri).catch(() => undefined);
-          if (res === undefined) throw new HostError("io", uri, `${uri} can't be loaded: it is offline, or its server doesn't let this page read it (CORS)`);
-          if (!res.ok) throw new HostError(res.status === 404 ? "not-found" : "io", uri, `${uri} answered HTTP ${res.status}`);
-          return res.text();
-        },
+        readText: load,
       },
     };
   }
@@ -165,6 +221,8 @@ export function renderDocs(target: Element, options: DocsOptions): ApiwardDocsEl
   const docs = document.createElement(TAG) as unknown as ApiwardDocsElement;
   if (options.theme !== undefined) docs.theme = options.theme;
   if (options.tryIt !== undefined) docs.tryIt = options.tryIt;
+  if (options.pages !== undefined) docs.pages = options.pages;
+  if (options.page !== undefined) docs.page = options.page;
   if (options.operation !== undefined) docs.operation = options.operation;
   if (options.spec !== undefined) docs.spec = options.spec;
   if (options.src !== undefined) docs.src = options.src;

@@ -5,6 +5,10 @@ export interface DocsOptions {
   src?: string;
   /** The description itself, instead of `src`: its text, or the object that it stands for. */
   spec?: string | object;
+  /** Your own pages in Markdown, below the overview: addresses, or texts with a title. */
+  pages?: readonly DocsOwnPage[];
+  /** The page to open, by its address as it is in `pages`, or by its title if it is a text. */
+  page?: string;
   /** Without one, it is light or dark as the page's `color-scheme` says. `auto` follows the system. */
   theme?: "light" | "dark" | "auto";
   /** The operation to open, such as "GET /pets/{petId}". */
@@ -13,20 +17,25 @@ export interface DocsOptions {
   tryIt?: boolean;
 }
 
+/** Without a title, a file has the one in its first heading. */
+export type DocsOwnPage = string | { readonly src: string; readonly title?: string } | { readonly title: string; readonly text: string };
+
 /** `<apiward-docs src="/openapi.yaml"></apiward-docs>` */
 export interface ApiwardDocsElement extends HTMLElement {
   src: string | null;
   spec: string | object | undefined;
   theme: "light" | "dark" | "auto" | null;
   operation: string | null;
+  pages: readonly DocsOwnPage[];
+  page: string | null;
   tryIt: boolean;
 }
 
 export interface ApiwardDocsEventMap {
   /** The description is there and shown. */
   "apiward-ready": CustomEvent<{ title: string; operations: string[] }>;
-  /** A reader opened an operation. `null` is the first page. */
-  "apiward-operation": CustomEvent<{ operation: string | null }>;
+  /** A reader opened an operation, or a page of your own. Both are `null` for the overview. */
+  "apiward-operation": CustomEvent<{ operation: string | null; page: string | null }>;
   /** The description can't be shown. */
   "apiward-error": CustomEvent<{ message: string }>;
 }
