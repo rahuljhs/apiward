@@ -7,6 +7,7 @@ import { endlessCircles } from "../../format-openapi/src/kong/circular.ts";
 import { normalizeTemplate } from "../../format-openapi/src/diff/catalog.ts";
 import { packs } from "../src/runner.ts";
 import { openSession, parseMarkdown, readPage } from "@apiward/docs";
+import { namesOf, sameOperation } from "../../docs/src/apis.ts";
 import { textFor } from "../../engine/src/schema/pattern.ts";
 
 /** Text built to make regular expressions backtrack. Each is read in about the time it takes to read it (code scanning alerts). */
@@ -318,5 +319,11 @@ describe("text made to be slow", () => {
     const file = quick("bruno", () => session.collection("a", "bruno"))!;
     assert.ok(file.skipped.length > 700 && file.skipped.length < 800);
     assert.ok(file.text.length < 25 * MB);
+  });
+
+  it("an operation of another version, with a long number in its path", () => {
+    const path = `/v${"1".repeat(MB)}!`;
+    assert.equal(quick("same", () => sameOperation([{ method: "GET", path }], "GET /v2/a")), undefined);
+    assert.equal(quick("names", () => namesOf([path, `${path}a`])).length, 2);
   });
 });

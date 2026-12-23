@@ -187,7 +187,7 @@ const docsSource: DocsSource = {
   mock: mockAsk,
 };
 /** Well-made descriptions, to try the docs with. */
-const examples = [["coffee", "Coffee shop"], ["trains", "Trains"]].map(([name = "", label = ""]) => {
+const examples = [["coffee", "Coffee shop"], ["trains", "Trains"], ["versions", "v1 and v2"]].map(([name = "", label = ""]) => {
   const button = h("button", { class: "btn small", type: "button", "data-example": name, "aria-pressed": "false" }, label);
   button.addEventListener("click", () => void loadSample(name, { push: true }));
   return button;

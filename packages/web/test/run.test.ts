@@ -403,7 +403,7 @@ describe("playground upgrade", () => {
 
   it("answers requests to every operation of every OpenAPI sample", async () => {
     let answered = 0;
-    for (const sample of ["coffee-3.1.yaml", "trains-3.0.yaml", "petstore-3.0.yaml", "cinema-3.2.yaml", "parcels-2.0.yaml", "orders", "kong", "spectral"]) {
+    for (const sample of ["coffee-3.1.yaml", "trains-3.0.yaml", "petstore-3.0.yaml", "cinema-3.2.yaml", "parcels-2.0.yaml", "orders", "versions", "kong", "spectral"]) {
       const path = join(SAMPLES, sample);
       const files = statSync(path).isDirectory() ? folder(path) : { [sample]: readFileSync(path, "utf8") };
       const input: RunInput = { files, recommended: true, useConfig: true, today: "2026-12-22" };
