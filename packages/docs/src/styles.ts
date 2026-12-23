@@ -107,8 +107,10 @@ h1:focus-visible { outline: none; }
 /* The buttons go below the title when there is no room next to it */
 .nav-title { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; }
 .named, .tools { display: flex; gap: 8px; align-items: center; min-width: 0; max-width: 100%; }
+/* A long name of a version has a line of its own, so that neither it nor the title is cut */
+.named { flex-wrap: wrap; gap: 6px 8px; }
 .tools:empty { display: none; }
-.apis { appearance: none; box-sizing: border-box; flex: 0 1 auto; min-width: 44px; max-width: 60%; height: 20px; padding: 0 20px 0 9px; font: 600 11px/1 var(--font); color: var(--text); text-overflow: ellipsis; cursor: pointer; field-sizing: content; border: 1px solid var(--border); border-radius: 99px; background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 11px center / 4px 4px no-repeat, linear-gradient(-45deg, transparent 50%, currentColor 50%) right 7px center / 4px 4px no-repeat, var(--bg); }
+.apis { appearance: none; box-sizing: border-box; flex: 0 1 auto; min-width: 44px; max-width: 100%; height: 20px; padding: 0 20px 0 9px; font: 600 11px/1 var(--font); color: var(--text); text-overflow: ellipsis; cursor: pointer; field-sizing: content; border: 1px solid var(--border); border-radius: 99px; background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 11px center / 4px 4px no-repeat, linear-gradient(-45deg, transparent 50%, currentColor 50%) right 7px center / 4px 4px no-repeat, var(--bg); }
 .apis:hover { border-color: var(--accent); }
 .apis option { background: var(--panel); color: var(--text); }
 .apis[hidden] { display: none; }

@@ -149,6 +149,12 @@ try {
   expect((await evaluate("performance.getEntriesByType('resource').filter(r => /v1|gone/.test(r.name)).length")) === 0, "loads only the version that is shown");
   await evaluate("window.opened = []; addEventListener('apiward-operation', (e) => opened.push([e.detail.api, e.detail.operation, e.detail.page].join('|'))); (d => { d.apis = [{ src: '/versions/coffee-shop/v2/openapi.yaml', name: 'v2' }, { src: '/versions/coffee-shop/v1/openapi.yaml', name: 'v1' }, { src: '/gone.yaml', name: 'v0' }, { spec: { openapi: '3.1.0', info: { title: 'Next', version: '3' }, paths: {} }, name: 'v3' }]; })(document.querySelector('apiward-docs'))");
   await waitFor(`${picker}.value === 'v2'`, "names of its own");
+  // It shows its whole name if the list is wide enough for it, whatever the title is
+  const whole = `(s => { const c = document.createElement('canvas').getContext('2d'); const css = getComputedStyle(s); c.font = css.font; return s.getBoundingClientRect().width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - 2 - c.measureText(s.value).width; })(${picker})`;
+  for (const [title, name] of [["Orders", "2024-10-01-preview"], ["", "v0"], ["Notifications", "a rather long name of it"]]) {
+    const room = await evaluate<number>(`(() => { const [t, s] = [${root}.querySelector('.named strong'), ${picker}]; const was = [t.textContent, s.innerHTML]; t.textContent = ${JSON.stringify(title)}; s.replaceChildren(new Option(${JSON.stringify(name)})); const lines = Math.round(t.getBoundingClientRect().height / parseFloat(getComputedStyle(t).lineHeight)); const room = lines > 1 ? -100 : ${whole}; t.textContent = was[0]; s.innerHTML = was[1]; s.value = 'v2'; return room; })()`);
+    expect(room > -1, `shows the whole name "${name}" next to "${title}"`, room);
+  }
   const beside = await evaluate<number[]>(`[${root}.querySelector('.named strong'), ${picker}, ${root}.querySelector('.nav')].map((e) => e.getBoundingClientRect()).map((b, i) => [b.top + b.height / 2, b.right][i === 2 ? 1 : 0]).concat(${picker}.getBoundingClientRect().right)`);
   expect(Math.abs(beside[0]! - beside[1]!) <= 2 && beside[3]! < beside[2]!, "the version is next to the title", beside);
   const choose = (name: string) => evaluate(`(s => { s.focus(); s.value = ${JSON.stringify(name)}; s.dispatchEvent(new Event('change')); })(${picker})`);
