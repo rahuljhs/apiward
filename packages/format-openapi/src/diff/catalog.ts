@@ -44,6 +44,8 @@ export const openapiChangeCatalog: ChangeCatalog = {
 type Scopes = ReadonlyMap<string, ReadonlySet<string>>;
 /** Security requirements, servers and callbacks to look at for all operations together: each can have those that all others share. */
 const MOST_SHARED = 1_000_000;
+/** A callback's request counts as so many: its payload is compared too. */
+const PAYLOAD_COST = 10;
 
 const IGNORED_HEADERS = new Set(["accept", "content-type", "authorization"]);
 
@@ -259,7 +261,7 @@ class OpenApiDiff {
       const before = this.out.length;
       if (this.lost(x.loc, y.loc, "output", `Callback "${y.name}"`, group, subject)) continue;
       const [was, is] = [requests(this.before, x.loc), requests(this.after, y.loc)];
-      this.count(was.length + is.length, "callbacks");
+      this.count((was.length + is.length) * PAYLOAD_COST, "callbacks");
       const r = matchBy(was, is, (o) => o.key);
       for (const o of r.removed) push("callback-removed", y.name, ` (${o.key})`, o.loc, y.loc);
       for (const o of r.added) push("callback-added", y.name, ` (${o.key})`, x.loc, o.loc);
