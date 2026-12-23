@@ -2,8 +2,8 @@
  * Playground UI. Everything that touches the page lives here; checks run in
  * worker.ts. User content is only ever put on the page with textContent.
  */
-import { h } from "./dom.ts";
-import { MockPanel, type MockAsk } from "./mock-panel.ts";
+import type { DocsSource, DocsWant, Mistake, MockAsk } from "@apiward/docs";
+import { DocsView, h, MockPanel, TRY_CSS, type Page } from "@apiward/docs/ui";
 import type { FixEdit, OldVersion, PlainChange, PlainIssue, RunInput, RunOutput, Upgraded } from "./run.ts";
 
 const VERSION = document.querySelector<HTMLMetaElement>('meta[name="apiward-version"]')?.content ?? "dev";
@@ -32,7 +32,9 @@ interface State {
   /** The version to compare with. A new `id` for every other one. */
   old?: { id: number; name: string; version: OldVersion };
   oldError?: string;
-  mode: "check" | "compare";
+  mode: "check" | "docs" | "compare";
+  /** The sample that is loaded, until it is edited. */
+  sample?: string;
   tab: "problems" | "changes" | "mock";
   /** What "Fix all" did, until the files change again. */
   fixed?: { before: Record<string, string>; list: FixedAll["fixed"] };
@@ -85,7 +87,11 @@ const el = {
   newBox: $("new-box"),
   newName: $("new-name"),
   modeCheck: $("mode-check"),
+  modeDocs: $("mode-docs"),
   modeCompare: $("mode-compare"),
+  main: $("main"),
+  docs: $("docs"),
+  theme: $<HTMLButtonElement>("theme"),
   checkPanel: $("check-panel"),
   comparePanel: $("compare-panel"),
   oldFolderInput: $<HTMLInputElement>("old-folder-input"),
@@ -149,9 +155,15 @@ const mockAsk = ((mock: object) =>
     pending.set(id, resolve as (r: Reply) => void);
     worker.postMessage({ id, mock });
   })) as unknown as MockAsk;
-const mockPanel = new MockPanel(el.mock, mockAsk, {
-  show: (place) => focusSpot(place, ""),
-  fixes(place) {
+const mockCss = new CSSStyleSheet();
+mockCss.replaceSync(TRY_CSS);
+document.adoptedStyleSheets = [mockCss];
+const inEditor: Required<Pick<Page, "show" | "fixes">> = {
+  show(place) {
+    if (state.mode === "docs") setMode("check");
+    focusSpot(place, "");
+  },
+  fixes(place: Mistake) {
     // Another problem at the same place would not get an answer
     const about = /\/(?:ref-resolvable|examples-valid)$/;
     const issue = state.output?.issues.find((i) => i.fixes !== undefined && i.suppressed === undefined && i.path === place.path && i.pointer === place.pointer && about.test(i.ruleId));
@@ -164,11 +176,54 @@ const mockPanel = new MockPanel(el.mock, mockAsk, {
       },
     }));
   },
+};
+const mockPanel = new MockPanel(el.mock, mockAsk, {
+  ...inEditor,
   command(api) {
     const entry = state.output?.configUsed ? "" : (state.output?.apis.find((a) => a.format === "openapi" && (api === undefined || a.id === api))?.entry ?? "");
     return `npx apiward mock${entry === "" ? "" : ` ${/^[\w./-]+$/.test(entry) && !entry.startsWith("-") ? entry : "openapi.yaml"}`}`;
   },
 });
+const docsAsk = <T>(docs: DocsWant) =>
+  new Promise<T>((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, (r) => (r.ok ? resolve((r as { docs?: unknown }).docs as T) : reject(new Error(r.error ?? "The description can't be shown"))));
+    worker.postMessage({ id, docs });
+  });
+const docsSource: DocsSource = {
+  list: () => docsAsk({ list: true }),
+  operation: (api, index) => docsAsk({ operation: { api, index } }),
+  schema: (api, key) => docsAsk({ schema: { api, key } }),
+  mock: mockAsk,
+};
+const docsView = new DocsView(el.docs.attachShadow({ mode: "open" }), docsSource, {
+  ...inEditor,
+  nothing: "The docs show Swagger 2.0 and OpenAPI descriptions. Open one in Check, or choose a sample there.",
+  opened: (operation) => history.pushState({ docs: true, operation }, "", address()),
+  href: (operation) => address(operation),
+});
+/** What the docs show is about an older check. */
+let docsOld = true;
+function showDocs() {
+  if (state.mode !== "docs" || !docsOld || state.output === undefined) return;
+  docsOld = false;
+  void docsView.refresh();
+}
+
+/** The address of this page as it is now, for a reload or a bookmark. Files that were dropped or edited aren't in it. */
+function address(operation = docsView.operation): string {
+  const query = new URLSearchParams();
+  if (state.url) query.set("url", state.url);
+  else if (state.mode === "docs" && state.sample !== undefined) query.set("sample", state.sample);
+  else if (state.mode === "docs") return location.href;
+  if (state.mode === "docs") {
+    query.set("view", "docs");
+    if (operation !== undefined) query.set("op", operation);
+  }
+  const text = query.toString().replaceAll("%2F", "/");
+  return `${location.pathname}${text === "" ? "" : `?${text}`}`;
+}
+
 /** Only what is OpenAPI can be mocked, and a comparison is about something else. */
 const canMock = () => state.mode === "check" && (state.output?.apis.some((a) => a.format === "openapi") ?? false);
 
@@ -220,25 +275,30 @@ async function runCheck() {
   renderTree();
   renderGutter();
   if (state.tab === "mock") void mockPanel.refresh();
+  docsOld = true;
+  showDocs();
   const total = Object.keys(state.files).length;
   el.status.textContent = total === 0 ? "Load a spec to check it" : `Checked ${plural(total, "file")} in ${result.output.ms} ms${result.output.configUsed ? " · using .apiward.yaml" : ""}`;
 }
 
 // ---------- loading ----------
-function load(files: Record<string, string>, options: { url?: string; select?: string; sample?: string } = {}) {
+function load(files: Record<string, string>, options: { url?: string; select?: string; sample?: string; operation?: string } = {}) {
   state.edited = true;
   // Until something else is loaded, also when it is edited
   for (const b of document.querySelectorAll<HTMLElement>("[data-sample]")) b.setAttribute("aria-current", String(b.dataset["sample"] === options.sample));
   delete state.fixed;
   delete state.upgraded;
   mockPanel.reset();
+  docsView.reset(options.operation);
+  if (options.sample !== undefined) state.sample = options.sample;
+  else delete state.sample;
   state.files = stripCommonFolder(files);
   if (options.url !== undefined) state.url = options.url;
   else delete state.url;
   state.focus = undefined;
   const paths = Object.keys(state.files);
   state.selected = options.select ?? pickEntry(paths);
-  history.replaceState(null, "", location.pathname + (options.url ? `?url=${encodeURIComponent(options.url)}` : ""));
+  history.replaceState(history.state, "", options.url || options.sample ? address(options.operation) : location.pathname);
   renderTree();
   renderEditor();
   schedule(0);
@@ -309,7 +369,7 @@ async function entriesFromDrop(items: DataTransferItemList): Promise<Record<stri
   return readFiles(files, (f) => paths.get(f) ?? f.name);
 }
 
-async function loadSample(name: string) {
+async function loadSample(name: string, operation?: string) {
   const res = await fetch(new URL(`../../../samples/${name}.json`, import.meta.url));
   if (!res.ok) return toast(`Couldn't load the ${name} sample (HTTP ${res.status})`);
   const files = (await res.json()) as Record<string, string>;
@@ -320,8 +380,8 @@ async function loadSample(name: string) {
     oldFrom(old);
     load(part("new/"), { sample: name });
   } else {
-    setMode("check");
-    load(files, { sample: name });
+    if (state.mode === "compare") setMode("check");
+    load(files, { sample: name, ...(operation !== undefined ? { operation } : {}) });
   }
 }
 
@@ -340,6 +400,9 @@ function comparing() {
 
 function setMode(mode: State["mode"]) {
   state.mode = mode;
+  document.body.dataset["mode"] = mode;
+  el.main.hidden = mode === "docs";
+  el.docs.hidden = mode !== "docs";
   if (mode === "compare") state.tab = "changes";
   else if (state.tab === "changes") state.tab = "problems";
   state.focus = undefined;
@@ -347,11 +410,14 @@ function setMode(mode: State["mode"]) {
   renderIssueList();
   renderGutter();
   schedule(0);
+  if (mode === "check") paintGutter();
+  showDocs();
 }
 
 function renderMode() {
   const compare = state.mode === "compare";
-  el.modeCheck.setAttribute("aria-pressed", String(!compare));
+  el.modeCheck.setAttribute("aria-pressed", String(state.mode === "check"));
+  el.modeDocs.setAttribute("aria-pressed", String(state.mode === "docs"));
   el.modeCompare.setAttribute("aria-pressed", String(compare));
   el.checkPanel.hidden = compare;
   el.comparePanel.hidden = !compare;
@@ -377,14 +443,14 @@ function oldFrom(files: Record<string, string>) {
 
 const changes = (): readonly PlainChange[] => (comparing() ? (state.output?.changes ?? []) : []);
 
-async function loadUrl(url: string) {
+async function loadUrl(url: string, operation?: string) {
   try {
     new URL(url);
   } catch {
     toast("That doesn't look like a URL");
     return;
   }
-  load({}, { url, select: url });
+  load({}, { url, select: url, ...(operation !== undefined ? { operation } : {}) });
 }
 
 // ---------- tree ----------
@@ -817,7 +883,8 @@ function restart() {
   state.edited = true;
   state.focus = undefined;
   delete state.fixed;
-  history.replaceState(null, "", location.pathname + (state.url ? `?url=${encodeURIComponent(state.url)}` : ""));
+  delete state.sample;
+  history.replaceState(history.state, "", state.url ? address() : location.pathname);
   renderTree();
   renderEditor();
   renderFixed();
@@ -904,8 +971,9 @@ async function share() {
   const old = comparing();
   if (state.url && (old === undefined || old.version.url !== undefined)) {
     link = `${location.origin}${location.pathname}?url=${encodeURIComponent(state.url)}${old?.version.url ? `&old=${encodeURIComponent(old.version.url)}` : ""}`;
+    if (state.mode === "docs") link = `${location.origin}${address()}`;
   } else {
-    const code = await encodeShare({ v: 1, files: state.files, rules: state.rules, ruleset: state.ruleset, selected: state.selected, ...(old ? { old: { name: old.name, ...old.version } } : {}) });
+    const code = await encodeShare({ v: 1, files: state.files, rules: state.rules, ruleset: state.ruleset, selected: state.selected, ...(state.mode === "docs" ? { docs: { operation: docsView.operation } } : {}), ...(old ? { old: { name: old.name, ...old.version } } : {}) });
     link = `${location.origin}${location.pathname}#s=${code}`;
     if (link.length > SHARE_WARN) toast(`Link copied, but it's ${Math.round(link.length / 1000)} kB: some chat tools cut long links`);
   }
@@ -946,6 +1014,7 @@ el.text.addEventListener("input", () => {
   }
   state.files[path] = el.text.value;
   state.edited = true;
+  delete state.sample;
   delete state.fixed;
   delete state.upgraded?.undo;
   renderFixed();
@@ -1023,8 +1092,9 @@ $("old-url").addEventListener("click", () => askUrl("old", "Open the old version
 $("old-files").addEventListener("click", () => el.oldFileInput.click());
 $("old-folder").addEventListener("click", () => el.oldFolderInput.click());
 $("old-change").addEventListener("click", () => setOld(undefined));
-el.modeCheck.addEventListener("click", () => setMode("check"));
-el.modeCompare.addEventListener("click", () => setMode("compare"));
+el.modeCheck.addEventListener("click", () => switchTo("check"));
+el.modeDocs.addEventListener("click", () => switchTo("docs"));
+el.modeCompare.addEventListener("click", () => switchTo("compare"));
 for (const b of document.querySelectorAll<HTMLButtonElement>("[data-as]")) b.addEventListener("click", () => $(b.dataset["as"] ?? "").click());
 el.oldKeep.addEventListener("click", () => {
   if (Object.keys(state.files).length === 0) return toast("Load some files first");
@@ -1100,6 +1170,49 @@ document.addEventListener("drop", async (e) => {
   else load(files);
 });
 
+/** With the browser's Back button to where one was. */
+function switchTo(mode: State["mode"]) {
+  if (mode === state.mode) return;
+  setMode(mode);
+  const at = mode === "docs" ? { docs: true, operation: docsView.operation } : null;
+  if (mode === "docs") history.pushState(at, "", address());
+  else history.replaceState(at, "", address());
+}
+window.addEventListener("popstate", (e) => {
+  const at = e.state as { docs?: boolean; operation?: string } | null;
+  if (at?.docs !== true) {
+    if (state.mode === "docs") setMode("check");
+    return;
+  }
+  if (state.mode !== "docs") setMode("docs");
+  if (at.operation !== docsView.operation) void docsView.open(at.operation, undefined, false);
+});
+
+// Light, dark, or as the system is
+const THEMES = { auto: "◐ Auto", light: "☀ Light", dark: "☾ Dark" };
+type Theme = keyof typeof THEMES;
+function setTheme(theme: Theme) {
+  document.documentElement.dataset["theme"] = theme;
+  el.theme.textContent = THEMES[theme];
+  el.theme.title = `Colours: ${theme === "auto" ? "as your system has them" : theme}`;
+}
+const stored = (value?: Theme): string | null => {
+  try {
+    if (value !== undefined) localStorage.setItem("theme", value);
+    return localStorage.getItem("theme");
+  } catch {
+    return null; // not allowed here
+  }
+};
+el.theme.addEventListener("click", () => {
+  const all = Object.keys(THEMES) as Theme[];
+  const next = all[(all.indexOf(document.documentElement.dataset["theme"] as Theme) + 1) % all.length] as Theme;
+  stored(next);
+  setTheme(next);
+});
+const theme = stored();
+setTheme(theme === "light" || theme === "dark" ? theme : "auto");
+
 // A share link pasted into a tab that already has the playground open only changes the hash.
 window.addEventListener("hashchange", () => {
   if (location.hash.startsWith("#s=")) location.reload();
@@ -1112,7 +1225,7 @@ el.version.textContent = `Engine ${VERSION}`;
   const url = params.get("url");
   if (location.hash.startsWith("#s=")) {
     try {
-      const data = (await decodeShare(location.hash.slice(3))) as { files?: Record<string, string>; rules?: string; ruleset?: string; selected?: string; old?: OldVersion & { name?: string } };
+      const data = (await decodeShare(location.hash.slice(3))) as { files?: Record<string, string>; rules?: string; ruleset?: string; selected?: string; docs?: { operation?: string }; old?: OldVersion & { name?: string } };
       if (data.rules) {
         state.rules = el.rules.value = data.rules;
         ($("try") as HTMLDetailsElement).open = true;
@@ -1122,8 +1235,9 @@ el.version.textContent = `Engine ${VERSION}`;
         el.ruleset.value = "compliance";
       }
       if (data.old) setOld({ files: data.old.files ?? {}, ...(data.old.url ? { url: data.old.url } : {}) }, data.old.name ?? "the old version");
-      load(data.files ?? {}, data.selected ? { select: data.selected } : {});
-      history.replaceState(null, "", location.pathname + location.hash);
+      if (data.docs) setMode("docs");
+      load(data.files ?? {}, { ...(data.selected ? { select: data.selected } : {}), ...(typeof data.docs?.operation === "string" ? { operation: data.docs.operation } : {}) });
+      history.replaceState(data.docs ? { docs: true, operation: data.docs.operation } : null, "", location.pathname + location.hash);
       return;
     } catch {
       toast("That share link is damaged; loaded a sample instead");
@@ -1131,8 +1245,13 @@ el.version.textContent = `Engine ${VERSION}`;
   }
   const old = params.get("old");
   if (url && old && URL.canParse(old)) setOld({ files: {}, url: old }, display(old));
-  if (url) return void loadUrl(url);
+  const operation = params.get("op") ?? undefined;
+  if (params.get("view") === "docs") {
+    setMode("docs");
+    history.replaceState({ docs: true, operation }, "");
+  }
+  if (url) return void loadUrl(url, operation);
   // ?sample=changes, for links from elsewhere
   const sample = params.get("sample");
-  await loadSample([...document.querySelectorAll<HTMLElement>("[data-sample]")].some((b) => b.dataset["sample"] === sample) ? (sample as string) : "petstore");
+  await loadSample([...document.querySelectorAll<HTMLElement>("[data-sample]")].some((b) => b.dataset["sample"] === sample) ? (sample as string) : "petstore", operation);
 })();

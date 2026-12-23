@@ -10,8 +10,10 @@
   },
   "include": [
     "packages/web/src",
+    "packages/docs/src",
     "packages/engine/src",
     "packages/format-openapi/src",
     "packages/format-graphql/src"
-  ]
+  ],
+  "exclude": ["packages/docs/src/embed.ts"]
 }

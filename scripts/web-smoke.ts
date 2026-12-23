@@ -7,108 +7,26 @@
  *
  *   node scripts/build-web.ts && node scripts/web-smoke.ts [--chrome <path>] [--screenshot <dir>] [--docs-images]
  */
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { extname, join, normalize } from "node:path";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { inFolder, openChrome, serve } from "./chrome.ts";
 
 const SITE = fileURLToPath(new URL("../build/site/", import.meta.url));
 const arg = (name: string) => {
   const i = process.argv.indexOf(name);
   return i === -1 ? undefined : process.argv[i + 1];
 };
-const CHROME =
-  arg("--chrome") ??
-  process.env["CHROME_PATH"] ??
-  ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"].find((p) => existsSync(p));
 const SHOTS = arg("--screenshot");
 /** Also take the screenshots of the documentation. */
 const DOCS_IMAGES = process.argv.includes("--docs-images");
 if (arg("--url") === undefined && !existsSync(join(SITE, "index.html"))) throw new Error("build/site is missing: run node scripts/build-web.ts");
-if (CHROME === undefined) throw new Error("no Chrome found: pass --chrome <path> or set CHROME_PATH");
 
 // ---- static server ----
-const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".yaml": "text/yaml", ".graphql": "text/plain" };
 let broken = false; // leave out a file of the engine
-const server = createServer((req, res) => {
-  const path = normalize(decodeURIComponent((req.url ?? "/").split(/[?#]/)[0] ?? "/")).replace(/^(\.\.[/\\])+/, "");
-  let file = join(SITE, path);
-  if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
-  if (!file.startsWith(SITE) || !existsSync(file) || (broken && path.endsWith("/engine/src/index.js"))) {
-    res.writeHead(404).end();
-    return;
-  }
-  res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" }).end(readFileSync(file));
-});
-await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-const port = (server.address() as { port: number }).port;
-const origin = (arg("--url") ?? `http://127.0.0.1:${port}`).replace(/\/$/, "");
-
-// ---- Chrome over CDP ----
-const profile = mkdtempSync(join(tmpdir(), "apiward-chrome-"));
-const chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--window-size=1440,900", "about:blank"], {
-  stdio: ["ignore", "ignore", "pipe"],
-});
-const wsUrl = await new Promise<string>((resolve, reject) => {
-  let buf = "";
-  chrome.stderr.on("data", (d: Buffer) => {
-    buf += d.toString();
-    const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf);
-    if (m?.[1]) resolve(m[1]);
-  });
-  chrome.on("exit", (code) => reject(new Error(`Chrome exited (${code}): ${buf.slice(-500)}`)));
-  setTimeout(() => reject(new Error("Chrome didn't start")), 20_000);
-});
-
-const ws = new WebSocket(wsUrl);
-await new Promise((r) => ws.addEventListener("open", r, { once: true }));
-let seq = 0;
-const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
-const errors: string[] = [];
-ws.addEventListener("message", (e) => {
-  const msg = JSON.parse(String(e.data)) as { id?: number; result?: unknown; error?: { message: string }; method?: string; params?: Record<string, unknown> };
-  if (msg.id !== undefined) {
-    const w = waiting.get(msg.id);
-    waiting.delete(msg.id);
-    if (msg.error) w?.reject(new Error(msg.error.message));
-    else w?.resolve(msg.result);
-  } else if (msg.method === "Runtime.exceptionThrown") {
-    const d = msg.params?.["exceptionDetails"] as { exception?: { description?: string }; text?: string };
-    errors.push(d.exception?.description ?? d.text ?? "exception");
-  } else if (msg.method === "Runtime.consoleAPICalled" && msg.params?.["type"] === "error") {
-    errors.push(JSON.stringify((msg.params["args"] as { value?: unknown; description?: string }[]).map((a) => a.value ?? a.description)));
-  } else if (msg.method === "Log.entryAdded") {
-    const entry = msg.params?.["entry"] as { level: string; text: string; url?: string };
-    if (entry.level === "error") errors.push(`${entry.text} ${entry.url ?? ""}`);
-  }
-});
-const send = <T = Record<string, unknown>>(method: string, params: Record<string, unknown> = {}, sessionId?: string) =>
-  new Promise<T>((resolve, reject) => {
-    const id = ++seq;
-    waiting.set(id, { resolve: resolve as (v: unknown) => void, reject });
-    ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-  });
-
-const { targetId } = await send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
-const { sessionId } = await send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
-const s = <T = Record<string, unknown>>(method: string, params: Record<string, unknown> = {}) => send<T>(method, params, sessionId);
-await s("Runtime.enable");
-await s("Log.enable");
-await s("Page.enable");
-
-const evaluate = async <T>(expression: string): Promise<T> => {
-  const r = await s<{ result: { value: T }; exceptionDetails?: { text: string } }>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
-  if (r.exceptionDetails) throw new Error(`${expression}: ${r.exceptionDetails.text}`);
-  return r.result.value;
-};
-/** Calls a function in the page with a value, passed as data rather than written into code. */
-const callWith = async (fn: string, value: unknown): Promise<void> => {
-  const doc = await s<{ result: { objectId: string } }>("Runtime.evaluate", { expression: "document" });
-  const r = await s<{ exceptionDetails?: { text: string } }>("Runtime.callFunctionOn", { functionDeclaration: fn, objectId: doc.result.objectId, arguments: [{ value }], awaitPromise: true });
-  if (r.exceptionDetails) throw new Error(`${fn}: ${r.exceptionDetails.text}`);
-};
+const { server, origin: here } = await serve((path) => (broken && path.endsWith("/engine/src/index.js") ? undefined : inFolder(SITE, path)));
+const origin = (arg("--url") ?? here).replace(/\/$/, "");
+const { page: s, evaluate, callWith, errors, close } = await openChrome(arg("--chrome"));
 const waitFor = async (expression: string, what: string, ms = 20_000) => {
   const end = Date.now() + ms;
   for (;;) {
@@ -179,6 +97,56 @@ try {
     const look = await evaluate<{ background: string; columns: number; editor: number }>("({ background: getComputedStyle(document.body).backgroundColor, columns: getComputedStyle(document.querySelector('.main')).gridTemplateColumns.split(' ').length, editor: document.getElementById('text').clientHeight })");
     expect(look.columns === 3 && look.editor > 300 && look.background === (value === "dark" ? "rgb(20, 21, 24)" : "rgb(247, 247, 248)"), `looks right in ${value} mode`, JSON.stringify(look));
     await shot(`1-${value}`);
+  }
+
+  // The Docs view
+  {
+    const docs = "document.getElementById('docs').shadowRoot";
+    const heading = `${docs}.querySelector('h1')?.textContent`;
+    const press = (text: string) => evaluate(`[...${docs}.querySelectorAll('button, a, summary')].find(b => b.textContent.includes(${JSON.stringify(text)})).click()`);
+    await evaluate("document.getElementById('mode-docs').click()");
+    await waitFor(`${heading} === 'Pet Store'`, "the docs");
+    await press("Get a pet");
+    await waitFor(`${heading} === 'Get a pet' && ${docs}.querySelector('.mock-line')?.textContent.includes('500')`, "an operation");
+    expect(await evaluate<boolean>("location.search === '?sample=petstore&view=docs&op=GET+/pets/%7BpetId%7D'"), "the address names the operation", await evaluate<string>("location.search"));
+    expect(await evaluate<boolean>(`/leads nowhere/.test(${docs}.querySelector('.article').textContent)`), "the docs say what is wrong in the description");
+    await shot("1-docs");
+    // Every size, without anything that is wider than the screen
+    for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [1024, 768], [1440, 900], [2560, 1300]] as const) {
+      await s("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 700 });
+      const size = await evaluate<{ page: number; article: boolean; nav: boolean; columns: number }>(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => { const d = ${docs}; const box = (q) => d.querySelector(q).getBoundingClientRect(); r({ page: document.documentElement.scrollWidth, article: d.querySelector('.article').scrollWidth <= d.querySelector('.article').clientWidth && box('.article').right <= innerWidth && box('.aside').right <= innerWidth, nav: box('.nav').width > 0, columns: 1 + (box('.nav').width > 0 ? 1 : 0) + (box('.aside').left >= box('.article').right ? 1 : 0) }); })))`);
+      expect(size.page <= width && size.article && size.columns === (width < 700 ? 1 : width < 1080 ? 2 : 3), `the docs fit ${width} × ${height}`, JSON.stringify(size));
+      await shot(`1-docs-${width}`);
+    }
+    await s("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await press("Operations");
+    expect(await evaluate<boolean>(`${docs}.querySelector('.nav').getBoundingClientRect().height > 300`), "on a phone, a button shows the operations");
+    await press("List pets");
+    await waitFor(`${heading} === 'List pets' && ${docs}.querySelector('.nav').getBoundingClientRect().height === 0`, "the list to close");
+    await s("Emulation.clearDeviceMetricsOverride");
+    await evaluate("history.back()");
+    await waitFor(`${heading} === 'Get a pet'`, "the operation before");
+    // Light and dark by choice, against what the system has
+    await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+    const colour = `getComputedStyle(${docs}.querySelector('.article')).color`;
+    const auto = await evaluate<string>(colour);
+    await evaluate("document.getElementById('theme').click()");
+    const light = await evaluate<string>(colour);
+    await evaluate("document.getElementById('theme').click()");
+    expect(light !== auto && auto === (await evaluate<string>(colour)), "light and dark can be chosen", `${auto} ${light}`);
+    await evaluate("document.getElementById('theme').click()");
+    await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    await press("Fix: ");
+    await waitFor(`${docs}.querySelector('.mock-line')?.textContent.includes('200') && !/leads nowhere/.test(${docs}.querySelector('.article').textContent)`, "the docs without the mistake");
+    expect(true, "a fix in the docs corrects the description, and the docs show it");
+    await s("Page.navigate", { url: `${origin}/?sample=orders&view=docs&op=POST+/orders` });
+    await waitFor(`${heading} === 'Create an order' && ${docs}.querySelector('.mock-line')?.textContent.includes('201')`, "an operation from the address");
+    await docsImage("docs");
+    await press("Show what is inside");
+    await waitFor(`${docs}.querySelector('details.more[open] .row .name')?.textContent === 'amount'`, "what is inside");
+    expect(/^curl -X 'POST' --url 'https:\/\/api\.example\.com\/v2\/orders\?key=mock-key'/.test(await evaluate<string>(`${docs}.querySelector('.mock-curl pre').textContent`)), "has the command for the real API", await evaluate<string>(`${docs}.querySelector('.mock-curl pre').textContent`));
+    await s("Page.navigate", { url: `${origin}/` });
+    await waitFor(checked, "the start page");
   }
 
   // The Mock tab
@@ -569,10 +537,7 @@ paths:
 } catch (err) {
   expect(false, "smoke test ran to the end", String(err));
 } finally {
-  ws.close();
-  chrome.kill();
   server.close();
-  await new Promise((r) => setTimeout(r, 300));
-  rmSync(profile, { recursive: true, force: true });
+  await close();
 }
 process.exit(failures > 0 ? 1 : 0);

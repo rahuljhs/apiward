@@ -6,6 +6,7 @@ import { findPrefixes, openapiPack, upgradeOpenApi } from "@apiward/format-opena
 import { endlessCircles } from "../../format-openapi/src/kong/circular.ts";
 import { normalizeTemplate } from "../../format-openapi/src/diff/catalog.ts";
 import { packs } from "../src/runner.ts";
+import { parseMarkdown } from "@apiward/docs";
 import { textFor } from "../../engine/src/schema/pattern.ts";
 
 /** Text built to make regular expressions backtrack. Each is read in about the time it takes to read it (code scanning alerts). */
@@ -262,5 +263,9 @@ describe("text made to be slow", () => {
       assert.ok(found !== undefined && "answer" in found);
       assert.equal(found.answer({ path: "/t", query: "", headers: { "x-t": "p499", "content-type": "application/json" }, body }).status, 200);
     });
+  });
+
+  it("Markdown for the documentation", () => {
+    for (const part of ["*a ", "**a ", "_a ", "`a ``", "[a](", "[", "![", "](", "<br", "http://", "- ", "> ", "|a", "\\", "a|b\n|-|\n", "- a\n\n", "1. a\n  ", "```\n", "* * ", "___ x", "[*_`", " ", "\n", "#"]) quick(`Markdown ${JSON.stringify(part)}`, () => parseMarkdown(part.repeat(MB / 4 / part.length)));
   });
 });

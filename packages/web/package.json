@@ -6,6 +6,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "dependencies": {
+    "@apiward/docs": "0.34.0",
     "@apiward/engine": "0.34.0",
     "@apiward/format-openapi": "0.34.0",
     "@apiward/format-graphql": "0.34.0"

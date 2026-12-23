@@ -19,6 +19,8 @@ const OUT = join(ROOT, "build", "site");
 const JS = join(OUT, "js");
 const WEB = join(ROOT, "packages", "web");
 const PACKAGES: Record<string, string> = {
+  "@apiward/docs": "docs",
+  "@apiward/docs/ui": "docs",
   "@apiward/engine": "engine",
   "@apiward/format-openapi": "format-openapi",
   "@apiward/format-graphql": "format-graphql",
@@ -45,10 +47,10 @@ execFileSync(process.execPath, [join(ROOT, "node_modules", "typescript", "bin", 
 const jsonModules = new Set<string>();
 for (const file of walk(JS).filter((f) => f.endsWith(".js"))) {
   const text = readFileSync(file, "utf8");
-  let next = text.replace(/(from\s+|import\s*\(\s*)"(@apiward\/[a-z-]+)"/g, (_w, prefix: string, spec: string) => {
+  let next = text.replace(/(from\s+|import\s*\(\s*)"(@apiward\/[a-z-]+(?:\/[a-z]+)?)"/g, (_w, prefix: string, spec: string) => {
     const dir = PACKAGES[spec];
     if (dir === undefined) throw new Error(`${relative(ROOT, file)}: unknown workspace import ${spec}`);
-    return `${prefix}"${rel(file, join(JS, dir, "src", "index.js"))}"`;
+    return `${prefix}"${rel(file, join(JS, dir, "src", spec.endsWith("/ui") ? "ui.js" : "index.js"))}"`;
   });
   next = next.replace(/from\s+"(\.[^"]+\.json)"\s+with\s*\{\s*type:\s*"json"\s*\}/g, (_w, spec: string) => {
     jsonModules.add(join(dirname(file), spec));
