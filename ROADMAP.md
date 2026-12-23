@@ -50,6 +50,7 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] LSP server (`apiward lsp`) + VS Code extension ([docs/editors.md](docs/editors.md)); quick fixes, hover and breaking changes ✔
 - [x] `apiward check --fix` for clear mistakes
 - [x] Watch mode (`apiward check --watch`)
+- [x] `apiward mcp`: `check`, `diff` and `explain` as tools for AI agents ([docs/mcp.md](docs/mcp.md))
 - [x] Incremental checks: `apiward check --base`, only the APIs a change affects (the editor does this already)
 - [x] GitHub Action ([action/](action/README.md)): rules and breaking changes on PRs, one updating comment, annotations, SARIF upload
 - [x] GitLab template, and JUnit reports for other CI systems ([docs/ci.md](docs/ci.md))

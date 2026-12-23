@@ -93,7 +93,8 @@ export async function loadPacks(config: ProjectConfig, options: { readonly readO
   const views = await resolveViews(config);
   if (views.every((v) => v.packSet.errors.length === 0)) {
     const all = packsOf(views);
-    const lock = await checkLock(config, all, false, options.readOnly);
+    // Set by `apiward mcp`, whose tools don't write
+    const lock = await checkLock(config, all, false, options.readOnly ?? process.env["APIWARD_READ_ONLY"] === "1");
     if (lock.errors.length > 0) throw new ConfigProblem(lock.errors);
     if (lock.wrote) process.stderr.write(`apiward: wrote ${LOCK_FILE} (pins ${all.packs.filter((p) => p.source === "npm").length} npm pack(s)); commit it\n`);
   }

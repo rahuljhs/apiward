@@ -59,6 +59,7 @@ Usage:
   apiward serve                        HTTP service: the checks for other systems, with your rules
   apiward mock [apis or files...]      HTTP server that answers as the OpenAPI descriptions say
   apiward lsp                          Language server for editors (LSP over stdin and stdout)
+  apiward mcp [folder]                 Tools for AI agents (MCP over stdin and stdout)
   apiward --version | --help
 
 Options for check:
@@ -209,6 +210,12 @@ async function main(argv: string[]): Promise<number> {
     case "lsp":
       // Loaded only here and in `serve`: other commands start faster without them
       return (await import("./lsp/server.ts")).runServer(process.stdin, process.stdout);
+    case "mcp": {
+      if (rest.length > 1) throw new UsageError("mcp takes one folder: the project that its tools can read");
+      const folder = resolve(rest[0] ?? ".");
+      if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new UsageError(`there is no folder ${rest[0]}`);
+      return (await import("./mcp/server.ts")).runMcp(process.stdin, process.stdout, { folder, main: fileURLToPath(import.meta.url) });
+    }
     default:
       throw new UsageError(`unknown command: ${command}`);
   }
