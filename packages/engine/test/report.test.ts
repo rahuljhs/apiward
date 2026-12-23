@@ -73,6 +73,13 @@ describe("json report", () => {
     assert.equal(out.issues.length, 2);
     assert.equal(formatJson(result), formatJson(result));
   });
+
+  it("says which mandatory rules fail, and where", () => {
+    const [first] = result.issues as [Issue];
+    const out = JSON.parse(formatJson(result, { mandatory: () => [{ rule: first.ruleId, issues: [first] }] }));
+    assert.deepEqual(out.apis[0].mandatoryRulesThatFail, [first.ruleId]);
+    assert.deepEqual(out.issues.map((i: { mandatory?: true }) => i.mandatory), [true, undefined]);
+  });
 });
 
 describe("sarif report", () => {

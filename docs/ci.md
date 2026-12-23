@@ -68,4 +68,6 @@ npx apiward check --format json                           # your own scripts
 npx apiward diff --base origin/main --format markdown     # a changelog
 ```
 
+With a [`gate`](service.md#decide-what-is-mandatory), the JSON of `check` has `mandatoryRulesThatFail` for each API that has one, and `mandatory: true` on the issues that make it fail.
+
 `diff` has `--format junit` too. In these reports a failed test is a problem that makes the command fail. Warnings and accepted breaking changes are skipped tests, and an API without problems is one test that passed.
