@@ -49,7 +49,7 @@ PAGES["/early/"] = `<!doctype html><html><body><apiward-docs src="/coffee-3.1.ya
 PAGES["/own/cup.svg"] = `<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>`;
 PAGES["/guide/"] = guide.replace('src="openapi.yaml"', 'src="/cinema-3.2.yaml"');
 const { origin, server } = await serve((path) => (PAGES[path] !== undefined ? { type: path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".md") ? "text/markdown" : "text/html", text: PAGES[path] } : (inFolder(OUT, path) ?? inFolder(join(ROOT, "packages/web/samples"), path))));
-const { page, evaluate, errors, close } = await openChrome(process.argv.includes("--chrome") ? process.argv[process.argv.indexOf("--chrome") + 1] : undefined);
+const { page, evaluate, callWith, errors, close } = await openChrome(process.argv.includes("--chrome") ? process.argv[process.argv.indexOf("--chrome") + 1] : undefined);
 
 let failures = 0;
 const expect = (ok: boolean, label: string, detail: unknown = "") => {
@@ -154,7 +154,8 @@ try {
   // It shows its whole name if the list is wide enough for it, whatever the title is
   const whole = `(s => { const c = document.createElement('canvas').getContext('2d'); const css = getComputedStyle(s); c.font = css.font; return s.getBoundingClientRect().width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - 2 - c.measureText(s.value).width; })(${picker})`;
   for (const [title, name] of [["Orders", "2024-10-01-preview"], ["", "v0"], ["Notifications", "a rather long name of it"]]) {
-    const room = await evaluate<number>(`(() => { const [t, s] = [${root}.querySelector('.named strong'), ${picker}]; const was = [t.textContent, s.innerHTML]; t.textContent = ${JSON.stringify(title)}; s.replaceChildren(new Option(${JSON.stringify(name)})); const lines = Math.round(t.getBoundingClientRect().height / parseFloat(getComputedStyle(t).lineHeight)); const room = lines > 1 ? -100 : ${whole}; t.textContent = was[0]; s.innerHTML = was[1]; s.value = 'v2'; return room; })()`);
+    await callWith("function (names) { window.wanted = names; }", { title, name });
+    const room = await evaluate<number>(`(() => { const [t, s] = [${root}.querySelector('.named strong'), ${picker}]; const was = [t.textContent, s.innerHTML]; t.textContent = wanted.title; s.replaceChildren(new Option(wanted.name)); const lines = Math.round(t.getBoundingClientRect().height / parseFloat(getComputedStyle(t).lineHeight)); const room = lines > 1 ? -100 : ${whole}; t.textContent = was[0]; s.innerHTML = was[1]; s.value = 'v2'; return room; })()`);
     expect(room > -1, `shows the whole name "${name}" next to "${title}"`, room);
   }
   const beside = await evaluate<number[]>(`[${root}.querySelector('.named strong'), ${picker}, ${root}.querySelector('.nav')].map((e) => e.getBoundingClientRect()).map((b, i) => [b.top + b.height / 2, b.right][i === 2 ? 1 : 0]).concat(${picker}.getBoundingClientRect().right)`);
