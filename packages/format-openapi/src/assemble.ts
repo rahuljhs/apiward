@@ -159,22 +159,33 @@ function selfUri(doc: Document): string | undefined {
   return isString($self) ? refDocumentUri(doc.uri, $self.value) : undefined;
 }
 
-/** Every `$ref` string anywhere in a tree (generic scan, no type knowledge), and security schemes named by URI (OAS 3.2). */
-function collectRefs(root: Node): { readonly ref: string; readonly inExtension: boolean }[] {
+/** Whether schemas have `$anchor`, `$dynamicAnchor` and `$dynamicRef`: from OpenAPI 3.1. */
+export function hasAnchors(version: string): boolean {
+  return /^3\.[1-9]/.test(version);
+}
+
+/**
+ * Every `$ref` string anywhere in a tree (generic scan, no type knowledge), and security schemes named by URI (OAS 3.2).
+ * With `dynamic`, every `$dynamicRef` of a schema as well; in data and extensions it means nothing.
+ */
+function collectRefs(root: Node, dynamic: boolean): { readonly ref: string; readonly inExtension: boolean }[] {
   const refs: { ref: string; inExtension: boolean }[] = [];
-  const stack: { node: Node; inExtension: boolean }[] = [{ node: root, inExtension: false }];
+  /** `names`: its keys are names. `data`: it is a value, such as an example. */
+  interface Step { readonly node: Node; readonly inExtension: boolean; readonly names: boolean; readonly data: boolean }
+  const stack: Step[] = [{ node: root, inExtension: false, names: false, data: false }];
   while (stack.length > 0) {
-    const { node, inExtension } = stack.pop() as (typeof stack)[number];
+    const { node, inExtension, names, data } = stack.pop() as Step;
     if (node.kind === "object") {
       for (const e of node.entries) {
         if (e.key === "$ref" && e.value.kind === "scalar" && typeof e.value.value === "string") refs.push({ ref: e.value.value, inExtension });
-        else stack.push({ node: e.value, inExtension: inExtension || e.key.startsWith("x-") });
+        else if (dynamic && !names && !data && !inExtension && e.key === "$dynamicRef" && isString(e.value)) refs.push({ ref: e.value.value, inExtension });
+        else stack.push({ node: e.value, inExtension: inExtension || e.key.startsWith("x-"), names: !names && NAMES.has(e.key), data: data || (!names && DATA.has(e.key)) });
         if (e.key === "security" && e.value.kind === "array") {
           for (const r of e.value.items) if (r.kind === "object") refs.push(...r.entries.map((x) => x.key).filter((k) => k.includes("/")).map((ref) => ({ ref, inExtension })));
         }
       }
     } else if (node.kind === "array") {
-      for (const item of node.items) stack.push({ node: item, inExtension });
+      for (const item of node.items) stack.push({ node: item, inExtension, names: false, data });
     }
   }
   return refs;
@@ -209,14 +220,21 @@ export async function assemble(
     return docUri === undefined || isRemote(docUri, entryUri) ? undefined : documents.get(docUri);
   };
 
+  /** The entry says which version all files have. It is the first one to be added. */
+  let withAnchors = false;
+
   const add = (uri: string, doc: Document): void => {
+    if (uri === entryUri) {
+      const version = get(doc.root, "openapi");
+      withAnchors = isString(version) && hasAnchors(version.value);
+    }
     documents.set(uri, doc);
     const self = selfUri(doc);
     if (self !== undefined) {
       selfOf.set(doc, self);
       if (!bySelf.has(self)) bySelf.set(self, doc);
     }
-    for (const { ref, inExtension } of collectRefs(doc.root)) {
+    for (const { ref, inExtension } of collectRefs(doc.root, withAnchors)) {
       const { uriPart } = splitRef(ref);
       if (uriPart === "") continue;
       // Code samples and the like, included by an extension: not part of the API
@@ -290,9 +308,6 @@ export async function assemble(
   }
 
   const entry = documents.get(entryUri);
-  // OpenAPI 3.0 has no anchors
-  const version = get(entry?.root, "openapi");
-  const withAnchors = isString(version) && /^3\.[1-9]/.test(version.value);
   const anchors = new Map<Document, Anchors>();
   const dynamic = new Map<string, readonly Target[]>();
   const anchorsIn = (doc: Document): Anchors => {

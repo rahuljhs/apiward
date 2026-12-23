@@ -1,4 +1,5 @@
 import { get, getEntry, isString, type ApiGraph, type FormatPack, type Target } from "@apiward/engine";
+import { hasAnchors } from "./assemble.ts";
 import { openapiChangeCatalog } from "./diff/catalog.ts";
 import { kongRules } from "./kong/index.ts";
 import { recommendedRules } from "./recommended/index.ts";
@@ -40,6 +41,12 @@ export const openapiPack: FormatPack = {
     if (node.kind !== "object") return undefined;
     const ref = get(node, "$ref");
     return isString(ref) ? ref.value : undefined;
+  },
+  refBeside(node, type, version) {
+    // OpenAPI 3.0 has no `$dynamicRef`
+    if (type !== "Schema" || node.kind !== "object" || !hasAnchors(version)) return undefined;
+    const ref = get(node, "$dynamicRef");
+    return isString(ref) ? { key: "$dynamicRef", ref: ref.value } : undefined;
   },
   compliance: (version) => complianceRules(family(version)),
   recommended: (version) => recommendedRules(family(version)),

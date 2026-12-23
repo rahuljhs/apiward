@@ -21,6 +21,7 @@ the fix probably goes.
   `type: [integer, number]` to `oneOf: [{ type: integer }, { type: number }]` in
   a request is "safe", although an integer now matches twice and is refused.
   Found on 2026-12-23 by a test. Rare. Fix: `wrapping` in `diff/schema.ts`.
+- `diff` calls a new `anyOf` of `required` lists breaking when the old schema already required one of them (from `required: [label]` to `anyOf: [{ required: [subject] }, { required: [label] }]` in a request: every old request still fits). Found on 2026-12-23 by a test with real agents, who weakened a correct schema because of it.
 
 ## Fixed
 

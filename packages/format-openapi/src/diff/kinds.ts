@@ -36,6 +36,14 @@ export const OPENAPI_CHANGE_KINDS: readonly ChangeKind[] = [
   k("callback-added", "safe", "A callback was added to an operation", "Existing clients are unaffected."),
   k("payload-removed", "breaking", "The payload of a webhook or callback was removed", "Subscribers get a request without the data they read."),
   k("payload-added", "safe", "A webhook or callback has a payload now", "Existing subscribers can ignore it."),
+  k("receiver-status-removed", "breaking", "A status that receivers of a webhook or callback can answer with was removed", "Receivers that still answer with it count as failed: they may get the request again, or no more requests."),
+  k("receiver-status-undescribed", "risky", "What a status from receivers of a webhook or callback means isn't described any more", "The API may treat receivers that answer with it in another way, for example send the request again."),
+  k("receiver-status-added", "safe", "Receivers of a webhook or callback can answer with one more status", "Receivers can keep answering as they do."),
+  k("receiver-body-added", "risky", "The answer of receivers of a webhook or callback has a body now", "Receivers answer without one, which the API may not accept."),
+  k("receiver-header-required", "breaking", "Receivers of a webhook or callback have to answer with a header", "Receivers don't send it yet, so their answers will be rejected."),
+  k("receiver-header-added", "safe", "Receivers of a webhook or callback can answer with one more header", "Answers without it remain valid."),
+  k("receiver-header-became-optional", "safe", "Receivers of a webhook or callback no longer have to answer with a header", "Answers that have it remain valid."),
+  k("receiver-header-removed", "risky", "A header in the answer of receivers of a webhook or callback was removed", "The API may ignore what receivers say with it."),
 
   // Servers
   k("server-removed", "risky", "The address of a server was removed or changed", "Clients that have the address, or were generated with it, can't reach the API there."),

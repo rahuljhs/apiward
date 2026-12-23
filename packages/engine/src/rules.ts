@@ -86,8 +86,11 @@ export interface RuleVisitors {
    * ("concept:Field", any format that maps it; `visit.concept` is set).
    */
   readonly visit: Readonly<Record<string, VisitFn>>;
-  /** Called for every reference node (before it is followed), with its expected type. */
-  readonly reference?: (node: Node, ref: string, visit: Visit, target: Target | undefined) => void;
+  /**
+   * Called for every reference node (before it is followed), with its expected type. `key` is where the reference is
+   * in a node that has more than that (OpenAPI `$dynamicRef`).
+   */
+  readonly reference?: (node: Node, ref: string, visit: Visit, target: Target | undefined, key?: string) => void;
   /** Called once after the walk, for rules that aggregate (e.g. uniqueness). */
   readonly end?: () => void;
   /**

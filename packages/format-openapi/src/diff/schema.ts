@@ -65,16 +65,14 @@ export function refOf(node: Node | undefined): string | undefined {
 }
 
 /** The `$ref` of `loc` if it leads nowhere, or to a remote file that wasn't loaded. What is behind it can't be compared. */
-export function lostRef(graph: ApiGraph, loc: Located): { loc: Located; detail: string; unread?: boolean } | undefined {
+export function lostRef(graph: ApiGraph, loc: Located): { loc: Located; detail: string } | undefined {
   const ref = refOf(loc.node);
   const key = ref !== undefined && graph.resolve(loc.doc, ref) === undefined ? "$ref" : dynamicOf(graph, loc)?.targets.length === 0 ? "$dynamicRef" : undefined;
   if (key === undefined) return undefined;
   const node = get(loc.node, key) as Node;
   const text = String(toValue(node));
   const remote = isUnchecked(graph, loc.doc, splitRef(text).uriPart);
-  // Files that only a `$dynamicRef` names aren't read
-  const unread = key === "$dynamicRef" && isOpenApiGraph(graph) && graph.documentFor(loc.doc, splitRef(text).uriPart) === undefined;
-  return { loc: child(loc, [key], node), unread, detail: `can't be compared: its ${key} "${text}" ${remote ? "is remote and wasn't loaded" : "doesn't lead anywhere"}` };
+  return { loc: child(loc, [key], node), detail: `can't be compared: its ${key} "${text}" ${remote ? "is remote and wasn't loaded" : "doesn't lead anywhere"}` };
 }
 
 interface Dynamic {
@@ -603,6 +601,36 @@ function covered(type: string, by: Set<string>): boolean {
   return by.has(type) || (type === "integer" && by.has("number"));
 }
 
+const ALL_TYPES: ReadonlySet<string> = new Set(["object", "array", "string", "number", "boolean", "null"]);
+const wholeTypes = new WeakMap<View, ReadonlySet<string>>();
+
+/** The types of which a schema accepts every value: it says nothing else about them. The size of a number doesn't count. */
+function wholeOf(view: View): ReadonlySet<string> {
+  let whole = wholeTypes.get(view);
+  if (whole === undefined) {
+    const { types, nullable } = typesOf(view);
+    const numbers = types !== undefined && [...types].every((t) => covered(t, new Set(["number"])));
+    const open = view.lost === undefined && [...view.setting.keys()].every((k) => k === "type" || k === "allOf" || k === "nullable" || k === "default" || k === "deprecated" || (k === "format" && numbers) || k.startsWith("x-") || ANNOTATION_KEYS.has(k));
+    // `type: "null"` has no type but null
+    const onlyNull = types === undefined && view.setting.has("type");
+    whole = !open || view.layers.length === 0 ? new Set() : onlyNull ? new Set(["null"]) : types === undefined ? ALL_TYPES : new Set([...types, ...(nullable ? ["null"] : [])]);
+    wholeTypes.set(view, whole);
+  }
+  return whole;
+}
+
+/** The types that both have: an integer is a number too. */
+function shared(x: Iterable<string>, y: Iterable<string>): string[] {
+  const [a, b] = [new Set(x), new Set(y)];
+  return [...new Set([...[...a].filter((t) => covered(t, b)), ...[...b].filter((t) => covered(t, a))])];
+}
+
+function ambiguous(types: ReadonlySet<string>, before: Located, after: Located): SchemaChange {
+  // An integer is a number: naming both says nothing more
+  const names = [...types].filter((t) => t !== "integer" || !types.has("number")).map((t) => (/^[aeiou]/.test(t) ? `an ${t}` : t === "null" ? t : `a ${t}`));
+  return { kind: "constraint-tightened", path: [], detail: `no longer accepts ${names.join(" or ")} that more than one variant of its oneOf allows`, before, after };
+}
+
 /** JSON text that is the same whatever order an object's keys are written in. */
 export const json = (v: unknown) =>
   JSON.stringify(v, (_key, x: unknown) =>
@@ -866,8 +894,7 @@ export class SchemaDiffer {
     const av = viewOf(this.after, a);
     if ((bv.lost === undefined) !== (av.lost === undefined)) {
       // Comparing would report everything behind the reference as removed, or as new once it is repaired
-      if (av.lost?.unread === true) result.lost = { before: b, after: av.lost.loc };
-      else if (av.lost !== undefined) local.push({ kind: "reference-lost", path: [], detail: av.lost.detail, before: b, after: av.lost.loc });
+      if (av.lost !== undefined) local.push({ kind: "reference-lost", path: [], detail: av.lost.detail, before: b, after: av.lost.loc });
       return;
     }
     if (bv.lost !== undefined && av.lost !== undefined) result.lost = { before: bv.lost.loc, after: av.lost.loc };
@@ -932,6 +959,35 @@ export class SchemaDiffer {
     });
   }
 
+  /** The types whose values two variants of a `oneOf` allow. One of them has to allow every value, otherwise nobody can tell. */
+  private overlap(graph: ApiGraph, x: View, y: View): string[] {
+    if (x.lost !== undefined || y.lost !== undefined) return [];
+    const [xs, ys] = [wholeOf(x), wholeOf(y)];
+    if (xs.size === 0 && ys.size === 0) return [];
+    const typesIn = (v: View, whole: ReadonlySet<string>) => (whole.size > 0 ? whole : (this.typesWithVariants(graph, v).types ?? []));
+    return shared(typesIn(x, xs), typesIn(y, ys));
+  }
+
+  private readonly refusedBy = new WeakMap<View, ReadonlySet<string>>();
+
+  /** The types whose values a `oneOf` refuses, as two of its variants allow all of them. */
+  private refused(graph: ApiGraph, view: View): ReadonlySet<string> {
+    let refused = this.refusedBy.get(view) as Set<string> | undefined;
+    if (refused === undefined) {
+      this.refusedBy.set(view, (refused = new Set()));
+      for (const { node, loc } of all(view, "oneOf")) {
+        const seen = new Set<string>();
+        for (const [i, item] of (node.kind === "array" ? node.items : []).entries()) {
+          const whole = wholeOf(viewOf(graph, derefPure(graph, child(loc, [i], item))));
+          if (whole.size === 0) continue;
+          for (const t of shared(whole, seen)) refused.add(t);
+          for (const t of whole) seen.add(t);
+        }
+      }
+    }
+    return refused;
+  }
+
   /**
    * b → oneOf/anyOf [b, …] or the reverse. Returns true when handled: the
    * matching variant is compared with the other side and the rest are reported
@@ -957,8 +1013,15 @@ export class SchemaDiffer {
       // `nullable` often sits on the wrapper rather than the variant (Stripe's expandable fields)
       items.find((x) => (wrapped ? !this.hasChanges(single, x.loc, dir, NULLABILITY) : !this.hasChanges(x.loc, single, dir, NULLABILITY)));
     if (match === undefined) return false;
+    const kept = viewOf(graph, match.loc);
+    const refused = new Set<string>();
     for (const x of items) {
       if (x === match) continue;
+      const variant = viewOf(graph, x.loc);
+      if (wrapped && kw === "oneOf") for (const t of this.overlap(graph, kept, variant)) refused.add(t);
+      // All of its values are also values of the schema that is still there, or was there before
+      const { types } = this.typesWithVariants(graph, variant);
+      if (variant.lost === undefined && types !== undefined && types.size > 0 && [...types].every((t) => covered(t, wholeOf(kept) as Set<string>))) continue;
       const name = refName(refOf(x.raw) ?? `#${x.i}`) ?? `variant ${x.i + 1}`;
       out.push(
         wrapped
@@ -966,6 +1029,7 @@ export class SchemaDiffer {
           : { kind: "variant-removed", path: [], detail: `can no longer be the ${kw} ${name}`, before: x.loc, after: a },
       );
     }
+    if (refused.size > 0) out.push(ambiguous(refused, b, list.loc));
     // Nullability is decided by the whole union (wrapper `nullable` or a null variant)
     const bn = this.typesWithVariants(this.before, bv).nullable;
     const an = this.typesWithVariants(this.after, av).nullable;
@@ -1066,6 +1130,15 @@ export class SchemaDiffer {
         if (!bt.nullable && at.nullable) add("nullable-added", "can now be null", key(av));
         else if (bt.nullable && !at.nullable) add("nullable-removed", "can no longer be null", key(bv));
       }
+    }
+
+    // A value that two variants of a `oneOf` allow isn't allowed
+    const refused = this.refused(this.after, av);
+    if (refused.size > 0) {
+      const before = this.refused(this.before, bv) as Set<string>;
+      const accepted = bt.types === undefined ? undefined : new Set([...bt.types, ...(bt.nullable ? ["null"] : [])]);
+      const lost = (accepted === undefined ? [...refused] : shared(refused, accepted)).filter((t) => !covered(t, before));
+      if (lost.length > 0) out.push(ambiguous(new Set(lost), b, first(av, "oneOf")?.loc ?? a));
     }
 
     // Enums (3.1 `const` is a one-value enum)

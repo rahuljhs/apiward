@@ -14,7 +14,7 @@ export function refResolvable(family: Family): Rule {
     ),
     create: (ctx) => ({
       visit: {},
-      reference: (node, ref, visit, target) => {
+      reference: (node, ref, visit, target, key = "$ref") => {
         if (target !== undefined) return;
         const { uriPart, fragment } = splitRef(ref);
         const docUri = refDocumentUri(visit.doc.uri, uriPart);
@@ -25,8 +25,8 @@ export function refResolvable(family: Family): Rule {
         else if (isOpenApiGraph(graph) && graph.missing.has(docUri)) reason = `file "${uriPart}" not found`;
         else if (isOpenApiGraph(graph) && graph.failed.has(docUri)) reason = `file "${uriPart}" could not be read or parsed`;
         else reason = `"#${fragment}" does not exist in ${uriPart === "" ? "this document" : `"${uriPart}"`}`;
-        const value = get(node, "$ref");
-        ctx.report(visit, { message: `Cannot resolve $ref "${ref}": ${reason}`, ...(value && { node: value, path: ["$ref"] }), fixes: () => similarTargets(ctx.graph.documents.get(docUri ?? ""), ref, visit.doc, [...visit.pointer, "$ref"]) });
+        const value = get(node, key);
+        ctx.report(visit, { message: `Cannot resolve ${key} "${ref}": ${reason}`, ...(value && { node: value, path: [key] }), fixes: () => similarTargets(ctx.graph.documents.get(docUri ?? ""), ref, visit.doc, [...visit.pointer, key]) });
       },
     }),
   };
@@ -65,11 +65,11 @@ export const remoteRefUnchecked: Rule = {
   },
   create: (ctx) => ({
     visit: {},
-    reference: (node, ref, visit, target) => {
+    reference: (node, ref, visit, target, key = "$ref") => {
       if (target !== undefined) return;
       if (!isUnchecked(ctx.graph, visit.doc, splitRef(ref).uriPart)) return;
-      const value = get(node, "$ref");
-      ctx.report(visit, { message: `Remote $ref "${ref}" was not checked (remote references are disabled)`, ...(value && { node: value, path: ["$ref"] }) });
+      const value = get(node, key);
+      ctx.report(visit, { message: `Remote ${key} "${ref}" was not checked (remote references are disabled)`, ...(value && { node: value, path: [key] }) });
     },
   }),
 };

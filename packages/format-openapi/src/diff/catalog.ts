@@ -121,6 +121,9 @@ const loc = (parent: Located, segs: readonly (string | number)[], node: Node): L
   node,
 });
 
+/** `2XX` for `200`. */
+const rangeOf = (key: string) => (/^[1-5]\d\d$/.test(key) ? `${key[0]}XX` : undefined);
+
 export function normalizeTemplate(template: string): string {
   return template.replace(/\{[^{}]*\}/g, "{}"); // [^{}]: linear time, also for "{{{{…"
 }
@@ -358,7 +361,81 @@ class OpenApiDiff {
   }
 
   // -------------------------------------------------------------------------
-  // Webhooks and callbacks: the API sends the request, so what clients receive is its body
+  // Webhooks and callbacks: the API sends the request, so what clients receive is its body, and the responses are theirs
+
+  /** Lists without a change, so that thousands of webhooks can share a long one. */
+  private readonly sameAnswers = new PairMemo<true>();
+
+  /** The responses of a webhook or callback: receivers send them, and the API has to accept them. */
+  private answers(bo: Located, ao: Located, what: string, group: string, subject: string): void {
+    const [bn, an] = [get(bo.node, "responses"), get(ao.node, "responses")];
+    if (bn === undefined || (an !== undefined && this.sameAnswers.get(bn, an) === true)) return;
+    const start = this.out.length;
+    const [was, is] = [this.responsesOf(this.before, bo), this.responsesOf(this.after, ao)];
+    this.count(was.length + is.length, "callbacks and webhooks");
+    if (was.length === 0) return; // nothing said what the API accepts
+    if (is.length === 0) {
+      this.push({ kind: "receiver-status-undescribed", direction: "input", message: `${group} no longer says which answers it accepts`, subject: `${subject} responses`, group, before: loc(bo, ["responses"], bn), after: ao });
+      return;
+    }
+    const success = (key: string) => /^2(?:\d\d|XX)$/.test(key);
+    const byKey = new Map(is.map((x) => [x.key, x]));
+    // Without a success status, `default` is the only one that says something about it
+    const fallback = is.some((x) => success(x.key)) ? undefined : byKey.get("DEFAULT");
+    const known = new Set(was.map((x) => x.key));
+    const onlyDefault = known.has("DEFAULT") && !was.some((x) => success(x.key));
+    for (const x of was) {
+      const y = byKey.get(x.key) ?? byKey.get(rangeOf(x.key) ?? "") ?? (success(x.key) ? fallback : undefined);
+      if (y !== undefined) {
+        this.answer(x.loc, y.loc, `${x.label} response`, what, group, `${subject} response ${x.key}`);
+        continue;
+      }
+      const accepted = success(x.key) || (x.key === "DEFAULT" && onlyDefault);
+      // `2XX` that became `200`: what is left of it is compared, and the others are gone
+      const parts = x.key.endsWith("XX") ? is.filter((p) => rangeOf(p.key) === x.key) : accepted && x.key === "DEFAULT" ? is.filter((p) => success(p.key)) : [];
+      for (const p of parts) if (!known.has(p.key)) this.answer(x.loc, p.loc, `${p.label} response`, what, group, `${subject} response ${p.key}`);
+      const status = x.key === "DEFAULT" ? "any status (default)" : `status ${x.label}`;
+      this.push({
+        kind: accepted ? "receiver-status-removed" : "receiver-status-undescribed",
+        direction: "input",
+        message: accepted ? `${group} no longer accepts ${status} as the answer` : `${group} no longer says what ${status} as the answer means`,
+        subject: `${subject} response ${x.key}`,
+        group,
+        before: x.use,
+        after: ao,
+      });
+    }
+    for (const y of is) {
+      if (known.has(y.key) || known.has(rangeOf(y.key) ?? "") || (onlyDefault && success(y.key))) continue;
+      this.push({ kind: "receiver-status-added", direction: "input", message: `${group} now describes status ${y.label} as an answer`, subject: `${subject} response ${y.key}`, group, before: bo, after: y.use });
+    }
+    if (this.out.length === start && an !== undefined) this.sameAnswers.set(bn, an, "", true);
+  }
+
+  private answer(b: Located, a: Located, label: string, what: string, group: string, subject: string): void {
+    if (this.lost(b, a, "input", `The ${label}`, group, subject)) return;
+    const [was, is] = [this.headersOf(this.before, b), this.headersOf(this.after, a)];
+    const size = (l: Located) => { const c = get(l.node, "content"); return c?.kind === "object" ? c.entries.length : 0; };
+    this.count(was.length + is.length + size(b) + size(a), "callbacks and webhooks");
+    const m = matchBy(was, is, (x) => x.key);
+    const push = (kind: string, message: string, key: string, before: Located, after: Located) => this.push({ kind, direction: "input", message, subject: `${subject} header ${key}`, group, before, after });
+    const whole = `the ${label} of ${group}`;
+    for (const x of m.removed) push("receiver-header-removed", `Header ${x.label} was removed from ${whole}`, x.key, x.loc, a);
+    for (const y of m.added) {
+      const required = isTrue(get(y.loc.node, "required"));
+      push(required ? "receiver-header-required" : "receiver-header-added", `Header ${y.label} was added to ${whole}${required ? " and is required" : ""}`, y.key, b, y.loc);
+    }
+    for (const [x, y] of m.matched) {
+      if (this.lost(x.loc, y.loc, "input", `Header ${y.label} of the ${label}`, group, `${subject} header ${y.key}`)) continue;
+      const [before, after] = [isTrue(get(x.loc.node, "required")), isTrue(get(y.loc.node, "required"))];
+      if (!before && after) push("receiver-header-required", `Header ${y.label} of ${whole} became required`, y.key, x.loc, y.loc);
+      if (before && !after) push("receiver-header-became-optional", `Header ${y.label} of ${whole} became optional`, y.key, x.loc, y.loc);
+      const [bs, as] = [paramSchema(this.before, x.loc), paramSchema(this.after, y.loc)];
+      if (bs !== undefined && as !== undefined) this.schemaChanges(this.schemas.compare(bs, as, "input"), "input", `${what} response header ${y.label}`, "", group, `${subject} header ${y.key}`);
+    }
+    if (size(b) === 0 && size(a) > 0) this.push({ kind: "receiver-body-added", direction: "input", message: `${cap(whole)} has a body now`, subject, group, before: b, after: a });
+    else this.content(b, a, "input", `${label}`, group, subject, "response property");
+  }
 
   private payload(bo: Located, ao: Located, what: string, group: string, subject: string): void {
     const bb = this.body(this.before, bo);
@@ -430,7 +507,10 @@ class OpenApiDiff {
       for (const [expression, at] of was.lost) if (!is.lost.has(expression) && !is.expressions.has(expression)) removed(y.name, ` (${expression})`, [], at.loc, y.loc);
       for (const o of r.removed) if (!is.lost.has(o.expression)) removed(y.name, ` (${o.key})`, [o], o.loc, y.loc);
       for (const o of r.added) if (!was.lost.has(o.expression)) added(y.name, ` (${o.key})`, x.loc, o.loc);
-      for (const [p, q] of r.matched) this.payload(p.loc, q.loc, "callback", `${group} callback "${y.name}"`, `${subject} ${q.key}`);
+      for (const [p, q] of r.matched) {
+        this.payload(p.loc, q.loc, "callback", `${group} callback "${y.name}"`, `${subject} ${q.key}`);
+        this.answers(p.loc, q.loc, "callback", `${group} callback "${y.name}"`, `${subject} ${q.key}`);
+      }
       if (this.out.length === before) this.sameCallbacks.set(x.loc.node, y.loc.node, "", true);
     }
   }
@@ -497,6 +577,7 @@ class OpenApiDiff {
 
     if (ao.webhook) {
       this.payload(bo.loc, ao.loc, "webhook", group, subject);
+      this.answers(bo.loc, ao.loc, "webhook", group, subject);
       return;
     }
     if (this.before.entry !== undefined && this.after.entry !== undefined) this.servers(this.before.entry, this.after.entry, { was: bo, is: ao, group, subject });
@@ -663,7 +744,8 @@ class OpenApiDiff {
     return n === undefined ? undefined : derefPure(graph, loc(op, ["requestBody"], n));
   }
 
-  private content(b: Located, a: Located, dir: Dir, what: string, group: string, subject: string): void {
+  /** `prop` is what to call a property, where that doesn't follow from the direction. */
+  private content(b: Located, a: Located, dir: Dir, what: string, group: string, subject: string, prop?: string): void {
     const bc = get(b.node, "content");
     const ac = get(a.node, "content");
     const entries = (graph: ApiGraph, parent: Located, n: Node | undefined) =>
@@ -677,7 +759,7 @@ class OpenApiDiff {
       const [x, y] = [was[0], is[0]] as [(typeof was)[0], (typeof was)[0]];
       const named = unknown(is) ? x : y;
       if (FORMS.has(named.key)) this.formFields(x.loc, y.loc, named.key, dir, group, `${subject} ${named.key}`, new Set());
-      return this.mediaTypeSchemas(x.loc, y.loc, dir, what, group, `${subject} ${named.key}`);
+      return this.mediaTypeSchemas(x.loc, y.loc, dir, what, group, `${subject} ${named.key}`, prop);
     }
     const exact = matchBy(was, is, (x) => full(x.label));
     const rest = matchBy(exact.removed, exact.added, (x) => x.key);
@@ -700,7 +782,7 @@ class OpenApiDiff {
         this.push({ kind: "media-type-parameters-changed", direction: dir, message: `Media type ${x.label} changed to ${y.label} in the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: x.loc, after: y.loc });
       }
       if (FORMS.has(y.key) || y.label === UNKNOWN_MEDIA_TYPE) this.formFields(x.loc, y.loc, y.key, dir, group, `${subject} ${y.key}`, told);
-      this.mediaTypeSchemas(x.loc, y.loc, dir, m.matched.length > 1 ? `${what} (${y.label})` : what, group, `${subject} ${y.key}`);
+      this.mediaTypeSchemas(x.loc, y.loc, dir, m.matched.length > 1 ? `${what} (${y.label})` : what, group, `${subject} ${y.key}`, prop);
     }
   }
 
@@ -736,7 +818,7 @@ class OpenApiDiff {
     }
   }
 
-  private mediaTypeSchemas(b: Located, a: Located, dir: Dir, label: string, group: string, subject: string): void {
+  private mediaTypeSchemas(b: Located, a: Located, dir: Dir, label: string, group: string, subject: string, prop = `${dir === "input" ? "request" : "response"} property`): void {
     const [bs, as] = contentSchemas(this.before, b, this.after, a);
     if (bs === undefined && as === undefined) return;
     if (bs === undefined || as === undefined) {
@@ -747,24 +829,35 @@ class OpenApiDiff {
       this.schemaChanges([change], dir, label, "", group, subject);
       return;
     }
-    this.schemaChanges(this.schemas.compare(bs, as, dir), dir, label, `${dir === "input" ? "request" : "response"} property`, group, subject);
+    this.schemaChanges(this.schemas.compare(bs, as, dir), dir, label, prop, group, subject);
+  }
+
+  private responsesOf(graph: ApiGraph, op: Located): { readonly key: string; readonly label: string; readonly use: Located; readonly loc: Located }[] {
+    const r = get(op.node, "responses");
+    return r?.kind === "object"
+      ? r.entries.filter((e) => !e.key.startsWith("x-")).map((e) => ({ key: e.key.toUpperCase(), label: e.key, use: loc(op, ["responses", e.key], e.value), loc: derefPure(graph, loc(op, ["responses", e.key], e.value)) }))
+      : [];
+  }
+
+  /** The headers of a response. The content type is in `content`. */
+  private headersOf(graph: ApiGraph, r: Located): { readonly key: string; readonly label: string; readonly loc: Located }[] {
+    const h = get(r.node, "headers");
+    return h?.kind === "object"
+      ? h.entries
+          .filter((e) => e.key.toLowerCase() !== "content-type")
+          .map((e) => ({ key: e.key.toLowerCase(), label: e.key, loc: derefPure(graph, loc(r, ["headers", e.key], e.value)) }))
+      : [];
   }
 
   private responses(bo: Operation, ao: Operation, group: string, opSubject: string): void {
-    const list = (graph: ApiGraph, op: Located) => {
-      const r = get(op.node, "responses");
-      return r?.kind === "object"
-        ? r.entries.filter((e) => !e.key.startsWith("x-")).map((e) => ({ key: e.key.toUpperCase(), label: e.key, use: loc(op, ["responses", e.key], e.value), loc: derefPure(graph, loc(op, ["responses", e.key], e.value)) }))
-        : [];
-    };
-    const m = matchBy(list(this.before, bo.loc), list(this.after, ao.loc), (x) => x.key);
+    const after = this.responsesOf(this.after, ao.loc);
+    const m = matchBy(this.responsesOf(this.before, bo.loc), after, (x) => x.key);
     const pairs = [...m.matched];
     // "2XX" says the same about 200, and 200 is one of those that "2XX" announced
-    const range = (key: string) => (/^[1-5]\d\d$/.test(key) ? `${key[0]}XX` : undefined);
-    const ranges = new Map(list(this.after, ao.loc).filter((x) => /^[1-5]XX$/.test(x.key)).map((x) => [x.key, x]));
+    const ranges = new Map(after.filter((x) => /^[1-5]XX$/.test(x.key)).map((x) => [x.key, x]));
     const gone = m.removed.filter((x) => {
-      const wider = ranges.get(range(x.key) ?? "");
-      const parts = /^[1-5]XX$/.test(x.key) ? m.added.filter((y) => range(y.key) === x.key) : wider !== undefined ? [wider] : [];
+      const wider = ranges.get(rangeOf(x.key) ?? "");
+      const parts = /^[1-5]XX$/.test(x.key) ? m.added.filter((y) => rangeOf(y.key) === x.key) : wider !== undefined ? [wider] : [];
       for (const y of parts) pairs.push([x, y]);
       return parts.length === 0;
     });
@@ -792,15 +885,7 @@ class OpenApiDiff {
   }
 
   private headers(b: Located, a: Located, status: string, group: string, subject: string): void {
-    const list = (graph: ApiGraph, r: Located) => {
-      const h = get(r.node, "headers");
-      return h?.kind === "object"
-        ? h.entries
-            .filter((e) => e.key.toLowerCase() !== "content-type")
-            .map((e) => ({ key: e.key.toLowerCase(), label: e.key, loc: derefPure(graph, loc(r, ["headers", e.key], e.value)) }))
-        : [];
-    };
-    const m = matchBy(list(this.before, b), list(this.after, a), (x) => x.key);
+    const m = matchBy(this.headersOf(this.before, b), this.headersOf(this.after, a), (x) => x.key);
     for (const x of m.removed) {
       const req = isTrue(get(x.loc.node, "required"));
       this.push({

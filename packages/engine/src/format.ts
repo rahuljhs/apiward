@@ -134,6 +134,11 @@ export interface FormatPack {
   types(version: string): SemanticTypeTree;
   /** The reference string if this node is a reference (e.g. OpenAPI `$ref`). */
   refOf(node: Node): string | undefined;
+  /**
+   * A reference that applies together with the rest of its node (JSON Schema `$dynamicRef`), and the key it is
+   * under. The node is visited like any other, and so is the target, with the same type.
+   */
+  refBeside?(node: Node, type: string, version: string): { readonly key: string; readonly ref: string } | undefined;
   /** Built-in, locked spec-compliance rules. */
   compliance(version: string): readonly Rule[];
   /** Namespaces of specification rules, one for each version: `oas3.0/x` and `oas3.1/x` are the same rule to a baseline or waiver. */
