@@ -133,8 +133,8 @@ class Operation implements MockListing {
     return this.parts.form.form(this.parts.responses.choices());
   }
 
-  request(fields: Parameters<MockListing["request"]>[0], body: Parameters<MockListing["request"]>[1]): MockRequest {
-    return this.parts.form.request(fields, body);
+  request(fields: Parameters<MockListing["request"]>[0], body: Parameters<MockListing["request"]>[1], withPath?: boolean): MockRequest {
+    return this.parts.form.request(fields, body, withPath);
   }
 
   answer(request: MockRequest, path: ReadonlyMap<string, string>): MockAnswer {

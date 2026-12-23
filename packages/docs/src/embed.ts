@@ -1,6 +1,7 @@
 /** `<apiward-docs>`: the documentation as a part of any page. Importing this defines the element. */
 import { HostError, type Host } from "@apiward/engine";
 import { reading } from "@apiward/format-openapi/reading";
+import { h } from "./dom.ts";
 import { PAGE, readPage, titleOf, type OwnPage } from "./pages.ts";
 import type { ApiwardDocsElement, ApiwardDocsEventMap, DocsOptions, DocsOwnPage } from "./public.ts";
 import { openSession } from "./session.ts";
@@ -8,6 +9,7 @@ import { sourceOf } from "./source.ts";
 import { DocsView } from "./view.ts";
 
 const TAG = "apiward-docs";
+const THEME = "apiward-docs-theme";
 const HERE = "mem:///openapi";
 
 // Pages that are first made on a server import this too, where there are no elements
@@ -21,28 +23,39 @@ async function load(uri: string): Promise<string> {
 }
 
 export class ApiwardDocs extends Base implements ApiwardDocsElement {
-  static readonly observedAttributes = ["src", "operation", "pages", "page", "layout", "try-it"];
+  static readonly observedAttributes = ["src", "operation", "pages", "page", "layout", "theme", "theme-toggle", "try-it"];
   private view: DocsView | undefined;
   private given: string | object | undefined;
   private own: readonly DocsOwnPage[] | undefined;
   /** While both attributes for what is open change. */
   private telling = false;
+  private button: HTMLButtonElement | undefined;
   private turn = 0;
   private waiting = false;
 
   connectedCallback(): void {
     // What was set before this script was there hides the setters
-    for (const name of ["src", "spec", "theme", "operation", "pages", "page", "layout", "tryIt"] as const) {
+    for (const name of ["src", "spec", "theme", "operation", "pages", "page", "layout", "themeToggle", "tryIt"] as const) {
       if (!Object.hasOwn(this, name)) continue;
       const value: unknown = this[name];
       delete (this as Partial<ApiwardDocs>)[name];
       Object.assign(this, { [name]: value });
+    }
+    if (this.themeToggle) {
+      try {
+        const known = localStorage.getItem(THEME);
+        if (known === "light" || known === "dark") this.theme = known;
+      } catch {
+        // Some pages can't remember anything
+      }
+      this.showTheme();
     }
     this.reload();
   }
 
   attributeChangedCallback(name: string, before: string | null, now: string | null): void {
     if (before === now || this.telling) return;
+    if (name === "theme") return this.showTheme();
     if (name === "layout") return this.view?.arrange(this.layout);
     if (name === "pages") this.own = undefined;
     const opens = name === "operation" || name === "page";
@@ -115,6 +128,12 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
   set layout(value: "docs" | "client") {
     this.put("layout", value);
   }
+  get themeToggle(): boolean {
+    return this.hasAttribute("theme-toggle") && this.getAttribute("theme-toggle") !== "false";
+  }
+  set themeToggle(value: boolean) {
+    this.put("theme-toggle", value ? "" : null);
+  }
   get tryIt(): boolean {
     return this.getAttribute("try-it") !== "false";
   }
@@ -169,11 +188,43 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     }
   }
 
+  /** As it looks now, also when the system or the page around decides. */
+  private get dark(): boolean {
+    const scheme = getComputedStyle(this).colorScheme;
+    return scheme.includes("dark") && (!scheme.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
+  }
+
+  private showTheme(): void {
+    const other = this.dark ? "light" : "dark";
+    this.toggle.textContent = this.dark ? "☀" : "☾";
+    this.toggle.title = `Change to ${other}`;
+    this.toggle.setAttribute("aria-label", this.toggle.title);
+  }
+
+  /** Made when it is needed: on a server there are no elements. */
+  private get toggle(): HTMLButtonElement {
+    if (this.button !== undefined) return this.button;
+    this.button = h("button", { class: "btn small theme", type: "button" });
+    this.button.addEventListener("click", () => {
+      const theme = this.dark ? "light" : "dark";
+      this.theme = theme;
+      try {
+        localStorage.setItem(THEME, theme);
+      } catch {
+        // Then it is for this page only
+      }
+      this.tell("apiward-theme", { theme });
+    });
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.showTheme());
+    return this.button;
+  }
+
   private fresh(root: ShadowRoot, session: ReturnType<typeof openSession>, pages: OwnPage[] = []): DocsView {
     root.replaceChildren();
     return (this.view = new DocsView(root, sourceOf(session), {
       withoutTry: !this.tryIt,
       layout: this.layout,
+      ...(this.themeToggle ? { corner: this.toggle } : {}),
       pages,
       opened: (open) => {
         this.tellWhat(open);
@@ -247,6 +298,7 @@ export function renderDocs(target: Element, options: DocsOptions): ApiwardDocsEl
   const docs = document.createElement(TAG) as unknown as ApiwardDocsElement;
   if (options.theme !== undefined) docs.theme = options.theme;
   if (options.layout !== undefined) docs.layout = options.layout;
+  if (options.themeToggle !== undefined) docs.themeToggle = options.themeToggle;
   if (options.tryIt !== undefined) docs.tryIt = options.tryIt;
   if (options.pages !== undefined) docs.pages = options.pages;
   if (options.page !== undefined) docs.page = options.page;

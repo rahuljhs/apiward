@@ -6,7 +6,7 @@ import { findPrefixes, openapiPack, upgradeOpenApi } from "@apiward/format-opena
 import { endlessCircles } from "../../format-openapi/src/kong/circular.ts";
 import { normalizeTemplate } from "../../format-openapi/src/diff/catalog.ts";
 import { packs } from "../src/runner.ts";
-import { parseMarkdown, readPage } from "@apiward/docs";
+import { openSession, parseMarkdown, readPage } from "@apiward/docs";
 import { textFor } from "../../engine/src/schema/pattern.ts";
 
 /** Text built to make regular expressions backtrack. Each is read in about the time it takes to read it (code scanning alerts). */
@@ -282,5 +282,19 @@ describe("text made to be slow", () => {
     assert.equal(urls[0], "{v1}{v1}");
     assert.ok(urls.every((u) => u.length <= 2000));
     quick("mock", () => openapiPack.mock!(graph, "3.1.0", { seed: 1, invalidStatus: 422 }).bases);
+  });
+
+  it("a collection of an operation with a long path and many parameters", async () => {
+    const parameter = (name: string, where: string) => ({ name, in: where, required: true, schema: { type: "string" }, example: "x" });
+    const many = Array.from({ length: 20_000 }, (_, i) => `a${i}`);
+    const responses = { 200: { description: "OK" } };
+    const paths = {
+      [`/${many.map((n) => `{${n}}`).join("/")}`]: { get: { summary: "Same", parameters: many.map((n) => parameter(n, "path")), responses } },
+      [`/b${"/{a}".repeat(20_000)}`]: { get: { summary: "Same", parameters: [parameter("a", "path"), ...many.slice(0, 4000).map((n) => parameter(n, "query"))], responses } },
+    };
+    const graph = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths }) }));
+    const session = openSession([{ id: "a", pack: openapiPack, graph }], (uri) => uri);
+    session.docs();
+    for (const kind of ["postman", "bruno"] as const) assert.deepEqual(quick(kind, () => session.collection("a", kind))?.skipped, []);
   });
 });

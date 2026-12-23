@@ -5,6 +5,8 @@ export type CollectionKind = "postman" | "bruno";
 export interface CollectionFile {
   readonly name: string;
   readonly text: string;
+  /** Operations that can't be written, such as with a text that isn't valid. */
+  readonly skipped: readonly string[];
 }
 
 interface Pair {
@@ -15,7 +17,7 @@ interface Pair {
   readonly on: boolean;
 }
 type Auth = { readonly kind: "none" } | { readonly kind: "bearer" } | { readonly kind: "basic" } | { readonly kind: "key"; readonly name: string; readonly value: string; readonly where: "header" | "query" };
-type Body = { readonly kind: "text"; readonly type: string; readonly text: string } | { readonly kind: "pairs"; readonly pairs: readonly Pair[] } | { readonly kind: "parts"; readonly parts: readonly { readonly name: string; readonly value?: string }[] } | { readonly kind: "file"; readonly type: string };
+type Body = { readonly kind: "text"; readonly type: string; readonly text: string } | { readonly kind: "pairs"; readonly pairs: readonly Pair[] } | { readonly kind: "parts"; readonly parts: readonly (Omit<Pair, "value"> & { readonly value?: string })[] } | { readonly kind: "file"; readonly type: string };
 interface Request {
   readonly name: string;
   readonly method: string;
@@ -41,6 +43,7 @@ interface Collection {
   readonly variables: ReadonlyMap<string, string>;
   readonly servers: DocsOverview["servers"];
   readonly folders: readonly Folder[];
+  readonly skipped: readonly string[];
 }
 
 const FORM = "application/x-www-form-urlencoded";
@@ -54,14 +57,49 @@ const decoded = (text: string): string => {
     return text;
   }
 };
+const plain = (part: string) => decoded(part.replaceAll("+", " "));
 /** As they are sent, or as they are meant. */
 const pairsIn = (text: string, read = (part: string) => part): [string, string][] =>
   text === "" ? [] : text.split("&").map((pair) => {
     const at = pair.indexOf("=");
     return at === -1 ? [read(pair), ""] : [read(pair.slice(0, at)), read(pair.slice(at + 1))];
   });
-const variableOf = (name: string): string => name.replace(/[^\w-]/g, "_") || "key";
-const addressOf = (url: string | undefined): string => (url === undefined ? "http://localhost" : /^https?:\/\//i.test(url) ? url : `http://localhost${url.startsWith("/") ? "" : "/"}${url}`).replace(/\/$/, "");
+/** An address that starts from that of the description starts from `near` here. */
+function addressOf(url: string | undefined, near = "http://localhost"): string {
+  const whole = url === undefined ? near : /^https?:\/\//i.test(url) ? url : url.startsWith("//") ? `https:${url}` : `${/^https?:\/\/[^/?#]*/i.exec(near)?.[0] ?? "http://localhost"}${url.startsWith("/") ? "" : "/"}${url}`;
+  return safe(whole.replace(/\/$/, ""));
+}
+
+/**
+ * The variables of a collection. A variable of the same name in somebody's own
+ * environment counts more than the one here, and would be sent to the server
+ * of the description. So the names start with what no description can choose.
+ */
+class Variables {
+  readonly values = new Map<string, string>();
+  private readonly names = new Map<string, string>();
+
+  /** `what` is the same for the same thing, and `name` is what it is called if that isn't taken. */
+  use(what: string, name: string, value = ""): string {
+    let known = this.names.get(what);
+    if (known === undefined) {
+      const plain = name.replace(/[^\w-]/g, "_").slice(0, 100);
+      known = plain;
+      for (let i = this.values.size + 1; this.values.has(known); i++) known = `${plain}_${i}`;
+      this.names.set(what, known);
+      this.values.set(known, value);
+    }
+    return `{{${known}}}`;
+  }
+
+  credential(name: string): string {
+    return this.use(name, `credential_${name}`);
+  }
+
+  key(where: string, name: string): string {
+    return this.use(`key ${where} ${name}`, `credential_key_${name}`);
+  }
+}
 
 /** Bruno makes files of the names, and some systems don't tell "A" from "a". */
 function names(): (name: string) => string {
@@ -78,65 +116,79 @@ function names(): (name: string) => string {
   };
 }
 
-function requestOf(o: DocsOperation, mock: MockListing, variables: Map<string, string>, name: string): Request {
+function requestOf(o: DocsOperation, mock: MockListing, variables: Variables, name: string, base: string): Request {
   const form = mock.form();
   const credentials = form.fields.filter((f) => f.credential === true);
   const fields = form.fields.filter((f) => f.credential !== true);
   const [body] = form.bodies;
   const wanted = (f: MockField) => ({ in: f.in, name: f.name, value: f.value !== "" ? f.value : (f.example ?? "") });
+  const alone = (f: MockField) => mock.request([wanted(f)], undefined, false);
   // One at a time, so that each keeps its description, and is written as the description says
-  const query = fields.filter((f) => f.in === "query" || f.in === "querystring").flatMap((f) => pairsIn(mock.request([wanted(f)], undefined).query).map(([key, value]): Pair => ({ name: safe(key), value: safe(value), about: f.about, on: f.required })));
-  const headers: Pair[] = fields.filter((f) => f.in === "header").map((f) => ({ name: safe(f.name), value: safe(mock.request([wanted(f)], undefined).headers[f.name.toLowerCase()] ?? ""), about: f.about, on: f.required }));
-  const cookies = mock.request(fields.filter((f) => f.in === "cookie" && f.required), undefined).headers["cookie"];
-  const cookie = cookies === undefined ? [] : [safe(cookies)];
+  const query = fields.filter((f) => f.in === "query" || f.in === "querystring").flatMap((f): Pair[] => {
+    const pairs = pairsIn(alone(f).query);
+    // An empty value isn't sent, but people have to know about it
+    if (pairs.length === 0 && f.in === "query") pairs.push([encodeURIComponent(f.name), ""]);
+    return pairs.map(([key, value]) => ({ name: safe(key), value: safe(value), about: f.about, on: f.required }));
+  });
+  const headers: Pair[] = fields.filter((f) => f.in === "header").map((f) => ({ name: safe(f.name), value: safe(alone(f).headers[f.name.toLowerCase()] ?? ""), about: f.about, on: f.required }));
+  const cookiesOf = (required: boolean) => safe(mock.request(fields.filter((f) => f.in === "cookie" && f.required === required).map(wanted), undefined, false).headers["cookie"] ?? "");
+  const cookie = [cookiesOf(true)].filter((c) => c !== "");
 
   let auth: Auth = { kind: "none" };
-  const variable = (key: string) => {
-    if (!variables.has(key)) variables.set(key, "");
-    return `{{${key}}}`;
-  };
   // The tools have one place for credentials. `Authorization` fits there best
   const ordered = [...credentials].sort((a, b) => Number(b.name === "Authorization") - Number(a.name === "Authorization"));
   for (const c of ordered) {
-    const own = variableOf(c.name);
     if (c.in === "header" && c.name === "Authorization" && auth.kind === "none" && /^(?:Bearer|Basic) /.test(c.value)) {
       auth = { kind: c.value.startsWith("Basic ") ? "basic" : "bearer" };
-      for (const key of auth.kind === "basic" ? ["username", "password"] : ["token"]) variable(key);
-    } else if (c.in === "cookie") cookie.push(`${safe(c.name)}=${variable(own)}`);
-    else if (auth.kind === "none" && c.name !== "Authorization") auth = { kind: "key", name: safe(c.name), value: variable(own), where: c.in === "query" ? "query" : "header" };
-    else (c.in === "query" ? query : headers).push({ name: c.in === "query" ? encodeURIComponent(c.name) : safe(c.name), value: variable(own), about: c.about, on: true });
+      for (const key of auth.kind === "basic" ? ["username", "password"] : ["token"]) variables.credential(key);
+    } else if (c.in === "cookie") cookie.push(`${safe(c.name)}=${variables.key(c.in, c.name)}`);
+    else if (auth.kind === "none" && c.name !== "Authorization") auth = { kind: "key", name: safe(c.name), value: variables.key(c.in, c.name), where: c.in === "query" ? "query" : "header" };
+    else (c.in === "query" ? query : headers).push({ name: c.in === "query" ? encodeURIComponent(c.name) : safe(c.name), value: variables.key(c.in, c.name), about: c.about, on: true });
   }
   if (cookie.length > 0) headers.push({ name: "Cookie", value: cookie.join("; "), on: true });
+  const optional = cookiesOf(false);
+  if (optional !== "") headers.push({ name: "Cookie", value: optional, on: false });
 
-  const sent = mock.request(fields.filter((f) => f.in === "path" || f.in === "formData"), body);
+  const formFields = fields.filter((f) => f.in === "formData");
+  // Some descriptions have a body too, by mistake. Fields that nobody has to send don't replace it
+  const inBody = body !== undefined && !formFields.some((f) => f.required) ? [] : formFields;
+  const sent = mock.request([...fields.filter((f) => f.in === "path"), ...inBody.map((f) => ({ ...wanted(f), value: wanted(f).value || "0" }))], body);
   const type = sent.headers["content-type"] ?? "";
   // A name has to be a whole part of the path in these tools. Elsewhere, its value is there
   const route = (mock.path.split(/[?#]/, 1)[0] ?? "").split("/");
-  const inPath: Pair[] = [];
+  const inPath = new Map<string, Pair>();
+  const about = new Map(fields.filter((f) => f.in === "path").map((f) => [f.name, f.about]));
   const path = sent.path.split("/").map((value, i) => {
     const key = /^\{([\w-]+)\}$/.exec(route[i] ?? "")?.[1];
     if (key === undefined) return safe(value);
-    if (!inPath.some((p) => p.name === key)) inPath.push({ name: key, value: safe(value), about: fields.find((f) => f.in === "path" && f.name === key)?.about, on: true });
+    if (!inPath.has(key)) inPath.set(key, { name: key, value: safe(value), about: about.get(key), on: true });
     return `:${key}`;
   });
-  const parts = sent.parts;
-  const content: Body | undefined =
-    parts !== undefined
-      ? parts.length === 1 && parts[0]?.name === ""
-        ? { kind: "file", type }
-        : { kind: "parts", parts: parts.map((p) => ({ name: safe(p.name), ...(p.value !== undefined ? { value: safe(p.value) } : {}) })) }
-      : sent.body === ""
-        ? undefined
-        : mediaType(type) === FORM
-          ? { kind: "pairs", pairs: pairsIn(sent.body, (part) => decoded(part.replaceAll("+", " "))).map(([key, value]) => ({ name: safe(key), value: safe(value), on: true })) }
-          : { kind: "text", type, text: safe(sent.body) };
+  const { parts } = sent;
+  const content = ((): Body | undefined => {
+    if (inBody.length > 0) {
+      // In Swagger 2.0, where the fields of a form are parameters
+      const files = new Set(parts?.filter((p) => p.value === undefined).map((p) => p.name));
+      if (parts === undefined) return { kind: "pairs", pairs: inBody.flatMap((f) => (wanted(f).value === "" ? [[f.name, ""] as const] : pairsIn(alone(f).body, plain)).map(([key, value]) => ({ name: safe(key), value: safe(value), about: f.about, on: f.required }))) };
+      return { kind: "parts", parts: inBody.map((f) => ({ name: safe(f.name), ...(files.has(f.name) ? {} : { value: safe(wanted(f).value) }), about: f.about, on: f.required })) };
+    }
+    if (parts?.length === 1 && parts[0]?.name === "") return { kind: "file", type };
+    if (parts !== undefined) return { kind: "parts", parts: parts.map((p) => ({ name: safe(p.name), ...(p.value !== undefined ? { value: safe(p.value) } : {}), on: true })) };
+    if (sent.body === "") return undefined;
+    return mediaType(type) === FORM ? { kind: "pairs", pairs: pairsIn(sent.body, plain).map(([key, value]) => ({ name: safe(key), value: safe(value), on: true })) } : { kind: "text", type, text: safe(sent.body) };
+  })();
   if ((content?.kind === "text" || content?.kind === "file") && !headers.some((p) => p.name.toLowerCase() === "content-type")) headers.unshift({ name: "Content-Type", value: safe(type), on: true });
-  return { name, method: o.method, base: o.servers === undefined ? "{{baseUrl}}" : safe(addressOf(o.servers[0]?.url)), path: path.join("/"), inPath, query, headers, auth, body: content, about: [o.about, o.deprecated && "Deprecated."].filter(Boolean).join("\n\n") };
+  return { name, method: o.method, base, path: path.join("/"), inPath: [...inPath.values()], query, headers, auth, body: content, about: [o.about, o.deprecated && "Deprecated."].filter(Boolean).join("\n\n") };
 }
 
 function collect(docs: ApiDocs, mock: ApiMock): Collection {
   const overview = docs.overview();
-  const variables = new Map([["baseUrl", safe(addressOf(overview.servers[0]?.url))]]);
+  const variables = new Variables();
+  const skipped: string[] = [];
+  const main = addressOf(overview.servers[0]?.url);
+  const near = overview.servers.map((s) => addressOf(s.url)).find((url) => !url.startsWith("http://localhost")) ?? main;
+  const baseOf = (url: string) => variables.use(`base ${url}`, "baseUrl", url);
+  baseOf(main);
   const done = new Set<number>();
   const folderName = names();
   const folders = overview.groups.flatMap((group): Folder[] => {
@@ -146,11 +198,17 @@ function collect(docs: ApiDocs, mock: ApiMock): Collection {
       const listing = mock.operations[i];
       if (operation === undefined || listing === undefined) return [];
       done.add(i);
-      return [requestOf(operation, listing, variables, requestName(operation.title ?? `${operation.method} ${operation.path}`))];
+      try {
+        const base = baseOf(operation.servers === undefined ? main : addressOf(operation.servers[0]?.url, near));
+        return [requestOf(operation, listing, variables, requestName(operation.title ?? `${operation.method} ${operation.path}`), base)];
+      } catch {
+        skipped.push(`${operation.method} ${operation.path}`);
+        return [];
+      }
     });
     return requests.length === 0 ? [] : [{ name: folderName(group.name === "" ? "Other" : group.name), about: group.about ?? "", requests }];
   });
-  return { name: overview.title.trim() || "API", about: overview.about ?? "", variables, servers: overview.servers, folders };
+  return { name: overview.title.trim() || "API", about: overview.about ?? "", variables: variables.values, servers: overview.servers, folders, skipped };
 }
 
 // ---------- Postman, collection format 2.1 ----------
@@ -163,9 +221,9 @@ function postman(c: Collection): unknown {
       case "none":
         return { type: "noauth" };
       case "bearer":
-        return { type: "bearer", bearer: texts({ token: "{{token}}" }) };
+        return { type: "bearer", bearer: texts({ token: "{{credential_token}}" }) };
       case "basic":
-        return { type: "basic", basic: texts({ username: "{{username}}", password: "{{password}}" }) };
+        return { type: "basic", basic: texts({ username: "{{credential_username}}", password: "{{credential_password}}" }) };
       case "key":
         return { type: "apikey", apikey: texts({ key: a.name, value: a.value, in: a.where }) };
     }
@@ -177,7 +235,7 @@ function postman(c: Collection): unknown {
       case "pairs":
         return { mode: "urlencoded", urlencoded: b.pairs.map(pair) };
       case "parts":
-        return { mode: "formdata", formdata: b.parts.map((p) => (p.value === undefined ? { key: p.name, type: "file", src: [] } : { key: p.name, type: "text", value: p.value })) };
+        return { mode: "formdata", formdata: b.parts.map((p) => ({ key: p.name, ...(p.value === undefined ? { type: "file", src: [] } : { type: "text", value: p.value }), ...(p.about !== undefined ? { description: p.about } : {}), ...(p.on ? {} : { disabled: true }) })) };
       case "file":
         return { mode: "file", file: {} };
     }
@@ -186,8 +244,8 @@ function postman(c: Collection): unknown {
     const on = r.query.filter((q) => q.on);
     return {
       raw: `${r.base}${r.path}${on.length > 0 ? `?${on.map((q) => `${q.name}=${q.value}`).join("&")}` : ""}`,
-      ...hostOf(r.base),
-      path: [...pathOf(r.base), ...r.path.split("/").slice(1)],
+      host: [r.base],
+      path: r.path.split("/").slice(1),
       ...(r.query.length > 0 ? { query: r.query.map(pair) } : {}),
       ...(r.inPath.length > 0 ? { variable: r.inPath.map(pair) } : {}),
     };
@@ -203,13 +261,6 @@ function postman(c: Collection): unknown {
   };
 }
 
-function hostOf(base: string): { protocol?: string; host: string[]; port?: string } {
-  if (base.startsWith("{{") || !URL.canParse(base)) return { host: [base] };
-  const { protocol, hostname, port } = new URL(base);
-  return { protocol: protocol.slice(0, -1), host: hostname.split("."), ...(port !== "" ? { port } : {}) };
-}
-const pathOf = (base: string): string[] => (base.startsWith("{{") || !URL.canParse(base) ? [] : new URL(base).pathname.split("/").filter((p) => p !== ""));
-
 // ---------- Bruno, the file that it exports and imports ----------
 
 function bruno(c: Collection): unknown {
@@ -219,9 +270,9 @@ function bruno(c: Collection): unknown {
       case "none":
         return { mode: "none" };
       case "bearer":
-        return { mode: "bearer", bearer: { token: "{{token}}" } };
+        return { mode: "bearer", bearer: { token: "{{credential_token}}" } };
       case "basic":
-        return { mode: "basic", basic: { username: "{{username}}", password: "{{password}}" } };
+        return { mode: "basic", basic: { username: "{{credential_username}}", password: "{{credential_password}}" } };
       case "key":
         return { mode: "apikey", apikey: { key: a.name, value: a.value, placement: a.where === "query" ? "queryparams" : "header" } };
     }
@@ -238,7 +289,7 @@ function bruno(c: Collection): unknown {
       case "pairs":
         return { mode: "formUrlEncoded", ...lists, formUrlEncoded: b.pairs.map(pair) };
       case "parts":
-        return { mode: "multipartForm", ...lists, multipartForm: b.parts.map((p) => ({ type: p.value === undefined ? "file" : "text", name: p.name, value: p.value ?? [], description: "", enabled: true })) };
+        return { mode: "multipartForm", ...lists, multipartForm: b.parts.map((p) => ({ type: p.value === undefined ? "file" : "text", name: p.name, value: p.value ?? [], description: p.about ?? "", enabled: p.on })) };
       case "file":
         return { mode: "file", ...lists, file: [{ filePath: "", contentType: b.type, selected: true }] };
     }
@@ -272,7 +323,7 @@ function bruno(c: Collection): unknown {
         };
       }),
     })),
-    environments: c.servers.length < 2 ? [] : c.servers.map((s) => ({ name: environmentName((s.about ?? s.url).split(/[.\n]\s|\n/, 1)[0]?.slice(0, 60) || s.url), variables: [{ name: "baseUrl", value: safe(addressOf(s.url)), enabled: true, secret: false, type: "text" }] })),
+    environments: c.servers.length < 2 ? [] : c.servers.map((s) => ({ name: environmentName((s.about ?? s.url).split(/[.\n]\s|\n/, 1)[0]?.slice(0, 60) || s.url), variables: [{ name: "baseUrl", value: addressOf(s.url), enabled: true, secret: false, type: "text" }] })),
     root: { docs: c.about, request: { vars: { req: variables(c.variables) } } },
     brunoConfig: { version: "1", name: c.name, type: "collection" },
   };
@@ -281,5 +332,5 @@ function bruno(c: Collection): unknown {
 export function collectionOf(kind: CollectionKind, docs: ApiDocs, mock: ApiMock): CollectionFile {
   const c = collect(docs, mock);
   const file = c.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 80) || "api";
-  return { name: `${file}.${kind === "postman" ? "postman_collection" : "bruno"}.json`, text: `${JSON.stringify(kind === "postman" ? postman(c) : bruno(c), null, 2)}\n` };
+  return { name: `${file}.${kind === "postman" ? "postman_collection" : "bruno"}.json`, text: `${JSON.stringify(kind === "postman" ? postman(c) : bruno(c), null, 2)}\n`, skipped: c.skipped };
 }

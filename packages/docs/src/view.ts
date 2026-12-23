@@ -20,6 +20,8 @@ export interface DocsPage extends Pick<Page, "show" | "fixes" | "command"> {
   readonly withoutTry?: boolean;
   /** Pages of the team, below the overview. Their names start with `PAGE` where an operation is opened. */
   readonly pages?: readonly OwnPage[];
+  /** Something next to the title. */
+  readonly corner?: Node;
   /** Something of the page, below the search. */
   readonly extra?: Node;
   /** What to say when there is nothing to show. */
@@ -87,10 +89,11 @@ export class DocsView {
   /** The address of the request, and its parts: for the layout of a client. */
   private readonly verb = h("span", { class: "verb" });
   private readonly target = h("code", {});
-  private readonly bar = h("div", { class: "bar" }, this.verb, this.target);
+  private readonly bar = h("div", { class: "bar", tabindex: "-1" }, this.verb, this.target);
   private readonly tabs = h("div", { class: "tabs", role: "group", "aria-label": "Parts of the request" });
   /** Between the request and its answer. Without a place of its own, the request has the height that it needs. */
   private readonly split = h("div", { class: "split", role: "separator", tabindex: "0", "aria-orientation": "horizontal", "aria-label": "Height of the request", title: "Drag it, or use the arrow keys. Double-click for the height that fits" });
+  private readonly saved = h("span", { role: "status", class: "muted" });
   private readonly foot = h("div", { class: "nav-foot small" });
   /** The operation that the parts belong to. */
   private parted: string | undefined;
@@ -122,10 +125,11 @@ export class DocsView {
         button.addEventListener("click", () => void this.save(kind));
         return button;
       }),
+      this.saved,
     );
     this.frame.append(
       h("div", { class: "menu" }, this.menu, this.where, this.toForm),
-      h("nav", { class: "nav", id: "nav", "aria-label": "Operations" }, h("div", { class: "nav-top" }, h("div", { class: "nav-title" }, this.which, this.title, page.withoutTry !== true && h("div", { class: "codes layouts", role: "group", "aria-label": "Layout" }, ...this.layouts)), this.search, page.extra ?? false), this.list, this.foot),
+      h("nav", { class: "nav", id: "nav", "aria-label": "Operations" }, h("div", { class: "nav-top" }, h("div", { class: "nav-title" }, this.which, this.title, page.withoutTry !== true && h("div", { class: "codes layouts", role: "group", "aria-label": "Layout" }, ...this.layouts), page.corner ?? false), this.search, page.extra ?? false), this.list, this.foot),
       this.sheet,
     );
     root.append(this.frame);
@@ -186,7 +190,9 @@ export class DocsView {
   }
 
   private async save(kind: CollectionKind): Promise<void> {
-    const file = await this.source.collection(this.api, kind);
+    const file = await this.source.collection(this.api, kind).catch(() => undefined);
+    const left = file?.skipped.length ?? 0;
+    this.saved.textContent = file === undefined ? "This can't be exported." : left > 0 ? `Without ${left} operation${left === 1 ? "" : "s"} that can't be written: ${file.skipped.slice(0, 3).join(", ")}${left > 3 ? ", …" : ""}` : "";
     if (file === undefined) return;
     const url = URL.createObjectURL(new Blob([file.text], { type: "application/json" }));
     const link = h("a", { href: url, download: file.name });
@@ -244,8 +250,9 @@ export class DocsView {
     for (const b of this.layouts) b.setAttribute("aria-pressed", String(b.dataset["layout"] === this.layout));
   }
 
-  private divide(operation: string, parts: Readonly<Record<Part, number>>): void {
-    const names = (Object.keys(PARTS) as Part[]).filter((p) => parts[p] > 0);
+  private divide(operation: string, parts: Readonly<Record<Part, number>> | undefined): void {
+    const names = (Object.keys(PARTS) as Part[]).filter((p) => (parts?.[p] ?? 0) > 0);
+    const curl = parts !== undefined && this.server !== undefined;
     const before = this.parted === operation ? this.sheet.dataset["part"] : undefined;
     this.parted = operation;
     const method = operation.split(" ", 1)[0] ?? "";
@@ -257,14 +264,14 @@ export class DocsView {
       for (const b of this.tabs.children) b.setAttribute("aria-pressed", String((b as HTMLElement).dataset["part"] === part));
     };
     this.tabs.replaceChildren(
-      ...(["docs", ...(this.server === undefined ? [] : (["curl"] as const)), ...names] as const).map((part) => {
-        const button = h("button", { type: "button", "data-part": part }, part === "docs" ? "Docs" : part === "curl" ? "curl" : PARTS[part], part !== "docs" && part !== "curl" && part !== "body" && h("span", { class: "muted" }, ` ${parts[part]}`));
+      ...(["docs", ...(curl ? (["curl"] as const) : []), ...names] as const).map((part) => {
+        const button = h("button", { type: "button", "data-part": part }, part === "docs" ? "Docs" : part === "curl" ? "curl" : PARTS[part], part !== "docs" && part !== "curl" && part !== "body" && h("span", { class: "muted" }, ` ${parts?.[part]}`));
         button.addEventListener("click", () => choose(part));
         return button;
       }),
     );
     // First what has to be filled in most often
-    choose(before === "docs" || (before === "curl" && this.server !== undefined) || names.some((p) => p === before) ? (before as string) : (["body", "params", "auth", "headers"] as const).find((p) => parts[p] > 0) ?? "docs");
+    choose(before === "docs" || (before === "curl" && curl) || names.some((p) => p === before) ? (before as string) : (["body", "params", "auth", "headers"] as const).find((p) => names.includes(p)) ?? "docs");
   }
 
   /** A page that was on its way. The list stays as the reader has it. */
@@ -346,6 +353,7 @@ export class DocsView {
     const { overview } = this;
     if (overview === undefined) return this.fail(this.apis.find((a) => a.id === this.api)?.problem ?? this.page.nothing ?? "There is no OpenAPI description to show.");
     this.which.value = this.api;
+    if (moved) this.saved.textContent = "";
     this.foot.hidden = !overview.operations.some((o) => !o.webhook);
     this.title.textContent = overview.title;
     this.title.hidden = this.apis.length > 1;
@@ -373,7 +381,7 @@ export class DocsView {
     if (moved) {
       for (const panel of [this.sheet, this.article, this.aside]) panel.scrollTop = 0;
       // Not when the page around this opens something: people can be typing there
-      if (focus) this.article.querySelector("h1")?.focus({ preventScroll: true });
+      if (focus) (this.layout === "client" && tryIt ? this.bar : this.article.querySelector("h1"))?.focus({ preventScroll: true });
     }
     const mock = this.mocks.find((m) => m.id === this.api);
     if (tryIt && mock !== undefined) await this.panel.open(mock, index);

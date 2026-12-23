@@ -23,9 +23,10 @@ export function answerDocs(session: Session, want: DocsWant): readonly Documente
 }
 
 export function sourceOf(session: Session): DocsSource {
-  const mock = async (what: { list?: true; form?: { api: string; operation: number }; send?: Parameters<Session["send"]>[0] }) => ({
+  const mock = async (what: { list?: true; form?: { api: string; operation: number }; send?: Parameters<Session["send"]>[0]; request?: Parameters<Session["send"]>[0] }) => ({
     ...(what.list ? { apis: session.apis } : {}),
     ...(what.form ? { form: session.form(what.form.api, what.form.operation) } : {}),
+    ...(what.request ? { request: session.request(what.request) } : {}),
     ...(what.send ? { sent: session.send(what.send) } : {}),
   });
   return {

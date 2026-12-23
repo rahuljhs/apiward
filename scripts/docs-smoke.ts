@@ -232,6 +232,33 @@ try {
     expect(cut === "", `the client fits ${width} pixels`, cut);
   }
   await page("Emulation.clearDeviceMetricsOverride");
+  // Lists are written as the description says, and what has no form still has its documentation
+  await evaluate(`${root}.querySelector('[data-operation="GET /drinks"]').click()`);
+  await waitFor(`${root}.querySelector('.mock-fields').dataset.of === 'GET /drinks'`, "the drinks again");
+  expect(await evaluate<boolean>(`${root}.activeElement?.className === 'bar'`), "the focus goes to the request");
+  await evaluate(`(i => { i.value = 'coffee,tea'; i.dispatchEvent(new Event('input', { bubbles: true })); })(${root}.querySelector('[data-key="query kind"]'))`);
+  await waitFor(`${root}.querySelector('.bar code').textContent.endsWith('?kind=coffee&kind=tea')`, "the address with a list");
+  await evaluate(`document.querySelector('apiward-docs').spec = '{"openapi":"3.1.0","info":{"title":"Bad","version":"1"},"paths":{"/a":{"get":{"responses":{}}},"/f":{"post":{"summary":"No form","responses":{},"requestBody":{"content":{"application/x-www-form-urlencoded":{"example":{"a":"\\\\ud800"}}}}}}}}'`);
+  await waitFor(`${heading} === 'Bad'`, "the bad description");
+  await evaluate(`${root}.querySelector('[data-operation="GET /a"]').click()`);
+  await waitFor(`${root}.querySelector('.bar').textContent.startsWith('GET')`, "the good operation");
+  await evaluate(`${root}.querySelector('[data-operation="POST /f"]').click()`);
+  await waitFor(`${heading} === 'No form' && ${seen(".article h1")} && ${root}.querySelector('.bar').textContent.startsWith('POST') && ${seen(".mock > .problem")}`, "the documentation without a form");
+  expect((await evaluate(tabs)) === "Docs", "an operation without a form has its documentation", await evaluate(tabs));
+  await evaluate(`${root}.querySelector('[data-export=postman]').click()`);
+  await waitFor(`${root}.querySelector('.nav-foot [role=status]').textContent === "Without 1 operation that can't be written: POST /f"`, "what isn't in the collection");
+  // Light and dark
+  await evaluate("window.themes = []; addEventListener('apiward-theme', (e) => themes.push(e.detail.theme)); localStorage.clear()");
+  expect(!(await evaluate<boolean>(`${root}.querySelector('.theme') !== null`)), "no button for the theme unless asked for");
+  await evaluate("document.querySelector('apiward-docs').themeToggle = true");
+  await waitFor(seen(".theme"), "the button for the theme");
+  const colour = () => evaluate<string>("getComputedStyle(document.querySelector('apiward-docs')).backgroundColor");
+  const first = await colour();
+  await evaluate(`${root}.querySelector('.theme').click()`);
+  const second = await colour();
+  await evaluate(`${root}.querySelector('.theme').click()`);
+  expect(first !== second && first === (await colour()) && (await evaluate<string>("[new Set(themes).size, localStorage.getItem('apiward-docs-theme') === themes[1]].join()")) === "2,true", "a button changes between light and dark, and is remembered", [first, second]);
+  await evaluate("localStorage.clear(); localStorage.setItem('apiward-docs-layout', 'client')");
   // It is remembered, also over what the page says; and the overview is as before
   await page("Page.reload");
   await waitFor(`${heading} === 'Coffee shop' && ${root}.querySelector('[data-layout=client]').getAttribute('aria-pressed') === 'true' && !${seen(".bar")}`, "the layout after a reload");

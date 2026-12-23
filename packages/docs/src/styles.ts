@@ -106,6 +106,8 @@ h1:focus-visible { outline: none; }
 .nav-top strong { overflow-wrap: anywhere; }
 .nav-title { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; }
 .nav-title .select { min-width: 0; }
+.nav-title > strong, .nav-title > .select { margin-right: auto; }
+.theme { flex: none; padding: 1px 7px; line-height: 1.5; }
 .layouts { margin: 0; flex: none; flex-wrap: nowrap; }
 .layouts.codes button { font: 600 11px var(--font); padding: 2px 8px; }
 .nav input { width: 100%; font: inherit; font-size: 13px; padding: 5px 9px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); }
@@ -208,6 +210,9 @@ ${TRY_CSS}
 }
 /* As in an API client: the request on top, its parts behind tabs, the answer below. The form is the same, so what was typed stays. */
 .bar, .tabs, .split, .mock-command { display: none; }
+.nav-foot [role=status] { flex-basis: 100%; overflow-wrap: anywhere; }
+.nav-foot [role=status]:empty { display: none; }
+.bar:focus { outline: none; }
 .nav-foot { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--border); }
 .client .page:not(.wide) .split { grid-area: split; display: block; height: 9px; margin-bottom: -1px; cursor: row-resize; touch-action: none; border-top: 1px solid var(--border); background: linear-gradient(var(--muted), var(--muted)) center / 36px 2px no-repeat var(--panel-2); }
 .client .split:is(:hover, :focus-visible, :active) { background-color: var(--accent-soft); }

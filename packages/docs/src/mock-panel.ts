@@ -18,9 +18,9 @@ export interface Page {
   show?(place: Mistake): void;
   /** The address of the real API, for a command that calls it. */
   server?(): string | undefined;
-  /** The form of this operation is there, with so many fields in each part. */
-  filled?(operation: string, parts: Readonly<Record<Part, number>>): void;
-  /** The path and query that the fields make now. */
+  /** The form of this operation is there, with so many fields in each part. Without them, there is none. */
+  filled?(operation: string, parts: Readonly<Record<Part, number>> | undefined): void;
+  /** The path and query that are sent with what is filled in now. */
   target?(target: string): void;
   /** Corrections for what is wrong there. */
   fixes?(place: Mistake): readonly { readonly title: string; apply(): void }[];
@@ -45,6 +45,7 @@ export class MockPanel {
   private sent = false;
   private turn = 0;
   private sending = 0;
+  private asking = 0;
 
   private readonly inputs = h("div", { class: "mock-fields" });
   private readonly wants = h("select", { class: "select small", id: "mock-wants" });
@@ -74,7 +75,8 @@ export class MockPanel {
 
   constructor(root: HTMLElement, ask: MockAsk, page: Page) {
     this.root = root;
-    this.ask = ask;
+    // Here it throws what a worker says as an error
+    this.ask = ((what: Parameters<MockAsk>[0]) => (ask as (w: typeof what) => Promise<object>)(what).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }))) as unknown as MockAsk;
     this.page = page;
     this.request = h(
       "form",
@@ -94,22 +96,8 @@ export class MockPanel {
       if (this.wants.value.includes("\n")) this.choose("example");
       void this.send(true);
     });
-    this.inputs.addEventListener("input", () => this.tellTarget());
+    this.inputs.addEventListener("input", () => void this.tellTarget());
     this.choose(this.data);
-  }
-
-  private tellTarget(): void {
-    const { current, form, mine } = this;
-    if (current === undefined || form === undefined) return;
-    let path = current.name.slice(current.name.indexOf(" ") + 1);
-    const query: string[] = [];
-    for (const f of form.fields) {
-      const value = mine.get(keyOf(f)) ?? f.value;
-      if (value === "") continue;
-      if (f.in === "path") path = path.replaceAll(`{${f.name}}`, () => encodeURIComponent(value));
-      else if (f.in === "query") query.push(`${encodeURIComponent(f.name)}=${encodeURIComponent(value)}`);
-    }
-    this.page.target?.(`${path}${query.length > 0 ? `?${query.join("&")}` : ""}`);
   }
 
   private choose(data: Data): void {
@@ -117,6 +105,20 @@ export class MockPanel {
     for (const b of this.sources) b.setAttribute("aria-pressed", String(b.dataset["from"] === data));
     if (data === "example") this.shown = {};
     else this.wants.value = this.wants.value.split("\n", 1)[0] ?? "";
+  }
+
+  private async tellTarget(): Promise<void> {
+    const request = await this.filledRequest();
+    if (request !== undefined) this.page.target?.(request.target);
+  }
+
+  /** What would be sent now, unless something else was typed or opened in the meantime. */
+  private async filledRequest(): Promise<MockSent["request"] | undefined> {
+    const { current, form } = this;
+    if (current === undefined || form === undefined) return undefined;
+    const turn = ++this.asking;
+    const { request } = await this.ask({ request: this.filledIn(current, form) });
+    return turn === this.asking && this.current === current ? request : undefined;
   }
 
   /** Something else was loaded. */
@@ -161,6 +163,11 @@ export class MockPanel {
     const { form, error } = await this.ask({ form: { api: current.api, operation: current.operation } });
     if (turn !== this.turn) return;
     if (form === undefined) {
+      this.form = undefined;
+      for (const part of [this.inputs, this.result, this.command]) part.replaceChildren();
+      this.inputs.dataset["of"] = "";
+      this.page.filled?.(current.name, undefined);
+      this.page.target?.(current.name.slice(current.name.indexOf(" ") + 1));
       this.note.hidden = false;
       this.note.textContent = error ?? "This operation can't be read.";
       return;
@@ -176,7 +183,7 @@ export class MockPanel {
     const parts = { params: 0, auth: 0, headers: 0, body: form.bodies.length > 0 ? 1 : 0 };
     for (const f of form.fields) parts[partOf(f)]++;
     this.page.filled?.(current.name, parts);
-    this.tellTarget();
+    void this.tellTarget();
     if (this.sent) await this.send();
   }
 
@@ -245,13 +252,11 @@ export class MockPanel {
 
   /** The command for what is filled in now. */
   async showCommand(): Promise<void> {
-    const { current, form } = this;
-    if (current === undefined || form === undefined) return;
-    const { sent } = await this.ask({ send: this.filledIn(current, form) });
-    if (sent !== undefined && this.current === current) this.renderCommand(current.name.split(" ", 1)[0] ?? "", sent);
+    const request = await this.filledRequest();
+    if (request !== undefined) this.renderCommand(this.current?.name.split(" ", 1)[0] ?? "", request);
   }
 
-  private renderCommand(method: string, { request }: MockSent): void {
+  private renderCommand(method: string, request: MockSent["request"]): void {
     const server = this.page.server?.();
     this.command.replaceChildren(...(server === undefined ? [] : this.curl(method, `${server}${request.target}`, request)));
   }
@@ -270,7 +275,7 @@ export class MockPanel {
     else {
       const method = current.name.split(" ", 1)[0] ?? "";
       this.renderAnswer(method, sent);
-      this.renderCommand(method, sent);
+      this.renderCommand(method, sent.request);
     }
     // Also when the answer is the same as before, it is clear that there is one
     if (again && !matchMedia("(prefers-reduced-motion: reduce)").matches) this.result.animate([{ opacity: 0.2 }, { opacity: 1 }], 350);
