@@ -2,7 +2,8 @@ import { at, DiffProblem, encodePointer, get, matchBy, PairGuard, PairMemo, toVa
 
 import { isOpenApiGraph, isUnchecked, splitRef } from "../assemble.ts";
 
-export type Dir = "input" | "output";
+/** `answer`: what receivers of a webhook or callback answer. The API accepts it like a request, but it is a response. */
+export type Dir = "input" | "output" | "answer";
 
 /** A schema change relative to the schema being compared (memoized per pair). */
 export interface SchemaChange {
@@ -43,6 +44,10 @@ const CHEAP_STEP = 0.02;
 const DYNAMIC_STEP = 1;
 /** A variant of a `oneOf` or `anyOf`: thousands of schemas can share a long list of them. */
 const VARIANT_STEP = 1;
+/** A change to report: thousands of operations can have the same thousands. */
+const CHANGE_STEP = 0.3;
+/** Another schema with the same list. */
+const SHARED_VARIANT_STEP = 0.1;
 /** Lengths and counts: a minimum of zero is no limit. */
 const AT_LEAST_ZERO: ReadonlySet<string> = new Set(["minLength", "minItems", "minProperties"]);
 const NULLABILITY: ReadonlySet<string> = new Set(["nullable-added", "nullable-removed"]);
@@ -732,6 +737,7 @@ export class SchemaDiffer {
     // Switching from one component to another is a change of this use only
     const component = name !== undefined && name === this.componentName(derefPure(this.before, b0), this.before) ? { component: name } : {};
     this.walk(b0, a0, dir, true, (local, prefix, anchor) => {
+      this.step(local.length * CHANGE_STEP);
       for (const c of local) {
         const path = prefix.length === 0 ? c.path : [...prefix, ...c.path];
         out.push(anchor === undefined ? { ...c, path, ...component } : { ...c, path, anchor });
@@ -950,13 +956,16 @@ export class SchemaDiffer {
       if (own.types !== undefined) return;
       const variants = first(view, "oneOf") ?? first(view, "anyOf");
       if (variants?.node.kind !== "array" || variants.node.items.length === 0) return;
-      frames.push({ view, own, variants: { node: variants.node, loc: variants.loc }, next: 0, types: new Set(), nullable: own.nullable });
+      const shared = this.unionTypes.get(variants.node);
+      if (shared === undefined) frames.push({ view, own, variants: { node: variants.node, loc: variants.loc }, next: 0, types: new Set(), nullable: false });
+      else if (shared.types !== undefined) known.set(view, { types: shared.types, nullable: own.nullable || shared.nullable });
     };
     if (!known.has(start)) enter(start);
     for (let f = frames.at(-1); f !== undefined; f = frames.at(-1)) {
       const item = f.variants.node.items[f.next];
       if (item === undefined) {
-        known.set(f.view, { types: f.types, nullable: f.nullable });
+        this.unionTypes.set(f.variants.node, { types: f.types, nullable: f.nullable });
+        known.set(f.view, { types: f.types, nullable: f.own.nullable || f.nullable });
         frames.pop();
         continue;
       }
@@ -967,6 +976,7 @@ export class SchemaDiffer {
         continue; // and look at it again when it is known
       }
       if (t.types === undefined) {
+        this.unionTypes.set(f.variants.node, { types: undefined, nullable: false });
         frames.pop(); // an untyped variant allows anything
         continue;
       }
@@ -978,6 +988,9 @@ export class SchemaDiffer {
   }
 
   private readonly variantTypes = new WeakMap<View, Types>();
+  /** By the list of variants: thousands of schemas can share it. */
+  private readonly unionTypes = new WeakMap<Node, Types>();
+  private readonly unions = new PairMemo<ReturnType<typeof matchVariants<Variant>>>();
 
   /** Whether `anyOf` or `oneOf` only says which types there are, which `type: [string, integer]` says too. With `told`, the types that a `oneOf` has twice were reported. */
   private onlyTypes(graph: ApiGraph, view: View, union: { readonly node: Node; readonly loc: Located }, told = false): boolean {
@@ -1163,7 +1176,7 @@ export class SchemaDiffer {
       return;
     }
 
-    for (const v of [bv, av]) for (const { node } of [...all(v, "oneOf"), ...all(v, "anyOf")]) this.step((node.kind === "array" ? node.items.length : 0) * VARIANT_STEP);
+    for (const v of [bv, av]) for (const { node } of [...all(v, "oneOf"), ...all(v, "anyOf")]) this.step((node.kind === "array" ? node.items.length : 0) * SHARED_VARIANT_STEP);
     // Wrapping a schema in oneOf/anyOf (or unwrapping it) is a variant change, not a rewrite
     if (this.wrapping(bv, av, b, a, dir, out, children)) return;
 
@@ -1339,7 +1352,7 @@ export class SchemaDiffer {
       const g = v === bv ? this.before : this.after;
       const pv = viewOf(g, derefPure(g, loc));
       if (dir === "input" && scalar(pv, "readOnly") === true) return "read-only";
-      if (dir === "output" && scalar(pv, "writeOnly") === true) return "write-only";
+      if (dir !== "input" && scalar(pv, "writeOnly") === true) return "write-only";
       void name;
       return "visible";
     };
@@ -1351,7 +1364,7 @@ export class SchemaDiffer {
         const req = bv.required.has(name);
         const deprecated = scalar(viewOf(this.before, derefPure(this.before, bl)), "deprecated") === true;
         const kind = deprecated ? "deprecated-property-removed" : req ? "required-property-removed" : "optional-property-removed";
-        if (kind !== "deprecated-property-removed" && dir === "input" && closed(av)) {
+        if (kind !== "deprecated-property-removed" && dir !== "output" && closed(av)) {
           out.push({ kind: "property-no-longer-accepted", path: [name], detail: "was removed, and other properties aren't allowed", before: bl, after: a });
           continue;
         }
@@ -1456,15 +1469,21 @@ export class SchemaDiffer {
     for (const [bo, ao] of same.pairs) {
       const kw = keyword(ao);
       if (bo.node.kind !== "array" || ao.node.kind !== "array") continue;
-      const keyed = (arr: readonly Node[]) =>
-        arr.map((n, i) => {
-          const title = get(n, "title");
-          const key = refOf(n) ?? (title?.kind === "scalar" ? `title:${String(title.value)}` : `#${i}`);
-          return { n, i, key };
-        });
-      const bl = keyed(bo.node.items).map((x) => ({ ...x, loc: child(bo.loc, [x.i], x.n) }));
-      const al = keyed(ao.node.items).map((x) => ({ ...x, loc: child(ao.loc, [x.i], x.n) }));
-      const m = matchVariants(bl, al, (x, y) => !this.hasChanges(x.loc, y.loc, dir));
+      // Thousands of schemas can extend the same one
+      let m = this.unions.get(bo.node, ao.node, dir);
+      if (m === undefined) {
+        const keyed = (arr: readonly Node[]) =>
+          arr.map((n, i) => {
+            const title = get(n, "title");
+            const key = refOf(n) ?? (title?.kind === "scalar" ? `title:${String(title.value)}` : `#${i}`);
+            return { n, i, key };
+          });
+        const bl = keyed(bo.node.items).map((x) => ({ ...x, loc: child(bo.loc, [x.i], x.n) }));
+        const al = keyed(ao.node.items).map((x) => ({ ...x, loc: child(ao.loc, [x.i], x.n) }));
+        this.step((bl.length + al.length) * VARIANT_STEP);
+        m = matchVariants(bl, al, (x, y) => !this.hasChanges(x.loc, y.loc, dir));
+        this.unions.set(bo.node, ao.node, dir, m);
+      }
       for (const [x, y] of m.matched) {
         const label = `${kw} ${refName(y.key) ?? `variant ${y.i + 1}`}`;
         children.push({ prefix: [`(${label})`], b: x.loc, a: y.loc });
@@ -1479,9 +1498,11 @@ export class SchemaDiffer {
   }
 }
 
+const isShort = (node: Node) => node.range.end - node.range.start < 5000;
 const texts = new WeakMap<Node, string>();
 /** Thousands of schemas can share a long one. */
 function textOf(node: Node): string {
+  if (!isShort(node)) return json(toValue(node)); // kept for each level of a deep one, it would take too much memory
   let text = texts.get(node);
   if (text === undefined) texts.set(node, (text = json(toValue(node))));
   return text;
@@ -1543,20 +1564,21 @@ function matchVariants<T extends Variant>(bl: readonly T[], al: readonly T[], sa
       const k = name(x);
       const others = k === undefined ? undefined : named.get(k);
       if (others === undefined || others.size === 0) return true;
-      const own = `${k} ${x.loc.doc.uri} ${textOf(x.loc.node)}`;
-      if (alone.has(own)) return true;
+      const several = others.size > 1;
+      const own = several && isShort(x.loc.node) ? `${k} ${x.loc.doc.uri} ${textOf(x.loc.node)}` : undefined;
+      if (own !== undefined && alone.has(own)) return true;
       const tried = new Set<string>();
       for (const y of others) {
-        const text = others.size === 1 ? "" : `${y.loc.doc.uri} ${textOf(y.loc.node)}`;
-        if (tried.has(text)) continue;
-        tried.add(text);
+        const text = several && isShort(y.loc.node) ? `${y.loc.doc.uri} ${textOf(y.loc.node)}` : undefined;
+        if (text !== undefined && tried.has(text)) continue;
+        if (text !== undefined) tried.add(text);
         if (!fits(x, y)) continue;
         matched.push([x, y]);
         taken.add(y);
         others.delete(y);
         return false;
       }
-      alone.add(own);
+      if (own !== undefined) alone.add(own);
       return true;
     });
     added = added.filter((y) => !taken.has(y));

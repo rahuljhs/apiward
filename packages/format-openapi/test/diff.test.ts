@@ -645,6 +645,14 @@ it("compares many operations whose variants lead to the same schemas", async () 
   assert.deepEqual([toolErrors, changes.map((c) => c.kind)], [[], ["type-changed"]]);
 });
 
+it("compares hundreds of schemas that extend the same large union", async () => {
+  const api = (description: string) => JSON.stringify({ openapi: "3.1.0", info: { title: "T", version: "1", description }, components: { schemas: { Ev: { oneOf: Array.from({ length: 500 }, (_, i) => ({ type: "object", properties: { kind: { const: `k${i}` } } })) } } },
+    paths: Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`/p${i}`, { get: { responses: { 200: { description: "ok", content: { "application/json": { schema: { title: String(i), type: "object", allOf: [{ $ref: "#/components/schemas/Ev" }] } } } } } } }])) });
+  const of = (text: string) => openapiPack.assemble("file:///a.json", new MemoryHost({ "file:///a.json": text }));
+  const { changes, toolErrors } = diffApis(await of(api("A")), await of(api("B")), openapiPack);
+  assert.deepEqual([changes, toolErrors], [[], []]);
+});
+
 it("compares an array with an array of itself, and large unions with an edit in every variant", async () => {
   const kinds = async (before: object, after: object) => {
     const of = (T: object) => openapiPack.assemble("file:///a.json", new MemoryHost({ "file:///a.json": JSON.stringify({ openapi: "3.0.3", info: { title: "T", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "ok", content: { "application/json": { schema: { $ref: "#/components/schemas/T" } } } } } } } }, components: { schemas: { T } } }) }));
@@ -820,6 +828,11 @@ describe("openapi diff: callbacks, webhooks and servers", () => {
     ["one failure instead of all, and default is new", hook(answers({ 200: ok, "4XX": ok })), hook(answers({ 200: ok, 410: asks, default: ok })), ["breaking receiver-header-required POST webhook w response 410 header r", "safe receiver-status-added POST webhook w response DEFAULT"]],
     ["one status asks for more than its range", hook(answers({ "2XX": said200(object({ a: string })) })), hook(answers({ "2XX": said200(object({ a: string })), 200: said200(object({ a: string }, { required: ["a"] })) })), ["breaking property-became-required POST webhook w response 200 application/json a"]],
     ["one failure asks for more than default", hook(answers({ 200: ok, default: ok })), hook(answers({ 200: ok, default: ok, 410: asks })), ["breaking receiver-header-required POST webhook w response 410 header r", "safe receiver-status-added POST webhook w response 410"]],
+    ["default is left of the answers", hook(answers({ 200: ok, default: ok })), hook(answers({ default: ok })), []],
+    ["a success beside default", hook(answers({ default: ok })), hook(answers({ 200: ok, default: ok })), ["risky receiver-status-undescribed POST webhook w response DEFAULT"]],
+    ["any success beside default", hook(answers({ default: ok })), hook(answers({ "2XX": ok, default: ok })), []],
+    ["receivers have to answer with a readOnly property", hook(answers({ 200: said200(object({ a: { ...string, readOnly: true } })) })), hook(answers({ 200: said200(object({ a: { ...string, readOnly: true } }, { required: ["a"] })) })), ["breaking property-became-required POST webhook w response 200 application/json a"]],
+    ["writeOnly properties aren't in an answer", hook(answers({ 200: said200(object({ a: { ...string, writeOnly: true } })) })), hook(answers({ 200: said200(object({ a: { ...string, writeOnly: true } }, { required: ["a"] })) })), []],
     ["a failure isn't described any more, beside default", hook(answers({ 200: ok, 410: ok, default: ok })), hook(answers({ 200: ok, default: ok })), ["risky receiver-status-undescribed POST webhook w response 410"]],
     ["any success instead of default", hook(answers({ default: ok })), hook(answers({ "2XX": ok })), ["risky receiver-status-undescribed POST webhook w response DEFAULT"]],
     ["receivers answer without a body", hook(answers({ 200: said200(string) })), hook(answers({ 200: ok })), ["risky receiver-body-removed POST webhook w response 200"]],

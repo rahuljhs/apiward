@@ -16,7 +16,7 @@ import {
 import { isUnchecked, splitRef } from "../assemble.ts";
 import { operationsOf } from "../types.ts";
 import { OPENAPI_CHANGE_KINDS } from "./kinds.ts";
-import { canHaveText, derefPure, json, lostRef, plainProperties, propertiesOf, SchemaDiffer, shapeOf, typesAt, type Dir, type SchemaChange } from "./schema.ts";
+import { canHaveText, derefPure, json, lostRef, plainProperties, propertiesOf, SchemaDiffer, shapeOf, typesAt, type Dir as Side, type SchemaChange } from "./schema.ts";
 import { asOpenApi3, UNKNOWN_MEDIA_TYPE } from "./swagger.ts";
 
 /** Media type without parameters, lower-cased: "application/json; charset=utf-8" → "application/json". */
@@ -120,6 +120,8 @@ const loc = (parent: Located, segs: readonly (string | number)[], node: Node): L
   pointer: [...parent.pointer, ...segs],
   node,
 });
+
+type Dir = Exclude<Side, "answer">;
 
 /** `2XX` for `200`. */
 const rangeOf = (key: string) => (/^[1-5]\d\d$/.test(key) ? `${key[0]}XX` : undefined);
@@ -392,7 +394,7 @@ class OpenApiDiff {
       const y = same ?? cover(now, x.key);
       if (y !== undefined) compare(x, y, x.key);
       // `default` that is new can say it instead; one that was there already says something else
-      if (same !== undefined || (y !== undefined && !(y.key === "DEFAULT" && old.has("DEFAULT")))) continue;
+      if (same !== undefined || (y !== undefined && (success(x.key) || y.key !== "DEFAULT" || !old.has("DEFAULT")))) continue;
       const any = x.key === "DEFAULT" && !successIn.get(old);
       const accepted = success(x.key) || (any && !now.has("2XX"));
       const status = x.key === "DEFAULT" ? "any status (default)" : `status ${x.label}`;
@@ -405,6 +407,10 @@ class OpenApiDiff {
         before: x.use,
         after: ao,
       });
+    }
+    const rest = now.get("DEFAULT");
+    if (rest !== undefined && old.has("DEFAULT") && !successIn.get(old) && successIn.get(now) && !now.has("2XX")) {
+      this.push({ kind: "receiver-status-undescribed", direction: "input", message: `${group} no longer says what other success statuses as the answer mean: beside ${is.filter((x) => success(x.key)).map((x) => x.label).join(", ")}, default is for failures`, subject: `${subject} response DEFAULT`, group, before: old.get("DEFAULT")?.use ?? bo, after: rest.use });
     }
     for (const y of is) {
       if (old.has(y.key)) continue;
@@ -436,7 +442,7 @@ class OpenApiDiff {
       if (!before && after) push("receiver-header-required", `Header ${y.label} of ${whole} became required`, y.key, x.loc, y.loc);
       if (before && !after) push("receiver-header-became-optional", `Header ${y.label} of ${whole} became optional`, y.key, x.loc, y.loc);
       const [bs, as] = [paramSchema(this.before, x.loc), paramSchema(this.after, y.loc)];
-      if (bs !== undefined && as !== undefined) this.schemaChanges(this.schemas.compare(bs, as, "input"), "input", `${what} response header ${y.label}`, "", group, `${subject} header ${y.key}`);
+      if (bs !== undefined && as !== undefined) this.schemaChanges(this.schemas.compare(bs, as, "answer"), "answer", `${what} response header ${y.label}`, "", group, `${subject} header ${y.key}`);
     }
     if (size(b) === 0 && size(a) > 0) this.push({ kind: "receiver-body-added", direction: "input", message: `${cap(whole)} has a body now`, subject, group, before: b, after: a });
     else if (size(b) > 0 && size(a) === 0) this.push({ kind: "receiver-body-removed", direction: "input", message: `${cap(whole)} has no body any more`, subject, group, before: b, after: a });
@@ -750,7 +756,7 @@ class OpenApiDiff {
     return n === undefined ? undefined : derefPure(graph, loc(op, ["requestBody"], n));
   }
 
-  /** `prop` is what to call a property, where that doesn't follow from the direction. */
+  /** `prop` is what to call a property in the answer of a receiver. */
   private content(b: Located, a: Located, dir: Dir, what: string, group: string, subject: string, prop?: string): void {
     const bc = get(b.node, "content");
     const ac = get(a.node, "content");
@@ -824,7 +830,7 @@ class OpenApiDiff {
     }
   }
 
-  private mediaTypeSchemas(b: Located, a: Located, dir: Dir, label: string, group: string, subject: string, prop = `${dir === "input" ? "request" : "response"} property`): void {
+  private mediaTypeSchemas(b: Located, a: Located, dir: Dir, label: string, group: string, subject: string, prop?: string): void {
     const [bs, as] = contentSchemas(this.before, b, this.after, a);
     if (bs === undefined && as === undefined) return;
     if (bs === undefined || as === undefined) {
@@ -835,7 +841,8 @@ class OpenApiDiff {
       this.schemaChanges([change], dir, label, "", group, subject);
       return;
     }
-    this.schemaChanges(this.schemas.compare(bs, as, dir), dir, label, prop, group, subject);
+    const side = prop === undefined ? dir : "answer";
+    this.schemaChanges(this.schemas.compare(bs, as, side), side, label, prop ?? `${dir === "input" ? "request" : "response"} property`, group, subject);
   }
 
   private responsesOf(graph: ApiGraph, op: Located): { readonly key: string; readonly label: string; readonly use: Located; readonly loc: Located }[] {
@@ -1104,14 +1111,15 @@ class OpenApiDiff {
 
   // -------------------------------------------------------------------------
 
-  private schemaChanges(changes: readonly SchemaChange[], dir: Dir, whole: string, prop: string, group: string, subject: string): void {
+  private schemaChanges(changes: readonly SchemaChange[], from: Side, whole: string, prop: string, group: string, subject: string): void {
+    const dir = from === "answer" ? "input" : from; // receivers send it, and the API has to accept it
     for (const c of changes) {
       const path = readable(c.path);
       const sides = { ...(c.before ? { before: c.before } : {}), ...(c.after ? { after: c.after } : {}) };
       const component = c.anchor ?? c.component;
       let shared: RawChange["shared"];
       if (component !== undefined) {
-        const side = dir === "input" ? "request" : "response";
+        const side = from === "answer" ? "answer" : from === "input" ? "request" : "response";
         const what = path === "" ? `Schema "${component}" (in ${side}s)` : `${cap(side)} property "${path}" of schema "${component}"`;
         shared = {
           message: `${what} ${c.detail}`,
