@@ -36,6 +36,10 @@ export interface MockAnswer {
   /** Why it isn't what the request asked for. */
   readonly reason?: string;
   readonly issues?: readonly MockIssue[];
+  /** Where the data is from, or would be from if it had no mistake. */
+  readonly source?: "example" | "generated";
+  /** The mistake in the description because of which there is no answer, such as "file:///a.yaml#/paths/~1pets/get". */
+  readonly mistake?: string;
 }
 
 export interface MockOperation {

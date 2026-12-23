@@ -32,6 +32,7 @@ Without a wish, it answers with the first `2xx` response. The client can ask for
 | `Prefer: code=404` | `?__code=404` | This response |
 | `Prefer: example=empty` | `?__example=empty` | The example with this name |
 | `Prefer: dynamic=true` | `?__dynamic=true` | Generated data, also when there is an example |
+| `Prefer: dynamic=true, seed=2` | `?__dynamic=true&__seed=2` | Other generated data. The same number gives the same data |
 
 They can be combined: `Prefer: code=404, example=gone`. If you ask for an error (400 or higher), you get it whatever the request is like.
 

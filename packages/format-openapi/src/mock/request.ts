@@ -7,7 +7,7 @@ import { grouped, list, pairsOf, plain, record, scalar, type Pairs, type Read } 
 import { decoded } from "./route.ts";
 
 /** Ways to ask for an answer in the query, for clients that can't send `Prefer`. */
-export const PREFERENCES = ["__code", "__example", "__dynamic"];
+export const PREFERENCES = ["__code", "__example", "__dynamic", "__seed"];
 const MOST_ISSUES = 20;
 
 export interface Parameter {
