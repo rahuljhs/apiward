@@ -157,6 +157,37 @@ describe("text made to be slow", () => {
     }
   });
 
+  it("security, servers, callbacks and anchors that thousands of operations share", async () => {
+    const each = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));
+    const api = (n: number, operation: (i: number) => object, rest: object = {}) =>
+      JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, ...rest, paths: Object.fromEntries(each(n, (i) => [`/p${i}`, { post: { responses: { 200: { description: "OK" } }, ...operation(i) } }])) });
+    const scopes = (prefix: string) => ({ security: each(20_000, (i) => ({ o: [`${prefix}${i}`] })) });
+    const servers = (n: number, prefix: string) => ({ servers: each(n, (i) => ({ url: `https://${prefix}${i}.example` })) });
+    const callback = (n: number, type: string) => ({ components: { callbacks: { c: Object.fromEntries(each(n, (i) => [`{$request.query.u${i}}`, { post: { requestBody: { content: { "application/json": { schema: { type } } } } } }])) } } });
+    const called = () => ({ callbacks: { c: { $ref: "#/components/callbacks/c" } } });
+    const dynamic = (type: string) => ({ components: { schemas: Object.fromEntries(each(5000, (i) => [`S${i}`, { $dynamicAnchor: "n", type, title: String(i) }])) } });
+    const leads = (i: number) => ({ requestBody: { content: { "application/json": { schema: { $dynamicRef: "#n", title: String(i) } } } } });
+    const cases: Record<string, [before: string, after: string, error?: RegExp]> = {
+      "alternatives under security": [api(1, () => ({}), scopes("a")), api(1, () => ({}), scopes("b")), /too many alternatives under security/],
+      "the same alternatives": [api(2, () => ({}), scopes("a")), api(2, () => ({}), scopes("a"))],
+      servers: [api(5000, () => ({}), servers(5000, "a")), api(5000, () => servers(1, "b"), servers(5000, "a")), /too many servers/],
+      "a callback without changes": [api(5000, called, callback(5000, "string")), api(5000, called, callback(5000, "string"))],
+      "a callback with changes": [api(5000, called, callback(5000, "string")), api(5000, called, callback(5000, "integer")), /too many callbacks/],
+      "dynamic anchors": [api(5000, leads, dynamic("string")), api(5000, leads, dynamic("integer")), /too many/],
+      "an anchor deep inside": [api(1, () => ({ requestBody: { content: { "application/json": { schema: { $ref: "#n" } } } } }), { components: { schemas: { S: each(900, () => 0).reduce<object>((not) => ({ not }), { $anchor: "n" }) } } }), api(1, () => ({}))],
+    };
+    for (const [what, [before, after, error]] of Object.entries(cases)) {
+      const host = new MemoryHost({ "mem:///a.json": before, "mem:///b.json": after });
+      const start = performance.now();
+      const { toolErrors } = diffApis(await openapiPack.assemble("mem:///a.json", host), await openapiPack.assemble("mem:///b.json", host), openapiPack);
+      const ms = performance.now() - start;
+      if (process.env["SHOW"]) console.log(what, Math.round(ms), toolErrors.join());
+      if (error === undefined) assert.deepEqual(toolErrors, [], what);
+      else assert.match(toolErrors.join(), error, what);
+      assert.ok(ms < 10_000, `${what}: ${ms.toFixed(0)} ms`);
+    }
+  });
+
   it("small descriptions whose schemas share others, or are a circle", async () => {
     const ref = (name: string | number) => ({ $ref: `#/components/schemas/S${name}` });
     const times = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));

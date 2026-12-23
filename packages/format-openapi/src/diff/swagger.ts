@@ -167,10 +167,24 @@ class Converter {
     const definitions = child(root, "definitions");
     return this.object(root, [
       ["openapi", this.scalar(root, "3.0.4")],
+      ["servers", this.servers(root)],
       ["paths", this.entries(child(root, "paths"), (l, key) => (key.startsWith("/") ? this.pathItem(l) : undefined))],
       ["components", this.object(definitions ?? root, [["schemas", this.keep(definitions)], ["securitySchemes", this.entries(child(root, "securityDefinitions"), (l) => this.securityScheme(l))]])],
       ["security", this.keep(child(root, "security"))],
     ]);
+  }
+
+  /** As `apiward upgrade` writes them. */
+  private servers(root: Located): Node | undefined {
+    const host = getString(root.node, "host");
+    const base = getString(root.node, "basePath") ?? "";
+    const path = base === "" || base.startsWith("/") ? base : `/${base}`;
+    const origin = child(root, "host") ?? child(root, "basePath");
+    if (origin === undefined) return undefined;
+    const schemes = child(root, "schemes");
+    const names = schemes?.node.kind === "array" ? schemes.node.items.flatMap((n) => (n.kind === "scalar" ? [`${String(n.value)}:`] : [])) : [];
+    const urls = host === undefined ? [path] : (names.length > 0 ? names : [""]).map((scheme) => `${scheme}//${host}${path}`);
+    return this.list(origin, urls.map((url) => this.object(origin, [["url", this.scalar(origin, url)]])));
   }
 
   /** The same object, with each value converted. */

@@ -60,5 +60,11 @@ export async function planUpgrade(entry: string, disk: Host, wanted: string | un
     const here = is.filter((i) => rule(i) === id);
     return [...here.filter((i) => !messages.has(i.message)), ...here.filter((i) => messages.has(i.message))].slice(0, more);
   });
-  return { upgrade, from, to: openapiPack.version(upgrade.after) ?? to, errorsBefore: was.length, newErrors, diff: diffApis(upgrade.before, upgrade.after, openapiPack) };
+  return { upgrade, from, to: openapiPack.version(upgrade.after) ?? to, errorsBefore: was.length, newErrors, diff: withoutUnresolved(diffApis(upgrade.before, upgrade.after, openapiPack)) };
+}
+
+/** An upgrade keeps references as they are. One that leads nowhere is among the errors that the file had already. */
+function withoutUnresolved(diff: DiffResult): DiffResult {
+  const changes = diff.changes.filter((c) => c.kind !== "reference-unresolved");
+  return { ...diff, changes, summary: { ...diff.summary, risky: diff.summary.risky - (diff.changes.length - changes.length) } };
 }

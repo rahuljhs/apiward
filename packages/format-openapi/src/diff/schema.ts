@@ -1,6 +1,6 @@
-import { at, DiffProblem, encodePointer, get, PairGuard, PairMemo, toValue, type ApiGraph, type ArrayNode, type Located, type Node, type ObjectNode } from "@apiward/engine";
+import { at, DiffProblem, encodePointer, get, matchBy, PairGuard, PairMemo, toValue, type ApiGraph, type ArrayNode, type Located, type Node, type ObjectNode } from "@apiward/engine";
 
-import { isUnchecked, splitRef } from "../assemble.ts";
+import { isOpenApiGraph, isUnchecked, splitRef } from "../assemble.ts";
 
 export type Dir = "input" | "output";
 
@@ -39,6 +39,10 @@ const MIN_STEPS = 500_000;
 const STEPS_PER_CHARACTER = 0.1;
 /** A pair that was compared before. */
 const CHEAP_STEP = 0.02;
+/** A place that a `$dynamicRef` can lead to. */
+const DYNAMIC_STEP = 0.2;
+/** Lengths and counts: a minimum of zero is no limit. */
+const AT_LEAST_ZERO: ReadonlySet<string> = new Set(["minLength", "minItems", "minProperties"]);
 const NULLABILITY: ReadonlySet<string> = new Set(["nullable-added", "nullable-removed"]);
 /**
  * Keywords without a change kind of their own: adding one restricts, removing
@@ -66,6 +70,13 @@ export function lostRef(graph: ApiGraph, loc: Located): { loc: Located; detail: 
   if (ref === undefined || graph.resolve(loc.doc, ref) !== undefined) return undefined;
   const remote = isUnchecked(graph, loc.doc, splitRef(ref).uriPart);
   return { loc: child(loc, ["$ref"], get(loc.node, "$ref") as Node), detail: remote ? `can't be compared: its $ref "${ref}" is remote and wasn't loaded` : `can't be compared: its $ref "${ref}" doesn't lead anywhere` };
+}
+
+/** Where the `$dynamicRef` of a schema can lead. Which place it is depends on how a validator got there. */
+function dynamicTargets(graph: ApiGraph, node: Node): readonly Located[] {
+  const ref = get(node, "$dynamicRef");
+  if (ref?.kind !== "scalar" || typeof ref.value !== "string" || !isOpenApiGraph(graph)) return [];
+  return graph.dynamicAnchors(splitRef(ref.value).fragment);
 }
 
 const followed = new WeakMap<ApiGraph, WeakMap<Node, Located>>();
@@ -196,6 +207,8 @@ function layersOf(graph: ApiGraph, start: Located): Located[] {
       const ref = refOf(own.node);
       const target = ref === undefined ? undefined : graph.resolve(own.doc, ref);
       if (target !== undefined) next.push(target);
+      const dynamic = dynamicTargets(graph, own.node);
+      if (dynamic.length === 1) next.push(dynamic[0] as Located);
       const allOf = get(own.node, "allOf");
       if (allOf?.kind === "array") allOf.items.forEach((item, i) => next.push(child(own, ["allOf", i], item)));
     }
@@ -361,6 +374,11 @@ export function shapeOf(graph: ApiGraph, loc: Located): Shape | undefined {
     return inside !== undefined && !inside.has("object") && !inside.has("array") ? "array" : undefined;
   }
   return types.has("object") || types.has("array") ? undefined : "primitive";
+}
+
+/** The types that a schema allows, without null; undefined when it allows any, or doesn't say. */
+export function typesAt(graph: ApiGraph, loc: Located): ReadonlySet<string> | undefined {
+  return typesOf(viewOf(graph, derefPure(graph, loc))).types;
 }
 
 const PLAIN_OBJECT = new Set([...ANNOTATION_KEYS, "type", "properties", "required", "allOf", "additionalProperties", "deprecated", "xml", "$comment"]);
@@ -570,6 +588,8 @@ export class SchemaDiffer {
   private spareSteps = MIN_STEPS;
   /** Compared components with a `discriminator`: a value can be any schema that extends them with `allOf`. */
   private readonly parents: { readonly b: Located; readonly a: Located; readonly dir: Dir }[] = [];
+  /** References that lead nowhere in either version, so that what is behind them wasn't compared. */
+  readonly unresolved: { readonly before: Located; readonly after: Located }[] = [];
   private readonly before: ApiGraph;
   private readonly after: ApiGraph;
 
@@ -768,6 +788,7 @@ export class SchemaDiffer {
       if (av.lost !== undefined) local.push({ kind: "reference-lost", path: [], detail: av.lost.detail, before: b, after: av.lost.loc });
       return;
     }
+    if (bv.lost !== undefined && av.lost !== undefined) this.unresolved.push({ before: bv.lost.loc, after: av.lost.loc });
     this.compareViews(bv, av, b, a, dir, local, children);
   }
 
@@ -811,6 +832,23 @@ export class SchemaDiffer {
   }
 
   private readonly variantTypes = new WeakMap<View, Types>();
+
+  /** Whether `anyOf` or `oneOf` only says which types there are, which `type: [string, integer]` says too. */
+  private onlyTypes(graph: ApiGraph, view: View, union: { readonly node: Node; readonly loc: Located }): boolean {
+    if (view.setting.has("type") || union.node.kind !== "array" || all(view, "oneOf").length + all(view, "anyOf").length > 1) return false;
+    const seen = new Set<string>();
+    const exclusive = union.loc.pointer.at(-1) === "oneOf";
+    return union.node.items.every((item, i) => {
+      const { node } = derefPure(graph, child(union.loc, [i], item));
+      if (node.kind !== "object" || node.entries.some((e) => e.key !== "type" && !ANNOTATION_KEYS.has(e.key))) return false;
+      const type = toValue(get(node, "type") ?? node);
+      const names = (Array.isArray(type) ? type : [type]).filter((t) => typeof t === "string");
+      // A value that two variants of a `oneOf` allow isn't allowed
+      const twice = exclusive && names.some((t) => seen.has(t) || (t === "integer" && seen.has("number")) || (t === "number" && seen.has("integer")));
+      for (const t of names) seen.add(t);
+      return names.length > 0 && !twice;
+    });
+  }
 
   /**
    * b → oneOf/anyOf [b, …] or the reverse. Returns true when handled: the
@@ -914,8 +952,13 @@ export class SchemaDiffer {
       for (const { node } of all(v, "const")) lists.push([json(toValue(node))]);
       return lists.length === 0 ? undefined : lists.reduce((x, y) => x.filter((value) => y.includes(value)));
     };
-    const be = enumOf(bv);
-    const ae = enumOf(av);
+    // true and false are all there is, so a list of both says nothing
+    const allBooleans = (values: readonly string[], v: View, { types, nullable }: Types) =>
+      types?.size === 1 && types.has("boolean") && values.includes("true") && values.includes("false") && (!nullable || values.includes("null") || scalar(v, "nullable") === true || scalar(v, "x-nullable") === true);
+    let be = enumOf(bv);
+    let ae = enumOf(av);
+    if (ae === undefined && be !== undefined && allBooleans(be, bv, bt)) be = undefined;
+    if (be === undefined && ae !== undefined && allBooleans(ae, av, at)) ae = undefined;
     // With `nullable: true`, null is meant even if the enum doesn't list it
     for (const [own, view, other] of [[be, bv, ae], [ae, av, be]] as const) {
       if (own !== undefined && other?.includes("null") === true && !own.includes("null") && (scalar(view, "nullable") === true || scalar(view, "x-nullable") === true)) own.push("null");
@@ -929,9 +972,12 @@ export class SchemaDiffer {
     else if (be !== undefined && ae === undefined) add("enum-removed", `is no longer restricted to ${be.join(", ")}`, "enum");
 
     // Constraints
+    const counted = first(bv, "contains") !== undefined && first(av, "contains") !== undefined;
     const num = (v: View, key: string) => {
       const x = scalar(v, key);
-      return typeof x === "number" && !beyondInteger(v, key, x) ? x : undefined;
+      if (key === "minContains") return !counted ? undefined : typeof x === "number" ? x : 1; // what it is without the keyword
+      if (typeof x !== "number" || beyondInteger(v, key, x)) return undefined;
+      return x <= 0 && AT_LEAST_ZERO.has(key) ? undefined : x;
     };
     const bound = (key: string, upper: boolean) => {
       const x = num(bv, key);
@@ -1049,6 +1095,10 @@ export class SchemaDiffer {
         const req = bv.required.has(name);
         const deprecated = scalar(viewOf(this.before, derefPure(this.before, bl)), "deprecated") === true;
         const kind = deprecated ? "deprecated-property-removed" : req ? "required-property-removed" : "optional-property-removed";
+        if (kind !== "deprecated-property-removed" && dir === "input" && closed(av)) {
+          out.push({ kind: "property-no-longer-accepted", path: [name], detail: "was removed, and other properties aren't allowed", before: bl, after: a });
+          continue;
+        }
         out.push({ kind, path: [name], detail: deprecated ? "was removed (it was deprecated)" : "was removed", before: bl, after: a });
         continue;
       }
@@ -1095,7 +1145,13 @@ export class SchemaDiffer {
     const isFalse = (x: { node: Node } | undefined) => x?.node.kind === "scalar" && x.node.value === false;
     if (!isFalse(bap) && isFalse(aap)) add("additional-properties-restricted", "no longer allows additional properties", "additionalProperties");
     else if (isFalse(bap) && !isFalse(aap)) add("additional-properties-allowed", "now allows additional properties", "additionalProperties");
-    else if (bap?.node.kind === "object" && aap?.node.kind === "object") children.push({ prefix: ["*"], b: bap.loc, a: aap.loc });
+    else if (!isFalse(bap) && (bap?.node.kind === "object" || aap?.node.kind === "object")) {
+      // Without the keyword anything is allowed, like with `true`. For another type it says nothing
+      const objects = (t: Types) => t.types === undefined || t.types.has("object");
+      if ((bap !== undefined || objects(bt)) && (aap !== undefined || objects(at))) {
+        children.push({ prefix: ["*"], b: bap?.loc ?? child(b, ["additionalProperties"], trueNode(b.node)), a: aap?.loc ?? child(a, ["additionalProperties"], trueNode(a.node)) });
+      }
+    }
 
     // Array items
     const itemsOf = (v: View) => {
@@ -1115,14 +1171,27 @@ export class SchemaDiffer {
       } else children.push({ prefix: ["[]"], b: anyB.loc, a: anyA.loc });
     }
 
+    // With several places to go to, any of them can be the one. A single one is a part of the schema
+    const targets = (v: View, graph: ApiGraph) =>
+      v.layers.flatMap((l) => {
+        const found = dynamicTargets(graph, l.node);
+        this.step(found.length * DYNAMIC_STEP);
+        return found;
+      });
+    const [manyBefore, manyAfter] = [targets(bv, this.before), targets(av, this.after)];
+    if (manyBefore.length > 1 || manyAfter.length > 1) {
+      const place = (l: Located) => `${l.doc.uri.split("/").pop()}#${encodePointer(l.pointer)}`;
+      for (const [x, y] of matchBy(manyBefore, manyAfter, place).matched) children.push({ prefix: [], b: x, a: y });
+    }
+
     // oneOf / anyOf variants, matched by $ref or by position
     const unions = (v: View) => [...all(v, "oneOf"), ...all(v, "anyOf")].filter((x) => x.node.kind === "array");
     const keyword = (x: { loc: Located }) => String(x.loc.pointer[x.loc.pointer.length - 1]);
     const same = pairUp(unions(bv), unions(av), (x) => `${keyword(x)} ${json(toValue(x.node))}`, keyword);
     // When the types changed too, that has been reported
     if (!out.some((c) => c.path.length === 0 && c.kind.startsWith("type-"))) {
-      for (const x of same.added) out.push({ kind: "constraint-tightened", path: [], detail: `must now also match its ${keyword(x)}`, before: b, after: x.layer });
-      for (const x of same.removed) out.push({ kind: "constraint-loosened", path: [], detail: `no longer has to match its ${keyword(x)}`, before: x.layer, after: a });
+      for (const x of same.added) if (!this.onlyTypes(this.after, av, x)) out.push({ kind: "constraint-tightened", path: [], detail: `must now also match its ${keyword(x)}`, before: b, after: x.layer });
+      for (const x of same.removed) if (!this.onlyTypes(this.before, bv, x)) out.push({ kind: "constraint-loosened", path: [], detail: `no longer has to match its ${keyword(x)}`, before: x.layer, after: a });
     }
     for (const [bo, ao] of same.pairs) {
       const kw = keyword(ao);
@@ -1232,6 +1301,13 @@ function trueNode(at: Node): Node {
   const node: Node = { kind: "scalar", value: true, range: at.range };
   trueNodes.add(node);
   return node;
+}
+
+/** Whether a property that the schema doesn't describe is refused. */
+function closed(v: View): boolean {
+  if (v.setting.has("patternProperties")) return false; // it can describe the property
+  if (all(v, "additionalProperties").some((x) => isFalseNode(x.node))) return true;
+  return all(v, "unevaluatedProperties").some((x) => isFalseNode(x.node)) && !["oneOf", "anyOf", "if", "dependentSchemas"].some((k) => v.setting.has(k));
 }
 
 function isFalseNode(n: Node): boolean {

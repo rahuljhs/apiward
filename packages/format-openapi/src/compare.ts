@@ -33,7 +33,7 @@ export interface GatewayComparison {
 }
 
 /** They matter between two versions, but not between a gateway and a backend. */
-const IRRELEVANT = new Set(["operation-id-changed", "path-parameter-renamed"]);
+const IRRELEVANT = new Set(["operation-id-changed", "path-parameter-renamed", "server-removed", "server-added"]);
 
 export function compareWithGateway(backend: ApiGraph, gateway: ApiGraph, given: { readonly gatewayPrefix?: string; readonly backendPrefix?: string; readonly root?: string } = {}): GatewayComparison {
   const found = given.gatewayPrefix === undefined && given.backendPrefix === undefined ? findPrefixes(pathsOf(gateway), pathsOf(backend)) : {};
@@ -63,7 +63,7 @@ export function compareWithGateway(backend: ApiGraph, gateway: ApiGraph, given: 
     shared: read ? operations(g.graph) - removed.length : 0,
     withoutBackend: placed(removed, "before", g),
     notPublished: placed(added, "after", b),
-    differences: changes.filter((c) => !apart.has(c) && !IRRELEVANT.has(c.kind) && !c.kind.startsWith("webhook-")),
+    differences: changes.filter((c) => !apart.has(c) && !IRRELEVANT.has(c.kind) && !/^(?:webhook|callback|payload)-/.test(c.kind)),
     security,
     outside: g.outside,
     problems: toolErrors.map((e) => e.replace("the base revision", "the gateway's description").replace("the new revision", "the backend's description")),

@@ -106,11 +106,6 @@
       "apiward": "not breaking",
       "reason": "Apiward treats new response properties as safe even in closed objects (clients ignore unknown fields)"
     },
-    "level-adjustment/additional-properties-false-request-property-removed": {
-      "oasdiff": "breaking",
-      "apiward": "not breaking",
-      "reason": "Apiward reports a removed request property as risky even when the object is closed (additionalProperties: false)"
-    },
     "level-adjustment/additional-properties-false-response-property-added": {
       "oasdiff": "breaking",
       "apiward": "not breaking",

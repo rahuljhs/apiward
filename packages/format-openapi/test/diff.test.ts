@@ -659,3 +659,134 @@ it("compares an array with an array of itself, and large unions with an edit in 
   const union = (extra: object) => ({ oneOf: Array.from({ length: 350 }, (_, i) => ({ type: "object", properties: { kind: { type: "string", enum: [`k${i}`] }, ...extra } })) });
   assert.equal((await kinds(union({}), union({ x: { type: "string" } }))).length, 350);
 });
+
+/** One operation, with the parts that a test is about. */
+const small = (post: Spec, root: Spec = {}) => JSON.stringify({ openapi: "3.1.0", info: { title: "T", version: "1" }, ...root, paths: { "/p": { post: { responses: { "200": { description: "ok" } }, ...post } } } });
+const request = (schema: unknown) => ({ requestBody: { content: { "application/json": { schema } } } });
+const response = (schema: unknown, status = "200") => ({ responses: { [status]: { description: "ok", content: { "application/json": { schema } } } } });
+const string = { type: "string" };
+const integer = { type: "integer" };
+const object = (properties: Spec, more: Spec = {}) => ({ type: "object", properties, ...more });
+type Case = readonly [what: string, before: string, after: string, expected: readonly string[]];
+const table = (cases: readonly Case[]) => {
+  for (const [what, before, after, expected] of cases) it(what, async () => assert.deepEqual((await diff(before, after)).list, expected));
+};
+
+describe("openapi diff: maps and closed objects", () => {
+  const map = (additionalProperties?: unknown) => ({ type: "object", ...(additionalProperties !== undefined ? { additionalProperties } : {}) });
+  table([
+    ["any values, then integers, in a request", small(request(map())), small(request(map(integer))), ["breaking type-narrowed POST /p request application/json *"]],
+    ["the same with true written down", small(request(map(true))), small(request(map(integer))), ["breaking type-narrowed POST /p request application/json *"]],
+    ["the same in a response", small(response(map())), small(response(map(integer))), ["safe type-narrowed POST /p response 200 application/json *"]],
+    ["strings, then any values, in a response", small(response(map(string))), small(response(map())), ["breaking type-widened POST /p response 200 application/json *"]],
+    ["{} is the same as nothing", small(request(map())), small(request(map({}))), []],
+    ["a map that becomes a string is one change", small(response(map(string))), small(response(string)), ["breaking type-changed POST /p response 200 application/json"]],
+    ["a property that is refused from now on", small(request(object({ a: string, b: string }, { additionalProperties: false }))), small(request(object({ a: string }, { additionalProperties: false }))), ["breaking property-no-longer-accepted POST /p request application/json b"]],
+    ["a property that can still be sent", small(request(object({ a: string, b: string }))), small(request(object({ a: string }))), ["risky optional-property-removed POST /p request application/json b"]],
+    ["one that a pattern may describe", small(request(object({ b: string }, { additionalProperties: false, patternProperties: { "^b": string } }))), small(request(object({}, { additionalProperties: false, patternProperties: { "^b": string } }))), ["risky optional-property-removed POST /p request application/json b"]],
+  ]);
+});
+
+describe("openapi diff: the same, written in another way", () => {
+  const list = (more: Spec) => ({ type: "array", items: string, ...more });
+  table([
+    ["minLength 0", small(request(string)), small(request({ type: "string", minLength: 0 })), []],
+    ["minItems 0", small(request(list({}))), small(request(list({ minItems: 0 }))), []],
+    ["minLength 1 is a limit", small(request(string)), small(request({ type: "string", minLength: 1 })), ["breaking constraint-tightened POST /p request application/json"]],
+    ["minContains 1 is what contains means", small(request(list({ contains: string }))), small(request(list({ contains: string, minContains: 1 }))), []],
+    ["minContains 0 allows more", small(request(list({ contains: string }))), small(request(list({ contains: string, minContains: 0 }))), ["safe constraint-loosened POST /p request application/json"]],
+    ["both booleans", small(request({ type: "boolean" })), small(request({ type: "boolean", enum: [true, false] })), []],
+    ["one of the booleans", small(request({ type: "boolean" })), small(request({ type: "boolean", enum: [true] })), ["breaking enum-added POST /p request application/json"]],
+    ["both booleans, without the null of before", small(request({ type: ["boolean", "null"] })), small(request({ type: ["boolean", "null"], enum: [true, false] })), ["breaking enum-added POST /p request application/json"]],
+    ["types as anyOf", small(request({ type: ["string", "integer"] })), small(request({ anyOf: [string, integer] })), []],
+    ["types as oneOf, and back", small(response({ oneOf: [string, integer] })), small(response({ type: ["string", "integer"] })), []],
+    ["a oneOf that integers match twice", small(request({ type: ["string", "integer", "number"] })), small(request({ oneOf: [string, integer, { type: "number" }] })), ["breaking constraint-tightened POST /p request application/json"]],
+    ["an anyOf with a limit", small(request({ type: ["string", "integer"] })), small(request({ anyOf: [{ type: "string", maxLength: 5 }, integer] })), ["breaking constraint-tightened POST /p request application/json"]],
+    ["200 as 2XX", small(response(string)), small(response(string, "2XX")), ["safe response-status-added POST /p response 2XX"]],
+    ["200 as 2XX with another body", small(response(string)), small(response(integer, "2XX")), ["breaking type-changed POST /p response 2XX application/json", "safe response-status-added POST /p response 2XX"]],
+    ["2XX as 200", small(response(string, "2XX")), small(response(string)), ["safe response-status-added POST /p response 200"]],
+    ["200 as 201", small(response(string)), small(response(string, "201")), ["breaking response-success-status-removed POST /p response 200", "safe response-status-added POST /p response 201"]],
+  ]);
+});
+
+describe("openapi diff: security with several scopes", () => {
+  const needs = (...scopes: string[][]) => small({ security: scopes.map((o) => ({ o })) });
+  table([
+    ["one alternative is gone", needs(["r"], ["w"]), needs(["r"]), ["breaking security-requirement-removed POST /p security o"]],
+    ["another order", needs(["r"], ["w"]), needs(["w"], ["r"]), []],
+    ["another order of the scopes", needs(["r", "w"]), needs(["w", "r"]), []],
+    ["one more alternative", needs(["r"]), needs(["r"], ["w"]), ["safe security-requirement-added POST /p security o"]],
+    ["one that the other covers is gone", needs(["r"], ["r", "w"]), needs(["r"]), ["safe security-scopes-reduced POST /p security o"]],
+    ["one needs more", needs(["r"], ["w"]), needs(["r"], ["w", "x"]), ["breaking security-scopes-added POST /p security o"]],
+    ["another scope", needs(["r"]), needs(["w"]), ["breaking security-scopes-added POST /p security o", "safe security-scopes-reduced POST /p security o"]],
+  ]);
+});
+
+describe("openapi diff: callbacks, webhooks and servers", () => {
+  const url = "{$request.body#/url}";
+  const callback = (post: Spec, at = url) => small({ callbacks: { done: { [at]: { post } } } });
+  const full = request(object({ a: string }, { required: ["a"] }));
+  const hook = (post: Spec) => JSON.stringify({ openapi: "3.1.0", info: { title: "T", version: "1" }, webhooks: { w: { post } } });
+  const at = (...urls: string[]) => small({}, { servers: urls.map((u) => ({ url: u })) });
+  const own = (servers: string[] | undefined, root: string[]) => small(servers === undefined ? {} : { servers: servers.map((u) => ({ url: u })) }, { servers: root.map((u) => ({ url: u })) });
+  const [a, b] = ["https://a.example/v1", "https://b.example/v1"];
+  table([
+    ["a callback is removed", callback(full), small({}), ["breaking callback-removed POST /p callback done"]],
+    ["a callback is added", small({}), callback(full), ["safe callback-added POST /p callback done"]],
+    ["its payload loses a property", callback(full), callback(request(object({}))), [`breaking required-property-removed POST /p callback done POST ${url} request application/json a`]],
+    ["its payload may lose a limit of requests", callback(request({ type: "string", maxLength: 5 })), callback(request({ type: "string", maxLength: 3 })), [`safe constraint-tightened POST /p callback done POST ${url} request application/json`]],
+    ["its payload is removed", callback(full), callback({}), [`breaking payload-removed POST /p callback done POST ${url} request`]],
+    ["it goes to another address", callback(full), callback(full, "{$request.query.url}"), ["breaking callback-removed POST /p callback done", "safe callback-added POST /p callback done"]],
+    ["the payload of a webhook is removed", hook(full), hook({}), ["breaking payload-removed POST webhook w request"]],
+    ["the payload of a webhook is added", hook({}), hook(full), ["safe payload-added POST webhook w request"]],
+    ["a server is removed", at(a, b), at(b), [`risky server-removed server ${a}`]],
+    ["the path of a server changes", at(a), at("https://a.example/v2"), [`risky server-removed server ${a}`, "safe server-added server https://a.example/v2"]],
+    ["the same server, written in another way", at(a), at("https://A.example/v1/"), []],
+    ["the first servers", small({}), at(a), []],
+    ["an operation gets a server of its own", own(undefined, [a]), own([b], [a]), [`risky server-removed POST /p server ${a}`, `safe server-added POST /p server ${b}`]],
+    ["an operation repeats the servers of all", own(undefined, [a]), own([a], [a]), []],
+  ]);
+
+  it("a Swagger 2.0 file has servers too", async () => {
+    const old = (more: Spec) => JSON.stringify({ swagger: "2.0", info: { title: "T", version: "1" }, host: "a.example", basePath: "/v1", ...more, paths: { "/p": { post: { responses: { "200": { description: "ok" } } } } } });
+    assert.deepEqual((await diff(old({ schemes: ["https"] }), at(a))).list, []);
+    assert.deepEqual((await diff(old({}), at(a))).list, []);
+    assert.deepEqual((await diff(old({ schemes: ["https"] }), old({ schemes: ["https"], basePath: "/v2" }))).list, [`risky server-removed server ${a}`, "safe server-added server https://a.example/v2"]);
+  });
+});
+
+describe("openapi diff: parameters with content", () => {
+  const q = (p: Spec) => small({ parameters: [{ name: "q", in: "query", ...p }] });
+  const content = (type: string, schema: unknown) => q({ content: { [type]: { schema } } });
+  const filter = object({ a: string });
+  const changed = ["breaking request-parameter-style-changed POST /p query q"];
+  table([
+    ["an object is sent as JSON", q({ schema: filter }), content("application/json", filter), changed],
+    ["another media type", content("application/json", filter), content("application/xml", filter), changed],
+    ["a text gets quotes", q({ schema: string }), content("application/json", string), changed],
+    ["a number is the same in JSON", q({ schema: integer }), content("application/json", integer), []],
+    ["a text is the same as text/plain", q({ schema: string }), content("text/plain", string), []],
+    ["parameters of the media type", content("application/json", filter), content("application/json; charset=utf-8", filter), []],
+    ["reserved characters have to be encoded", q({ schema: string, allowReserved: true }), q({ schema: string }), ["risky request-parameter-encoding-changed POST /p query q"]],
+    ["a number has none", q({ schema: integer, allowReserved: true }), q({ schema: integer }), []],
+    ["reserved characters are allowed", q({ schema: string }), q({ schema: string, allowReserved: true }), []],
+  ]);
+});
+
+describe("openapi diff: anchors and references that can't be followed", () => {
+  const with$ = (schema: unknown, schemas: Spec) => small(response(schema), { components: { schemas } });
+  const node = (type: string) => with$({ $ref: "#n" }, { N: { $anchor: "n", type } });
+  const tree = (type: string) => with$({ $ref: "#/components/schemas/Tree" }, { Tree: { $dynamicAnchor: "node", type: "object", properties: { value: { type }, children: { type: "array", items: { $dynamicRef: "#node" } } } } });
+  const generic = (type: string) => with$({ $ref: "#/components/schemas/Pets" }, { List: { type: "array", items: { $dynamicRef: "#item" }, $defs: { any: { $dynamicAnchor: "item" } } }, Pets: { $ref: "#/components/schemas/List", $defs: { pet: { $dynamicAnchor: "item", type } } } });
+  table([
+    ["behind an $anchor", node("string"), node("integer"), ["breaking type-changed POST /p response 200 application/json"]],
+    ["a pointer instead of the $anchor", node("string"), with$({ $ref: "#/components/schemas/N" }, { N: { type: "string" } }), []],
+    ["in a tree with $dynamicRef", tree("string"), tree("integer"), ["breaking type-changed POST /p response 200 application/json value"]],
+    ["in one of the places a $dynamicRef can lead to", generic("string"), generic("integer"), ["breaking type-changed POST /p response 200 application/json []"]],
+    ["only a $dynamicRef leads there", with$({ type: "array", items: { $dynamicRef: "#n" } }, { N: { $dynamicAnchor: "n", type: "string" } }), with$({ type: "array", items: { $dynamicRef: "#n" } }, { N: { $dynamicAnchor: "n", type: "integer" } }), ["breaking type-changed POST /p response 200 application/json []"]],
+    ["broken in both versions, once", with$(object({ a: { $ref: "#/no" }, b: { $ref: "#/no" } }), {}), with$(object({ a: { $ref: "#/no" }, b: { $ref: "#/no" } }), { New: string }), ["risky reference-unresolved #/no"]],
+    ["broken in two files that are the same", with$({ $ref: "#/no" }, {}), with$({ $ref: "#/no" }, {}), []],
+    ["a remote file that is still the same", small(response({ $ref: "https://x.example/a.json" })), small(response({ $ref: "https://x.example/a.json" })), []],
+    ["another remote file", small(response({ $ref: "https://x.example/a.json" })), small(response({ $ref: "https://x.example/b.json" })), ["risky reference-unresolved https://x.example/b.json"]],
+  ]);
+});
