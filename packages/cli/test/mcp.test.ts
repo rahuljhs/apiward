@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { runMcp } from "../src/mcp/server.ts";
+import { sandboxUnsupported } from "../src/sandbox/index.ts";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 type Json = any;
@@ -22,7 +23,7 @@ ${more}`;
 const META = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} };
 
 /** A client that writes lines and waits for the answer to each request. */
-function connect(folder: string, options: { main?: string; timeoutMs?: number } = {}) {
+function connect(folder: string, options: { main?: string; timeoutMs?: number; context?: string } = {}) {
   const input = new PassThrough();
   const output = new PassThrough();
   const ended = runMcp(input, output, { folder, main: MAIN, ...options });
@@ -210,6 +211,106 @@ describe("apiward mcp", () => {
     assert.ok(r.failed);
     assert.match(r.text, /stopped after/);
     await t.close();
+  });
+
+  /** A repository with these files, and a client for a folder in it. */
+  const project = async (files: Record<string, string>, use: (c: ReturnType<typeof connect>, root: string, git: (...a: string[]) => void) => Promise<void>, options: { in?: string; timeoutMs?: number; context?: string } = {}) => {
+    const root = mkdtempSync(join(tmpdir(), "apiward-mcp-"));
+    const git = (...a: string[]) => void execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: root, stdio: "ignore" });
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(join(root, name, ".."), { recursive: true });
+      writeFileSync(join(root, name), text);
+    }
+    git("init", "-q");
+    git("add", "-A");
+    git("commit", "-q", "-m", "first");
+    const client = connect(join(root, options.in ?? "."), options);
+    try {
+      await use(client, root, git);
+    } finally {
+      await client.close();
+      rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    }
+  };
+
+  it("refuses names of APIs that don't exist, in diff too", async () => {
+    for (const apis of [["b"], ["a", "b"]]) {
+      const r = await c.call("diff", { base: "HEAD", apis });
+      assert.ok(r.failed, r.text);
+      assert.match(r.text, /no API named "b"/);
+    }
+    await project({ ".apiward.yaml": "apis:\n  a: { entry: a.yaml }\n  gone: { entry: gone.yaml }\n", "a.yaml": api(""), "gone.yaml": api("") }, async (client, root) => {
+      writeFileSync(join(root, ".apiward.yaml"), "apis:\n  a: { entry: a.yaml }\n");
+      rmSync(join(root, "gone.yaml"));
+      const { pass, changes } = (await client.call("diff", { base: "HEAD", apis: ["gone"] })).json();
+      assert.deepEqual([pass, changes[0].kind], [false, "api-removed"], "the base revision has it");
+    });
+  });
+
+  it("uses the severities of CI, or of the context it is started with", async () => {
+    const files = { ".apiward.yaml": "extends: [apiward:recommended]\napis:\n  a: { entry: a.yaml }\nrules:\n  apiward/operation-description: { severity: { dev: info, ci: error } }\n", "a.yaml": api("") };
+    for (const [context, pass] of [[undefined, false], ["dev", true]] as const) await project(files, async (client) => assert.equal((await client.call("check")).json().pass, pass), context === undefined ? {} : { context });
+  });
+
+  it("names files as they are, from the folder it was started for", async () => {
+    const files = { ".apiward.yaml": "apis:\n  a: { entry: services/my api.yaml }\n  b: { entry: other/b.yaml }\n", "services/my api.yaml": api(", maximum: 9"), "other/b.yaml": api(", maximum: 9") };
+    await project(files, async (client, root) => {
+      for (const f of ["services/my api.yaml", "other/b.yaml"]) writeFileSync(join(root, f), api(", maximum: 5"));
+      const { changes } = (await client.call("diff", { base: "HEAD" })).json();
+      assert.deepEqual(changes.map((x: Json) => x.file).sort(), [`${realpathSync(root).split(sep).join("/")}/other/b.yaml`, "my api.yaml"].sort());
+      assert.ok((await client.call("check")).json().issues.some((i: Json) => i.file === "my api.yaml"), "check does the same");
+    }, { in: "services" });
+  });
+
+  it("says which mandatory rules fail, also those that the description waives", async () => {
+    const waived = api("").replace("      responses:", "      x-apiward-waive: [{ rule: apiward/operation-description, reason: later }]\n      responses:");
+    await project({ ".apiward.yaml": "extends: [apiward:recommended]\napis:\n  a: { entry: a.yaml }\ngate: { mandatory: [apiward/operation-description] }\n", "a.yaml": waived }, async (client) => {
+      const r = (await client.call("check", { limit: 1 })).json();
+      assert.deepEqual([r.pass, r.mandatoryRulesThatFail], [false, { a: ["apiward/operation-description"] }]);
+      assert.deepEqual([r.issues[0].rule, r.issues[0].mandatory, r.issues[0].waivedInDescription], ["apiward/operation-description", true, true]);
+    });
+  });
+
+  it("doesn't write a lock file", async () => {
+    const pack = "node_modules/@acme/standards";
+    const files = {
+      ".apiward.yaml": 'extends: ["npm:@acme/standards"]\napis:\n  a: { entry: a.yaml }\n',
+      "a.yaml": api(""),
+      [`${pack}/package.json`]: '{ "name": "@acme/standards", "version": "1.0.0" }',
+      [`${pack}/apiward-pack.yaml`]: 'name: "@acme/standards"\nversion: 1.0.0\nrules:\n  acme/described:\n    message: "needs a description"\n    given: $.info\n    then: { field: description, function: truthy }\n',
+    };
+    await project(files, async (client, root) => {
+      const { issues } = (await client.call("check")).json();
+      assert.ok(issues.some((i: Json) => i.rule === "acme/described"));
+      await client.call("diff", { base: "HEAD" });
+      assert.equal(existsSync(join(root, "apiward.lock")), false);
+      execFileSync(process.execPath, [MAIN, "check"], { cwd: root, stdio: "ignore", env: { ...process.env } });
+      assert.ok(existsSync(join(root, "apiward.lock")), "the command itself writes one");
+    });
+  });
+
+  it("also stops a rule that never ends", { skip: sandboxUnsupported() }, async () => {
+    const rule = 'export default { id: "acme/loop", category: "design", severity: "warn", why: "It never ends.", given: "$", check() { console.error("pid " + process.pid); while (true) {} } };\n';
+    const alive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const files = { ".apiward.yaml": "apis:\n  a: { entry: a.yaml }\nrules:\n  acme/loop: { module: loop.ts }\n", "a.yaml": api(""), "loop.ts": rule };
+    await project(files, async (client) => {
+      const r = await client.call("check");
+      assert.ok(r.failed);
+      assert.match(r.text, /stopped after/);
+      const pid = Number(/pid (\d+)/.exec(r.text)?.[1]);
+      assert.ok(pid > 0, r.text);
+      for (let i = 0; i < 50 && alive(pid); i++) await new Promise((done) => setTimeout(done, 100));
+      const left = alive(pid);
+      if (left) process.kill(pid, "SIGKILL");
+      assert.equal(left, false, "the sandbox is gone");
+    }, { timeoutMs: 4000 });
   });
 
   it("runs from the command line, and ends with its input", async () => {

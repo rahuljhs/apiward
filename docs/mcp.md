@@ -32,13 +32,15 @@ To give the agent the version that the project uses, install Apiward there (`npm
 | `diff` | Breaking changes since a git revision, or between two files, with a way to avoid each | `base` and `apis`, or `old` and `new`; `includeSafe`, `limit` |
 | `explain` | What a rule checks, why, and how to fix it | `rule` |
 
-Each runs the command of the same name, so the results are those of the command line. Errors and breaking changes come first. The first 50 are listed and all are counted; `limit` changes that.
+Each runs the command of the same name, so the results are those of the command line. What fails comes first: mandatory rules, errors and breaking changes. The first 50 are listed and all are counted; `limit` changes that.
+
+`check` uses the severities of the context `ci`, so its `pass` is what [CI](ci.md) with `--context ci` says. For another one, start the server with `--context <name>`. If the project has a [`gate`](service.md#decide-what-is-mandatory), `mandatoryRulesThatFail` lists what makes it fail, also where the description waives it.
 
 For example, ask: *"Add a `status` filter to `GET /orders` in our API description. Check it, and make sure that nothing breaks compared with origin/main."*
 
 ## What it can't do
 
-- The tools don't write files. The agent edits the description itself, with your client's own rules for that.
+- The tools don't write files, also not `apiward.lock`. The agent edits the description itself, with your client's own rules for that.
 - Files that the agent names have to be in the project's folder. A description there can refer to files elsewhere with `$ref`, and those are read, as on the command line.
 - It doesn't use the network. Remote references aren't followed.
 - A check that takes longer than two minutes is stopped.

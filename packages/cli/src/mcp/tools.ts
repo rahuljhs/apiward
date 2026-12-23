@@ -1,9 +1,10 @@
 /** What an agent can ask for over MCP. Each tool runs the command of the same name, so its results are the same. */
 import { realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ApiDiff } from "../diff.ts";
 import type { CheckResult, Issue } from "@apiward/engine";
+import { findConfig } from "../project.ts";
 import type { Run } from "./run.ts";
 
 /** What the caller can correct: it is told as the result of the tool, and not as an error of the protocol. */
@@ -24,6 +25,8 @@ interface Tool {
 export interface Context {
   /** Files have to be in it. */
   readonly folder: string;
+  /** Decides the severities. */
+  readonly context: string;
   readonly signal: AbortSignal;
   readonly command: (args: readonly string[], signal: AbortSignal) => Promise<Run>;
 }
@@ -36,7 +39,7 @@ const check: Tool = {
   name: "check",
   title: "Check API descriptions",
   description:
-    "Checks OpenAPI (3.x), Swagger 2.0 and GraphQL SDL files: whether they follow the specification, what is missing, and the project's own rules. Use it after writing or changing an API description. Without `files` it checks the project's APIs with the rules in .apiward.yaml; with `files`, those files with the built-in rules. Returns the problems with file, line and how to fix each rule. `pass` is what CI would say.",
+    "Checks OpenAPI (3.x), Swagger 2.0 and GraphQL SDL files: whether they follow the specification, what is missing, and the project's own rules. Use it after writing or changing an API description. Without `files` it checks the project's APIs with the rules in .apiward.yaml; with `files`, those files with the built-in rules. Returns the problems with file, line and how to fix each rule. `pass` is false if CI would fail; `mandatoryRulesThatFail` says why where the project lists mandatory rules.",
   properties: {
     files: { type: "array", items: { type: "string" }, maxItems: 100, description: "Paths of the entry files, relative to the project folder. Files that they refer to are read too." },
     apis,
@@ -44,21 +47,25 @@ const check: Tool = {
   },
   async run(args, context) {
     const files = list(args["files"]).map((f) => inside(context.folder, f));
-    const run = await context.command(["check", "--format", "json", ...list(args["apis"]).map((a) => `--api=${a}`), ...files], context.signal);
-    const result = parsed<Pick<CheckResult, "apis" | "issues">>(run);
+    const run = await context.command(["check", "--format", "json", `--context=${context.context}`, ...list(args["apis"]).map((a) => `--api=${a}`), ...files], context.signal);
+    const result = parsed<{ readonly apis: readonly (CheckResult["apis"][number] & { readonly mandatoryRulesThatFail?: readonly string[] })[]; readonly issues: readonly (Issue & { readonly mandatory?: true })[] }>(run);
     const order = { error: 0, warn: 1, info: 2 } as Readonly<Record<string, number>>;
     const open = result.issues.filter((i) => i.suppressed === undefined);
-    const shown = open.toSorted((a, b) => (order[a.severity] ?? 3) - (order[b.severity] ?? 3)).slice(0, most(args));
+    // A mandatory rule also counts where the description waives it
+    const listed = result.issues.filter((i) => i.suppressed === undefined || i.mandatory);
+    const shown = listed.toSorted((a, b) => Number(b.mandatory ?? false) - Number(a.mandatory ?? false) || (order[a.severity] ?? 3) - (order[b.severity] ?? 3)).slice(0, most(args));
     const count = (severity: string) => open.filter((i) => i.severity === severity).length;
     const problems = result.apis.flatMap((a) => a.toolErrors.map((e) => `${a.api}: ${e}`));
+    const failing = result.apis.flatMap((a) => (a.mandatoryRulesThatFail?.length ? [[a.api, a.mandatoryRulesThatFail] as const] : []));
     const rules = new Map<string, Issue>();
     for (const i of shown) if (!rules.has(i.ruleId)) rules.set(i.ruleId, i);
     return answer(run, problems, {
       pass: run.code === 0,
       totals: { errors: count("error"), warnings: count("warn"), infos: count("info") },
       apis: result.apis.map((a) => a.api),
-      issues: shown.map((i) => ({ rule: i.ruleId, severity: i.severity, message: i.message, file: shownPath(context.folder, i.location.uri), line: i.location.range.start.line, column: i.location.range.start.column, pointer: i.location.pointer })),
-      ...omitted(open.length - shown.length),
+      ...(failing.length > 0 ? { mandatoryRulesThatFail: Object.fromEntries(failing) } : {}),
+      issues: shown.map((i) => ({ rule: i.ruleId, severity: i.severity, message: i.message, file: shownPath(context.folder, i.location.uri), line: i.location.range.start.line, column: i.location.range.start.column, pointer: i.location.pointer, ...(i.mandatory ? { mandatory: true } : {}), ...(i.suppressed !== undefined ? { waivedInDescription: true } : {}) })),
+      ...omitted(listed.length - shown.length),
       // Once per rule, and not with each issue
       rules: Object.fromEntries([...rules].map(([id, i]) => [id, { why: i.why, howToFix: i.howToFix, docs: i.docs }])),
     });
@@ -86,6 +93,9 @@ const diff: Tool = {
     const what = base !== undefined ? [`--base=${base}`, ...list(args["apis"]).map((a) => `--api=${a}`)] : [old, now].map((f) => inside(context.folder, f as string));
     const run = await context.command(["diff", "--format", "json", ...what], context.signal);
     const { apis: diffs } = parsed<{ readonly apis: readonly ApiDiff[] }>(run);
+    // Its addresses are relative to the config, or to the folder for two files
+    const config = base === undefined ? undefined : findConfig(context.folder);
+    const root = pathToFileURL(`${config === undefined ? context.folder : dirname(config)}${sep}`).href;
     const all = diffs.flatMap((d) => (d.result?.changes ?? []).map((change) => ({ api: d.api, change })));
     const wanted = all.filter(({ change }) => args["includeSafe"] === true || change.class !== "safe");
     const order = { breaking: 0, risky: 1, safe: 2 };
@@ -98,7 +108,7 @@ const diff: Tool = {
       apis: diffs.map((d) => ({ api: d.api, ...(d.against !== undefined ? { against: d.against } : {}), ...(d.note !== undefined ? { note: d.note } : {}) })),
       changes: shown.map(({ api, change: c }) => {
         const at = c.after ?? c.before;
-        return { api, kind: c.kind, class: c.class, fails: c.fails, message: c.message, subject: c.subject, why: c.why, instead: c.instead, ...(at !== undefined ? { file: at.uri, line: at.start.line, ...(c.after === undefined ? { inOldVersion: true } : {}) } : {}), accepted: c.acknowledged?.reason };
+        return { api, kind: c.kind, class: c.class, fails: c.fails, message: c.message, subject: c.subject, why: c.why, instead: c.instead, ...(at !== undefined ? { file: shownPath(context.folder, /^[a-z][a-z0-9+.-]*:\/\//i.test(at.uri) ? at.uri : root + at.uri), line: at.start.line, ...(c.after === undefined ? { inOldVersion: true } : {}) } : {}), accepted: c.acknowledged?.reason };
       }),
       ...omitted(wanted.length - shown.length),
     });
@@ -154,12 +164,14 @@ const list = (value: unknown): readonly string[] => (value as readonly string[] 
 const most = (args: Arguments): number => (args["limit"] as number | undefined) ?? USUAL;
 const omitted = (n: number) => (n > 0 ? { omitted: n, note: `${n} more are not listed; raise "limit", or fix these first` } : {});
 
+const leavesFolder = (from: string) => from === ".." || from.startsWith(`..${sep}`) || isAbsolute(from);
+
 /** A file as the caller would name it, and not as a URI. */
 function shownPath(folder: string, uri: string): string {
   if (!uri.startsWith("file:")) return uri;
   const path = fileURLToPath(uri);
   const from = relative(folder, path);
-  return (from.startsWith("..") || isAbsolute(from) ? path : from).split(sep).join("/");
+  return (leavesFolder(from) ? path : from).split(sep).join("/");
 }
 
 /** The absolute path of a file in the folder. Links that lead out of it don't count. */
@@ -171,7 +183,7 @@ function inside(folder: string, file: string): string {
     throw new ToolProblem(`there is no file "${file}" in ${folder}`);
   }
   const from = relative(folder, path);
-  if (from === ".." || from.startsWith(`..${sep}`) || isAbsolute(from)) throw new ToolProblem(`"${file}" is outside ${folder}, the folder that this server was started for`);
+  if (leavesFolder(from)) throw new ToolProblem(`"${file}" is outside ${folder}, the folder that this server was started for`);
   return path;
 }
 
