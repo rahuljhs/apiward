@@ -12,7 +12,7 @@ npx apiward diff --base origin/main
 | 0 | Fine |
 | 1 | `check` found errors |
 | 2 | `diff` found breaking changes that weren't accepted |
-| 3 | Nothing was checked: invalid configuration, a file that can't be read, or an unknown base |
+| 3 | Nothing was checked: invalid configuration, a file that can't be read, an unknown base, or an `--api` that doesn't exist |
 
 `--context ci` lets a rule be stricter in CI than on your machine: `apiward/operation-description: { severity: { dev: info, ci: error } }`.
 

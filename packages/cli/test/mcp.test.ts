@@ -250,6 +250,8 @@ describe("apiward mcp", () => {
   it("uses the severities of CI, or of the context it is started with", async () => {
     const files = { ".apiward.yaml": "extends: [apiward:recommended]\napis:\n  a: { entry: a.yaml }\nrules:\n  apiward/operation-description: { severity: { dev: info, ci: error } }\n", "a.yaml": api("") };
     for (const [context, pass] of [[undefined, false], ["dev", true]] as const) await project(files, async (client) => assert.equal((await client.call("check")).json().pass, pass), context === undefined ? {} : { context });
+    const own = { ...files, ".apiward.yaml": `context: release\n${files[".apiward.yaml"].replace("ci: error", "release: error")}` };
+    await project(own, async (client) => assert.equal((await client.call("check")).json().pass, false, "the context of the project"));
   });
 
   it("names files as they are, from the folder it was started for", async () => {
@@ -267,7 +269,13 @@ describe("apiward mcp", () => {
     await project({ ".apiward.yaml": "extends: [apiward:recommended]\napis:\n  a: { entry: a.yaml }\ngate: { mandatory: [apiward/operation-description] }\n", "a.yaml": waived }, async (client) => {
       const r = (await client.call("check", { limit: 1 })).json();
       assert.deepEqual([r.pass, r.mandatoryRulesThatFail], [false, { a: ["apiward/operation-description"] }]);
-      assert.deepEqual([r.issues[0].rule, r.issues[0].mandatory, r.issues[0].waivedInDescription], ["apiward/operation-description", true, true]);
+      assert.deepEqual([r.issues[0].rule, r.issues[0].mandatory, r.issues[0].acceptedIn], ["apiward/operation-description", true, "the description"]);
+    });
+    const files = { ".apiward.yaml": "apis:\n  a: { entry: a.yaml }\ngate: { mandatory: [oas3.1/path-params-declared] }\n", "a.yaml": api("").replace("description: OK", "$ref: ./broken.yaml"), "broken.yaml": "a: [\n" };
+    await project(files, async (client, root) => {
+      execFileSync(process.execPath, [MAIN, "baseline"], { cwd: root, stdio: "ignore" });
+      const issue = (await client.call("check")).json().issues[0];
+      assert.deepEqual([issue.rule, issue.mandatory, issue.acceptedIn], ["yaml/syntax", true, "the baseline"]);
     });
   });
 
@@ -311,6 +319,37 @@ describe("apiward mcp", () => {
       if (left) process.kill(pid, "SIGKILL");
       assert.equal(left, false, "the sandbox is gone");
     }, { timeoutMs: 4000 });
+  });
+
+  it("stops what runs when a signal ends the server", { skip: sandboxUnsupported() ?? (process.platform === "win32" ? "Windows has no such signals" : undefined) }, async () => {
+    const rule = 'export default { id: "acme/loop", category: "design", severity: "warn", why: "It never ends.", given: "$", check() { while (true) {} } };\n';
+    await project({ ".apiward.yaml": "apis:\n  a: { entry: a.yaml }\nrules:\n  acme/loop: { module: loop.ts }\n", "a.yaml": api(""), "loop.ts": rule }, async (_, root) => {
+      const server = spawn(process.execPath, [MAIN, "mcp", root], { stdio: ["pipe", "ignore", "ignore"] });
+      server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check", _meta: META } })}\n`);
+      /** The processes below the server. */
+      const below = () => {
+        const all = execFileSync("ps", ["-Ao", "pid=,ppid="], { encoding: "utf8" }).trim().split("\n").map((l) => l.trim().split(/\s+/).map(Number) as [number, number]);
+        const found: number[] = [];
+        for (const left = [server.pid as number]; left.length > 0; ) {
+          const parent = left.pop();
+          for (const [pid, ppid] of all) if (ppid === parent) { found.push(pid); left.push(pid); }
+        }
+        return found;
+      };
+      let started: number[] = [];
+      for (let i = 0; i < 100 && started.length < 2; i++) {
+        await new Promise((done) => setTimeout(done, 100));
+        started = below();
+      }
+      server.kill("SIGTERM");
+      const code = await new Promise((done) => server.on("close", done));
+      const alive = () => started.filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
+      for (let i = 0; i < 50 && alive().length > 0; i++) await new Promise((done) => setTimeout(done, 100));
+      const left = alive();
+      for (const pid of left) process.kill(pid, "SIGKILL");
+      assert.ok(started.length >= 2, "the command and its sandbox ran");
+      assert.deepEqual([code, left], [143, []]);
+    });
   });
 
   it("runs from the command line, and ends with its input", async () => {

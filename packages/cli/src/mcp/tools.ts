@@ -1,9 +1,9 @@
 /** What an agent can ask for over MCP. Each tool runs the command of the same name, so its results are the same. */
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ApiDiff } from "../diff.ts";
-import type { CheckResult, Issue } from "@apiward/engine";
+import { loadConfig, type CheckResult, type Issue } from "@apiward/engine";
 import { findConfig } from "../project.ts";
 import type { Run } from "./run.ts";
 
@@ -25,8 +25,8 @@ interface Tool {
 export interface Context {
   /** Files have to be in it. */
   readonly folder: string;
-  /** Decides the severities. */
-  readonly context: string;
+  /** Decides the severities; undefined for that of the project. */
+  readonly context: string | undefined;
   readonly signal: AbortSignal;
   readonly command: (args: readonly string[], signal: AbortSignal) => Promise<Run>;
 }
@@ -47,7 +47,7 @@ const check: Tool = {
   },
   async run(args, context) {
     const files = list(args["files"]).map((f) => inside(context.folder, f));
-    const run = await context.command(["check", "--format", "json", `--context=${context.context}`, ...list(args["apis"]).map((a) => `--api=${a}`), ...files], context.signal);
+    const run = await context.command(["check", "--format", "json", `--context=${context.context ?? (files.length > 0 ? "ci" : contextOf(context.folder))}`, ...list(args["apis"]).map((a) => `--api=${a}`), ...files], context.signal);
     const result = parsed<{ readonly apis: readonly (CheckResult["apis"][number] & { readonly mandatoryRulesThatFail?: readonly string[] })[]; readonly issues: readonly (Issue & { readonly mandatory?: true })[] }>(run);
     const order = { error: 0, warn: 1, info: 2 } as Readonly<Record<string, number>>;
     const open = result.issues.filter((i) => i.suppressed === undefined);
@@ -64,7 +64,7 @@ const check: Tool = {
       totals: { errors: count("error"), warnings: count("warn"), infos: count("info") },
       apis: result.apis.map((a) => a.api),
       ...(failing.length > 0 ? { mandatoryRulesThatFail: Object.fromEntries(failing) } : {}),
-      issues: shown.map((i) => ({ rule: i.ruleId, severity: i.severity, message: i.message, file: shownPath(context.folder, i.location.uri), line: i.location.range.start.line, column: i.location.range.start.column, pointer: i.location.pointer, ...(i.mandatory ? { mandatory: true } : {}), ...(i.suppressed !== undefined ? { waivedInDescription: true } : {}) })),
+      issues: shown.map((i) => ({ rule: i.ruleId, severity: i.severity, message: i.message, file: shownPath(context.folder, i.location.uri), line: i.location.range.start.line, column: i.location.range.start.column, pointer: i.location.pointer, ...(i.mandatory ? { mandatory: true } : {}), ...(i.suppressed !== undefined ? { acceptedIn: acceptedIn(i.suppressed) } : {}) })),
       ...omitted(listed.length - shown.length),
       // Once per rule, and not with each issue
       rules: Object.fromEntries([...rules].map(([id, i]) => [id, { why: i.why, howToFix: i.howToFix, docs: i.docs }])),
@@ -159,6 +159,22 @@ export function verify(tool: Tool, args: Arguments): void {
     if (!fits) throw new ToolProblem(`"${name}" must be ${p.type === "array" ? `a list of 1 to ${p.maxItems} texts` : p.type === "integer" ? `a whole number from ${p.minimum} to ${p.maximum}` : p.type === "string" ? "a text" : "true or false"}`);
   }
 }
+
+/** The context that the config sets, or `ci`: `dev` is what a config has that sets none. */
+function contextOf(folder: string): string {
+  const path = findConfig(folder);
+  if (path === undefined) return "ci";
+  try {
+    const set = loadConfig(readFileSync(path, "utf8"), pathToFileURL(path).href).config?.context;
+    return set === undefined || set === "dev" ? "ci" : set;
+  } catch {
+    return "ci"; // the command says what is wrong with the config
+  }
+}
+
+/** A mandatory rule counts although this accepts the issue. */
+const acceptedIn = ({ kind, source }: NonNullable<Issue["suppressed"]>) =>
+  kind === "baseline" ? "the baseline" : source !== undefined && /\/x-apiward-waive(?: \[\d+\])?$/.test(source) ? "the description" : "the waivers file";
 
 const list = (value: unknown): readonly string[] => (value as readonly string[] | undefined) ?? [];
 const most = (args: Arguments): number => (args["limit"] as number | undefined) ?? USUAL;

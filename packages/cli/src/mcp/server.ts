@@ -42,7 +42,7 @@ export interface McpOptions {
   /** The file of this command line. */
   readonly main: string;
   readonly timeoutMs?: number;
-  /** For severities. Default: ci. */
+  /** For severities. Default: the one in the config, or ci. */
   readonly context?: string;
 }
 
@@ -51,7 +51,7 @@ export function runMcp(input: Readable, output: Writable, options: McpOptions): 
   const folder = realpathSync(options.folder);
   if (!statSync(folder).isDirectory()) throw new Error(`${options.folder} is not a folder`);
   const command = runner({ main: options.main, folder, timeoutMs: options.timeoutMs ?? 120_000, atOnce: Math.max(1, Math.min(4, availableParallelism() - 1)) });
-  const context = options.context ?? "ci";
+  const { context } = options;
   const running = new Map<Id, AbortController>();
   /** The client opened with `initialize`. */
   let earlier = false;

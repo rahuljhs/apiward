@@ -115,7 +115,7 @@ Options for mock:
   APIWARD_MOCK_TOKEN           With --uploads: the mocks need "X-Mock-Token: <token>"
 
 Options for mcp:
-  --context <name>             Severity context for the tools (default: ci, so that they say what CI would)
+  --context <name>             Severity context for the tools (default: from config if it isn't dev, else ci)
 
 Options for import spectral:
   --output <folder>            Where to write the pack (default: spectral-rules)

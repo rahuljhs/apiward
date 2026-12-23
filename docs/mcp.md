@@ -34,7 +34,9 @@ To give the agent the version that the project uses, install Apiward there (`npm
 
 Each runs the command of the same name, so the results are those of the command line. What fails comes first: mandatory rules, errors and breaking changes. The first 50 are listed and all are counted; `limit` changes that.
 
-`check` uses the severities of the context `ci`, so its `pass` is what [CI](ci.md) with `--context ci` says. For another one, start the server with `--context <name>`. If the project has a [`gate`](service.md#decide-what-is-mandatory), `mandatoryRulesThatFail` lists what makes it fail, also where the description waives it.
+`check` uses the severities of the context `ci`, so its `pass` is what [CI](ci.md) with `--context ci` says. If `.apiward.yaml` sets another `context` than `dev`, it uses that one. To choose, start the server with `--context <name>`.
+
+If the project has a [`gate`](service.md#decide-what-is-mandatory), `mandatoryRulesThatFail` lists what makes it fail. A mandatory rule can also fail where an issue was accepted; `acceptedIn` then says where that was.
 
 For example, ask: *"Add a `status` filter to `GET /orders` in our API description. Check it, and make sure that nothing breaks compared with origin/main."*
 
