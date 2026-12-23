@@ -5,6 +5,7 @@ Which part of Apiward to use, and when. All of them use the same rules and the s
 | You want to | Use | Flow |
 |---|---|---|
 | Write or change an API | The editor, `check --watch`, the playground | [1](#1-write-an-api) |
+| Let clients start before the API exists | `mock` | [10](#10-mock-an-api) |
 | Stop mistakes before they are merged | The GitHub Action, or `check` and `diff` in CI | [2](#2-review-a-change) |
 | Start with an API that has a lot of problems | `baseline` | [3](#3-adopt-it-on-an-existing-api) |
 | Break clients on purpose | A waiver with a reason, or a new version | [4](#4-make-a-breaking-change) |
@@ -146,6 +147,16 @@ More: [Upgrading OpenAPI](upgrading.md)
 
 More: [Spectral rulesets](from-spectral.md)
 
+## 10. Mock an API
+
+1. `npx apiward mock openapi.yaml` answers as the description says, with its examples or made-up data. When you save the file, the answers change.
+2. Clients send their requests to it. One that breaks the contract gets `422` with the reasons.
+3. For a whole team, `npx apiward mock --uploads ./mocks` runs in one place and takes descriptions over HTTP.
+
+To look at the answers without installing anything, choose **Mock** in the [playground](https://rahuljhs.github.io/apiward/).
+
+More: [Mocks](mock.md)
+
 ## GraphQL
 
-Flows 1 to 6 work for GraphQL schemas too. List the files: `catalog: { format: graphql, files: ["schema/**/*.graphql"] }`. `upgrade`, `compare` and `apiward:kong` are for OpenAPI only.
+Flows 1 to 6 work for GraphQL schemas too. List the files: `catalog: { format: graphql, files: ["schema/**/*.graphql"] }`. `upgrade`, `compare`, `mock` and `apiward:kong` are for OpenAPI only.

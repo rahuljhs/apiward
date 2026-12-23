@@ -1,7 +1,7 @@
 {
   "name": "apiward",
   "version": "0.33.0",
-  "description": "API contract validator: spec compliance, custom rules, baselines and breaking-change detection",
+  "description": "API contract validator: spec compliance, custom rules, baselines, breaking-change detection and mocks",
   "license": "Apache-2.0",
   "type": "module",
   "bin": {

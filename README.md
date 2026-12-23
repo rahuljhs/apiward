@@ -1,6 +1,6 @@
 # Apiward
 
-**Guards your API contracts.** Apiward is an open-source API contract validator for API developers and reviewers. It tells you whether a contract is spec-compliant, *what it is missing*, and whether a change breaks consumers. It runs on the command line, in CI and in the browser, with the same results.
+**Guards your API contracts.** Apiward is an open-source API contract validator for API developers and reviewers. It tells you whether a contract is spec-compliant, *what it is missing*, and whether a change breaks consumers, and it mocks the API before it exists. It runs on the command line, in CI and in the browser, with the same results.
 
 **OpenAPI first, not OpenAPI only.** The engine is format-neutral; OpenAPI and GraphQL work today, and AsyncAPI is planned ([ADR 0007](docs/adr/0007-format-packs.md)).
 
@@ -8,7 +8,7 @@
 
 <a href="https://rahuljhs.github.io/apiward/?sample=changes"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/rahuljhs/apiward/main/docs/images/playground-dark.png">
-  <img src="https://raw.githubusercontent.com/rahuljhs/apiward/main/docs/images/playground-light.png" alt="The playground compares two versions of a bookshop API and lists four breaking changes, each linked to its line">
+  <img src="https://raw.githubusercontent.com/rahuljhs/apiward/main/docs/images/playground-light.png" alt="The playground compares two versions of a bookshop API and lists four breaking changes, each linked to its line and with advice on how to avoid it">
 </picture></a>
 
 *What would break your clients? [Open this example](https://rahuljhs.github.io/apiward/?sample=changes).*
@@ -19,7 +19,7 @@ npx apiward check openapi.yaml    # what is wrong, and what is missing
 
 **New here? Follow [Getting started](docs/getting-started.md).**
 
-> **Status: 0.33.** Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2 compliance, `apiward:recommended`, custom rules, rule packs, baselines, waivers and breaking-change detection work today, for OpenAPI and GraphQL SDL. Node 24 or later; TypeScript custom rules need Node 26. See [ROADMAP.md](ROADMAP.md).
+> **Status: 0.33.** Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2 compliance, `apiward:recommended`, custom rules, rule packs, baselines, waivers and breaking-change detection work today, for OpenAPI and GraphQL SDL. Mocks are for Swagger 2.0 and OpenAPI. Node 24 or later; TypeScript custom rules need Node 26. See [ROADMAP.md](ROADMAP.md).
 
 ## Why another validator?
 
@@ -34,6 +34,7 @@ Every feature below exists *somewhere*, but spread across separate tools: Spectr
 | Legacy APIs drown in violations | **Baselines**: CI fails only on *new* violations |
 | `# disable` comments live forever | **Waivers** with reason, owner and expiry |
 | Local and CI results drift | **One config, pinned engine and rule versions**, so dev and CI give identical results |
+| Mocks have their own idea of what is valid | **The same engine**: the mock refuses what the contract does, and says why |
 | Breaking changes found in production | **Version-aware breaking-change diff** (`v1 → v2` may break; `v2 → v2` may not) |
 | Slow on large specs | **Performance budget**: GitHub's 380k-line spec in < 3 s, < 1 GB |
 | Deep dependency trees | **Zero runtime dependencies** |
@@ -77,7 +78,7 @@ Exit codes: `0` clean, `1` rule violations, `2` breaking changes, `3` tool or co
 
 - **[Getting started](docs/getting-started.md)**: your first check, existing APIs, CI
 - **[Flows](docs/flows.md)**: which command, when, from the first draft to the gateway
-- [Breaking changes](docs/breaking-changes.md) · [Upgrading OpenAPI](docs/upgrading.md) · [Writing rules](docs/rules.md) · [CI](docs/ci.md) · [Service](docs/service.md) · [Gateways](docs/gateways.md) · [Spectral rulesets](docs/from-spectral.md)
+- [Breaking changes](docs/breaking-changes.md) · [Upgrading OpenAPI](docs/upgrading.md) · [Writing rules](docs/rules.md) · [CI](docs/ci.md) · [Mocks](docs/mock.md) · [Editors](docs/editors.md) · [Service](docs/service.md) · [Gateways](docs/gateways.md) · [Spectral rulesets](docs/from-spectral.md)
 - Reference: [configuration](docs/configuration.md), [built-in rules and change kinds](docs/reference.md), [GitHub Action](action/README.md)
 
 [All documentation](docs/README.md), including the design and decision records.

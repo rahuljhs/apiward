@@ -7,6 +7,8 @@ Kong is configured from an OpenAPI description with `deck file openapi2kong`. So
 extends: [apiward:recommended, apiward:kong]
 ```
 
+To see them at work, open the sample **Kong** in the [playground](https://rahuljhs.github.io/apiward/).
+
 They are for the description that decK gets, with its `x-kong-…` extensions. [Checking APIs before they reach a gateway](gateways.md) shows where that fits in a pipeline, and how to make the rules mandatory for it with a [rule set](configuration.md#rule-sets).
 
 - An **error** means that decK or Kong refuses it, or that it can't work.
