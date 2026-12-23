@@ -21,7 +21,7 @@ To see it with your API first, open a description in the [playground](https://ra
 ## An HTML page
 
 ```html
-<script type="module" src="https://cdn.jsdelivr.net/npm/apiward@0.35/docs/apiward-docs.js"></script>
+<script type="module" src="https://cdn.jsdelivr.net/npm/apiward@0.36/docs/apiward-docs.js"></script>
 
 <apiward-docs src="/openapi.yaml"></apiward-docs>
 ```
@@ -112,7 +112,7 @@ This is a whole site. Put it next to your description as `index.html`:
     <meta name="viewport" content="width=device-width">
     <title>Orders API</title>
     <style>:root { color-scheme: light dark } body { margin: 0 }</style>
-    <script type="module" src="https://cdn.jsdelivr.net/npm/apiward@0.35/docs/apiward-docs.js"></script>
+    <script type="module" src="https://cdn.jsdelivr.net/npm/apiward@0.36/docs/apiward-docs.js"></script>
   </head>
   <body>
     <apiward-docs src="openapi.yaml"></apiward-docs>
