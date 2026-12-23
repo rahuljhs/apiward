@@ -1,6 +1,6 @@
 import { at, DiffProblem, encodePointer, get, matchBy, PairGuard, PairMemo, toValue, type ApiGraph, type ArrayNode, type Located, type Node, type ObjectNode } from "@apiward/engine";
 
-import { isOpenApiGraph, isUnchecked, splitRef } from "../assemble.ts";
+import { dynamicRefById, isOpenApiGraph, isUnchecked, splitRef } from "../assemble.ts";
 
 /** `answer`: what receivers of a webhook or callback answer. The API accepts it like a request, but it is a response. */
 export type Dir = "input" | "output" | "answer";
@@ -40,6 +40,8 @@ const MIN_STEPS = 400_000;
 const STEPS_PER_CHARACTER = 0.1;
 /** A pair that was compared before. */
 const CHEAP_STEP = 0.02;
+/** The same, on the way through all parts of a schema to report their changes. */
+const WALK_STEP = 0.3;
 /** A place that a `$dynamicRef` can lead to. */
 const DYNAMIC_STEP = 1;
 /** A variant of a `oneOf` or `anyOf`: thousands of schemas can share a long list of them. */
@@ -72,14 +74,16 @@ export function refOf(node: Node | undefined): string | undefined {
 }
 
 /** The `$ref` of `loc` if it leads nowhere, or to a remote file that wasn't loaded. What is behind it can't be compared. */
-export function lostRef(graph: ApiGraph, loc: Located): { loc: Located; detail: string } | undefined {
+export function lostRef(graph: ApiGraph, loc: Located): { loc: Located; detail: string; unread?: boolean } | undefined {
   const ref = refOf(loc.node);
   const key = ref !== undefined && graph.resolve(loc.doc, ref) === undefined ? "$ref" : dynamicOf(graph, loc)?.targets.length === 0 ? "$dynamicRef" : undefined;
   if (key === undefined) return undefined;
   const node = get(loc.node, key) as Node;
   const text = String(toValue(node));
   const remote = isUnchecked(graph, loc.doc, splitRef(text).uriPart);
-  return { loc: child(loc, [key], node), detail: `can't be compared: its ${key} "${text}" ${remote ? "is remote and wasn't loaded" : "doesn't lead anywhere"}` };
+  // It can lead somewhere: only references to files are followed
+  const unread = key === "$dynamicRef" && dynamicRefById(graph, loc.node) !== undefined;
+  return { loc: child(loc, [key], node), unread, detail: `can't be compared: its ${key} "${text}" ${remote ? "is remote and wasn't loaded" : "doesn't lead anywhere"}` };
 }
 
 interface Dynamic {
@@ -856,6 +860,8 @@ export class SchemaDiffer {
     visit: (local: readonly SchemaChange[], prefix: readonly string[], anchor: string | undefined) => boolean,
   ): void {
     const seen = new PairGuard();
+    const visited: PairResult[] = [];
+    let changed = false;
     type Item = { b: Located; a: Located; prefix: readonly string[]; anchor: string | undefined; depth: number; ignore?: ReadonlySet<string> };
     let queue: Item[] = [{ b: b0, a: a0, prefix: [], anchor: undefined, depth: 0 }];
     while (queue.length > 0) {
@@ -864,6 +870,10 @@ export class SchemaDiffer {
         this.step(CHEAP_STEP);
         const r = this.pair(item.b, item.a, dir);
         if (!seen.enter(r.b.node, r.a.node)) continue;
+        if (anchoring) {
+          if (this.unchanged.get(r.b.node, r.a.node, dir) === true) continue;
+          this.step(WALK_STEP);
+        }
         this.note(r, dir);
         if (anchoring && get(r.b.node, "discriminator") !== undefined) this.parents.push({ b: r.b, a: r.a, dir });
         let { prefix, anchor } = item;
@@ -875,6 +885,8 @@ export class SchemaDiffer {
         }
         const ignore = item.ignore;
         const local = ignore === undefined ? r.local : r.local.filter((c) => !ignore.has(c.kind));
+        if (anchoring) visited.push(r);
+        changed ||= r.local.length > 0;
         if (!visit(local, prefix, anchor)) return;
         for (const e of r.children) {
           next.push({ b: e.b, a: e.a, prefix: [...prefix, ...e.prefix], anchor, depth: item.depth + 1, ...(e.ignore ? { ignore: e.ignore } : {}) });
@@ -882,7 +894,11 @@ export class SchemaDiffer {
       }
       queue = next;
     }
+    if (!changed) for (const { b, a } of visited) this.unchanged.set(b.node, a.node, dir, true);
   }
+
+  /** Pairs without a change in any part, or only in named schemas that were reported: thousands of schemas can share them. */
+  private readonly unchanged = new PairMemo<true>();
 
   private readonly noted = new PairGuard();
 
@@ -937,7 +953,8 @@ export class SchemaDiffer {
     const av = viewOf(this.after, a);
     if ((bv.lost === undefined) !== (av.lost === undefined)) {
       // Comparing would report everything behind the reference as removed, or as new once it is repaired
-      if (av.lost !== undefined) local.push({ kind: "reference-lost", path: [], detail: av.lost.detail, before: b, after: av.lost.loc });
+      if (av.lost?.unread === true || bv.lost?.unread === true) result.lost = { before: bv.lost?.loc ?? b, after: av.lost?.loc ?? a };
+      else if (av.lost !== undefined) local.push({ kind: "reference-lost", path: [], detail: av.lost.detail, before: b, after: av.lost.loc });
       return;
     }
     if (bv.lost !== undefined && av.lost !== undefined) result.lost = { before: bv.lost.loc, after: av.lost.loc };
@@ -1388,7 +1405,8 @@ export class SchemaDiffer {
       const areq = av.required.has(name);
       if (bvis !== "visible") {
         // readOnly/writeOnly lifted: the property appears in this direction
-        if (bvis === "read-only" && areq) out.push({ kind: "property-became-not-read-only", path: [name], detail: "is no longer readOnly and is required", before: bl, after: al });
+        if (dir === "answer" && areq) out.push({ kind: "required-property-added", path: [name], detail: "is no longer writeOnly and is required", before: bl, after: al });
+        else if (bvis === "read-only" && areq) out.push({ kind: "property-became-not-read-only", path: [name], detail: "is no longer readOnly and is required", before: bl, after: al });
         else out.push({ kind: "optional-property-added", path: [name], detail: `is no longer ${bvis === "read-only" ? "readOnly" : "writeOnly"}`, before: bl, after: al });
       } else if (!breq && areq) out.push({ kind: "property-became-required", path: [name], detail: "became required", before: bl, after: al });
       else if (breq && !areq) out.push({ kind: "property-became-optional", path: [name], detail: "became optional", before: bl, after: al });
@@ -1459,7 +1477,7 @@ export class SchemaDiffer {
     // oneOf / anyOf variants, matched by $ref or by position
     const unions = (v: View) => [...all(v, "oneOf"), ...all(v, "anyOf")].filter((x) => x.node.kind === "array");
     const keyword = (x: { loc: Located }) => String(x.loc.pointer[x.loc.pointer.length - 1]);
-    const same = pairUp(unions(bv), unions(av), (x) => `${keyword(x)} ${textOf(x.node)}`, keyword);
+    const same = pairUp(unions(bv), unions(av), (x) => `${keyword(x)} ${digest(x.node)}`, keyword);
     // When the types changed too, that has been reported
     if (!out.some((c) => c.path.length === 0 && c.kind.startsWith("type-"))) {
       const refuses = out.some((c) => c.detail.endsWith(REFUSED));
@@ -1498,14 +1516,34 @@ export class SchemaDiffer {
   }
 }
 
-const isShort = (node: Node) => node.range.end - node.range.start < 5000;
-const texts = new WeakMap<Node, string>();
-/** Thousands of schemas can share a long one. */
-function textOf(node: Node): string {
-  if (!isShort(node)) return json(toValue(node)); // kept for each level of a deep one, it would take too much memory
-  let text = texts.get(node);
-  if (text === undefined) texts.set(node, (text = json(toValue(node))));
-  return text;
+const digests = new WeakMap<Node, string>();
+
+/**
+ * The same for nodes with the same value, whatever order their keys are in. Made once for each node from those of its
+ * parts, so that deep and shared ones take no more time or memory than reading them. Two that differ and have the same
+ * one would only be paired worse; no change is left out for it.
+ */
+function digest(node: Node): string {
+  let known = digests.get(node);
+  if (known !== undefined) return known;
+  if (node.kind === "scalar") known = hash(`${typeof node.value} ${String(node.value)}`);
+  else {
+    digests.set(node, ""); // for one that has itself as a part
+    known = hash(node.kind === "array" ? `[${node.items.map(digest).join()}` : `{${node.entries.map((e) => `${digest(e.value)} ${e.key}`).sort().join()}`);
+  }
+  digests.set(node, known);
+  return known;
+}
+
+/** 64 bits, as text (two rounds of FNV-1a with different starts). */
+function hash(text: string): string {
+  let [a, b] = [0x811c9dc5, 0x01000193];
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x5bd1e995) ^ (b >>> 15);
+  }
+  return `${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
 }
 
 interface Variant {
@@ -1565,11 +1603,11 @@ function matchVariants<T extends Variant>(bl: readonly T[], al: readonly T[], sa
       const others = k === undefined ? undefined : named.get(k);
       if (others === undefined || others.size === 0) return true;
       const several = others.size > 1;
-      const own = several && isShort(x.loc.node) ? `${k} ${x.loc.doc.uri} ${textOf(x.loc.node)}` : undefined;
+      const own = several ? `${k} ${x.loc.doc.uri} ${digest(x.loc.node)}` : undefined;
       if (own !== undefined && alone.has(own)) return true;
       const tried = new Set<string>();
       for (const y of others) {
-        const text = several && isShort(y.loc.node) ? `${y.loc.doc.uri} ${textOf(y.loc.node)}` : undefined;
+        const text = several ? `${y.loc.doc.uri} ${digest(y.loc.node)}` : undefined;
         if (text !== undefined && tried.has(text)) continue;
         if (text !== undefined) tried.add(text);
         if (!fits(x, y)) continue;

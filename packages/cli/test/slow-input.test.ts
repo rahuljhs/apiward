@@ -172,6 +172,8 @@ describe("text made to be slow", () => {
     const statuses = (prefix: string) => JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, webhooks: { w: { post: { responses: Object.fromEntries(each(40_000, (i) => [`${prefix}${i}XX`, { description: "" }])) } } } });
     const madeUp = { type: each(20_000, (i) => `t${i}`) };
     const deep = (type: string) => api(1, () => leadsTo(each(200, () => 0).reduce<object>((variant) => ({ oneOf: [variant, { type: "boolean" }] }), { type, description: "x".repeat(2_000_000) })));
+    const twoUnions = (title: string) => api(400, (i) => leadsTo({ title: title + String(i), allOf: [{ $ref: "#/components/schemas/U" }] }), { components: { schemas: { U: { allOf: [{ oneOf: [{ properties: Object.fromEntries(each(30_000, (i) => [`p${i}`, { type: "string" }])) }, { type: "string" }] }, { anyOf: [{ type: "object" }, { type: "string" }] }] } } } });
+    const equal = (type: string) => api(1, () => leadsTo({ type: ["string", "integer"], oneOf: each(2000, () => ({ title: "T", type, description: "x".repeat(5000) })) }));
     const called = () => ({ callbacks: { c: { $ref: "#/components/callbacks/c" } } });
     const dynamic = (type: string) => ({ components: { schemas: Object.fromEntries(each(5000, (i) => [`S${i}`, { $dynamicAnchor: "n", type, title: String(i) }])) } });
     const leads = (i: number) => ({ requestBody: { content: { "application/json": { schema: { $dynamicRef: "#n", title: String(i) } } } } });
@@ -193,6 +195,9 @@ describe("text made to be slow", () => {
       "made-up types that thousands of operations share": [api(5000, (i) => shares(i, {}), { components: { schemas: { U: madeUp } } }), api(5000, (i) => shares(i, { minProperties: 1 }), { components: { schemas: { U: madeUp } } })],
       "values that thousands of operations share": [api(5000, (i) => shares(i, {}), { components: { schemas: { U: { enum: madeUp.type } } } }), api(5000, (i) => shares(i, { minProperties: 1 }), { components: { schemas: { U: { enum: madeUp.type } } } }), /too many different variants/],
       "a oneOf in a oneOf in a oneOf, around a long text": [deep("string"), deep("integer")],
+      "two unions that hundreds of operations share, with a long variant": [twoUnions("A"), twoUnions("B")],
+      "the same, and one property of it changes": [twoUnions("A"), twoUnions("B").replace('"p7":{"type":"string"}', '"p7":{"type":"integer"}'), /too many different variants/],
+      "thousands of equal long variants": [equal("string"), equal("integer")],
       "a oneOf that thousands of operations share": [api(2000, (i) => shares(i, {}), union("oneOf", { type: "string" })), api(2000, (i) => shares(i, { minProperties: 1 }), union("oneOf", { type: "integer" })), /too many different variants/],
       "a oneOf with very many other variants": [api(1, (i) => shares(i, {}), titled("string")), api(1, (i) => shares(i, {}), titled("integer")), /too many different variants/],
       "a new anyOf that thousands of operations share": [api(2000, (i) => leadsTo({ type: "object", title: String(i) })), api(2000, (i) => shares(i, {}), union("anyOf", { required: ["a"] })), /too many different variants/],
@@ -216,6 +221,23 @@ describe("text made to be slow", () => {
       if (process.env["SHOW"]) console.log(what, Math.round(ms), toolErrors.join());
       if (error === undefined) assert.deepEqual(toolErrors, [], what);
       else assert.match(toolErrors.join(), error, what);
+      assert.ok(ms < 10_000, `${what}: ${ms.toFixed(0)} ms`);
+    }
+  });
+
+  it("schemas that are deep below thousands of $ids", async () => {
+    const each = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));
+    const shapes: Record<string, object> = {
+      deep: each(900, () => 0).reduce<object>((not) => ({ $id: `${"a".repeat(50)}/`, $dynamicRef: "t#n", not }), {}),
+      "a long one": { $id: "a".repeat(1_000_000), properties: Object.fromEntries(each(5000, (i) => [`p${i}`, { $dynamicRef: "t#n" }])) },
+    };
+    for (const [what, S] of Object.entries(shapes)) {
+      const text = JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: {}, components: { schemas: { S } } });
+      const start = performance.now();
+      const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": text }), packs: [openapiPack], root: "mem:///" });
+      const ms = performance.now() - start;
+      if (process.env["SHOW"]) console.log("$id", what, Math.round(ms));
+      assert.ok(issues.some((i) => i.ruleId === "apiward/remote-ref-unchecked"), what);
       assert.ok(ms < 10_000, `${what}: ${ms.toFixed(0)} ms`);
     }
   });

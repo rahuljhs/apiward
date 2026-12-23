@@ -832,6 +832,7 @@ describe("openapi diff: callbacks, webhooks and servers", () => {
     ["a success beside default", hook(answers({ default: ok })), hook(answers({ 200: ok, default: ok })), ["risky receiver-status-undescribed POST webhook w response DEFAULT"]],
     ["any success beside default", hook(answers({ default: ok })), hook(answers({ "2XX": ok, default: ok })), []],
     ["receivers have to answer with a readOnly property", hook(answers({ 200: said200(object({ a: { ...string, readOnly: true } })) })), hook(answers({ 200: said200(object({ a: { ...string, readOnly: true } }, { required: ["a"] })) })), ["breaking property-became-required POST webhook w response 200 application/json a"]],
+    ["a property of an answer isn't writeOnly any more, and is required", hook(answers({ 200: said200(object({ a: { ...string, writeOnly: true } })) })), hook(answers({ 200: said200(object({ a: string }, { required: ["a"] })) })), ["breaking required-property-added POST webhook w response 200 application/json a"]],
     ["writeOnly properties aren't in an answer", hook(answers({ 200: said200(object({ a: { ...string, writeOnly: true } })) })), hook(answers({ 200: said200(object({ a: { ...string, writeOnly: true } }, { required: ["a"] })) })), []],
     ["a failure isn't described any more, beside default", hook(answers({ 200: ok, 410: ok, default: ok })), hook(answers({ 200: ok, default: ok })), ["risky receiver-status-undescribed POST webhook w response 410"]],
     ["any success instead of default", hook(answers({ default: ok })), hook(answers({ "2XX": ok })), ["risky receiver-status-undescribed POST webhook w response DEFAULT"]],
@@ -931,6 +932,7 @@ describe("openapi diff: anchors and references that can't be followed", () => {
   const items = (key: string, n: Spec) => with$({ type: "array", items: { [key]: "#n" } }, { N: { $dynamicAnchor: "n", ...n } });
   const several = (name: string, type: string) => with$({ type: "array", items: { $dynamicRef: "#n" } }, { [name]: { $dynamicAnchor: "n", type }, [`${name}2`]: { $dynamicAnchor: "n", type } });
   const places = (all: Spec) => with$({ type: "array", items: { $dynamicRef: "#n" } }, Object.fromEntries(Object.entries(all).map(([k, s]) => [k, { ...(s as Spec), $dynamicAnchor: "n" }])));
+  const tree$ = ($dynamicRef: string) => with$({ $ref: "#/components/schemas/T" }, { T: { $id: "https://x.example/tree", $dynamicAnchor: "node", type: "object", properties: { c: { $dynamicRef } } } });
   const far = (name: string) => object({ x: { $ref: `https://x.example/${name}.json` } });
   const tree = (type: string, more: Spec = {}) => with$({ $ref: "#/components/schemas/Tree" }, { ...more, Tree: { $dynamicAnchor: "node", type: "object", properties: { value: { type }, children: { type: "array", items: { $dynamicRef: "#node" } } } } });
   const generic = (type: string) => with$({ $ref: "#/components/schemas/Pets" }, { List: { type: "array", items: { $dynamicRef: "#item" }, $defs: { any: { $dynamicAnchor: "item" } } }, Pets: { $ref: "#/components/schemas/List", $defs: { pet: { $dynamicAnchor: "item", type } } } });
@@ -950,6 +952,7 @@ describe("openapi diff: anchors and references that can't be followed", () => {
     ["a $dynamicRef instead of the $ref", items("$ref", { type: ["string", "null"] }), items("$dynamicRef", { type: ["string", "null"] }), []],
     ["a $dynamicRef to an $anchor", with$({ $dynamicRef: "#n" }, { N: { $anchor: "n", type: "string" } }), with$({ $dynamicRef: "#n" }, { N: { $anchor: "n", type: "integer" } }), ["breaking type-changed POST /p response 200 application/json"]],
     ["a $dynamicRef to a pointer", with$({ $dynamicRef: "#/components/schemas/N" }, { N: string }), with$({ $dynamicRef: "#/components/schemas/N" }, { N: integer }), ["breaking type-changed POST /p response 200 application/json"]],
+    ["a $dynamicRef that is relative to an $id", tree$("#node"), tree$("tree#node"), ["risky reference-unresolved tree#node"]],
     ["a $dynamicRef that is lost", with$({ $dynamicRef: "#n" }, { N: { $anchor: "n", type: "string" } }), with$({ $dynamicRef: "#n" }, {}), ["breaking reference-lost POST /p response 200 application/json"]],
     ["a $dynamicRef that is broken in both", with$({ $dynamicRef: "#n" }, {}), with$({ $dynamicRef: "#n" }, { New: string }), ["risky reference-unresolved #n"]],
     ["remote files in variants that changed places", with$({ oneOf: [far("a"), far("b")] }, {}), with$({ oneOf: [far("b"), far("a")] }, {}), []],
