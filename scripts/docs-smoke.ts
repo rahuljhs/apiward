@@ -252,6 +252,8 @@ try {
   expect(!(await evaluate<boolean>(`${root}.querySelector('.theme') !== null`)), "no button for the theme unless asked for");
   await evaluate("document.querySelector('apiward-docs').themeToggle = true");
   await waitFor(seen(".theme"), "the button for the theme");
+  const row = await evaluate<number[][]>(`[...${root}.querySelectorAll('.layouts button, .theme')].map((b) => b.getBoundingClientRect()).map((b) => [b.top, b.height])`);
+  expect(row.length === 3 && row.every(([top = 0, height = 0]) => Math.abs(top - row[0]![0]!) < 0.6 && Math.abs(height - row[0]![1]!) < 0.6), "the buttons next to the title are in one line", row);
   const colour = () => evaluate<string>("getComputedStyle(document.querySelector('apiward-docs')).backgroundColor");
   const first = await colour();
   await evaluate(`${root}.querySelector('.theme').click()`);

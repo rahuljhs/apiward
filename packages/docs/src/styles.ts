@@ -107,9 +107,9 @@ h1:focus-visible { outline: none; }
 .nav-title { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; }
 .nav-title .select { min-width: 0; }
 .nav-title > strong, .nav-title > .select { margin-right: auto; }
-.theme { flex: none; padding: 1px 7px; line-height: 1.5; }
-.layouts { margin: 0; flex: none; flex-wrap: nowrap; }
-.layouts.codes button { font: 600 11px var(--font); padding: 2px 8px; }
+.nav-title > .theme { flex: none; align-self: center; box-sizing: border-box; display: grid; place-items: center; width: 28px; height: 20px; padding: 0; border-radius: 99px; line-height: 1; }
+.nav-title > .layouts { margin: 0; align-items: center; flex: none; flex-wrap: nowrap; }
+.layouts.codes button { box-sizing: border-box; height: 20px; font: 600 11px/1 var(--font); padding: 0 8px; }
 .nav input { width: 100%; font: inherit; font-size: 13px; padding: 5px 9px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); }
 .examples { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
 .examples [aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); }
@@ -258,7 +258,8 @@ ${TRY_CSS}
 .client .mock-answer { max-height: none; }
 .client .mock-cli { grid-area: cli; margin: 0; padding: 6px 16px; border-top: 1px solid var(--border); }
 @container (max-width: 700px) {
-  .layouts.codes button { padding: 6px 12px; }
+  .layouts.codes button { height: 32px; padding: 0 12px; }
+  .nav-title > .theme { width: 40px; height: 32px; }
   .client .page:not(.wide) { grid-template: "bar send" auto "tabs tabs" auto "note note" auto "main main" auto "data data" auto "wants wants" auto "about about" auto "result result" auto "cli cli" auto / minmax(0, 1fr) auto; align-content: start; }
   .client .page:not(.wide) .article, .client .mock-fields, .client .page .mock-command, .client #mock-result { overflow: visible; }
   .client .page:not(.wide) .split { display: none; }
