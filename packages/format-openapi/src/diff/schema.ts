@@ -1406,7 +1406,7 @@ export class SchemaDiffer {
       if (bvis === "visible" && avis !== "visible") {
         const optionalGone = avis === "write-only" && !bv.required.has(name);
         out.push({
-          kind: avis === "read-only" ? "property-became-read-only" : optionalGone ? "optional-property-removed" : "property-became-write-only",
+          kind: avis === "read-only" ? "property-became-read-only" : dir === "answer" && closed(av) ? "property-no-longer-accepted" : dir === "answer" && !optionalGone ? "required-property-removed" : optionalGone ? "optional-property-removed" : "property-became-write-only",
           path: [name],
           detail: avis === "read-only" ? "became readOnly" : "became writeOnly",
           before: bl,

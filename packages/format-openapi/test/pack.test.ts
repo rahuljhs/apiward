@@ -90,6 +90,14 @@ describe("openapi pack: compliance rules", () => {
     assert.equal(await refs(api("3.1.0", { Pet: { type: "object", properties: { $id: { type: "string" }, ...missing$ } } }, "#/components/schemas/Pet")), 1, "a property called $id");
     const named = { Tree: { $id: "tree", $dynamicAnchor: "node" }, Pet: { type: "object", properties: { child: { $dynamicRef: "tree#node" } } } };
     assert.equal(await refs(api("3.1.0", named, "#/components/schemas/Pet")), 0, "the $id of another schema");
+    const info = async (schemas: object, files: object = {}) => {
+      const host = new MemoryHost({ "mem:///a.json": api("3.1.0", schemas, "#/components/schemas/Pet"), ...files });
+      return (await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], root: "mem:///" })).issues.map((i) => i.ruleId).filter((id) => id.includes("ref-"));
+    };
+    const pointer = (to: string) => info({ Tree: { $id: "tree", type: "object", properties: { a: {} } }, Pet: { type: "object", properties: { child: { $dynamicRef: `tree#/properties/${to}` } } } });
+    assert.deepEqual([await pointer("a"), await pointer("typo")], [[], ["apiward/remote-ref-unchecked"]], "a pointer below an $id");
+    const embedded = { B: { $id: "https://x.example/b.json", $dynamicAnchor: "n" }, Pet: { $id: "https://x.example/a", properties: { child: { $dynamicRef: "b.json#n" } } } };
+    assert.deepEqual(await info(embedded, { "mem:///b.json": "{}" }), [], "a file with the same name as an $id");
     const below = ($id: string, $dynamicRef: string) => refs(api("3.1.0", { Pet: { $id, type: "object", properties: { child: { $dynamicRef } } } }, "#/components/schemas/Pet"));
     assert.equal(await below("a.json", "gone.json#n"), 1, "the $id says what the file is called anyway");
     assert.equal(await below("tree", "b.json#typo"), 1, "the file was read");

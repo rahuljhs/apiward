@@ -166,8 +166,8 @@ export function dynamicRefById(graph: ApiGraph, ref: Node): ById | undefined {
   let out = byIds.get(graph) as Map<Node, ById> | undefined;
   if (out === undefined) {
     byIds.set(graph, (out = new Map()));
-    /** The anchors below each address. */
-    const ids = new Map<string, Set<string>>();
+    /** The schema with each address, and the anchors below it. */
+    const ids = new Map<string, { readonly schema: Node; readonly anchors: Set<string> }>();
     const refs: { readonly node: Node; readonly name: string; readonly uri: string | undefined; readonly file: string | undefined; readonly below: boolean }[] = [];
     const resolve = (base: string | undefined, uri: string) => (base === undefined || base.length + uri.length > LONGEST_ADDRESS ? undefined : refDocumentUri(base, uri));
     for (const doc of graph.documents.values()) {
@@ -181,11 +181,11 @@ export function dynamicRefById(graph: ApiGraph, ref: Node): ById | undefined {
         if (isString($id) && !$id.value.startsWith("#")) {
           below = true;
           base = resolve(base, splitRef($id.value).uriPart);
-          if (base !== undefined && !ids.has(base)) ids.set(base, new Set());
+          if (base !== undefined && !ids.has(base)) ids.set(base, { schema: node, anchors: new Set() });
         }
         for (const key of names || !below || base === undefined ? [] : ["$anchor", "$dynamicAnchor"]) {
           const name = get(node, key);
-          if (isString(name)) ids.get(base as string)?.add(name.value);
+          if (isString(name)) ids.get(base as string)?.anchors.add(name.value);
         }
         const ref = names ? undefined : get(node, "$dynamicRef");
         if (isString(ref) && splitRef(ref.value).uriPart !== "") {
@@ -196,10 +196,11 @@ export function dynamicRefById(graph: ApiGraph, ref: Node): ById | undefined {
       }
     }
     for (const { node, name, uri, file, below } of refs) {
-      if (file !== undefined && graph.documents.has(file)) continue; // it was read
-      const anchors = uri === undefined ? undefined : ids.get(uri);
-      if (anchors !== undefined) out.set(node, name === "" || name.startsWith("/") || anchors.has(name) ? "schema" : "elsewhere");
-      else if (below && uri !== file) out.set(node, "elsewhere");
+      const found = uri === undefined ? undefined : ids.get(uri);
+      const path = name === "" || name.startsWith("/") ? fragmentToPointer(name) : undefined;
+      if (found !== undefined && (path !== undefined ? at(found.schema, path) !== undefined : found.anchors.has(name))) out.set(node, "schema");
+      else if (file !== undefined && graph.documents.has(file)) continue; // it was read
+      else if (found !== undefined || (below && uri !== file)) out.set(node, "elsewhere");
     }
   }
   return out.get(ref);

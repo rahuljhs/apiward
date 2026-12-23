@@ -2,6 +2,7 @@ import {
   DiffProblem,
   get,
   getString,
+  isString,
   matchBy,
   PairMemo,
   toValue,
@@ -215,8 +216,9 @@ class OpenApiDiff {
   /** A `$ref` that leads nowhere in either version: nothing behind it was compared, which has to be said, once. */
   private unresolved(b: Located, a: Located, group?: string): void {
     // With a reference in one version only, the other side is the whole schema
-    const at = a.node.kind === "scalar" ? a : b;
-    const [was, is] = [toValue(b.node), toValue(at.node)].map(String) as [string, string];
+    const text = ({ node }: Located) => (isString(node) ? node.value : undefined);
+    const at = text(a) !== undefined ? a : b;
+    const [was, is] = [text(b), text(at) ?? ""];
     // A remote file that is still the same one: `apiward check` says that it isn't read
     const { uriPart } = splitRef(is);
     if (was === is && isUnchecked(at === a ? this.after : this.before, at.doc, uriPart)) return;
