@@ -10,11 +10,12 @@ export interface DocsSource {
 }
 
 /** A question about the documentation, as a message. */
-export type DocsWant = { readonly list: true } | { readonly operation: { readonly api: string; readonly index: number } } | { readonly schema: { readonly api: string; readonly key: string } };
+export type DocsWant = { readonly list: true } | { readonly operation: { readonly api: string; readonly index: number } } | { readonly schema: { readonly api: string; readonly key: string } } | { readonly at: { readonly path: string; readonly line: number } };
 
-export function answerDocs(session: Session, want: DocsWant): readonly DocumentedApi[] | DocsOperation | DocsSchema | undefined {
+export function answerDocs(session: Session, want: DocsWant): readonly DocumentedApi[] | DocsOperation | DocsSchema | ReturnType<Session["at"]> {
   if ("list" in want) return session.docs();
   if ("operation" in want) return session.api(want.operation.api)?.operation(want.operation.index);
+  if ("at" in want) return session.at(want.at.path, want.at.line);
   return session.api(want.schema.api)?.schema(want.schema.key);
 }
 

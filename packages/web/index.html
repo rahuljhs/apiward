@@ -52,6 +52,11 @@
         </div>
         <div class="samples">
           <h3>Samples</h3>
+          <div role="group" aria-labelledby="samples-ideal">
+            <h4 id="samples-ideal">Well made</h4>
+            <button type="button" class="sample" data-sample="coffee"><span>Coffee</span> <span class="what">No problems at all</span> <span class="ver">3.1</span></button>
+            <button type="button" class="sample" data-sample="trains"><span>Trains</span> <span class="what">Tickets, OAuth, files</span> <span class="ver">3.0</span></button>
+          </div>
           <div role="group" aria-labelledby="samples-openapi">
             <h4 id="samples-openapi">OpenAPI</h4>
             <button type="button" class="sample" data-sample="petstore"><span>Pet store</span> <span class="what">One file</span> <span class="ver">3.0</span></button>
@@ -108,6 +113,7 @@
         <h2 id="editor-title" class="mono">—</h2>
         <span class="spacer"></span>
         <span class="small muted" id="cursor"></span>
+        <button id="to-docs" class="btn small" type="button" title="Read the operation at the cursor, and try it with a mock" hidden>Open in Docs</button>
         <button id="download" class="btn small" type="button" title="Save the file as it is in the editor">Download</button>
       </div>
       <div class="editor" id="editor">
@@ -129,7 +135,6 @@
       <div class="tabs" id="tabs" role="tablist" hidden>
         <button type="button" role="tab" id="tab-changes" aria-controls="issues">Breaking changes</button>
         <button type="button" role="tab" id="tab-problems" aria-controls="issues">Problems</button>
-        <button type="button" role="tab" id="tab-mock" aria-controls="mock" title="Send requests, and get what the description says">Mock</button>
       </div>
       <div class="filters pane-b" id="change-filters" hidden>
         <label><input type="checkbox" data-cls="breaking" checked> breaking</label>
@@ -152,7 +157,6 @@
         <button id="upgrade-go" class="btn small" type="button" title="Keeps your comments. You can undo it.">Upgrade</button>
       </div>
       <div id="issues" class="issues"></div>
-      <div id="mock" class="pane-b mock" hidden></div>
       <details class="card try" id="try">
         <summary><h2>Try a rule</h2><span class="small muted">YAML as in <code>.apiward.yaml</code>, or a whole Spectral ruleset</span></summary>
         <div class="card-b">

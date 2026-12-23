@@ -3,7 +3,7 @@
  * worker.ts. User content is only ever put on the page with textContent.
  */
 import type { DocsSource, DocsWant, Mistake, MockAsk } from "@apiward/docs";
-import { DocsView, h, MockPanel, TRY_CSS, type Page } from "@apiward/docs/ui";
+import { DocsView, h, type Page } from "@apiward/docs/ui";
 import type { FixEdit, OldVersion, PlainChange, PlainIssue, RunInput, RunOutput, Upgraded } from "./run.ts";
 
 const VERSION = document.querySelector<HTMLMetaElement>('meta[name="apiward-version"]')?.content ?? "dev";
@@ -35,7 +35,7 @@ interface State {
   mode: "check" | "docs" | "compare";
   /** The sample that is loaded, until it is edited. */
   sample?: string;
-  tab: "problems" | "changes" | "mock";
+  tab: "problems" | "changes";
   /** What "Fix all" did, until the files change again. */
   fixed?: { before: Record<string, string>; list: FixedAll["fixed"] };
   /** What an upgrade did. `undo` is gone once the files are edited, as it would take that back too. */
@@ -100,8 +100,7 @@ const el = {
   tabs: $("tabs"),
   tabChanges: $("tab-changes"),
   tabProblems: $("tab-problems"),
-  tabMock: $("tab-mock"),
-  mock: $("mock"),
+  toDocs: $("to-docs"),
   changeFilters: $("change-filters"),
   issueFilters: $("issue-filters"),
   fixAll: $("fix-all"),
@@ -155,9 +154,6 @@ const mockAsk = ((mock: object) =>
     pending.set(id, resolve as (r: Reply) => void);
     worker.postMessage({ id, mock });
   })) as unknown as MockAsk;
-const mockCss = new CSSStyleSheet();
-mockCss.replaceSync(TRY_CSS);
-document.adoptedStyleSheets = [mockCss];
 const inEditor: Required<Pick<Page, "show" | "fixes">> = {
   show(place) {
     if (state.mode === "docs") setMode("check");
@@ -177,13 +173,6 @@ const inEditor: Required<Pick<Page, "show" | "fixes">> = {
     }));
   },
 };
-const mockPanel = new MockPanel(el.mock, mockAsk, {
-  ...inEditor,
-  command(api) {
-    const entry = state.output?.configUsed ? "" : (state.output?.apis.find((a) => a.format === "openapi" && (api === undefined || a.id === api))?.entry ?? "");
-    return `npx apiward mock${entry === "" ? "" : ` ${/^[\w./-]+$/.test(entry) && !entry.startsWith("-") ? entry : "openapi.yaml"}`}`;
-  },
-});
 const docsAsk = <T>(docs: DocsWant) =>
   new Promise<T>((resolve, reject) => {
     const id = nextId++;
@@ -196,9 +185,20 @@ const docsSource: DocsSource = {
   schema: (api, key) => docsAsk({ schema: { api, key } }),
   mock: mockAsk,
 };
+/** Well-made descriptions, to try the docs with. */
+const examples = [["coffee", "Coffee shop"], ["trains", "Trains"]].map(([name = "", label = ""]) => {
+  const button = h("button", { class: "btn small", type: "button", "data-example": name, "aria-pressed": "false" }, label);
+  button.addEventListener("click", () => void loadSample(name));
+  return button;
+});
 const docsView = new DocsView(el.docs.attachShadow({ mode: "open" }), docsSource, {
   ...inEditor,
-  nothing: "The docs show Swagger 2.0 and OpenAPI descriptions. Open one in Check, or choose a sample there.",
+  command(api) {
+    const entry = state.output?.configUsed ? "" : (state.output?.apis.find((a) => a.format === "openapi" && a.id === api)?.entry ?? "");
+    return `npx apiward mock${entry === "" ? "" : ` ${/^[\w./-]+$/.test(entry) && !entry.startsWith("-") ? entry : "openapi.yaml"}`}`;
+  },
+  extra: h("div", { class: "examples", role: "group", "aria-label": "Examples" }, h("span", { class: "small muted" }, "Examples:"), ...examples),
+  nothing: "The docs show Swagger 2.0 and OpenAPI descriptions. Open one in Check, or choose an example.",
   opened: (operation, api) => history.pushState({ docs: true, operation, api }, "", address()),
   href: (operation) => address(operation),
 });
@@ -225,8 +225,8 @@ function address(operation = docsView.operation, api = docsView.chosen): string 
   return `${location.pathname}${text === "" ? "" : `?${text}`}`;
 }
 
-/** Only what is OpenAPI can be mocked, and a comparison is about something else. */
-const canMock = () => state.mode === "check" && (state.output?.apis.some((a) => a.format === "openapi") ?? false);
+/** GraphQL has no docs yet. */
+const hasDocs = () => (state.output?.apis.some((a) => a.format === "openapi") ?? false);
 
 let timer = 0;
 function schedule(delay = 250) {
@@ -271,11 +271,10 @@ async function runCheck() {
     renderTree();
     renderEditor();
   }
-  if (state.tab === "mock" && !canMock()) state.tab = "problems";
   renderResults();
   renderTree();
   renderGutter();
-  if (state.tab === "mock") void mockPanel.refresh();
+  el.toDocs.hidden = !hasDocs();
   docsOld = true;
   showDocs();
   const total = Object.keys(state.files).length;
@@ -294,9 +293,9 @@ function load(files: Record<string, string>, options: { url?: string; select?: s
   state.edited = true;
   // Until something else is loaded, also when it is edited
   for (const b of document.querySelectorAll<HTMLElement>("[data-sample]")) b.setAttribute("aria-current", String(b.dataset["sample"] === options.sample));
+  for (const b of examples) b.setAttribute("aria-pressed", String(b.dataset["example"] === options.sample));
   delete state.fixed;
   delete state.upgraded;
-  mockPanel.reset();
   docsView.reset(options.operation, options.api);
   if (options.sample !== undefined) state.sample = options.sample;
   else delete state.sample;
@@ -306,7 +305,9 @@ function load(files: Record<string, string>, options: { url?: string; select?: s
   state.focus = undefined;
   const paths = Object.keys(state.files);
   state.selected = options.select ?? pickEntry(paths);
-  history.replaceState(history.state, "", options.url || options.sample ? address(options.operation, options.api) : location.pathname);
+  // What was open before isn't in the new files
+  const at = state.mode === "docs" ? { docs: true, ...openedOf(options.operation, options.api) } : history.state;
+  history.replaceState(at, "", options.url || options.sample ? address(options.operation, options.api) : location.pathname);
   renderTree();
   renderEditor();
   schedule(0);
@@ -609,7 +610,6 @@ function focusFirstIssueAt(line: number) {
     return;
   }
   const issue = visibleIssues(true).find(at);
-  if (issue && state.tab === "mock") showTab("problems");
   if (issue) focusSpot(issue, keyOf(issue), true);
 }
 
@@ -686,26 +686,19 @@ function renderResults() {
 }
 
 function renderTabs() {
-  el.tabs.hidden = state.mode === "check" && !canMock();
-  el.tabChanges.hidden = state.mode === "check";
-  el.tabMock.hidden = !canMock();
-  for (const [tab, name] of [[el.tabChanges, "changes"], [el.tabProblems, "problems"], [el.tabMock, "mock"]] as const) tab.setAttribute("aria-selected", String(state.tab === name));
+  el.tabs.hidden = el.tabChanges.hidden = state.mode !== "compare";
+  for (const [tab, name] of [[el.tabChanges, "changes"], [el.tabProblems, "problems"]] as const) tab.setAttribute("aria-selected", String(state.tab === name));
 }
 
 function renderIssueList() {
   const onChanges = state.tab === "changes";
-  const onMock = state.tab === "mock";
   renderTabs();
-  el.mock.hidden = !onMock;
-  el.issues.hidden = onMock;
-  $("try").hidden = onMock;
   el.changeFilters.hidden = !onChanges;
-  el.issueFilters.hidden = onChanges || onMock;
+  el.issueFilters.hidden = onChanges;
   el.fixAll.hidden = (state.output?.fixable ?? 0) === 0;
   el.fixAll.textContent = `Fix all (${state.output?.fixable ?? 0})`;
   renderFixed();
   renderUpgrade();
-  if (onMock) return;
   if (onChanges) return renderChangeList();
   const shown = visibleIssues(true);
   if (state.output && shown.length === 0) {
@@ -850,7 +843,7 @@ function renderFixed() {
 /** Offered while checking. Most tools know 3.1 by now, and not many know 3.2. */
 function renderUpgrade() {
   const versions = [...new Set((state.output?.apis ?? []).flatMap((a) => a.upgrades ?? []))].sort();
-  el.upgrade.hidden = versions.length === 0 || state.mode === "compare" || state.tab === "mock" || Object.keys(state.files).length === 0;
+  el.upgrade.hidden = versions.length === 0 || state.mode === "compare" || Object.keys(state.files).length === 0;
   if (el.upgradeTo.options.length !== versions.length || versions.some((v, i) => el.upgradeTo.options[i]?.value !== v)) {
     el.upgradeTo.replaceChildren(...versions.map((v) => h("option", { value: v }, v)));
     if (versions.length > 0) el.upgradeTo.value = versions.includes("3.1") ? "3.1" : (versions[0] as string);
@@ -1125,10 +1118,6 @@ const showTab = (tab: State["tab"]) => {
 };
 el.tabChanges.addEventListener("click", () => showTab("changes"));
 el.tabProblems.addEventListener("click", () => showTab("problems"));
-el.tabMock.addEventListener("click", () => {
-  showTab("mock");
-  void mockPanel.refresh();
-});
 for (const box of el.changeFilters.querySelectorAll("input")) box.addEventListener("change", () => renderIssueList());
 el.urlDialog.addEventListener("close", () => {
   if (el.urlDialog.returnValue === "ok" && el.urlInput.value) {
@@ -1186,6 +1175,16 @@ function switchTo(mode: State["mode"]) {
   if (mode === "docs") history.pushState(at, "", address());
   else history.replaceState(at, "", address());
 }
+/** The docs of the operation at the cursor. Elsewhere, the docs as they were. */
+el.toDocs.addEventListener("click", async () => {
+  const line = el.text.value.slice(0, el.text.selectionStart).split("\n").length;
+  const found = state.selected === undefined ? undefined : await docsAsk<{ api: string; operation: string } | undefined>({ at: { path: state.selected, line } }).catch(() => undefined);
+  if (found === undefined) return switchTo("docs");
+  docsOld = false; // `show` asks for the newest
+  setMode("docs");
+  await docsView.show(found.operation, found.api);
+  history.pushState({ docs: true, ...found }, "", address());
+});
 window.addEventListener("popstate", (e) => {
   const at = e.state as ({ docs?: boolean } & Opened) | null;
   if (at?.docs !== true) {

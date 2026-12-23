@@ -1,13 +1,13 @@
-/** A request to fill in, and what the description makes of it. The Mock tab of the playground, and "Try it" in the documentation. */
+/** A request to fill in, and what the description makes of it: "Try it" in the documentation. */
 import type { MockField, MockForm } from "@apiward/engine";
 import { curlOf } from "./curl.ts";
 import { h } from "./dom.ts";
 import type { Mistake, MockAsk, MockedApi, MockSent } from "./session.ts";
 
-/** What the rest of the page does for the tab. */
+/** What the rest of the page does for the form. */
 export interface Page {
   /** The command that does the same outside of this page. */
-  command?(api: string | undefined): string;
+  command?(api: string): string;
   /** Show a place in the editor. */
   show?(place: Mistake): void;
   /** The address of the real API, for a command that calls it. */
@@ -23,7 +23,6 @@ export class MockPanel {
   private readonly root: HTMLElement;
   private readonly ask: MockAsk;
   private readonly page: Page;
-  private apis: readonly MockedApi[] = [];
   private current: { api: string; operation: number; name: string } | undefined;
   private form: MockForm | undefined;
   /** What was typed, for each operation: an edit of the description doesn't take it away. */
@@ -32,7 +31,6 @@ export class MockPanel {
   private turn = 0;
   private sending = 0;
 
-  private readonly picker = h("select", { class: "select", id: "mock-operation" });
   private readonly inputs = h("div", { class: "mock-fields" });
   private readonly wants = h("select", { class: "select small", id: "mock-wants" });
   /** Set when data is wanted that is made up, and not the example. */
@@ -42,17 +40,14 @@ export class MockPanel {
   private readonly note = h("div", { class: "problem err", hidden: "" });
   private readonly request: HTMLFormElement;
   private readonly shell = h("code", {});
-  private readonly chooser: HTMLElement;
 
   constructor(root: HTMLElement, ask: MockAsk, page: Page) {
     this.root = root;
     this.ask = ask;
     this.page = page;
-    this.chooser = h("div", {}, h("label", { class: "sr", for: "mock-operation" }, "Operation"), this.picker);
     this.request = h(
       "form",
       { class: "mock-request", novalidate: "" },
-      this.chooser,
       this.inputs,
       h("div", { class: "mock-go" }, h("label", { class: "mock-wants" }, h("span", {}, "Answer with"), this.wants), this.go),
     );
@@ -60,15 +55,6 @@ export class MockPanel {
     this.request.addEventListener("submit", (e) => {
       e.preventDefault();
       void this.send();
-    });
-    this.picker.addEventListener("change", () => {
-      const [api = "", operation = "0"] = this.picker.value.split("\n");
-      this.choose(api, Number(operation));
-      this.sent = false;
-      this.made = undefined;
-      this.wants.value = "";
-      this.result.replaceChildren();
-      void this.loadForm(++this.turn);
     });
     this.wants.addEventListener("change", () => {
       this.made = undefined;
@@ -88,16 +74,14 @@ export class MockPanel {
     this.result.replaceChildren();
   }
 
-  /** Shows this operation and what it answers, without a choice of others. */
+  /** Shows this operation and what it answers. */
   async open(api: MockedApi, operation: number): Promise<void> {
     const turn = ++this.turn;
     const o = api.operations[operation];
     const same = this.current?.api === api.id && this.current.name === `${o?.method} ${o?.path}`;
-    this.apis = [api];
-    this.chooser.hidden = true;
     this.note.hidden = true;
-    this.request.hidden = false;
-    this.choose(api.id, operation);
+    this.current = o === undefined ? undefined : { api: api.id, operation, name: `${o.method} ${o.path}` };
+    this.shell.textContent = this.page.command?.(api.id) ?? "";
     if (!same) {
       this.made = undefined;
       this.wants.value = "";
@@ -105,46 +89,6 @@ export class MockPanel {
     }
     this.sent = true;
     await this.loadForm(turn);
-  }
-
-  /** The description was checked again. */
-  async refresh(): Promise<void> {
-    const turn = ++this.turn;
-    const { apis, error } = await this.ask({ list: true });
-    if (turn !== this.turn) return;
-    this.apis = apis ?? [];
-    const problem = error ?? this.apis.find((a) => a.problem !== undefined)?.problem;
-    const all = this.apis.flatMap((a) => a.operations.map((o, i) => ({ api: a, name: `${o.method} ${o.path}`, operation: i, about: o.about })));
-    const empty = all.length === 0;
-    this.note.hidden = problem === undefined && !empty;
-    this.note.textContent = problem ?? "The description has no operations to send a request to.";
-    // What was answered stays while something is typed that can't be read
-    this.request.hidden = empty;
-    if (empty) {
-      this.shell.textContent = this.page.command?.(undefined) ?? "";
-      this.result.replaceChildren();
-      return;
-    }
-    const old = this.current;
-    const now = all.find((o) => o.api.id === old?.api && o.name === old.name) ?? all[0];
-    if (now === undefined) return;
-    if (old !== undefined && (now.name !== old.name || now.api.id !== old.api)) {
-      this.sent = false;
-      this.made = undefined;
-      this.wants.value = "";
-      this.result.replaceChildren();
-    }
-    const option = (o: (typeof all)[number]) => h("option", { value: `${o.api.id}\n${o.operation}`, ...(o.about !== undefined ? { title: o.about } : {}) }, `${o.name.replace(" ", ` ${o.api.base}`)}`);
-    this.picker.replaceChildren(...(this.apis.length > 1 ? this.apis.filter((a) => a.operations.length > 0).map((a) => h("optgroup", { label: a.id }, ...all.filter((o) => o.api === a).map(option))) : all.map(option)));
-    this.picker.value = `${now.api.id}\n${now.operation}`;
-    this.choose(now.api.id, now.operation);
-    await this.loadForm(turn);
-  }
-
-  private choose(api: string, operation: number): void {
-    const o = this.apis.find((a) => a.id === api)?.operations[operation];
-    this.current = o === undefined ? undefined : { api, operation, name: `${o.method} ${o.path}` };
-    this.shell.textContent = this.page.command?.(api) ?? "";
   }
 
   private get mine(): Map<string, string> {

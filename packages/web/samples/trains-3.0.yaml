@@ -1,0 +1,434 @@
+openapi: 3.0.4
+info:
+  title: Train tickets
+  version: 2.1.0
+  description: |
+    Find a train, book seats and show the ticket. This is an example of a well-described API in OpenAPI 3.0.
+
+    - Times are local to the station, with their offset.
+    - Prices are in cents.
+    - `v1` stops at the end of 2027. See the [changes](https://trains.example.com/changes).
+  contact:
+    name: Timetable team
+    url: https://trains.example.com/help
+    email: api@trains.example.com
+  license:
+    name: Apache 2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: https://{region}.trains.example.com/v2
+    description: The one that is nearest to you is the fastest
+    variables:
+      region:
+        description: Where the server is
+        default: eu
+        enum: [eu, uk]
+security:
+  - apiKey: []
+tags:
+  - name: Stations
+    description: Where trains stop.
+  - name: Journeys
+    description: Find a way from one station to another.
+  - name: Bookings
+    description: Seats, tickets and refunds. They need a passenger who has signed in.
+paths:
+  /stations:
+    get:
+      tags: [Stations]
+      operationId: findStations
+      summary: Find stations
+      description: By a part of the name, in any language of its country.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: At least two letters
+          schema: { type: string, minLength: 2, maxLength: 60 }
+          example: ber
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: The stations that fit, with the biggest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stations]
+                properties:
+                  stations: { type: array, description: The stations, maxItems: 50, items: { $ref: "#/components/schemas/Station" } }
+              example:
+                stations:
+                  - { id: BER, name: Berlin Central, country: DE, position: { latitude: 52.5251, longitude: 13.3694 } }
+                  - { id: BRN, name: Bern, country: CH, position: { latitude: 46.9491, longitude: 7.4391 } }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        default: { $ref: "#/components/responses/Problem" }
+  /journeys:
+    get:
+      tags: [Journeys]
+      operationId: findJourneys
+      summary: Find journeys
+      description: With up to three changes. The prices are for all passengers together.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          description: The `id` of a station
+          schema: { $ref: "#/components/schemas/StationId" }
+          example: BER
+        - name: to
+          in: query
+          required: true
+          description: The `id` of another station
+          schema: { $ref: "#/components/schemas/StationId" }
+          example: PAR
+        - name: departure
+          in: query
+          description: Not before this time. Without it, from now on.
+          schema: { type: string, format: date-time }
+          example: "2026-12-24T08:00:00+01:00"
+        - name: passengers
+          in: query
+          description: How many travel
+          schema: { type: integer, minimum: 1, maximum: 9, default: 1 }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: The journeys, with the earliest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [journeys]
+                properties:
+                  journeys: { type: array, description: The journeys, maxItems: 50, items: { $ref: "#/components/schemas/Journey" } }
+              examples:
+                direct:
+                  summary: Without a change
+                  value:
+                    journeys:
+                      - id: j-4711
+                        legs: [{ train: ICE 9590, from: BER, to: PAR, departure: "2026-12-24T11:54:00+01:00", arrival: "2026-12-24T19:55:00+01:00" }]
+                        price: { amount: 8990, currency: EUR }
+                none:
+                  summary: No train that day
+                  value: { journeys: [] }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        default: { $ref: "#/components/responses/Problem" }
+  /bookings:
+    get:
+      tags: [Bookings]
+      operationId: listBookings
+      summary: List your bookings
+      description: Also those of the last two years.
+      security:
+        - passenger: ["bookings:read"]
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Your bookings, with the next journey first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bookings]
+                properties:
+                  bookings: { type: array, description: The bookings, maxItems: 50, items: { $ref: "#/components/schemas/Booking" } }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [Bookings]
+      operationId: book
+      summary: Book a journey
+      description: We keep the seats for ten minutes. Pay within that time.
+      security:
+        - passenger: ["bookings:write"]
+      requestBody:
+        required: true
+        description: Which journey, and who travels
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewBooking" }
+            example:
+              journeyId: j-4711
+              passengers: [{ name: Ada Example, seat: window }, { name: Max Example, seat: aisle }]
+              payment: { method: card, token: tok_example }
+      responses:
+        "201":
+          description: The seats are yours
+          headers:
+            Location:
+              description: The address of the booking
+              schema: { type: string }
+              example: /v2/bookings/b-1001
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Booking" }
+        "409":
+          description: Somebody was faster
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+              example: { code: sold-out, message: There are no two seats left on ICE 9590. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        default: { $ref: "#/components/responses/Problem" }
+  /bookings/{bookingId}:
+    parameters:
+      - $ref: "#/components/parameters/BookingId"
+    get:
+      tags: [Bookings]
+      operationId: getBooking
+      summary: Get a booking
+      description: With its seats and its tickets.
+      security:
+        - passenger: ["bookings:read"]
+      responses:
+        "200":
+          description: The booking
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Booking" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        default: { $ref: "#/components/responses/Problem" }
+  /bookings/{bookingId}/refund:
+    parameters:
+      - $ref: "#/components/parameters/BookingId"
+    post:
+      tags: [Bookings]
+      operationId: refundBooking
+      summary: Ask for a refund
+      description: Up to an hour before departure. With a photo of a doctor's note, also later.
+      security:
+        - passenger: ["bookings:write"]
+      requestBody:
+        required: true
+        description: Why, and what shows it
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, description: Why you can't travel, enum: [changed-plans, illness, delay] }
+                note: { type: string, format: binary, description: "A photo or PDF, at most 5 MB" }
+      responses:
+        "202":
+          description: We look at it, and write to you
+        "404": { $ref: "#/components/responses/NotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        default: { $ref: "#/components/responses/Problem" }
+  /bookings/{bookingId}/ticket:
+    parameters:
+      - $ref: "#/components/parameters/BookingId"
+    get:
+      tags: [Bookings]
+      operationId: getTicket
+      summary: Get the ticket as text
+      description: Use the `tickets` of the booking instead.
+      deprecated: true
+      security:
+        - passenger: ["bookings:read"]
+      responses:
+        "200":
+          description: What the conductor scans
+          content:
+            text/plain:
+              schema: { type: string }
+              example: ICE9590-BER-PAR-12A
+        "404": { $ref: "#/components/responses/NotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        default: { $ref: "#/components/responses/Problem" }
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+      description: For your app. You get it when you register it.
+    passenger:
+      type: oauth2
+      description: For what belongs to a passenger
+      flows:
+        authorizationCode:
+          authorizationUrl: https://login.trains.example.com/authorize
+          tokenUrl: https://login.trains.example.com/token
+          scopes:
+            "bookings:read": See bookings
+            "bookings:write": Book, and ask for refunds
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      description: How many you want at most
+      schema: { type: integer, minimum: 1, maximum: 50, default: 10 }
+    Offset:
+      name: offset
+      in: query
+      description: How many to skip
+      schema: { type: integer, minimum: 0, maximum: 1000, default: 0 }
+    BookingId:
+      name: bookingId
+      in: path
+      required: true
+      description: It is on your confirmation
+      schema: { type: string, pattern: "^b-[0-9]+$", maxLength: 20 }
+      example: b-1001
+  responses:
+    Invalid:
+      description: A parameter has a value that it can't have
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example: { code: invalid, message: The limit is at most 50. }
+    Unauthorized:
+      description: The key or the token is missing, or it is too old
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example: { code: sign-in, message: Sign in first. }
+    NotFound:
+      description: We don't know this one
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example: { code: not-found, message: There is nothing with this ID. }
+    Problem:
+      description: Something else went wrong
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example: { code: try-later, message: The timetable is being updated. }
+  schemas:
+    StationId:
+      type: string
+      description: Three letters
+      pattern: "^[A-Z]{3}$"
+      example: BER
+    Station:
+      type: object
+      description: Where trains stop
+      example: { id: BER, name: Berlin Central, country: DE, position: { latitude: 52.5251, longitude: 13.3694 } }
+      required: [id, name, country]
+      properties:
+        id: { $ref: "#/components/schemas/StationId" }
+        name: { type: string, description: As it is on the signs, example: Berlin Central }
+        country: { type: string, description: As in ISO 3166, pattern: "^[A-Z]{2}$", example: DE }
+        position:
+          type: object
+          description: The middle of the main hall
+          required: [latitude, longitude]
+          properties:
+            latitude: { type: number, description: North is positive, minimum: -90, maximum: 90, example: 52.5251 }
+            longitude: { type: number, description: East is positive, minimum: -180, maximum: 180, example: 13.3694 }
+    Money:
+      type: object
+      description: 8990 is €89.90
+      example: { amount: 8990, currency: EUR }
+      required: [amount, currency]
+      properties:
+        amount: { type: integer, description: In cents, minimum: 0, example: 8990 }
+        currency: { type: string, description: As in ISO 4217, enum: [EUR, GBP, CHF], example: EUR }
+    Leg:
+      type: object
+      description: A part of a journey in one train
+      example: { train: ICE 9590, from: BER, to: PAR, departure: "2026-12-24T11:54:00+01:00", arrival: "2026-12-24T19:55:00+01:00" }
+      required: [train, from, to, departure, arrival]
+      properties:
+        train: { type: string, description: What is on the display, example: ICE 9590 }
+        from: { $ref: "#/components/schemas/StationId" }
+        to: { $ref: "#/components/schemas/StationId" }
+        departure: { type: string, format: date-time, description: Local time, example: "2026-12-24T11:54:00+01:00" }
+        arrival: { type: string, format: date-time, description: Local time, example: "2026-12-24T19:55:00+01:00" }
+    Journey:
+      type: object
+      description: A way from one station to another
+      example: { id: j-4711, legs: [{ train: ICE 9590, from: BER, to: PAR, departure: "2026-12-24T11:54:00+01:00", arrival: "2026-12-24T19:55:00+01:00" }], price: { amount: 8990, currency: EUR } }
+      required: [id, legs, price]
+      properties:
+        id: { type: string, description: To book it. It works for an hour., example: j-4711 }
+        legs: { type: array, description: One for each train, minItems: 1, maxItems: 4, items: { $ref: "#/components/schemas/Leg" } }
+        price: { $ref: "#/components/schemas/Money" }
+    Passenger:
+      type: object
+      description: Somebody who travels
+      example: { name: Ada Example, seat: window }
+      required: [name]
+      properties:
+        name: { type: string, description: As in the passport, maxLength: 100, example: Ada Example }
+        seat: { type: string, description: What they like. We try., enum: [window, aisle, any], default: any }
+        discountCard: { type: string, nullable: true, description: The number of the card, maxLength: 20, example: null }
+    CardPayment:
+      type: object
+      title: Card
+      description: With a card that your payment provider knows
+      example: { method: card, token: tok_example }
+      required: [method, token]
+      properties:
+        method: { type: string, description: Always `card`, enum: [card] }
+        token: { type: string, description: From the payment provider. Never send us the number itself., example: tok_example }
+    InvoicePayment:
+      type: object
+      title: Invoice
+      description: For companies that we know
+      example: { method: invoice, company: C-2048 }
+      required: [method, company]
+      properties:
+        method: { type: string, description: Always `invoice`, enum: [invoice] }
+        company: { type: string, description: Your customer number, example: C-2048 }
+    Payment:
+      description: How you pay
+      example: { method: card, token: tok_example }
+      oneOf:
+        - $ref: "#/components/schemas/CardPayment"
+        - $ref: "#/components/schemas/InvoicePayment"
+      discriminator:
+        propertyName: method
+        mapping:
+          card: "#/components/schemas/CardPayment"
+          invoice: "#/components/schemas/InvoicePayment"
+    NewBooking:
+      type: object
+      description: What you want to book
+      example: { journeyId: j-4711, passengers: [{ name: Ada Example, seat: window }], payment: { method: card, token: tok_example } }
+      required: [journeyId, passengers, payment]
+      properties:
+        journeyId: { type: string, description: The `id` of the journey, example: j-4711 }
+        passengers: { type: array, description: Everybody who travels, minItems: 1, maxItems: 9, items: { $ref: "#/components/schemas/Passenger" } }
+        payment: { $ref: "#/components/schemas/Payment" }
+    Ticket:
+      type: object
+      description: For one passenger in one train
+      example: { passenger: Ada Example, train: ICE 9590, seat: 12A, code: ICE9590-BER-PAR-12A }
+      required: [passenger, train, seat, code]
+      properties:
+        passenger: { type: string, description: Their name, example: Ada Example }
+        train: { type: string, description: What is on the display, example: ICE 9590 }
+        seat: { type: string, description: Coach and seat, example: 12A }
+        code: { type: string, description: What the conductor scans, example: ICE9590-BER-PAR-12A }
+    Booking:
+      type: object
+      description: Seats that are yours
+      example: { id: b-1001, status: paid, journey: { id: j-4711, legs: [{ train: ICE 9590, from: BER, to: PAR, departure: "2026-12-24T11:54:00+01:00", arrival: "2026-12-24T19:55:00+01:00" }], price: { amount: 8990, currency: EUR } }, tickets: [{ passenger: Ada Example, train: ICE 9590, seat: 12A, code: ICE9590-BER-PAR-12A }] }
+      required: [id, status, journey, tickets]
+      properties:
+        id: { type: string, description: On your confirmation, readOnly: true, example: b-1001 }
+        status: { type: string, description: A booking is `held` until it is paid, enum: [held, paid, refunded], example: paid }
+        journey: { $ref: "#/components/schemas/Journey" }
+        tickets: { type: array, description: One for each passenger and train, maxItems: 36, items: { $ref: "#/components/schemas/Ticket" } }
+    Problem:
+      type: object
+      description: What went wrong
+      example: { code: not-found, message: There is nothing with this ID. }
+      required: [code, message]
+      properties:
+        code: { type: string, description: For programs. It never changes., example: not-found }
+        message: { type: string, description: For people, example: There is nothing with this ID. }
