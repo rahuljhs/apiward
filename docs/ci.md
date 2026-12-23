@@ -12,7 +12,7 @@ npx apiward diff --base origin/main
 | 0 | Fine |
 | 1 | `check` found errors |
 | 2 | `diff` found breaking changes that weren't accepted |
-| 3 | Nothing was checked: invalid configuration, a file that can't be read, or an unknown base |
+| 3 | Nothing was checked: invalid configuration, a file that can't be read, an unknown base, or an `--api` that doesn't exist |
 
 `--context ci` lets a rule be stricter in CI than on your machine: `apiward/operation-description: { severity: { dev: info, ci: error } }`.
 
@@ -67,5 +67,7 @@ npx apiward check --format junit --output apiward.xml     # the test results of 
 npx apiward check --format json                           # your own scripts
 npx apiward diff --base origin/main --format markdown     # a changelog
 ```
+
+With a [`gate`](service.md#decide-what-is-mandatory), the JSON of `check` has `mandatoryRulesThatFail` for each API that has one, and `mandatory: true` on the issues that make it fail.
 
 `diff` has `--format junit` too. In these reports a failed test is a problem that makes the command fail. Warnings and accepted breaking changes are skipped tests, and an API without problems is one test that passed.

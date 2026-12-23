@@ -59,6 +59,7 @@ Usage:
   apiward serve                        HTTP service: the checks for other systems, with your rules
   apiward mock [apis or files...]      HTTP server that answers as the OpenAPI descriptions say
   apiward lsp                          Language server for editors (LSP over stdin and stdout)
+  apiward mcp [folder]                 Tools for AI agents (MCP over stdin and stdout)
   apiward --version | --help
 
 Options for check:
@@ -112,6 +113,9 @@ Options for mock:
   --timeout <seconds>          With --uploads: stop a request that takes longer (default: 30)
   APIWARD_TOKEN                With --uploads: uploads need "Authorization: Bearer <token>"
   APIWARD_MOCK_TOKEN           With --uploads: the mocks need "X-Mock-Token: <token>"
+
+Options for mcp:
+  --context <name>             Severity context for the tools (default: from config if it isn't dev, else ci)
 
 Options for import spectral:
   --output <folder>            Where to write the pack (default: spectral-rules)
@@ -209,6 +213,12 @@ async function main(argv: string[]): Promise<number> {
     case "lsp":
       // Loaded only here and in `serve`: other commands start faster without them
       return (await import("./lsp/server.ts")).runServer(process.stdin, process.stdout);
+    case "mcp": {
+      if (rest.length > 1) throw new UsageError("mcp takes one folder: the project that its tools can read");
+      const folder = resolve(rest[0] ?? ".");
+      if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new UsageError(`there is no folder ${rest[0]}`);
+      return (await import("./mcp/server.ts")).runMcp(process.stdin, process.stdout, { folder, main: fileURLToPath(import.meta.url), ...(values.context !== undefined ? { context: values.context } : {}) });
+    }
     default:
       throw new UsageError(`unknown command: ${command}`);
   }
@@ -401,7 +411,7 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   const toFile = opts.output !== undefined;
   const report =
     format === "json"
-      ? formatJson(result)
+      ? formatJson(result, { mandatory: (a) => failuresOf(config, a) })
       : format === "sarif"
         ? formatSarif(result, { toolVersion: VERSION, root })
         : format === "junit"
@@ -414,12 +424,15 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   return failed ? 3 : gatedExitCode(result, config);
 }
 
+/** The mandatory rules that an API breaks; undefined without a gate. */
+function failuresOf(config: ProjectConfig | undefined, a: CheckResult["apis"][number]) {
+  const gate = gateFor(config, a.api);
+  return gate === undefined ? undefined : failedRules(a.issues, gate);
+}
+
 /** What fails in it is what makes the exit code 1. */
 function junitReport(result: CheckResult, root: string, config: ProjectConfig | undefined): string {
-  const mandatory = new Set(result.apis.flatMap((a) => {
-    const gate = gateFor(config, a.api);
-    return gate === undefined ? [] : failedRules(a.issues, gate).flatMap((f) => f.issues);
-  }));
+  const mandatory = new Set(result.apis.flatMap((a) => (failuresOf(config, a) ?? []).flatMap((f) => f.issues)));
   return formatJunit(result, {
     fails: (i) => (gateFor(config, i.api) === undefined ? i.severity === "error" && i.suppressed === undefined : mandatory.has(i)),
     relativize: (uri) => displayPath(uri, fileURLToPath(root)),
@@ -430,9 +443,8 @@ function junitReport(result: CheckResult, root: string, config: ProjectConfig | 
 function gateReport(result: CheckResult, config: ProjectConfig | undefined): string {
   return result.apis
     .flatMap((a) => {
-      const gate = gateFor(config, a.api);
-      if (gate === undefined) return [];
-      const failed = failedRules(a.issues, gate);
+      const failed = failuresOf(config, a);
+      if (failed === undefined) return [];
       return [failed.length === 0 ? `✔ ${a.api}: no mandatory rule fails\n` : `✖ ${a.api}: mandatory rules fail: ${failed.map((f) => `${f.rule} (${f.places})`).join(", ")}\n`];
     })
     .join("");

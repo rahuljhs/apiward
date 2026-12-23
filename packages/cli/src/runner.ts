@@ -88,12 +88,18 @@ export function verifyEngine(config: ProjectConfig): void {
   }
 }
 
+let writesLock = true;
+/** For the whole process. Only `mcp/read-only.ts` calls it. */
+export function neverWriteLock(): void {
+  writesLock = false;
+}
+
 export async function loadPacks(config: ProjectConfig, options: { readonly readOnly?: boolean } = {}): Promise<{ config: ProjectConfig; packSet: PackSet }[]> {
   verifyEngine(config);
   const views = await resolveViews(config);
   if (views.every((v) => v.packSet.errors.length === 0)) {
     const all = packsOf(views);
-    const lock = await checkLock(config, all, false, options.readOnly);
+    const lock = await checkLock(config, all, false, options.readOnly ?? !writesLock);
     if (lock.errors.length > 0) throw new ConfigProblem(lock.errors);
     if (lock.wrote) process.stderr.write(`apiward: wrote ${LOCK_FILE} (pins ${all.packs.filter((p) => p.source === "npm").length} npm pack(s)); commit it\n`);
   }
