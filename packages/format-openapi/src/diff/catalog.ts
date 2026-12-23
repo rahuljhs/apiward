@@ -379,22 +379,22 @@ class OpenApiDiff {
       return;
     }
     const success = (key: string) => /^2(?:\d\d|XX)$/.test(key);
-    const byKey = new Map(is.map((x) => [x.key, x]));
-    // Without a success status, `default` is the only one that says something about it
-    const fallback = is.some((x) => success(x.key)) ? undefined : byKey.get("DEFAULT");
-    const known = new Set(was.map((x) => x.key));
-    const onlyDefault = known.has("DEFAULT") && !was.some((x) => success(x.key));
+    const [old, now] = [new Map(was.map((x) => [x.key, x])), new Map(is.map((x) => [x.key, x]))];
+    const successIn = new Map([old, now].map((list) => [list, [...list.keys()].some(success)]));
+    /** What says something about a status without naming it: its range, or `default`. With a success status in the list, `default` is for failures. */
+    const cover = (list: typeof old, key: string) => {
+      const others = key === "DEFAULT" || (success(key) && successIn.get(list) === true);
+      return list.get(rangeOf(key) ?? "") ?? (others ? undefined : list.get("DEFAULT"));
+    };
+    const compare = (x: (typeof was)[number], y: (typeof was)[number], key: string) => this.answer(x.loc, y.loc, `${y.label} response`, what, group, `${subject} response ${key}`);
     for (const x of was) {
-      const y = byKey.get(x.key) ?? byKey.get(rangeOf(x.key) ?? "") ?? (success(x.key) ? fallback : byKey.get("DEFAULT"));
-      if (y !== undefined) {
-        this.answer(x.loc, y.loc, `${x.label} response`, what, group, `${subject} response ${x.key}`);
-        continue;
-      }
-      const any = x.key === "DEFAULT" && onlyDefault;
-      const accepted = success(x.key) || (any && !byKey.has("2XX"));
-      // `2XX` that became `200`: what is left of it is compared, and the others are gone
-      const parts = /^[1-5]XX$/.test(x.key) ? is.filter((p) => rangeOf(p.key) === x.key) : any ? is.filter((p) => success(p.key)) : [];
-      for (const p of parts) if (!known.has(p.key)) this.answer(x.loc, p.loc, `${p.label} response`, what, group, `${subject} response ${p.key}`);
+      const same = now.get(x.key);
+      const y = same ?? cover(now, x.key);
+      if (y !== undefined) compare(x, y, x.key);
+      // `default` that is new can say it instead; one that was there already says something else
+      if (same !== undefined || (y !== undefined && !(y.key === "DEFAULT" && old.has("DEFAULT")))) continue;
+      const any = x.key === "DEFAULT" && !successIn.get(old);
+      const accepted = success(x.key) || (any && !now.has("2XX"));
       const status = x.key === "DEFAULT" ? "any status (default)" : `status ${x.label}`;
       this.push({
         kind: accepted ? "receiver-status-removed" : "receiver-status-undescribed",
@@ -407,7 +407,11 @@ class OpenApiDiff {
       });
     }
     for (const y of is) {
-      if (known.has(y.key) || known.has(rangeOf(y.key) ?? "") || (onlyDefault && success(y.key))) continue;
+      if (old.has(y.key)) continue;
+      // Receivers could answer with it before, and what it asks for now can be more
+      const x = cover(old, y.key);
+      if (x !== undefined) compare(x, y, y.key);
+      if (x !== undefined && (x.key !== "DEFAULT" || success(y.key))) continue;
       this.push({ kind: "receiver-status-added", direction: "input", message: `${group} now describes status ${y.label} as an answer`, subject: `${subject} response ${y.key}`, group, before: bo, after: y.use });
     }
     if (this.out.length === start && an !== undefined) this.sameAnswers.set(bn, an, "", true);

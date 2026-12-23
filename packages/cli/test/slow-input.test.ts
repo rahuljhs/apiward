@@ -168,8 +168,9 @@ describe("text made to be slow", () => {
     const leadsTo = (schema: object) => ({ requestBody: { content: { "application/json": { schema } } } });
     const shares = (i: number, more: object) => leadsTo({ type: "object", title: String(i), ...more, allOf: [{ $ref: "#/components/schemas/U" }] });
     const union = (key: string, variant: object) => ({ components: { schemas: { U: { [key]: each(20_000, () => variant) } } } });
-    const titled = (type: string) => ({ components: { schemas: { U: { oneOf: each(5000, (i) => ({ title: "T", type, maxLength: i })) } } } });
+    const titled = (type: string) => ({ components: { schemas: { U: { oneOf: each(3000, (i) => ({ title: "T", type, maxLength: i })) } } } });
     const statuses = (prefix: string) => JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, webhooks: { w: { post: { responses: Object.fromEntries(each(40_000, (i) => [`${prefix}${i}XX`, { description: "" }])) } } } });
+    const madeUp = { type: each(20_000, (i) => `t${i}`) };
     const called = () => ({ callbacks: { c: { $ref: "#/components/callbacks/c" } } });
     const dynamic = (type: string) => ({ components: { schemas: Object.fromEntries(each(5000, (i) => [`S${i}`, { $dynamicAnchor: "n", type, title: String(i) }])) } });
     const leads = (i: number) => ({ requestBody: { content: { "application/json": { schema: { $dynamicRef: "#n", title: String(i) } } } } });
@@ -188,6 +189,8 @@ describe("text made to be slow", () => {
       "statuses of receivers that all look like a range": [statuses("a"), statuses("b")],
       "a oneOf of very many types": [api(1, () => leadsTo({ type: "object" })), api(1, () => leadsTo({ type: "object", allOf: [{ oneOf: each(40_000, (i) => ({ type: `t${i}` })) }] }))],
       "one variant with very many types, again and again": [api(1, () => leadsTo({ type: "string" })), api(1, () => leadsTo({ oneOf: [{ type: "string" }, ...each(20_000, () => ({ $ref: "#/components/schemas/M" }))] }), { components: { schemas: { M: { type: ["string", ...each(20_000, (i) => `t${i}`)] } } } })],
+      "made-up types that thousands of operations share": [api(5000, (i) => shares(i, {}), { components: { schemas: { U: madeUp } } }), api(5000, (i) => shares(i, { minProperties: 1 }), { components: { schemas: { U: madeUp } } })],
+      "values that thousands of operations share": [api(5000, (i) => shares(i, {}), { components: { schemas: { U: { enum: madeUp.type } } } }), api(5000, (i) => shares(i, { minProperties: 1 }), { components: { schemas: { U: { enum: madeUp.type } } } }), /too many different variants/],
       "a oneOf that thousands of operations share": [api(2000, (i) => shares(i, {}), union("oneOf", { type: "string" })), api(2000, (i) => shares(i, { minProperties: 1 }), union("oneOf", { type: "integer" })), /too many different variants/],
       "a oneOf with very many other variants": [api(1, (i) => shares(i, {}), titled("string")), api(1, (i) => shares(i, {}), titled("integer")), /too many different variants/],
       "a new anyOf that thousands of operations share": [api(2000, (i) => leadsTo({ type: "object", title: String(i) })), api(2000, (i) => shares(i, {}), union("anyOf", { required: ["a"] })), /too many different variants/],

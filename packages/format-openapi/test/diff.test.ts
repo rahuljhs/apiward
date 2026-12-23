@@ -656,8 +656,8 @@ it("compares an array with an array of itself, and large unions with an edit in 
   assert.ok((await kinds({ type: "array" }, self)).length > 0);
   assert.ok((await kinds(self, { type: "array" })).length > 0);
   assert.ok((await kinds({}, self)).length > 0);
-  const union = (extra: object) => ({ oneOf: Array.from({ length: 350 }, (_, i) => ({ type: "object", properties: { kind: { type: "string", enum: [`k${i}`] }, ...extra } })) });
-  assert.equal((await kinds(union({}), union({ x: { type: "string" } }))).length, 350);
+  const union = (extra: object) => ({ oneOf: Array.from({ length: 600 }, (_, i) => ({ type: "object", properties: { kind: { type: "string", enum: [`k${i}`] }, ...extra } })) });
+  assert.equal((await kinds(union({}), union({ x: { type: "string" } }))).length, 600);
 });
 
 /** One operation, with the parts that a test is about. */
@@ -710,9 +710,12 @@ describe("openapi diff: the same, written in another way", () => {
     ["a oneOf without an overlap", small(request(integer)), small(request({ oneOf: [integer, string] })), ["safe variant-added POST /p request application/json"]],
     ["a oneOf that refused integers before too", small(request({ oneOf: [integer, { type: "number" }], maximum: 5 })), small(request({ oneOf: [integer, { type: "number" }], maximum: 6 })), ["safe constraint-loosened POST /p request application/json"]],
     ["a wider number beside the old one", small(response(int32)), small(response({ anyOf: [int32, int64] })), ["breaking variant-added POST /p response 200 application/json"]],
+    ["the same number without its size", small(response(int64)), small(response({ anyOf: [int64, integer] })), []],
+    ["an integer beside a double", small(response({ type: "number", format: "double" })), small(response({ anyOf: [{ type: "number", format: "double" }, integer] })), []],
+    ["an integer beside a float", small(response({ type: "number", format: "float" })), small(response({ anyOf: [{ type: "number", format: "float" }, integer] })), ["breaking variant-added POST /p response 200 application/json"]],
     ["only the smaller number is left", small(request({ anyOf: [int32, int64] })), small(request(int32)), ["breaking variant-removed POST /p request application/json"]],
     ["a smaller number beside the old one", small(response(int64)), small(response({ anyOf: [int64, int32] })), []],
-    ["null in both variants, and it wasn't allowed before", small(request(string), three), small(request({ oneOf: [{ ...string, nullable: true }, { ...integer, nullable: true }] }), three), ["safe nullable-added POST /p request application/json", "safe variant-added POST /p request application/json"]],
+    ["null in both variants, and it wasn't allowed before", small(request(string), three), small(request({ oneOf: [{ ...string, nullable: true }, { ...integer, nullable: true }] }), three), ["safe variant-added POST /p request application/json"]],
     ["null in both variants, and it was allowed before", small(request({ ...string, nullable: true }), three), small(request({ oneOf: [{ ...string, nullable: true }, { ...integer, nullable: true }] }), three), ["breaking constraint-tightened POST /p request application/json", "safe variant-added POST /p request application/json"]],
     ["one of two names, and one was required", named(["label"]), named([], { anyOf: [{ required: ["subject"] }, { required: ["label"] }] }), ["safe property-became-optional POST /p request application/json label"]],
     ["one of two names, with their type", named(["label"]), named([], { anyOf: [{ type: "object", required: ["subject"] }, { type: "object", required: ["label"] }] }), ["safe property-became-optional POST /p request application/json label"]],
@@ -759,6 +762,7 @@ describe("openapi diff: callbacks, webhooks and servers", () => {
   const full = request(object({ a: string }, { required: ["a"] }));
   const hook = (post: Spec) => JSON.stringify({ openapi: "3.1.0", info: { title: "T", version: "1" }, webhooks: { w: { post } } });
   const ok = { description: "ok" };
+  const asks = { ...ok, headers: { R: { required: true, schema: string } } };
   const answers = (responses: Spec) => ({ ...full, responses });
   const said200 = (schema: Spec) => ({ ...ok, content: { "application/json": { schema } } });
   const at = (...urls: string[]) => small({}, { servers: urls.map((u) => ({ url: u })) });
@@ -813,6 +817,10 @@ describe("openapi diff: callbacks, webhooks and servers", () => {
     ["a status instead of default", hook(answers({ default: ok })), hook(answers({ 200: ok })), ["breaking receiver-status-removed POST webhook w response DEFAULT"]],
     ["default instead of a failure", hook(answers({ 200: ok, 410: ok })), hook(answers({ 200: ok, default: ok })), ["safe receiver-status-added POST webhook w response DEFAULT"]],
     ["default instead of a failure, with a body", hook(answers({ 200: ok, 410: said200(object({ a: string })) })), hook(answers({ 200: ok, default: said200(object({ a: string }, { required: ["a"] })) })), ["breaking property-became-required POST webhook w response 410 application/json a", "safe receiver-status-added POST webhook w response DEFAULT"]],
+    ["one failure instead of all, and default is new", hook(answers({ 200: ok, "4XX": ok })), hook(answers({ 200: ok, 410: asks, default: ok })), ["breaking receiver-header-required POST webhook w response 410 header r", "safe receiver-status-added POST webhook w response DEFAULT"]],
+    ["one status asks for more than its range", hook(answers({ "2XX": said200(object({ a: string })) })), hook(answers({ "2XX": said200(object({ a: string })), 200: said200(object({ a: string }, { required: ["a"] })) })), ["breaking property-became-required POST webhook w response 200 application/json a"]],
+    ["one failure asks for more than default", hook(answers({ 200: ok, default: ok })), hook(answers({ 200: ok, default: ok, 410: asks })), ["breaking receiver-header-required POST webhook w response 410 header r", "safe receiver-status-added POST webhook w response 410"]],
+    ["a failure isn't described any more, beside default", hook(answers({ 200: ok, 410: ok, default: ok })), hook(answers({ 200: ok, default: ok })), ["risky receiver-status-undescribed POST webhook w response 410"]],
     ["any success instead of default", hook(answers({ default: ok })), hook(answers({ "2XX": ok })), ["risky receiver-status-undescribed POST webhook w response DEFAULT"]],
     ["receivers answer without a body", hook(answers({ 200: said200(string) })), hook(answers({ 200: ok })), ["risky receiver-body-removed POST webhook w response 200"]],
     ["a failure of receivers", hook(answers({ 200: ok, 410: ok })), hook(answers({ 200: ok })), ["risky receiver-status-undescribed POST webhook w response 410"]],

@@ -35,14 +35,14 @@ const USUAL_LAYERS = 64;
 const SPARE_LAYERS = 2_000_000;
 /** Pairs of schemas to look at. To match variants and `allOf` members, each can be compared with every other one.
  * More for a large description: Microsoft Graph (26 MB) needs 300,000. */
-const MIN_STEPS = 200_000;
-const STEPS_PER_CHARACTER = 0.05;
+const MIN_STEPS = 400_000;
+const STEPS_PER_CHARACTER = 0.1;
 /** A pair that was compared before. */
 const CHEAP_STEP = 0.02;
 /** A place that a `$dynamicRef` can lead to. */
 const DYNAMIC_STEP = 1;
 /** A variant of a `oneOf` or `anyOf`: thousands of schemas can share a long list of them. */
-const VARIANT_STEP = 0.1;
+const VARIANT_STEP = 1;
 /** Lengths and counts: a minimum of zero is no limit. */
 const AT_LEAST_ZERO: ReadonlySet<string> = new Set(["minLength", "minItems", "minProperties"]);
 const NULLABILITY: ReadonlySet<string> = new Set(["nullable-added", "nullable-removed"]);
@@ -473,7 +473,9 @@ const TEXT = new Set(["pattern", "format"]);
 
 /** The value of a keyword for the whole schema: what all its layers mean together. */
 function scalar(view: View, key: string): unknown {
-  const values = all(view, key).map((x) => toValue(x.node));
+  const set = view.setting.get(key);
+  if (set === undefined) return undefined; // most keywords of most schemas
+  const values = set.map((x) => toValue(x.node));
   if (values.length < 2) return values[0];
   if (FLAGS.has(key)) return values.includes(true) ? true : values[0];
   const numbers = values.filter((v) => typeof v === "number");
@@ -498,6 +500,7 @@ function valueAt(loc: Located, key: string): unknown {
  * be in another order; then ones of the same `group`, in order; then the rest, in order.
  */
 function pairUp<T>(b: readonly T[], a: readonly T[], key: (x: T) => string | undefined, group: (x: T) => string = () => ""): { pairs: [T, T][]; removed: T[]; added: T[] } {
+  if (b.length === 0 || a.length === 0) return { pairs: [], removed: [...b], added: [...a] };
   if (b.length === 1 && a.length === 1) return { pairs: [[b[0] as T, a[0] as T]], removed: [], added: [] };
   const pairs: [T, T][] = [];
   let removed = [...b];
@@ -526,8 +529,9 @@ function pairUp<T>(b: readonly T[], a: readonly T[], key: (x: T) => string | und
 
 /** The layer whose value for `key` the other version doesn't have; otherwise the first that sets it. */
 function changedLayer(view: View, other: View, key: string): Located | undefined {
-  const there = new Set(all(other, key).map((x) => json(toValue(x.node))));
   const here = all(view, key);
+  if (here.length < 2) return here[0]?.layer;
+  const there = new Set(all(other, key).map((x) => json(toValue(x.node))));
   return (here.find((x) => !there.has(json(toValue(x.node)))) ?? here[0])?.layer;
 }
 
@@ -601,6 +605,15 @@ function namesIn(type: Node): readonly string[] {
   return names;
 }
 
+const enumValues = new WeakMap<Node, readonly string[]>();
+
+/** The values of an `enum`, as JSON text. */
+function valuesIn(list: ArrayNode): readonly string[] {
+  let values = enumValues.get(list);
+  if (values === undefined) enumValues.set(list, (values = list.items.map((i) => json(toValue(i)))));
+  return values;
+}
+
 function combineTypes(view: View): Types {
   let types: Set<string> | undefined;
   for (const { node: t } of all(view, "type")) {
@@ -657,7 +670,7 @@ function ambiguous(types: ReadonlySet<string>, before: Located, after: Located):
 
 /** JSON text that is the same whatever order an object's keys are written in. */
 export const json = (v: unknown) =>
-  JSON.stringify(v, (_key, x: unknown) =>
+  typeof v !== "object" || v === null ? JSON.stringify(v) : JSON.stringify(v, (_key, x: unknown) =>
     typeof x === "object" && x !== null && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x,
   );
 
@@ -1061,7 +1074,8 @@ export class SchemaDiffer {
       // All of its values are also values of the schema that is still there, or was there before
       const { types } = this.typesWithVariants(graph, variant);
       const size = (v: View) => { const f = first(v, "format"); return f === undefined ? undefined : toValue(f.node); };
-      const fits = size(kept) === undefined || size(kept) === size(variant) || numberRange(types, typesOf(kept).types, size(variant), size(kept)) === "number-format-widened";
+      // Every integer is a `double` too
+      const fits = size(kept) === undefined || size(kept) === size(variant) || ["same", "number-format-widened"].includes(numberRange(types, typesOf(kept).types, size(variant), size(kept)) ?? "") || (size(kept) === "double" && types?.has("number") === false);
       if (variant.lost === undefined && types !== undefined && types.size > 0 && fits && allCovered(types, wholeOf(kept))) continue;
       const name = refName(refOf(x.raw) ?? `#${x.i}`) ?? `variant ${x.i + 1}`;
       out.push(
@@ -1075,7 +1089,7 @@ export class SchemaDiffer {
     const lost = accepted === undefined ? refused : new Set(shared(refused, new Set([...accepted, ...(bn ? ["null"] : [])])));
     if (lost.size > 0) out.push(ambiguous(lost, b, list.loc));
     const an = this.typesWithVariants(this.after, av).nullable;
-    if (!bn && an) out.push({ kind: "nullable-added", path: [], detail: "can now be null", before: b, after: a });
+    if (!bn && an && !refused.has("null")) out.push({ kind: "nullable-added", path: [], detail: "can now be null", before: b, after: a });
     if (bn && !an) out.push({ kind: "nullable-removed", path: [], detail: "can no longer be null", before: b, after: a });
     children.push(wrapped ? { prefix: [], b, a: match.loc, ignore: NULLABILITY } : { prefix: [], b: match.loc, a, ignore: NULLABILITY });
     return true;
@@ -1170,7 +1184,7 @@ export class SchemaDiffer {
       }
       if (bt.types !== undefined && at.types !== undefined) {
         const key = (v: View) => ["nullable", "x-nullable"].find((k) => first(v, k) !== undefined) ?? "type";
-        if (!bt.nullable && at.nullable) add("nullable-added", "can now be null", key(av));
+        if (!bt.nullable && at.nullable && !this.refused(this.after, av).has("null")) add("nullable-added", "can now be null", key(av));
         else if (bt.nullable && !at.nullable) add("nullable-removed", "can no longer be null", key(bv));
       }
     }
@@ -1186,11 +1200,12 @@ export class SchemaDiffer {
 
     // Enums (3.1 `const` is a one-value enum)
     const enumOf = (v: View): string[] | undefined => {
-      const lists = all(v, "enum").flatMap(({ node }) => (node.kind === "array" ? [node.items.map((i) => json(toValue(i)))] : []));
+      const lists = all(v, "enum").flatMap(({ node }) => (node.kind === "array" ? [valuesIn(node)] : []));
+      for (const values of lists) this.step(values.length * CHEAP_STEP); // thousands of schemas can share a long list
       // Only null
-      for (const { node } of all(v, "type")) if (JSON.stringify(toValue(node)).replace(/^\[(.*)\]$/, "$1") === '"null"') lists.push(["null"]);
+      for (const { node } of all(v, "type")) if (namesIn(node).length === 1 && namesIn(node)[0] === "null") lists.push(["null"]);
       for (const { node } of all(v, "const")) lists.push([json(toValue(node))]);
-      return lists.length === 0 ? undefined : lists.reduce((x, y) => x.filter((value) => y.includes(value)));
+      return lists.length === 0 ? undefined : [...lists.reduce((x, y) => { const both = new Set(y); return x.filter((value) => both.has(value)); })];
     };
     // true and false are all there is, so a list of both says nothing
     const allBooleans = (values: readonly string[], v: View, { types, nullable }: Types) =>
@@ -1522,16 +1537,26 @@ function matchVariants<T extends Variant>(bl: readonly T[], al: readonly T[], sa
       else others.add(y);
     }
     const taken = new Set<T>();
+    /** What was compared without success. Thousands of variants can be the same, and there are only fewer others later. */
+    const alone = new Set<string>();
     removed = removed.filter((x) => {
-      const others = named.get(name(x) ?? "");
-      if (others === undefined || name(x) === undefined) return true;
+      const k = name(x);
+      const others = k === undefined ? undefined : named.get(k);
+      if (others === undefined || others.size === 0) return true;
+      const own = `${k} ${x.loc.doc.uri} ${textOf(x.loc.node)}`;
+      if (alone.has(own)) return true;
+      const tried = new Set<string>();
       for (const y of others) {
+        const text = others.size === 1 ? "" : `${y.loc.doc.uri} ${textOf(y.loc.node)}`;
+        if (tried.has(text)) continue;
+        tried.add(text);
         if (!fits(x, y)) continue;
         matched.push([x, y]);
         taken.add(y);
         others.delete(y);
         return false;
       }
+      alone.add(own);
       return true;
     });
     added = added.filter((y) => !taken.has(y));
