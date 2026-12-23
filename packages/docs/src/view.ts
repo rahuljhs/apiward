@@ -3,7 +3,7 @@ import type { DocsEntry, DocsMedia, DocsOperation, DocsOverview, DocsParameter, 
 import { h } from "./dom.ts";
 import { parseMarkdown, safeLink, type Block, type Inline } from "./markdown.ts";
 import { PAGE, plain, slugOf, type OwnPage } from "./pages.ts";
-import { MockPanel, type Page } from "./mock-panel.ts";
+import { MockPanel, PARTS, type Page, type Part } from "./mock-panel.ts";
 import type { DocumentedApi, MockedApi } from "./session.ts";
 import type { DocsSource } from "./source.ts";
 import { DOCS_CSS } from "./styles.ts";
@@ -13,6 +13,8 @@ export interface DocsPage extends Pick<Page, "show" | "fixes" | "command"> {
   opened?(operation: string | undefined, api: string): void;
   /** An address for an operation, if the page has one. */
   href?(operation: string | undefined, api: string): string;
+  /** How operations are shown at first. A reader can change it, and that is remembered. */
+  readonly layout?: Layout;
   /** Leave out the form. */
   readonly withoutTry?: boolean;
   /** Pages of the team, below the overview. Their names start with `PAGE` where an operation is opened. */
@@ -22,6 +24,11 @@ export interface DocsPage extends Pick<Page, "show" | "fixes" | "command"> {
   /** What to say when there is nothing to show. */
   readonly nothing?: string;
 }
+
+/** Documentation with a form next to it, or the request and its answer first, as in an API client. */
+export type Layout = "docs" | "client";
+const LAYOUTS: Readonly<Record<Layout, readonly [string, string]>> = { docs: ["Docs", "The documentation, with a form next to it"], client: ["Client", "The request on top and its answer below, as in an API client"] };
+const REMEMBERED = "apiward-docs-layout";
 
 /** More of them are in the list when something more exact is typed. */
 const MOST_HITS = 200;
@@ -59,6 +66,30 @@ export class DocsView {
   private readonly aside = h("aside", { class: "aside", "aria-label": "Try it" });
   private readonly sheet = h("div", { class: "page" }, this.article, this.aside);
 
+  private layout: Layout = "docs";
+  private readonly layouts = (Object.keys(LAYOUTS) as Layout[]).map((layout) => {
+    const button = h("button", { type: "button", title: LAYOUTS[layout][1], "data-layout": layout }, LAYOUTS[layout][0]);
+    button.addEventListener("click", () => {
+      this.arrange(layout);
+      try {
+        localStorage.setItem(REMEMBERED, layout);
+      } catch {
+        // Then it is for this page only
+      }
+      // The overview is the same in both, so that nothing would happen
+      const first = this.overview?.operations.find((o) => !o.webhook);
+      if (layout === "client" && this.aside.hidden && first !== undefined) void this.open(nameOf(first));
+    });
+    return button;
+  });
+  /** The address of the request, and its parts: for the layout of a client. */
+  private readonly verb = h("span", { class: "verb" });
+  private readonly target = h("code", {});
+  private readonly bar = h("div", { class: "bar" }, this.verb, this.target);
+  private readonly tabs = h("div", { class: "tabs", role: "group", "aria-label": "Parts of the request" });
+  /** The operation that the parts belong to. */
+  private parted: string | undefined;
+
   constructor(root: ShadowRoot, source: DocsSource, page: DocsPage = {}) {
     this.source = source;
     this.page = page;
@@ -72,13 +103,26 @@ export class DocsView {
       ...(page.command ? { command: page.command } : {}),
       ...(page.fixes ? { fixes: page.fixes } : {}),
       server: () => this.server,
+      filled: (operation, parts) => this.divide(operation, parts),
+      target: (target) => {
+        this.target.textContent = `${this.server ?? ""}${target}`;
+      },
     });
+    this.sheet.prepend(this.bar, this.tabs);
     this.frame.append(
       h("div", { class: "menu" }, this.menu, this.where, this.toForm),
-      h("nav", { class: "nav", id: "nav", "aria-label": "Operations" }, h("div", { class: "nav-top" }, this.which, this.title, this.search, page.extra ?? false), this.list),
+      h("nav", { class: "nav", id: "nav", "aria-label": "Operations" }, h("div", { class: "nav-top" }, h("div", { class: "nav-title" }, this.which, this.title, page.withoutTry !== true && h("div", { class: "codes layouts", role: "group", "aria-label": "Layout" }, ...this.layouts)), this.search, page.extra ?? false), this.list),
       this.sheet,
     );
     root.append(this.frame);
+    let layout = page.layout;
+    try {
+      const known = localStorage.getItem(REMEMBERED);
+      if (known === "docs" || known === "client") layout = known;
+    } catch {
+      // Some pages can't remember anything
+    }
+    this.arrange(layout ?? "docs");
     if (this.own.length > 0) {
       this.menu.textContent = "☰ Contents";
       for (const name of ["placeholder", "aria-label"]) this.search.setAttribute(name, "Find a page or an operation");
@@ -125,6 +169,34 @@ export class DocsView {
 
   private get own(): readonly OwnPage[] {
     return this.page.pages ?? [];
+  }
+
+  arrange(layout: Layout): void {
+    this.layout = this.page.withoutTry === true ? "docs" : layout;
+    this.frame.classList.toggle("client", this.layout === "client");
+    for (const b of this.layouts) b.setAttribute("aria-pressed", String(b.dataset["layout"] === this.layout));
+  }
+
+  private divide(operation: string, parts: Readonly<Record<Part, number>>): void {
+    const names = (Object.keys(PARTS) as Part[]).filter((p) => parts[p] > 0);
+    const before = this.parted === operation ? this.sheet.dataset["part"] : undefined;
+    this.parted = operation;
+    const method = operation.split(" ", 1)[0] ?? "";
+    this.verb.textContent = method;
+    this.verb.className = `verb ${/^[A-Z]+$/.test(method) ? method : ""}`;
+    const choose = (part: string) => {
+      this.sheet.dataset["part"] = part;
+      for (const b of this.tabs.children) b.setAttribute("aria-pressed", String((b as HTMLElement).dataset["part"] === part));
+    };
+    this.tabs.replaceChildren(
+      ...(["docs", ...names] as const).map((part) => {
+        const button = h("button", { type: "button", "data-part": part }, part === "docs" ? "Docs" : PARTS[part], part !== "docs" && part !== "body" && h("span", { class: "muted" }, ` ${parts[part]}`));
+        button.addEventListener("click", () => choose(part));
+        return button;
+      }),
+    );
+    // First what has to be filled in most often
+    choose(before === "docs" || names.some((p) => p === before) ? (before as string) : (["body", "params", "auth", "headers"] as const).find((p) => parts[p] > 0) ?? "docs");
   }
 
   /** A page that was on its way. The list stays as the reader has it. */

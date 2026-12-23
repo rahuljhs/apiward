@@ -13,6 +13,8 @@ export interface DocsOptions {
   theme?: "light" | "dark" | "auto";
   /** The operation to open, such as "GET /pets/{petId}". */
   operation?: string;
+  /** `client` shows the request on top and its answer below, as API clients do. Readers can switch, and their choice is remembered. */
+  layout?: "docs" | "client";
   /** `false` leaves out the form that tries an operation. */
   tryIt?: boolean;
 }
@@ -28,6 +30,7 @@ export interface ApiwardDocsElement extends HTMLElement {
   operation: string | null;
   pages: readonly DocsOwnPage[];
   page: string | null;
+  layout: "docs" | "client";
   tryIt: boolean;
 }
 

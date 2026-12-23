@@ -163,6 +163,19 @@ In these pages, an address starts from the file that it is in:
 
 HTML in Markdown appears as text. List only pages that you trust, because their pictures are loaded.
 
+## Two layouts
+
+Readers choose above the list how an operation is shown:
+
+- **Docs**: the documentation, with a form next to it.
+- **Client**: the request on top, its parameters, authorization, headers and body behind tabs, and the answer below, as many know it from API clients. The documentation is the first tab.
+
+What was typed stays when they switch, and their browser remembers the choice for your site. To start with the second one:
+
+```html
+<apiward-docs src="openapi.yaml" layout="client"></apiward-docs>
+```
+
 ## Where the overview comes from
 
 The first page is made from the description. To change it, change these parts:
@@ -243,6 +256,7 @@ To publish it on GitHub Pages, set **Settings → Pages** to the branch and fold
 | `pages` | `pages` | [Your own pages](#your-own-pages) in Markdown |
 | `page` | `page` | The one of them to open, as it is in `pages`, or its title if it is a text. It changes like `operation` |
 | `theme` | `theme` | `light`, `dark`, or `auto` for what the system has. Without it, the page's [`color-scheme`](https://developer.mozilla.org/en-US/docs/Web/CSS/color-scheme) decides |
+| `layout` | `layout` | `docs`, or `client` for [the look of an API client](#two-layouts) |
 | `tryIt` | `try-it` | `false` leaves out the form |
 
 | Event | `detail` |

@@ -5,6 +5,11 @@ import { answerWith, type Data, type Turn } from "./data.ts";
 import { h } from "./dom.ts";
 import type { Mistake, MockAsk, MockedApi, MockSent } from "./session.ts";
 
+/** The parts of a request, as API clients divide it. */
+export const PARTS = { params: "Params", auth: "Authorization", headers: "Headers", body: "Body" } as const;
+export type Part = keyof typeof PARTS;
+const partOf = (f: MockField): Part => (f.credential === true ? "auth" : f.in === "header" || f.in === "cookie" ? "headers" : f.in === "formData" ? "body" : "params");
+
 /** What the rest of the page does for the form. */
 export interface Page {
   /** The command that does the same outside of this page. */
@@ -13,9 +18,18 @@ export interface Page {
   show?(place: Mistake): void;
   /** The address of the real API, for a command that calls it. */
   server?(): string | undefined;
+  /** The form of this operation is there, with so many fields in each part. */
+  filled?(operation: string, parts: Readonly<Record<Part, number>>): void;
+  /** The path and query that the fields make now. */
+  target?(target: string): void;
   /** Corrections for what is wrong there. */
   fixes?(place: Mistake): readonly { readonly title: string; apply(): void }[];
 }
+
+const sizeOf = (text: string): string => {
+  const bytes = new TextEncoder().encode(text).length;
+  return bytes < 1000 ? `${bytes} B` : `${(bytes / 1000).toFixed(1)} kB`;
+};
 
 const MOST_SHOWN = 100_000;
 const keyOf = (f: Pick<MockField, "in" | "name">) => `${f.in} ${f.name}`;
@@ -78,7 +92,22 @@ export class MockPanel {
       if (this.wants.value.includes("\n")) this.choose("example");
       void this.send(true);
     });
+    this.inputs.addEventListener("input", () => this.tellTarget());
     this.choose(this.data);
+  }
+
+  private tellTarget(): void {
+    const { current, form, mine } = this;
+    if (current === undefined || form === undefined) return;
+    let path = current.name.slice(current.name.indexOf(" ") + 1);
+    const query: string[] = [];
+    for (const f of form.fields) {
+      const value = mine.get(keyOf(f)) ?? f.value;
+      if (value === "") continue;
+      if (f.in === "path") path = path.replaceAll(`{${f.name}}`, () => encodeURIComponent(value));
+      else if (f.in === "query") query.push(`${encodeURIComponent(f.name)}=${encodeURIComponent(value)}`);
+    }
+    this.page.target?.(`${path}${query.length > 0 ? `?${query.join("&")}` : ""}`);
   }
 
   private choose(data: Data): void {
@@ -142,6 +171,10 @@ export class MockPanel {
       this.renderInputs(form);
       this.renderWants(form);
     }
+    const parts = { params: 0, auth: 0, headers: 0, body: form.bodies.length > 0 ? 1 : 0 };
+    for (const f of form.fields) parts[partOf(f)]++;
+    this.page.filled?.(current.name, parts);
+    this.tellTarget();
     if (this.sent) await this.send();
   }
 
@@ -160,7 +193,7 @@ export class MockPanel {
       keep(keyOf(f), input, f.value);
       return h(
         "div",
-        { class: "mock-field", ...(f.about !== undefined ? { title: f.about } : {}) },
+        { class: "mock-field", "data-part": partOf(f), ...(f.about !== undefined ? { title: f.about } : {}) },
         h("label", { for: input.id }, h("span", { class: "mono" }, f.name), f.required && h("span", { class: "req", title: "Required" }, " *"), h("span", { class: "muted small" }, ` ${f.credential === true ? "credentials" : f.in}`)),
         input,
       );
@@ -178,7 +211,7 @@ export class MockPanel {
       fill();
       type.addEventListener("change", fill);
       text.addEventListener("input", () => mine.set(`body ${type.value}`, text.value));
-      rows.push(h("div", { class: "mock-body" }, h("div", { class: "flex" }, h("span", {}, "Body"), type), text));
+      rows.push(h("div", { class: "mock-body", "data-part": "body" }, h("div", { class: "flex" }, h("span", {}, "Body"), type), text));
     }
     this.inputs.replaceChildren(...rows);
     if (focused !== undefined) this.inputs.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
@@ -248,7 +281,7 @@ export class MockPanel {
     const shown = h("pre", { class: "mock-answer", tabindex: "0", "aria-label": "Response body" }, body.length > MOST_SHOWN ? `${body.slice(0, MOST_SHOWN)}\n… (${body.length - MOST_SHOWN} more characters)` : body);
     const headerRows = Object.entries(headers).map(([k, v]) => h("div", {}, h("span", { class: "muted" }, `${k}: `), v));
     this.result.replaceChildren(
-      h("div", { class: "mock-line" }, h("span", { class: `badge ${status < 300 ? "b-ok" : status < 400 ? "b-info" : status < 500 ? "b-warn" : "b-err"}` }, String(status)), h("code", {}, `${method} ${url.length > 300 ? `${url.slice(0, 300)}…` : url}`), h("time", { class: "muted small" }, new Date().toLocaleTimeString())),
+      h("div", { class: "mock-line" }, h("span", { class: `badge ${status < 300 ? "b-ok" : status < 400 ? "b-info" : status < 500 ? "b-warn" : "b-err"}` }, String(status)), h("code", {}, `${method} ${url.length > 300 ? `${url.slice(0, 300)}…` : url}`), h("span", { class: "muted small size" }, sizeOf(body)), h("time", { class: "muted small" }, new Date().toLocaleTimeString())),
       // Without a mistake, it is Apiward that can't make data
       ...(wrong && mistake !== undefined ? [h("p", { class: "mock-reason" }, h("strong", {}, "The description has a mistake, so there is no answer."))] : []),
       ...(reason !== undefined ? [h("p", { class: "mock-reason" }, `${reason.charAt(0).toUpperCase()}${reason.slice(1)}${issues.length > 0 ? ":" : "."}`)] : []),

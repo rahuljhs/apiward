@@ -21,7 +21,7 @@ async function load(uri: string): Promise<string> {
 }
 
 export class ApiwardDocs extends Base implements ApiwardDocsElement {
-  static readonly observedAttributes = ["src", "operation", "pages", "page", "try-it"];
+  static readonly observedAttributes = ["src", "operation", "pages", "page", "layout", "try-it"];
   private view: DocsView | undefined;
   private given: string | object | undefined;
   private own: readonly DocsOwnPage[] | undefined;
@@ -32,7 +32,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
 
   connectedCallback(): void {
     // What was set before this script was there hides the setters
-    for (const name of ["src", "spec", "theme", "operation", "pages", "page", "tryIt"] as const) {
+    for (const name of ["src", "spec", "theme", "operation", "pages", "page", "layout", "tryIt"] as const) {
       if (!Object.hasOwn(this, name)) continue;
       const value: unknown = this[name];
       delete (this as Partial<ApiwardDocs>)[name];
@@ -43,6 +43,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
 
   attributeChangedCallback(name: string, before: string | null, now: string | null): void {
     if (before === now || this.telling) return;
+    if (name === "layout") return this.view?.arrange(this.layout);
     if (name === "pages") this.own = undefined;
     const opens = name === "operation" || name === "page";
     // Only one of them is open: the last one that was set
@@ -108,6 +109,12 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
   set page(value: string | null) {
     this.put("page", value);
   }
+  get layout(): "docs" | "client" {
+    return this.getAttribute("layout") === "client" ? "client" : "docs";
+  }
+  set layout(value: "docs" | "client") {
+    this.put("layout", value);
+  }
   get tryIt(): boolean {
     return this.getAttribute("try-it") !== "false";
   }
@@ -166,6 +173,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     root.replaceChildren();
     return (this.view = new DocsView(root, sourceOf(session), {
       withoutTry: !this.tryIt,
+      layout: this.layout,
       pages,
       opened: (open) => {
         this.tellWhat(open);
@@ -238,6 +246,7 @@ if (globalThis.customElements !== undefined && customElements.get(TAG) === undef
 export function renderDocs(target: Element, options: DocsOptions): ApiwardDocsElement {
   const docs = document.createElement(TAG) as unknown as ApiwardDocsElement;
   if (options.theme !== undefined) docs.theme = options.theme;
+  if (options.layout !== undefined) docs.layout = options.layout;
   if (options.tryIt !== undefined) docs.tryIt = options.tryIt;
   if (options.pages !== undefined) docs.pages = options.pages;
   if (options.page !== undefined) docs.page = options.page;
