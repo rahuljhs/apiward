@@ -173,7 +173,7 @@ See [ADR 0007](adr/0007-format-packs.md).
 
 ### 4.10 Contract-aware mocking
 
-See [ADR 0008](adr/0008-contract-aware-mocking.md). `apiward mock` ([guide](mock.md)) has FR-MOCK-1 to FR-MOCK-8. The playground answers requests that are made in its Mock tab, without a Service Worker, so other pages can't call it (FR-MOCK-12). The rest is planned.
+See [ADR 0008](adr/0008-contract-aware-mocking.md). `apiward mock` ([guide](mock.md)) has FR-MOCK-1 to FR-MOCK-8 and FR-MOCK-15. The playground answers requests that are made in its Mock tab, without a Service Worker, so other pages can't call it (FR-MOCK-12). The rest is planned.
 
 | ID | Requirement | Pri |
 |---|---|---|
@@ -191,6 +191,7 @@ See [ADR 0008](adr/0008-contract-aware-mocking.md). `apiward mock` ([guide](mock
 | FR-MOCK-12 | In-browser mocks in the web app via a Service Worker. | L |
 | FR-MOCK-13 | Format packs can provide an optional `mock` capability: GraphQL (resolvers with generated data), AsyncAPI (publish example messages). | L |
 | FR-MOCK-14 | Stateful mocks (resources created by `POST` can be read back). | L |
+| FR-MOCK-15 | A mock service takes descriptions over HTTP and serves each one at an address of its own: token for changes, a process and limits for each description, expiry. | L |
 
 ---
 

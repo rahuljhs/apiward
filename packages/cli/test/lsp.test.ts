@@ -258,7 +258,7 @@ test("closing a file while it is being checked leaves nothing behind", async () 
   const server = new Server((m) => sent.push(m), 0);
   const last = () => (sent.filter((m) => m.method === "textDocument/publishDiagnostics" && (m.params as any).uri === spec).at(-1)?.params as any)?.diagnostics ?? [];
   const finished = () => sent.some((m) => ((m.params as any)?.diagnostics?.length ?? 0) > 0);
-  const limit = Date.now() + 30_000;
+  const limit = Date.now() + 120_000; // Windows in CI needs 25 seconds, and this is not about speed
   // Close later and later, at every stage of a check, until one finishes before the close
   for (let turns = 0; !finished(); turns = Math.ceil(turns * 1.1) + 1) {
     assert.ok(Date.now() < limit, "no check finished");
