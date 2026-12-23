@@ -9,61 +9,27 @@ the fix probably goes.
 
 ## Open
 
-All of these were found on 2026-12-23, by making known changes to small
-descriptions and running `apiward diff` on them. Most important first.
-
-### `apiward diff` misses breaking changes (OpenAPI)
-
-It ends with "No breaking changes" and exit code 0 for each of these:
-
-- **Typed maps.** `additionalProperties` that goes from missing or `true` to a
-  schema in a request, or from a schema to missing in a response. Only two
-  schemas, or `false` on one side, are compared. Fix: `compareViews` in
-  `diff/schema.ts`; a missing one is like `true`, as for `items`.
-- **Security alternatives with the same scheme.** From
-  `security: [{ o: [r] }, { o: [w] }]` to `[{ o: [r] }]`: clients with only
-  `w` lose access. Changing the order of the two is reported as breaking, which
-  is a false alarm. Fix: `security` in `diff/catalog.ts` keeps only the first
-  requirement for each set of scheme names.
-- **Callbacks.** Removing one, or changing its payload. Nothing in
-  `diff/catalog.ts` reads `callbacks`; they can be compared like webhooks.
-- **Webhook payloads that are removed.** Changes inside a payload are found, but
-  not that `requestBody` is gone. Fix: `operation` in `diff/catalog.ts`.
-- **Servers.** Removing one, or changing its path (`/v1` to `/v2`). Needs a
-  decision on the level, as adding a staging server or moving a host can be fine.
-- **How a parameter is sent.** From `schema` to `content`, from one media type in
-  `content` to another, and `allowReserved` that is removed. Fix: `parameters`
-  in `diff/catalog.ts`.
-- **`$dynamicRef`.** A change in the schema it leads to, if nothing else refers
-  to that schema.
-- **Properties removed from a closed request.** With
-  `additionalProperties: false`, a client that still sends the property is
-  refused, but the change is only "risky" (`optional-property-removed`).
-
-### A `$ref` to an `$anchor` is refused (OpenAPI 3.1 and later)
-
-`$ref: "#n"` with `$anchor: n` in a component is valid JSON Schema 2020-12.
-`apiward check` reports `oas3.1/ref-resolvable`, an error that can't be turned
-off. `apiward diff` can't follow the reference in either version, so it compares
-nothing behind it, says nothing about that, and ends with exit code 0. The same
-silence applies to any `$ref` that is broken in both versions. Fix: how the
-graph resolves references (`assemble.ts`), and `fill` and `lost` in the diff.
-
-### `apiward diff` reports changes that aren't any (OpenAPI)
-
-Each of these is "breaking", although the same values are allowed:
-
-- `minLength: 0` or `minItems: 0` is added to a request
-- `enum: [true, false]` is added to a boolean in a request
-- `type: [string, integer]` becomes `anyOf` with one variant for each type
-- response `200` becomes `2XX` with the same content
-
-Fix: `compareViews` in `diff/schema.ts`, and `responses` in `diff/catalog.ts`.
+- **`apiward diff` doesn't compare the responses of webhooks and callbacks (OpenAPI).**
+  Only the payload is compared. When an API that accepted `200` or `202` from
+  subscribers now wants `204`, nothing is reported. Found on 2026-12-23 while
+  adding callbacks. Fix: `payload` in `diff/catalog.ts`; `responses` there
+  takes everything for output, and here it is input.
+- **A `oneOf` whose variants overlap is taken for all of them (OpenAPI).** From
+  `type: [integer, number]` to `oneOf: [{ type: integer }, { type: number }]` in
+  a request is "safe", although an integer now matches twice and is refused.
+  Found on 2026-12-23 by a test. Rare. Fix: `wrapping` in `diff/schema.ts`.
 
 ## Fixed
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.41.0 | OpenAPI: `apiward diff` missed `additionalProperties` that went from missing or `true` to a schema, or back | Making known changes to small descriptions |
+| 0.41.0 | OpenAPI: `apiward diff` kept only the first of several security requirements with the same scheme, so it missed a removed one, and took another order for a change | Same |
+| 0.41.0 | OpenAPI: `apiward diff` didn't compare callbacks and servers, and missed a webhook payload that was removed | Same |
+| 0.41.0 | OpenAPI: `apiward diff` missed that a parameter moved from `schema` to `content` or to another media type, and that `allowReserved` was removed | Same |
+| 0.41.0 | OpenAPI: `apiward diff` reported a property removed from a request with `additionalProperties: false` as risky; now it is breaking | Same |
+| 0.41.0 | OpenAPI 3.1: a `$ref` to an `$anchor` was refused by `apiward check`, and `apiward diff` said nothing about what it couldn't compare behind it, nor behind a `$dynamicRef` | Same |
+| 0.41.0 | OpenAPI: `apiward diff` reported `minLength: 0`, `minItems: 0`, `enum: [true, false]` on a boolean, a list of types written as `anyOf`, and `200` that became `2XX` as breaking | Same |
 | 0.30.1 | A chain of 1,000 references stopped `apiward check` and `apiward upgrade` ("Maximum call stack size exceeded") | Writing the hostile input test for `kong/circular-schemas` |
 | 0.30.1 | `apiward diff` missed changes behind more than 64 references or `allOf` members, without saying so. Now it compares up to 2,000, and more is an error. `allOf` members that share schemas took exponential time | Testing the fix for long chains of references |
 | 0.30.1 | A few kilobytes of schemas that share others in `oneOf`, `anyOf` or `allOf` kept `check`, `diff` or `upgrade` busy for hours, and a parameter with an array of itself stopped `diff` with "Maximum call stack size exceeded" | Review of the fix for long chains of references |

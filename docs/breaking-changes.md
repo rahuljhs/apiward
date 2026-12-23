@@ -30,10 +30,15 @@ Direction matters. **Requests** may accept more than before, and **responses** m
 | Required property removed | risky | breaking |
 | New enum value | safe | risky |
 | Enum value removed | breaking | safe |
+| Property removed from an object with `additionalProperties: false` | breaking | breaking or risky |
 
-The [reference](reference.md#openapi-breaking-change-kinds-79) lists every kind of change, for OpenAPI and GraphQL.
+**Callbacks and webhooks** are requests that the API sends, so what clients receive is their body. Removing one, or its body, is breaking.
 
-An API can be split into several files. Moving a part to another file, or renaming a file together with the references to it, isn't a change. When a `$ref` no longer leads anywhere, nobody can tell what changed behind it, so that is reported as breaking (`reference-lost`).
+**Servers:** when an address is removed or changed (`/v1` to `/v2`), that is risky and not breaking: the old one can still work, for example with a redirect, and a description can't say that.
+
+The [reference](reference.md#openapi-breaking-change-kinds-88) lists every kind of change, for OpenAPI and GraphQL.
+
+An API can be split into several files. Moving a part to another file, or renaming a file together with the references to it, isn't a change. When a `$ref` no longer leads anywhere, nobody can tell what changed behind it, so that is reported as breaking (`reference-lost`). One that was broken before too is listed once as risky (`reference-unresolved`) when anything in the files changed, because what is behind it wasn't compared. A remote file that isn't loaded is only mentioned when its address changes.
 
 The two versions of the API don't need the same version of OpenAPI. Only what clients send and receive counts, so a Swagger 2.0 file can be compared with the OpenAPI 3 file that replaces it, to see whether the conversion changed the API. ([`apiward upgrade`](upgrading.md) does both.)
 

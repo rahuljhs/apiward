@@ -200,7 +200,7 @@ Found by comparing the project's config with the base revision's. Allowed when t
 |---|---|---|---|---|
 | `api-removed` | breaking | An API was removed from the project | Nothing checks or publishes this contract any more, so its clients can lose every operation at once. | Set `status: retired` on the API and merge that first. Remove it later, when nobody uses it any more. |
 
-## OpenAPI breaking-change kinds (79)
+## OpenAPI breaking-change kinds (88)
 
 Directions: `input` is data clients send (requests), `output` is data clients receive (responses). Inputs may widen but not narrow; outputs may grow but not shrink.
 
@@ -208,6 +208,8 @@ Directions: `input` is data clients send (requests), `output` is data clients re
 |---|---|---|---|---|
 | `additional-properties-allowed` | input: safe, output: risky, both: risky | Additional properties are now allowed | Responses may contain fields clients don't expect. | Tell clients to ignore properties they don't know. List the ones you already send. |
 | `additional-properties-restricted` | input: breaking, output: safe, both: breaking | Additional properties are no longer allowed | Requests with extra fields will be rejected. | Keep accepting properties you don't know, and ignore them. |
+| `callback-added` | safe | A callback was added to an operation | Existing clients are unaffected. |  |
+| `callback-removed` | breaking | A callback was removed from an operation | Clients stop receiving the requests they wait for. | Keep sending it, mark the operation in it `deprecated: true` and tell clients when it stops. |
 | `constraint-changed` | breaking | A validation keyword changed (not, if/then/else, patternProperties, dependentRequired, …) | Values valid before may not be valid now, in either direction. | Keep the old rule, and add a new property or a new version for data that follows the new one. |
 | `constraint-loosened` | input: safe, output: breaking, both: breaking | A validation constraint got looser | Responses may contain values outside the old limits that clients don't handle. | Keep responses within the old limits, or put the larger values in a new property. |
 | `constraint-tightened` | input: breaking, output: safe, both: breaking | A validation constraint got stricter (length, range, items, uniqueItems, multipleOf) | Requests valid before may now be rejected. | Keep accepting what was valid, and adjust it on the server, for example by using the highest value allowed. |
@@ -242,12 +244,16 @@ Directions: `input` is data clients send (requests), `output` is data clients re
 | `pattern-added` | input: breaking, output: safe, both: breaking | A pattern was added | Requests that don't match will be rejected. | Keep accepting other values, and describe the format you prefer. |
 | `pattern-changed` | input: risky, output: risky, both: risky | A pattern changed | Values valid before may not match the new pattern. | Make sure that the new pattern matches everything the old one did, in requests, and nothing more, in responses. |
 | `pattern-removed` | input: safe, output: breaking, both: breaking | A pattern was removed | Responses may contain values the old pattern excluded. | Keep sending values that match the old pattern, or put the new ones in a new property. |
+| `payload-added` | safe | A webhook or callback has a payload now | Existing subscribers can ignore it. |  |
+| `payload-removed` | breaking | The payload of a webhook or callback was removed | Subscribers get a request without the data they read. | Keep sending the data, and describe its fields as deprecated. |
 | `property-became-not-read-only` | input: risky, output: safe, both: risky | A required property is no longer readOnly | Requests must now send a property clients used to leave out. | Keep it optional in requests, so that clients that don't send it keep working. |
 | `property-became-optional` | input: safe, output: breaking, both: breaking | A property is no longer always present | Clients that expect it in responses may break. | Keep sending it always, with a fallback value when there is none. |
 | `property-became-read-only` | input: risky, output: safe, both: risky | A property became readOnly | Clients that send it will have it ignored or rejected. | Keep accepting it in requests and ignore the value, instead of rejecting the request. |
 | `property-became-required` | input: breaking, output: safe, both: breaking | A property became required | Requests that omit it will be rejected. | Keep it optional, and document the value used without it as its `default`. |
 | `property-became-write-only` | input: safe, output: breaking, both: breaking | A property became writeOnly | Responses no longer include it. | Keep returning it. If it is secret, announce that it goes away, or return it masked. |
+| `property-no-longer-accepted` | input: breaking, output: safe, both: breaking | A property was removed from a request that allows no others | Requests that still have it will be rejected. | Keep it and mark it `deprecated: true`, even if the server ignores it. Or allow additional properties. |
 | `reference-lost` | breaking | A `$ref` no longer leads anywhere | Nothing describes this part of the API any more, so changes in it can't be found. | Correct the `$ref`, or restore the file or definition it leads to. `apiward check` suggests similar names. For a remote file, turn on remote references. |
+| `reference-unresolved` | risky | A `$ref` can't be followed in either version | What is behind it wasn't compared, so changes there would be missed. | Correct the `$ref`, or add what it leads to. `apiward check` suggests similar names. From then on, changes behind it are found. |
 | `request-body-added` | safe | An optional request body was added | Existing requests remain valid. |  |
 | `request-body-became-optional` | safe | The request body became optional | Existing requests remain valid. |  |
 | `request-body-became-required` | breaking | The request body became required | Requests without a body will be rejected. | Keep `required: false`, and document what happens without a body. |
@@ -257,9 +263,10 @@ Directions: `input` is data clients send (requests), `output` is data clients re
 | `request-parameter-became-optional` | safe | A request parameter became optional | Existing requests remain valid. |  |
 | `request-parameter-became-required` | breaking | A request parameter became required | Requests that omit it will be rejected. | Keep it optional, and document the value used without it as its `default`. |
 | `request-parameter-deprecated` | safe | A request parameter was marked deprecated | Nothing breaks yet. |  |
+| `request-parameter-encoding-changed` | risky | A query parameter no longer takes reserved characters as they are (allowReserved) | Clients that don't encode characters such as & and + send another value than they mean. | Keep `allowReserved: true`, and accept encoded characters as well. |
 | `request-parameter-removed` | risky | A request parameter was removed | Clients that still send it may see it ignored or rejected. | Mark it `deprecated: true` and keep accepting it, even if the server ignores it. |
 | `request-parameter-required-added` | breaking | A required request parameter was added | Existing requests don't send it and will be rejected. | Add it as optional, and let the server choose a value when it is missing. |
-| `request-parameter-style-changed` | breaking | The way a parameter's value is written changed (style, explode or collectionFormat) | Clients write it the old way, so the server reads the list or object wrongly or rejects it. | Keep accepting the old way to write it, or add a parameter with a new name that uses the new one. |
+| `request-parameter-style-changed` | breaking | The way a parameter's value is written changed (style, explode, collectionFormat or content) | Clients write it the old way, so the server reads the list or object wrongly or rejects it. | Keep accepting the old way to write it, or add a parameter with a new name that uses the new one. |
 | `required-property-added` | input: breaking, output: safe, both: breaking | A required property was added | Existing requests don't send it and will be rejected. | Add it as optional, and let the server choose a value when it is missing. |
 | `required-property-removed` | input: risky, output: breaking, both: breaking | A required property was removed | Clients reading it from responses break. | Keep it and mark it `deprecated: true`. Remove it in a new major version. |
 | `response-header-added` | safe | A response header was added | Existing clients ignore unknown headers. |  |
@@ -278,6 +285,8 @@ Directions: `input` is data clients send (requests), `output` is data clients re
 | `security-scheme-url-changed` | risky | A security scheme's OAuth or OpenID Connect URL changed | Clients with the old URL configured fetch tokens from the wrong place. | Keep the old address working, for example with a redirect, until clients have been updated. |
 | `security-scopes-added` | breaking | A security requirement needs more scopes | Existing tokens without the new scopes will be rejected. | Accept tokens with the old scopes too, until clients have asked for the new ones. |
 | `security-scopes-reduced` | safe | A security requirement needs fewer scopes | Existing tokens still have every scope required. |  |
+| `server-added` | safe | The address of a server was added | Existing clients keep using the one they know. |  |
+| `server-removed` | risky | The address of a server was removed or changed | Clients that have the address, or were generated with it, can't reach the API there. | Keep the old address working, for example with a redirect, and list both until clients have moved. |
 | `type-changed` | breaking | A schema's type changed | Values of the old type are no longer valid, and clients receive a different type. | Keep the property as it is, add a new one with the new type, and mark the old one `deprecated: true`. |
 | `type-narrowed` | input: breaking, output: safe, both: breaking | A schema accepts fewer types | Requests may send a type that's no longer accepted; responses only get stricter. | Keep accepting the old types, and convert them on the server. |
 | `type-widened` | input: safe, output: breaking, both: breaking | A schema allows more types | Responses may now contain a type clients don't handle; requests only get more lenient. | Keep sending the old type, and put the new kind of value in a new property. |
