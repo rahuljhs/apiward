@@ -232,8 +232,8 @@
     },
     "linesOfText": 114,
     "diff": [
-      "235d2876f80f: 41 breaking, 5 risky, 41 safe",
-      "bae45f766d30: 46 breaking, 19 risky, 72 safe"
+      "235d2876f80f: 41 breaking, 6 risky, 42 safe",
+      "bae45f766d30: 47 breaking, 20 risky, 74 safe"
     ]
   },
   "netbox": {

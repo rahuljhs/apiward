@@ -101,7 +101,7 @@ export class Schemas {
     let v = this.compiled.get(key);
     if (v === undefined) {
       const { dialect, retrieve } = this.source;
-      this.compiled.set(key, (v = compileSchema({ $ref }, { dialect, baseUri: "apiward:values", retrieve, assertFormats })));
+      this.compiled.set(key, (v = compileSchema({ $ref }, { dialect, baseUri: "apiward:values", retrieve, assertFormats, anchor: (uri, name) => this.source.resolve(uri, `#${name}`)?.pointer })));
     }
     return v;
   }

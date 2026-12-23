@@ -47,6 +47,13 @@ describe("comparing a backend with its gateway", () => {
     assert.deepEqual([back.gatewayPrefix, back.shared, back.lost, back.kinds], ["/api/v1", 1, [], []]);
   });
 
+  it("leaves out what the API sends itself", async () => {
+    const callback = (schema: string) => `      callbacks: { done: { "{$request.body#/url}": { post: { ${schema} } } } }\n`;
+    const body = (required: string) => `requestBody: { content: { application/json: { schema: { type: object, required: [${required}], properties: { a: { type: string } } } } } }`;
+    const gateway = api(op("/a", callback(body("a"))), OK);
+    for (const backend of [op("/a", callback("summary: S")), op("/a", callback(body(""))), op("/a")]) assert.deepEqual((await compare(api(backend, OK), gateway)).kinds, []);
+  });
+
   it("compares only what is below a given prefix, and says what isn't", async () => {
     const gateway = api(op("/shop") + op("/shop/orders") + op("/shopping") + op("/billing/invoices"), OK);
     const r = await compare(api(op("/") + op("/orders"), OK), gateway, { gatewayPrefix: "/shop" });

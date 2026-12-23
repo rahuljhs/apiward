@@ -31,13 +31,24 @@ export const OPENAPI_CHANGE_KINDS: readonly ChangeKind[] = [
   k("operation-id-changed", "risky", "An operationId changed", "Generated SDKs name methods after operationIds; regenerating renames them."),
   k("path-parameter-renamed", "safe", "A path parameter was renamed (same position)", "The URL clients send is unchanged."),
 
+  k("deprecated-callback-removed", "risky", "A deprecated callback was removed from an operation", "Clients were warned, but any that still wait for its requests won't get them."),
+  k("callback-removed", "breaking", "A callback was removed from an operation", "Clients stop receiving the requests they wait for."),
+  k("callback-added", "safe", "A callback was added to an operation", "Existing clients are unaffected."),
+  k("payload-removed", "breaking", "The payload of a webhook or callback was removed", "Subscribers get a request without the data they read."),
+  k("payload-added", "safe", "A webhook or callback has a payload now", "Existing subscribers can ignore it."),
+
+  // Servers
+  k("server-removed", "risky", "The address of a server was removed or changed", "Clients that have the address, or were generated with it, can't reach the API there."),
+  k("server-added", "safe", "The address of a server was added", "Existing clients keep using the one they know."),
+
   // Parameters
   k("request-parameter-required-added", "breaking", "A required request parameter was added", "Existing requests don't send it and will be rejected."),
   k("request-parameter-added", "safe", "An optional request parameter was added", "Existing requests remain valid."),
   k("request-parameter-removed", "risky", "A request parameter was removed", "Clients that still send it may see it ignored or rejected."),
   k("request-parameter-became-required", "breaking", "A request parameter became required", "Requests that omit it will be rejected."),
   k("request-parameter-became-optional", "safe", "A request parameter became optional", "Existing requests remain valid."),
-  k("request-parameter-style-changed", "breaking", "The way a parameter's value is written changed (style, explode or collectionFormat)", "Clients write it the old way, so the server reads the list or object wrongly or rejects it."),
+  k("request-parameter-style-changed", "breaking", "The way a parameter's value is written changed (style, explode, collectionFormat or content)", "Clients write it the old way, so the server reads the list or object wrongly or rejects it."),
+  k("request-parameter-encoding-changed", "risky", "A query parameter no longer takes reserved characters as they are (allowReserved)", "Clients that don't encode characters such as & and + send another value than they mean."),
   k("request-parameter-deprecated", "safe", "A request parameter was marked deprecated", "Nothing breaks yet."),
 
   // Request bodies
@@ -73,6 +84,7 @@ export const OPENAPI_CHANGE_KINDS: readonly ChangeKind[] = [
 
   // Schemas (direction-dependent)
   k("reference-lost", "breaking", "A `$ref` no longer leads anywhere", "Nothing describes this part of the API any more, so changes in it can't be found."),
+  k("reference-unresolved", "risky", "A reference can't be followed", "What is behind it wasn't compared, so changes there would be missed."),
   k("type-changed", "breaking", "A schema's type changed", "Values of the old type are no longer valid, and clients receive a different type."),
   k("type-narrowed", IN_BREAKS, "A schema accepts fewer types", "Requests may send a type that's no longer accepted; responses only get stricter."),
   k("type-widened", OUT_BREAKS, "A schema allows more types", "Responses may now contain a type clients don't handle; requests only get more lenient."),
@@ -84,6 +96,7 @@ export const OPENAPI_CHANGE_KINDS: readonly ChangeKind[] = [
   k("enum-removed", OUT_BREAKS, "A value is no longer restricted to an enum", "Clients may receive values outside the old list."),
   k("required-property-removed", { input: "risky", output: "breaking", both: "breaking" }, "A required property was removed", "Clients reading it from responses break."),
   k("optional-property-removed", { input: "risky", output: "risky", both: "risky" }, "An optional property was removed", "Clients reading it may break; clients sending it may see it ignored or rejected."),
+  k("property-no-longer-accepted", IN_BREAKS, "A property was removed from a request that allows no others", "Requests that still have it will be rejected."),
   k("deprecated-property-removed", "risky", "A deprecated property was removed", "Clients were warned, but any that still use it will break."),
   k("required-property-added", IN_BREAKS, "A required property was added", "Existing requests don't send it and will be rejected."),
   k("optional-property-added", "safe", "An optional property was added", "Existing requests remain valid; clients ignore unknown response fields."),
