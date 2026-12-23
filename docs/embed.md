@@ -27,7 +27,7 @@ All you need is a page and a description. Save this as `index.html` in a new fol
       body { margin: 0; }
       apiward-docs { height: 100vh; }
     </style>
-    <script type="module" src="https://cdn.jsdelivr.net/npm/apiward@0.40/docs/apiward-docs.js"></script>
+    <script type="module" src="https://cdn.jsdelivr.net/npm/apiward@0.41/docs/apiward-docs.js"></script>
   </head>
   <body>
     <apiward-docs src="openapi.yaml"></apiward-docs>
@@ -56,14 +56,14 @@ Open <http://127.0.0.1:8123/>, choose **Place an order** and press **Send**: the
 ## An HTML page
 
 ```html
-<script type="module" src="https://cdn.jsdelivr.net/npm/apiward@0.40/docs/apiward-docs.js"></script>
+<script type="module" src="https://cdn.jsdelivr.net/npm/apiward@0.41/docs/apiward-docs.js"></script>
 
 <apiward-docs src="/openapi.yaml"></apiward-docs>
 ```
 
 `src` is the address of your description. Files that it refers to are loaded too. If it is on another server, that server must allow your page to read it (CORS).
 
-`@0.40` follows corrections of this version. To decide about each update yourself, name an exact version, such as `@0.40.0`. Or serve the file from your own site: it is `docs/apiward-docs.js` in the [npm package](https://www.npmjs.com/package/apiward), and needs nothing else.
+`@0.41` follows corrections of this version. To decide about each update yourself, name an exact version, such as `@0.41.0`. Or serve the file from your own site: it is `docs/apiward-docs.js` in the [npm package](https://www.npmjs.com/package/apiward), and needs nothing else.
 
 ## An app
 
@@ -278,7 +278,7 @@ This is a whole site, where each operation has an address of its own. Put it nex
     <meta name="viewport" content="width=device-width">
     <title>Orders API</title>
     <style>:root { color-scheme: light dark } body { margin: 0 }</style>
-    <script type="module" src="https://cdn.jsdelivr.net/npm/apiward@0.40/docs/apiward-docs.js"></script>
+    <script type="module" src="https://cdn.jsdelivr.net/npm/apiward@0.41/docs/apiward-docs.js"></script>
   </head>
   <body>
     <apiward-docs src="openapi.yaml"></apiward-docs>

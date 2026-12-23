@@ -148,7 +148,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: rahuljhs/apiward/action@v0.40
+      - uses: rahuljhs/apiward/action@v0.41
 ```
 
 It runs both checks and writes one comment, as on this [example pull request](https://github.com/rahuljhs/apiward-demo/pull/1). For GitLab and other systems, see [CI](ci.md).
