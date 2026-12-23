@@ -149,6 +149,8 @@ try {
   expect((await evaluate("performance.getEntriesByType('resource').filter(r => /v1|gone/.test(r.name)).length")) === 0, "loads only the version that is shown");
   await evaluate("window.opened = []; addEventListener('apiward-operation', (e) => opened.push([e.detail.api, e.detail.operation, e.detail.page].join('|'))); (d => { d.apis = [{ src: '/versions/coffee-shop/v2/openapi.yaml', name: 'v2' }, { src: '/versions/coffee-shop/v1/openapi.yaml', name: 'v1' }, { src: '/gone.yaml', name: 'v0' }, { spec: { openapi: '3.1.0', info: { title: 'Next', version: '3' }, paths: {} }, name: 'v3' }]; })(document.querySelector('apiward-docs'))");
   await waitFor(`${picker}.value === 'v2'`, "names of its own");
+  const beside = await evaluate<number[]>(`[${root}.querySelector('.named strong'), ${picker}, ${root}.querySelector('.nav')].map((e) => e.getBoundingClientRect()).map((b, i) => [b.top + b.height / 2, b.right][i === 2 ? 1 : 0]).concat(${picker}.getBoundingClientRect().right)`);
+  expect(Math.abs(beside[0]! - beside[1]!) <= 2 && beside[3]! < beside[2]!, "the version is next to the title", beside);
   const choose = (name: string) => evaluate(`(s => { s.focus(); s.value = ${JSON.stringify(name)}; s.dispatchEvent(new Event('change')); })(${picker})`);
   await evaluate(`${root}.querySelector('[data-operation="GET /drinks"]').click()`);
   await waitFor(`${heading} === 'List drinks'`, "an operation of version 2");

@@ -104,12 +104,16 @@ h1:focus-visible { outline: none; }
 .nav { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--panel-2); }
 .nav-top { padding: 12px; display: grid; gap: 8px; }
 .nav-top strong { overflow-wrap: anywhere; }
-.nav-title { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; }
-.nav-top > .select { width: 100%; min-width: 0; text-overflow: ellipsis; }
-.nav-top > .select[hidden] { display: none; }
-.nav-title > strong { margin-right: auto; }
-.nav-title > .theme { flex: none; align-self: center; box-sizing: border-box; display: grid; place-items: center; width: 28px; height: 20px; padding: 0; border-radius: 99px; line-height: 1; }
-.nav-title > .layouts { margin: 0; align-items: center; flex: none; flex-wrap: nowrap; }
+/* The buttons go below the title when there is no room next to it */
+.nav-title { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; }
+.named, .tools { display: flex; gap: 8px; align-items: center; min-width: 0; max-width: 100%; }
+.tools:empty { display: none; }
+.apis { appearance: none; box-sizing: border-box; flex: 0 1 auto; min-width: 44px; max-width: 60%; height: 20px; padding: 0 20px 0 9px; font: 600 11px/1 var(--font); color: var(--text); text-overflow: ellipsis; cursor: pointer; field-sizing: content; border: 1px solid var(--border); border-radius: 99px; background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 11px center / 4px 4px no-repeat, linear-gradient(-45deg, transparent 50%, currentColor 50%) right 7px center / 4px 4px no-repeat, var(--bg); }
+.apis:hover { border-color: var(--accent); }
+.apis option { background: var(--panel); color: var(--text); }
+.apis[hidden] { display: none; }
+.nav-title .theme { flex: none; align-self: center; box-sizing: border-box; display: grid; place-items: center; width: 28px; height: 20px; padding: 0; border-radius: 99px; line-height: 1; }
+.nav-title .layouts { margin: 0; align-items: center; flex: none; flex-wrap: nowrap; }
 .layouts.codes button { box-sizing: border-box; height: 20px; font: 600 11px/1 var(--font); padding: 0 8px; }
 .nav input { width: 100%; font: inherit; font-size: 13px; padding: 5px 9px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); }
 .examples { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
@@ -260,7 +264,8 @@ ${TRY_CSS}
 .client .mock-cli { grid-area: cli; margin: 0; padding: 6px 16px; border-top: 1px solid var(--border); }
 @container (max-width: 700px) {
   .layouts.codes button { height: 32px; padding: 0 12px; }
-  .nav-title > .theme { width: 40px; height: 32px; }
+  .nav-title .theme { width: 40px; height: 32px; }
+  .apis { height: 32px; padding-left: 12px; font-size: 16px; }
   .client .page:not(.wide) { grid-template: "bar send" auto "tabs tabs" auto "note note" auto "main main" auto "data data" auto "wants wants" auto "about about" auto "result result" auto "cli cli" auto / minmax(0, 1fr) auto; align-content: start; }
   .client .page:not(.wide) .article, .client .mock-fields, .client .page .mock-command, .client #mock-result { overflow: visible; }
   .client .page:not(.wide) .split { display: none; }
