@@ -82,6 +82,8 @@ For a new version:
 2. When nobody uses the old one, set it to `status: retired` and merge that.
 3. Then remove it.
 
+Meanwhile, [the documentation in your pages](embed.md#versions-or-several-apis) can show both, for readers to choose.
+
 More: [Breaking changes](breaking-changes.md)
 
 ## 5. Share rules between teams
