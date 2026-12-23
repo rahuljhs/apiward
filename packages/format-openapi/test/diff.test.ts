@@ -645,6 +645,32 @@ it("compares many operations whose variants lead to the same schemas", async () 
   assert.deepEqual([toolErrors, changes.map((c) => c.kind)], [[], ["type-changed"]]);
 });
 
+it("compares hundreds of schemas that extend the same large union", async () => {
+  const api = (description: string) => JSON.stringify({ openapi: "3.1.0", info: { title: "T", version: "1", description }, components: { schemas: { Ev: { oneOf: Array.from({ length: 500 }, (_, i) => ({ type: "object", properties: { kind: { const: `k${i}` } } })) } } },
+    paths: Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`/p${i}`, { get: { responses: { 200: { description: "ok", content: { "application/json": { schema: { title: String(i), type: "object", allOf: [{ $ref: "#/components/schemas/Ev" }] } } } } } } }])) });
+  const of = (text: string) => openapiPack.assemble("file:///a.json", new MemoryHost({ "file:///a.json": text }));
+  const { changes, toolErrors } = diffApis(await of(api("A")), await of(api("B")), openapiPack);
+  assert.deepEqual([changes, toolErrors], [[], []]);
+});
+
+it("reports one change in a large schema for each of thousands of operations, and the same as without sharing", async () => {
+  const api = (type: string, shared: boolean) => {
+    const E = { type: "object", properties: Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`p${i}`, i === 7 ? { type: "object", properties: { deep: { type } } } : { type: "string" }])) };
+    const n = shared ? 2000 : 3;
+    return JSON.stringify({ openapi: "3.1.0", info: { title: "T", version: "1" }, components: { schemas: { E } }, paths: Object.fromEntries(Array.from({ length: n }, (_, i) => [`/p${i}`, { get: { responses: { 200: { description: "ok", content: { "application/json": { schema: shared ? { $ref: "#/components/schemas/E" } : E } } } } } }])) });
+  };
+  const run = async (shared: boolean) => {
+    const of = (type: string) => openapiPack.assemble("file:///a.json", new MemoryHost({ "file:///a.json": api(type, shared) }));
+    const { changes, toolErrors } = diffApis(await of("string"), await of("integer"), openapiPack);
+    assert.deepEqual(toolErrors, []);
+    return changes;
+  };
+  const alone = await run(false);
+  assert.deepEqual(alone.map((c) => c.subject), [0, 1, 2].map((i) => `GET /p${i} response 200 application/json p7/deep`));
+  const changes = await run(true);
+  assert.ok(changes.length > 0 && changes.every((c) => c.kind === "type-changed" && c.class === "breaking"));
+});
+
 it("compares an array with an array of itself, and large unions with an edit in every variant", async () => {
   const kinds = async (before: object, after: object) => {
     const of = (T: object) => openapiPack.assemble("file:///a.json", new MemoryHost({ "file:///a.json": JSON.stringify({ openapi: "3.0.3", info: { title: "T", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "ok", content: { "application/json": { schema: { $ref: "#/components/schemas/T" } } } } } } } }, components: { schemas: { T } } }) }));
@@ -656,8 +682,8 @@ it("compares an array with an array of itself, and large unions with an edit in 
   assert.ok((await kinds({ type: "array" }, self)).length > 0);
   assert.ok((await kinds(self, { type: "array" })).length > 0);
   assert.ok((await kinds({}, self)).length > 0);
-  const union = (extra: object) => ({ oneOf: Array.from({ length: 350 }, (_, i) => ({ type: "object", properties: { kind: { type: "string", enum: [`k${i}`] }, ...extra } })) });
-  assert.equal((await kinds(union({}), union({ x: { type: "string" } }))).length, 350);
+  const union = (extra: object) => ({ oneOf: Array.from({ length: 600 }, (_, i) => ({ type: "object", properties: { kind: { type: "string", enum: [`k${i}`] }, ...extra } })) });
+  assert.equal((await kinds(union({}), union({ x: { type: "string" } }))).length, 600);
 });
 
 /** One operation, with the parts that a test is about. */
@@ -688,6 +714,11 @@ describe("openapi diff: maps and closed objects", () => {
 });
 
 describe("openapi diff: the same, written in another way", () => {
+  const [int32, int64] = [{ type: "integer", format: "int32" }, { type: "integer", format: "int64" }];
+  const three = { openapi: "3.0.3" };
+  const names = (required: string[], more: Spec) => object({ label: string, subject: string }, { ...(required.length > 0 ? { required } : {}), ...more });
+  const named = (required: string[], more: Spec = {}) => small(request(names(required, more)));
+  const said = (required: string[], more: Spec = {}) => small(response(names(required, more)));
   const list = (more: Spec) => ({ type: "array", items: string, ...more });
   table([
     ["minLength 0", small(request(string)), small(request({ type: "string", minLength: 0 })), []],
@@ -701,6 +732,23 @@ describe("openapi diff: the same, written in another way", () => {
     ["types as anyOf", small(request({ type: ["string", "integer"] })), small(request({ anyOf: [string, integer] })), []],
     ["types as oneOf, and back", small(response({ oneOf: [string, integer] })), small(response({ type: ["string", "integer"] })), []],
     ["a oneOf that integers match twice", small(request({ type: ["string", "integer", "number"] })), small(request({ oneOf: [string, integer, { type: "number" }] })), ["breaking constraint-tightened POST /p request application/json"]],
+    ["a oneOf that a kept schema overlaps", small(request(integer)), small(request({ oneOf: [integer, { type: "number" }] })), ["breaking constraint-tightened POST /p request application/json", "safe variant-added POST /p request application/json"]],
+    ["a oneOf without an overlap", small(request(integer)), small(request({ oneOf: [integer, string] })), ["safe variant-added POST /p request application/json"]],
+    ["a oneOf that refused integers before too", small(request({ oneOf: [integer, { type: "number" }], maximum: 5 })), small(request({ oneOf: [integer, { type: "number" }], maximum: 6 })), ["safe constraint-loosened POST /p request application/json"]],
+    ["a wider number beside the old one", small(response(int32)), small(response({ anyOf: [int32, int64] })), ["breaking variant-added POST /p response 200 application/json"]],
+    ["the same number without its size", small(response(int64)), small(response({ anyOf: [int64, integer] })), []],
+    ["an integer beside a double", small(response({ type: "number", format: "double" })), small(response({ anyOf: [{ type: "number", format: "double" }, integer] })), []],
+    ["an integer beside a float", small(response({ type: "number", format: "float" })), small(response({ anyOf: [{ type: "number", format: "float" }, integer] })), ["breaking variant-added POST /p response 200 application/json"]],
+    ["only the smaller number is left", small(request({ anyOf: [int32, int64] })), small(request(int32)), ["breaking variant-removed POST /p request application/json"]],
+    ["a smaller number beside the old one", small(response(int64)), small(response({ anyOf: [int64, int32] })), []],
+    ["null in both variants, and it wasn't allowed before", small(request(string), three), small(request({ oneOf: [{ ...string, nullable: true }, { ...integer, nullable: true }] }), three), ["safe variant-added POST /p request application/json"]],
+    ["null in both variants, and it was allowed before", small(request({ ...string, nullable: true }), three), small(request({ oneOf: [{ ...string, nullable: true }, { ...integer, nullable: true }] }), three), ["breaking constraint-tightened POST /p request application/json", "safe variant-added POST /p request application/json"]],
+    ["one of two names, and one was required", named(["label"]), named([], { anyOf: [{ required: ["subject"] }, { required: ["label"] }] }), ["safe property-became-optional POST /p request application/json label"]],
+    ["one of two names, with their type", named(["label"]), named([], { anyOf: [{ type: "object", required: ["subject"] }, { type: "object", required: ["label"] }] }), ["safe property-became-optional POST /p request application/json label"]],
+    ["one of two names, and none was required", named([]), named([], { anyOf: [{ required: ["subject"] }, { required: ["label"] }] }), ["breaking constraint-tightened POST /p request application/json"]],
+    ["one of two names, and not both", named(["label"]), named([], { oneOf: [{ required: ["subject"] }, { required: ["label"] }] }), ["breaking constraint-tightened POST /p request application/json", "safe property-became-optional POST /p request application/json label"]],
+    ["one of two names, and null isn't allowed any more", named(["label"], { type: ["object", "null"] }), named([], { type: ["object", "null"], anyOf: [{ type: "object", required: ["label"] }] }), ["breaking constraint-tightened POST /p request application/json", "safe property-became-optional POST /p request application/json label"]],
+    ["one of two names in a response, and now always the same", said([], { anyOf: [{ required: ["subject"] }, { required: ["label"] }] }), said(["label"]), ["safe property-became-required POST /p response 200 application/json label"]],
     ["an anyOf with a limit", small(request({ type: ["string", "integer"] })), small(request({ anyOf: [{ type: "string", maxLength: 5 }, integer] })), ["breaking constraint-tightened POST /p request application/json"]],
     ["an anyOf with a limit behind a $ref", small(request({ type: ["string", "integer"] })), small(request({ anyOf: [{ type: "string", $ref: "#/components/schemas/Short" }, integer] }), { components: { schemas: { Short: { maxLength: 5 } } } }), ["breaking constraint-tightened POST /p request application/json"]],
     ["200 as 2XX", small(response(string)), small(response(string, "2XX")), ["safe response-status-added POST /p response 2XX"]],
@@ -739,6 +787,10 @@ describe("openapi diff: callbacks, webhooks and servers", () => {
   const callback = (post: Spec, at = url) => small({ callbacks: { done: { [at]: { post } } } });
   const full = request(object({ a: string }, { required: ["a"] }));
   const hook = (post: Spec) => JSON.stringify({ openapi: "3.1.0", info: { title: "T", version: "1" }, webhooks: { w: { post } } });
+  const ok = { description: "ok" };
+  const asks = { ...ok, headers: { R: { required: true, schema: string } } };
+  const answers = (responses: Spec) => ({ ...full, responses });
+  const said200 = (schema: Spec) => ({ ...ok, content: { "application/json": { schema } } });
   const at = (...urls: string[]) => small({}, { servers: urls.map((u) => ({ url: u })) });
   const own = (servers: string[] | undefined, root: string[]) => small(servers === undefined ? {} : { servers: servers.map((u) => ({ url: u })) }, { servers: root.map((u) => ({ url: u })) });
   const [a, b] = ["https://a.example/v1", "https://b.example/v1"];
@@ -783,6 +835,36 @@ describe("openapi diff: callbacks, webhooks and servers", () => {
     ["a callback is removed, and one of its requests can't be followed", small({ callbacks: { done: { [url]: { post: { ...full, deprecated: true } }, "{$request.body#/b}": { $ref: "https://x.example/i.json" } } } }), small({}), ["breaking callback-removed POST /p callback done"]],
     ["a variable is written out", variable("https://a.example/{v}", { default: "v1", enum: ["v1"] }), at(a), []],
     ["a variable with any value is written out", variable("https://a.example/{v}", { default: "v1" }), at(a), ["risky server-removed server https://a.example/{v}"]],
+    ["another status of receivers", hook(answers({ 200: ok, 202: ok })), hook(answers({ 204: ok })), ["breaking receiver-status-removed POST webhook w response 200", "breaking receiver-status-removed POST webhook w response 202", "safe receiver-status-added POST webhook w response 204"]],
+    ["one more status of receivers", hook(answers({ 200: ok })), hook(answers({ 200: ok, 202: ok })), ["safe receiver-status-added POST webhook w response 202"]],
+    ["any success of receivers", hook(answers({ 200: ok, 202: ok })), hook(answers({ "2XX": ok })), ["safe receiver-status-added POST webhook w response 2XX"]],
+    ["one success of receivers instead of any", hook(answers({ "2XX": ok })), hook(answers({ 200: ok })), ["breaking receiver-status-removed POST webhook w response 2XX"]],
+    ["default instead of a status of receivers", hook(answers({ 200: ok })), hook(answers({ default: ok })), ["safe receiver-status-added POST webhook w response DEFAULT"]],
+    ["a status instead of default", hook(answers({ default: ok })), hook(answers({ 200: ok })), ["breaking receiver-status-removed POST webhook w response DEFAULT"]],
+    ["default instead of a failure", hook(answers({ 200: ok, 410: ok })), hook(answers({ 200: ok, default: ok })), ["safe receiver-status-added POST webhook w response DEFAULT"]],
+    ["default instead of a failure, with a body", hook(answers({ 200: ok, 410: said200(object({ a: string })) })), hook(answers({ 200: ok, default: said200(object({ a: string }, { required: ["a"] })) })), ["breaking property-became-required POST webhook w response 410 application/json a", "safe receiver-status-added POST webhook w response DEFAULT"]],
+    ["one failure instead of all, and default is new", hook(answers({ 200: ok, "4XX": ok })), hook(answers({ 200: ok, 410: asks, default: ok })), ["breaking receiver-header-required POST webhook w response 410 header r", "safe receiver-status-added POST webhook w response DEFAULT"]],
+    ["one status asks for more than its range", hook(answers({ "2XX": said200(object({ a: string })) })), hook(answers({ "2XX": said200(object({ a: string })), 200: said200(object({ a: string }, { required: ["a"] })) })), ["breaking property-became-required POST webhook w response 200 application/json a"]],
+    ["one failure asks for more than default", hook(answers({ 200: ok, default: ok })), hook(answers({ 200: ok, default: ok, 410: asks })), ["breaking receiver-header-required POST webhook w response 410 header r", "safe receiver-status-added POST webhook w response 410"]],
+    ["default is left of the answers", hook(answers({ 200: ok, default: ok })), hook(answers({ default: ok })), []],
+    ["a success beside default", hook(answers({ default: ok })), hook(answers({ 200: ok, default: ok })), ["risky receiver-status-undescribed POST webhook w response DEFAULT"]],
+    ["any success beside default", hook(answers({ default: ok })), hook(answers({ "2XX": ok, default: ok })), []],
+    ["receivers have to answer with a readOnly property", hook(answers({ 200: said200(object({ a: { ...string, readOnly: true } })) })), hook(answers({ 200: said200(object({ a: { ...string, readOnly: true } }, { required: ["a"] })) })), ["breaking property-became-required POST webhook w response 200 application/json a"]],
+    ["a property of an answer isn't writeOnly any more, and is required", hook(answers({ 200: said200(object({ a: { ...string, writeOnly: true } })) })), hook(answers({ 200: said200(object({ a: string }, { required: ["a"] })) })), ["breaking required-property-added POST webhook w response 200 application/json a"]],
+    ["a required property of an answer becomes writeOnly", hook(answers({ 200: said200(object({ a: string }, { required: ["a"] })) })), hook(answers({ 200: said200(object({ a: { ...string, writeOnly: true } }, { required: ["a"] })) })), ["risky required-property-removed POST webhook w response 200 application/json a"]],
+    ["writeOnly properties aren't in an answer", hook(answers({ 200: said200(object({ a: { ...string, writeOnly: true } })) })), hook(answers({ 200: said200(object({ a: { ...string, writeOnly: true } }, { required: ["a"] })) })), []],
+    ["a failure isn't described any more, beside default", hook(answers({ 200: ok, 410: ok, default: ok })), hook(answers({ 200: ok, default: ok })), ["risky receiver-status-undescribed POST webhook w response 410"]],
+    ["any success instead of default", hook(answers({ default: ok })), hook(answers({ "2XX": ok })), ["risky receiver-status-undescribed POST webhook w response DEFAULT"]],
+    ["receivers answer without a body", hook(answers({ 200: said200(string) })), hook(answers({ 200: ok })), ["risky receiver-body-removed POST webhook w response 200"]],
+    ["a failure of receivers", hook(answers({ 200: ok, 410: ok })), hook(answers({ 200: ok })), ["risky receiver-status-undescribed POST webhook w response 410"]],
+    ["nothing about the answers of receivers", hook(answers({ 200: ok })), hook({ ...full }), ["risky receiver-status-undescribed POST webhook w responses"]],
+    ["answers of receivers are described", hook({ ...full }), hook(answers({ 200: ok })), []],
+    ["receivers have to answer with a property", hook(answers({ 200: said200(object({ a: string })) })), hook(answers({ 200: said200(object({ a: string }, { required: ["a"] })) })), ["breaking property-became-required POST webhook w response 200 application/json a"]],
+    ["receivers no longer have to", hook(answers({ 200: said200(object({ a: string }, { required: ["a"] })) })), hook(answers({ 200: said200(object({ a: string })) })), ["safe property-became-optional POST webhook w response 200 application/json a"]],
+    ["receivers answer with a body", hook(answers({ 200: ok })), hook(answers({ 200: said200(string) })), ["risky receiver-body-added POST webhook w response 200"]],
+    ["the headers of receivers", hook(answers({ 200: { ...ok, headers: { A: { schema: string }, B: { schema: string }, C: { required: true, schema: string }, D: { schema: string } } } })), hook(answers({ 200: { ...ok, headers: { A: { required: true, schema: string }, C: { schema: string }, D: { schema: integer }, E: { required: true, schema: string }, F: { schema: string } } } })), ["breaking receiver-header-required POST webhook w response 200 header a", "breaking type-changed POST webhook w response 200 header d", "breaking receiver-header-required POST webhook w response 200 header e", "risky receiver-header-removed POST webhook w response 200 header b", "safe receiver-header-became-optional POST webhook w response 200 header c", "safe receiver-header-added POST webhook w response 200 header f"]],
+    ["the answer to a callback", callback(answers({ 200: ok })), callback(answers({ 204: ok })), ["breaking receiver-status-removed POST /p callback done POST {$request.body#/url} response 200", "safe receiver-status-added POST /p callback done POST {$request.body#/url} response 204"]],
+    ["the answer of receivers is lost", hook(answers({ 200: ok })), hook(answers({ 200: { $ref: "#/no" } })), ["breaking reference-lost POST webhook w response 200"]],
     ["a deprecated callback is removed", callback({ ...full, deprecated: true }), small({}), ["risky deprecated-callback-removed POST /p callback done"]],
     ["a deprecated request of a callback is removed", small({ callbacks: { done: { [url]: { post: full, put: { ...full, deprecated: true } } } } }), callback(full), ["risky deprecated-callback-removed POST /p callback done"]],
     ["a callback whose name starts with x-", small({ callbacks: { "x-done": { [url]: { post: full } } } }), small({}), ["breaking callback-removed POST /p callback x-done"]],
@@ -869,6 +951,7 @@ describe("openapi diff: anchors and references that can't be followed", () => {
   const items = (key: string, n: Spec) => with$({ type: "array", items: { [key]: "#n" } }, { N: { $dynamicAnchor: "n", ...n } });
   const several = (name: string, type: string) => with$({ type: "array", items: { $dynamicRef: "#n" } }, { [name]: { $dynamicAnchor: "n", type }, [`${name}2`]: { $dynamicAnchor: "n", type } });
   const places = (all: Spec) => with$({ type: "array", items: { $dynamicRef: "#n" } }, Object.fromEntries(Object.entries(all).map(([k, s]) => [k, { ...(s as Spec), $dynamicAnchor: "n" }])));
+  const tree$ = ($dynamicRef: string | undefined, more: Spec | true = {}) => with$({ $ref: "#/components/schemas/T" }, { T: { $id: "https://x.example/tree", $dynamicAnchor: "node", type: "object", properties: { c: more === true ? true : { ...($dynamicRef !== undefined ? { $dynamicRef } : {}), ...more } } } });
   const far = (name: string) => object({ x: { $ref: `https://x.example/${name}.json` } });
   const tree = (type: string, more: Spec = {}) => with$({ $ref: "#/components/schemas/Tree" }, { ...more, Tree: { $dynamicAnchor: "node", type: "object", properties: { value: { type }, children: { type: "array", items: { $dynamicRef: "#node" } } } } });
   const generic = (type: string) => with$({ $ref: "#/components/schemas/Pets" }, { List: { type: "array", items: { $dynamicRef: "#item" }, $defs: { any: { $dynamicAnchor: "item" } } }, Pets: { $ref: "#/components/schemas/List", $defs: { pet: { $dynamicAnchor: "item", type } } } });
@@ -888,6 +971,11 @@ describe("openapi diff: anchors and references that can't be followed", () => {
     ["a $dynamicRef instead of the $ref", items("$ref", { type: ["string", "null"] }), items("$dynamicRef", { type: ["string", "null"] }), []],
     ["a $dynamicRef to an $anchor", with$({ $dynamicRef: "#n" }, { N: { $anchor: "n", type: "string" } }), with$({ $dynamicRef: "#n" }, { N: { $anchor: "n", type: "integer" } }), ["breaking type-changed POST /p response 200 application/json"]],
     ["a $dynamicRef to a pointer", with$({ $dynamicRef: "#/components/schemas/N" }, { N: string }), with$({ $dynamicRef: "#/components/schemas/N" }, { N: integer }), ["breaking type-changed POST /p response 200 application/json"]],
+    ["a $dynamicRef that is relative to an $id", tree$("#node"), tree$("tree#node"), ["risky reference-unresolved tree#node"]],
+    ["one that was relative to an $id, and is anything now", tree$("tree#node"), tree$(undefined, true), ["risky reference-unresolved tree#node"]],
+    ["one that is relative to an $id, instead of a schema with an odd key", tree$(undefined, { type: "object", toString: 1 }), tree$("tree#node"), ["risky reference-unresolved tree#node"]],
+    ["a $dynamicRef that was relative to an $id", tree$("tree#node"), tree$("#node"), ["risky reference-unresolved tree#node"]],
+    ["one that is relative to an $id, or null", tree$("#node", { anyOf: [{ type: "object" }, { type: "null" }] }), tree$("tree#node", { anyOf: [{ type: "object" }, { type: "null" }] }), ["risky reference-unresolved tree#node"]],
     ["a $dynamicRef that is lost", with$({ $dynamicRef: "#n" }, { N: { $anchor: "n", type: "string" } }), with$({ $dynamicRef: "#n" }, {}), ["breaking reference-lost POST /p response 200 application/json"]],
     ["a $dynamicRef that is broken in both", with$({ $dynamicRef: "#n" }, {}), with$({ $dynamicRef: "#n" }, { New: string }), ["risky reference-unresolved #n"]],
     ["remote files in variants that changed places", with$({ oneOf: [far("a"), far("b")] }, {}), with$({ oneOf: [far("b"), far("a")] }, {}), []],
@@ -906,9 +994,21 @@ describe("openapi diff: $dynamicRef in several files", () => {
   };
   const entry = (...schemas: unknown[]) => ({ openapi: "3.1.0", info: { title: "T", version: "1" }, paths: { "/p": { get: { responses: Object.fromEntries(schemas.map((schema, i) => [200 + i, { description: "ok", content: { "application/json": { schema } } }])) } } } });
 
-  it("says that it doesn't read a file that only a $dynamicRef names", async () => {
+  it("reads a file that only a $dynamicRef names", async () => {
     const tree = { $dynamicAnchor: "node", type: "string" };
-    assert.deepEqual(await run({ "o.json": entry({ $ref: "./tree.json#node" }), "tree.json": tree }, { "o.json": entry({ $dynamicRef: "./tree.json#node" }), "tree.json": tree }), ["reference-unresolved"]);
+    assert.deepEqual(await run({ "o.json": entry({ $ref: "./tree.json#node" }), "tree.json": tree }, { "o.json": entry({ $dynamicRef: "./tree.json#node" }), "tree.json": tree }), []);
+    const only = (type: string) => ({ "o.json": entry({ $dynamicRef: "./tree.json#node" }), "tree.json": { ...tree, type } });
+    assert.deepEqual(await run(only("string"), only("integer")), ["type-changed"]);
+  });
+
+  it("OpenAPI 3.0 has no $dynamicRef, and data has none either", async () => {
+    const files = (version: string, schema: unknown) => new MemoryHost({ "mem:///o.json": JSON.stringify({ ...entry(schema), openapi: version }), "mem:///tree.json": "{}" });
+    const read = async (version: string, schema: unknown) => (await openapiPack.assemble("mem:///o.json", files(version, schema))).documents.size;
+    const to = { $dynamicRef: "tree.json" };
+    assert.equal(await read("3.1.0", to), 2);
+    assert.equal(await read("3.0.3", to), 1);
+    assert.equal(await read("3.1.0", { example: to, default: to, "x-a": to }), 1);
+    assert.equal(await read("3.1.0", { properties: { example: to } }), 2);
   });
 
   it("follows an $anchor of its own, and not one in another file", async () => {

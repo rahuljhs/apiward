@@ -200,7 +200,7 @@ Found by comparing the project's config with the base revision's. Allowed when t
 |---|---|---|---|---|
 | `api-removed` | breaking | An API was removed from the project | Nothing checks or publishes this contract any more, so its clients can lose every operation at once. | Set `status: retired` on the API and merge that first. Remove it later, when nobody uses it any more. |
 
-## OpenAPI breaking-change kinds (89)
+## OpenAPI breaking-change kinds (98)
 
 Directions: `input` is data clients send (requests), `output` is data clients receive (responses). Inputs may widen but not narrow; outputs may grow but not shrink.
 
@@ -253,6 +253,15 @@ Directions: `input` is data clients send (requests), `output` is data clients re
 | `property-became-required` | input: breaking, output: safe, both: breaking | A property became required | Requests that omit it will be rejected. | Keep it optional, and document the value used without it as its `default`. |
 | `property-became-write-only` | input: safe, output: breaking, both: breaking | A property became writeOnly | Responses no longer include it. | Keep returning it. If it is secret, announce that it goes away, or return it masked. |
 | `property-no-longer-accepted` | input: breaking, output: safe, both: breaking | A property was removed from a request that allows no others | Requests that still have it will be rejected. | Keep it and mark it `deprecated: true`, even if the server ignores it. Or allow additional properties. |
+| `receiver-body-added` | risky | The answer of receivers of a webhook or callback has a body now | Receivers answer without one, which the API may not accept. | Keep accepting answers without a body, and say so in the description of the response. |
+| `receiver-body-removed` | risky | The answer of receivers of a webhook or callback has no body any more | The API may ignore what receivers say in it. | Keep reading the body until receivers no longer send it, and say in its description that it isn't needed. |
+| `receiver-header-added` | safe | Receivers of a webhook or callback can answer with one more header | Answers without it remain valid. |  |
+| `receiver-header-became-optional` | safe | Receivers of a webhook or callback no longer have to answer with a header | Answers that have it remain valid. |  |
+| `receiver-header-removed` | risky | A header in the answer of receivers of a webhook or callback was removed | The API may ignore what receivers say with it. | Mark the header `deprecated: true` and keep reading it until receivers no longer send it. |
+| `receiver-header-required` | breaking | Receivers of a webhook or callback have to answer with a header | Receivers don't send it yet, so their answers will be rejected. | Keep the header optional, and document what happens without it. |
+| `receiver-status-added` | safe | Receivers of a webhook or callback can answer with one more status | Receivers can keep answering as they do. |  |
+| `receiver-status-removed` | breaking | A status that receivers of a webhook or callback can answer with was removed | Receivers that still answer with it count as failed: they may get the request again, or no more requests. | Keep accepting the old status next to the new one until receivers have moved. |
+| `receiver-status-undescribed` | risky | What a status from receivers of a webhook or callback means isn't described any more | The API may treat receivers that answer with it in another way, for example send the request again. | Keep describing it, and keep treating it in the same way. |
 | `reference-lost` | breaking | A `$ref` no longer leads anywhere | Nothing describes this part of the API any more, so changes in it can't be found. | Correct the `$ref`, or restore the file or definition it leads to. `apiward check` suggests similar names. For a remote file, turn on remote references. |
 | `reference-unresolved` | risky | A reference can't be followed | What is behind it wasn't compared, so changes there would be missed. | Correct the `$ref`, or add what it leads to. `apiward check` suggests similar names. From then on, changes behind it are found. |
 | `request-body-added` | safe | An optional request body was added | Existing requests remain valid. |  |

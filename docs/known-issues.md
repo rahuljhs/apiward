@@ -9,23 +9,19 @@ the fix probably goes.
 
 ## Open
 
-- **A file that only a `$dynamicRef` names isn't read (OpenAPI 3.1).** `apiward check` says
-  nothing about it, also not when it doesn't exist; `apiward diff` says that it wasn't compared.
-  Fix: the walk in `engine.ts` has to follow `$dynamicRef` too, then `collectRefs` can read the file
-- **`apiward diff` doesn't compare the responses of webhooks and callbacks (OpenAPI).**
-  Only the payload is compared. When an API that accepted `200` or `202` from
-  subscribers now wants `204`, nothing is reported. Found on 2026-12-23 while
-  adding callbacks. Fix: `payload` in `diff/catalog.ts`; `responses` there
-  takes everything for output, and here it is input.
-- **A `oneOf` whose variants overlap is taken for all of them (OpenAPI).** From
-  `type: [integer, number]` to `oneOf: [{ type: integer }, { type: number }]` in
-  a request is "safe", although an integer now matches twice and is refused.
-  Found on 2026-12-23 by a test. Rare. Fix: `wrapping` in `diff/schema.ts`.
+- **References that are relative to an `$id` aren't followed (OpenAPI 3.1).** Only addresses of files are. For a
+  `$dynamicRef`, `apiward check` says that it wasn't checked and `apiward diff` that it wasn't compared (risky). Found by the
+  review of 0.42.0. Rare. Fix: `dynamicRefById` in `assemble.ts` knows the address; the loader and `resolve` have to use it
 
 ## Fixed
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.42.0 | OpenAPI: `apiward diff` reported a new `anyOf` of `required` lists as breaking when the schema already required one of them (`label` that becomes `subject` or `label`) | A test with real agents: they weakened a correct schema because of it |
+| 0.42.0 | OpenAPI: `apiward diff` didn't compare the responses of webhooks and callbacks | Adding callbacks |
+| 0.42.0 | OpenAPI: `apiward diff` took `oneOf: [{ type: integer }, { type: number }]` for a list of types, although it refuses integers | A test of 0.41.0 |
+| 0.42.0 | OpenAPI 3.1: a file that only a `$dynamicRef` names wasn't read, and `apiward check` didn't say so when a `$dynamicRef` leads nowhere | Review of 0.41.0 |
+| 0.42.0 | OpenAPI: a long `oneOf` that thousands of schemas share kept `apiward diff` busy for a minute, and thousands of made-up type names for seconds | Hostile input for the fixes above |
 | 0.41.0 | OpenAPI: `apiward diff` missed `additionalProperties` that went from missing or `true` to a schema, or back | Making known changes to small descriptions |
 | 0.41.0 | OpenAPI: `apiward diff` kept only the first of several security requirements with the same scheme, so it missed a removed one, and took another order for a change | Same |
 | 0.41.0 | OpenAPI: `apiward diff` didn't compare callbacks and servers, and missed a webhook payload that was removed | Same |

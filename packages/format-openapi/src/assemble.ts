@@ -112,7 +112,7 @@ interface Anchors {
 
 /** Keys whose value is data, unless they are names, such as the `default` response. */
 const DATA = new Set(["enum", "const", "default", "example", "examples"]);
-const NAMES = new Set(["properties", "patternProperties", "dependentSchemas", "$defs", "definitions", "schemas", "responses", "headers", "parameters", "requestBodies", "callbacks", "pathItems", "mediaTypes", "content", "encoding"]);
+const NAMES = new Set(["webhooks", "properties", "patternProperties", "dependentSchemas", "$defs", "definitions", "schemas", "responses", "headers", "parameters", "requestBodies", "callbacks", "pathItems", "mediaTypes", "content", "encoding"]);
 
 /** The names that schemas of a document give themselves. The first one counts. */
 function anchorsOf(doc: Document): Anchors {
@@ -153,28 +153,92 @@ function anchorsOf(doc: Document): Anchors {
   return { named, dynamic };
 }
 
+/** Longer than any real address: below thousands of `$id`s, each could be longer than the one around it. */
+const LONGEST_ADDRESS = 2000;
+type ById = "schema" | "elsewhere";
+const byIds = new WeakMap<ApiGraph, ReadonlyMap<Node, ById>>();
+
+/**
+ * Whether a `$dynamicRef` depends on an `$id`: it leads to a schema with that address, or it is below one and leads
+ * elsewhere. Such files aren't looked for. Undefined for all others, whose file is where they say.
+ */
+export function dynamicRefById(graph: ApiGraph, ref: Node): ById | undefined {
+  let out = byIds.get(graph) as Map<Node, ById> | undefined;
+  if (out === undefined) {
+    byIds.set(graph, (out = new Map()));
+    /** The schema with each address, and the anchors below it. */
+    const ids = new Map<string, { readonly schema: Node; readonly anchors: Set<string> }>();
+    const refs: { readonly node: Node; readonly name: string; readonly uri: string | undefined; readonly file: string | undefined; readonly below: boolean }[] = [];
+    const resolve = (base: string | undefined, uri: string) => (base === undefined || base.length + uri.length > LONGEST_ADDRESS ? undefined : refDocumentUri(base, uri));
+    for (const doc of graph.documents.values()) {
+      const stack: { readonly node: Node; /** Undefined below one that is too long. */ readonly base: string | undefined; readonly below: boolean; readonly names: boolean }[] = [{ node: doc.root, base: doc.uri, below: false, names: false }];
+      for (let step = stack.pop(); step !== undefined; step = stack.pop()) {
+        const { node, names } = step;
+        let { base, below } = step;
+        if (node.kind === "array") for (const item of node.items) stack.push({ node: item, base, below, names: false });
+        if (node.kind !== "object") continue;
+        const $id = names ? undefined : get(node, "$id");
+        if (isString($id) && !$id.value.startsWith("#")) {
+          below = true;
+          base = resolve(base, splitRef($id.value).uriPart);
+          if (base !== undefined && !ids.has(base)) ids.set(base, { schema: node, anchors: new Set() });
+        }
+        for (const key of names || !below || base === undefined ? [] : ["$anchor", "$dynamicAnchor"]) {
+          const name = get(node, key);
+          if (isString(name)) ids.get(base as string)?.anchors.add(name.value);
+        }
+        const ref = names ? undefined : get(node, "$dynamicRef");
+        if (isString(ref) && splitRef(ref.value).uriPart !== "") {
+          const { uriPart, fragment } = splitRef(ref.value);
+          refs.push({ node: ref, name: fragment, uri: resolve(base, uriPart), file: resolve(doc.uri, uriPart), below });
+        }
+        for (const e of node.entries) if (names || (!DATA.has(e.key) && !e.key.startsWith("x-"))) stack.push({ node: e.value, base, below, names: !names && NAMES.has(e.key) });
+      }
+    }
+    for (const { node, name, uri, file, below } of refs) {
+      const found = uri === undefined ? undefined : ids.get(uri);
+      const path = name === "" || name.startsWith("/") ? fragmentToPointer(name) : undefined;
+      if (found !== undefined && (path !== undefined ? at(found.schema, path) !== undefined : found.anchors.has(name))) out.set(node, "schema");
+      else if (file !== undefined && graph.documents.has(file)) continue; // it was read
+      else if (found !== undefined || (below && uri !== file)) out.set(node, "elsewhere");
+    }
+  }
+  return out.get(ref);
+}
+
 /** The address a document gives itself with `$self`, resolved. */
 function selfUri(doc: Document): string | undefined {
   const $self = get(doc.root, "$self");
   return isString($self) ? refDocumentUri(doc.uri, $self.value) : undefined;
 }
 
-/** Every `$ref` string anywhere in a tree (generic scan, no type knowledge), and security schemes named by URI (OAS 3.2). */
-function collectRefs(root: Node): { readonly ref: string; readonly inExtension: boolean }[] {
+/** Whether schemas have `$anchor`, `$dynamicAnchor` and `$dynamicRef`: from OpenAPI 3.1. */
+export function hasAnchors(version: string): boolean {
+  return /^3\.[1-9]/.test(version);
+}
+
+/**
+ * Every `$ref` string anywhere in a tree (generic scan, no type knowledge), and security schemes named by URI (OAS 3.2).
+ * With `dynamic`, every `$dynamicRef` of a schema as well; in data and extensions it means nothing.
+ */
+function collectRefs(root: Node, dynamic: boolean): { readonly ref: string; readonly inExtension: boolean }[] {
   const refs: { ref: string; inExtension: boolean }[] = [];
-  const stack: { node: Node; inExtension: boolean }[] = [{ node: root, inExtension: false }];
+  /** `names`: its keys are names. `extended`: except those with `x-`. `data`: it is a value, such as an example. */
+  interface Step { readonly node: Node; readonly key?: string; readonly inExtension: boolean; readonly names: boolean; readonly extended?: boolean; readonly data: boolean }
+  const stack: Step[] = [{ node: root, inExtension: false, names: false, data: false }];
   while (stack.length > 0) {
-    const { node, inExtension } = stack.pop() as (typeof stack)[number];
+    const { node, key, inExtension, names, extended, data } = stack.pop() as Step;
     if (node.kind === "object") {
       for (const e of node.entries) {
         if (e.key === "$ref" && e.value.kind === "scalar" && typeof e.value.value === "string") refs.push({ ref: e.value.value, inExtension });
-        else stack.push({ node: e.value, inExtension: inExtension || e.key.startsWith("x-") });
+        else if (dynamic && !names && !data && !inExtension && e.key === "$dynamicRef" && isString(e.value)) refs.push({ ref: e.value.value, inExtension });
+        else stack.push({ node: e.value, key: e.key, inExtension: inExtension || ((!names || extended === true) && e.key.startsWith("x-")), names: !names && NAMES.has(e.key), extended: e.key === "responses" && key !== "components", data: data || (!names && DATA.has(e.key)) });
         if (e.key === "security" && e.value.kind === "array") {
           for (const r of e.value.items) if (r.kind === "object") refs.push(...r.entries.map((x) => x.key).filter((k) => k.includes("/")).map((ref) => ({ ref, inExtension })));
         }
       }
     } else if (node.kind === "array") {
-      for (const item of node.items) stack.push({ node: item, inExtension });
+      for (const item of node.items) stack.push({ node: item, inExtension, names: false, data });
     }
   }
   return refs;
@@ -209,14 +273,21 @@ export async function assemble(
     return docUri === undefined || isRemote(docUri, entryUri) ? undefined : documents.get(docUri);
   };
 
+  /** The entry says which version all files have. It is the first one to be added. */
+  let withAnchors = false;
+
   const add = (uri: string, doc: Document): void => {
+    if (uri === entryUri) {
+      const version = get(doc.root, "openapi");
+      withAnchors = isString(version) && hasAnchors(version.value);
+    }
     documents.set(uri, doc);
     const self = selfUri(doc);
     if (self !== undefined) {
       selfOf.set(doc, self);
       if (!bySelf.has(self)) bySelf.set(self, doc);
     }
-    for (const { ref, inExtension } of collectRefs(doc.root)) {
+    for (const { ref, inExtension } of collectRefs(doc.root, withAnchors)) {
       const { uriPart } = splitRef(ref);
       if (uriPart === "") continue;
       // Code samples and the like, included by an extension: not part of the API
@@ -290,9 +361,6 @@ export async function assemble(
   }
 
   const entry = documents.get(entryUri);
-  // OpenAPI 3.0 has no anchors
-  const version = get(entry?.root, "openapi");
-  const withAnchors = isString(version) && /^3\.[1-9]/.test(version.value);
   const anchors = new Map<Document, Anchors>();
   const dynamic = new Map<string, readonly Target[]>();
   const anchorsIn = (doc: Document): Anchors => {

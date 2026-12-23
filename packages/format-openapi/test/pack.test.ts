@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
-import { applyChanges, check, diffApis, exitCode, fixesFor, HostError, MemoryHost, type Host } from "@apiward/engine";
+import { discoverApis, applyChanges, check, diffApis, exitCode, fixesFor, HostError, MemoryHost, type Host } from "@apiward/engine";
+import type { OpenApiGraph } from "../src/assemble.ts";
 import { familyOf, openapiPack, planUpgrade, upgradeOpenApi } from "../src/index.ts";
 
 const FIXTURES = new URL("./fixtures/", import.meta.url).href;
@@ -54,6 +55,13 @@ describe("openapi pack: compliance rules", () => {
     assert.deepEqual(issues, [["oas3.1/required-fields", "required-fields-3.1.json", ""]]);
   });
 
+  it("a file that only a $dynamicRef names is a part of the API, and not one of its own", async () => {
+    const api = (more: object) => JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: {}, ...more });
+    const files = { "mem:///a.json": api({ components: { schemas: { A: { $dynamicRef: "b.json#b" } } } }), "mem:///b.json": api({ components: { schemas: { B: { $anchor: "b" } } } }) };
+    const { apis } = await discoverApis(["a.json", "b.json"], { packs: [openapiPack], host: new MemoryHost(files), uriOf: (path) => `mem:///${path}` });
+    assert.deepEqual(apis.map((x) => x.entry), ["a.json"]);
+  });
+
   it("a $ref can lead to an $anchor from OpenAPI 3.1", async () => {
     const api = (openapi: string, schemas: object, ref = "#pet") =>
       JSON.stringify({ openapi, info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: { $ref: ref } } } } } } } }, components: { schemas } });
@@ -69,6 +77,41 @@ describe("openapi pack: compliance rules", () => {
     const inside = (responses: object) => JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: { $ref: "#pet" } } } }, ...responses } } } } });
     assert.equal(await refs(inside({ default: { description: "E", content: { "application/json": { schema: Pet } } } })), 0, "in the default response");
     assert.equal(await refs(inside({ 400: { description: "E", headers: { "x-rate": { schema: Pet } } } })), 0, "in a header called x-rate");
+    const dynamic = ($dynamicRef: string, openapi = "3.1.0") => refs(api(openapi, { Pet: { $anchor: "pet", type: "object", properties: { a: { $dynamicRef } } } }, "#/components/schemas/Pet"));
+    assert.equal(await dynamic("#pet"), 0);
+    assert.equal(await dynamic("b.json#dog"), 0, "the file is read");
+    const far = { type: "object", properties: { "x-meta": { $dynamicRef: "b.json#dog" } } };
+    assert.equal(await refs(api("3.1.0", { Pet: { $anchor: "pet", ...far } })), 0, "a property called x-meta");
+    const webhook = { post: { requestBody: { content: { "application/json": { schema: { $dynamicRef: "b.json#dog" } } } }, responses: { 200: { description: "OK" } } } };
+    assert.equal(await refs(JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, webhooks: { example: webhook } })), 0, "a webhook called example");
+    const own = { $id: "https://x.example/tree", $dynamicAnchor: "node", type: "object", properties: { child: { $dynamicRef: "tree#node" } } };
+    assert.equal(await refs(api("3.1.0", { Pet: own }, "#/components/schemas/Pet")), 0, "relative to an $id");
+    const missing$ = { child: { $dynamicRef: "missing.json#n" } };
+    assert.equal(await refs(api("3.1.0", { Pet: { type: "object", properties: { $id: { type: "string" }, ...missing$ } } }, "#/components/schemas/Pet")), 1, "a property called $id");
+    const named = { Tree: { $id: "tree", $dynamicAnchor: "node" }, Pet: { type: "object", properties: { child: { $dynamicRef: "tree#node" } } } };
+    assert.equal(await refs(api("3.1.0", named, "#/components/schemas/Pet")), 0, "the $id of another schema");
+    const info = async (schemas: object, files: object = {}) => {
+      const host = new MemoryHost({ "mem:///a.json": api("3.1.0", schemas, "#/components/schemas/Pet"), ...files });
+      return (await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], root: "mem:///" })).issues.map((i) => i.ruleId).filter((id) => id.includes("ref-"));
+    };
+    const pointer = (to: string) => info({ Tree: { $id: "tree", type: "object", properties: { a: {} } }, Pet: { type: "object", properties: { child: { $dynamicRef: `tree#/properties/${to}` } } } });
+    assert.deepEqual([await pointer("a"), await pointer("typo")], [[], ["apiward/remote-ref-unchecked"]], "a pointer below an $id");
+    const embedded = { B: { $id: "https://x.example/b.json", $dynamicAnchor: "n" }, Pet: { $id: "https://x.example/a", properties: { child: { $dynamicRef: "b.json#n" } } } };
+    assert.deepEqual(await info(embedded, { "mem:///b.json": "{}" }), [], "a file with the same name as an $id");
+    const below = ($id: string, $dynamicRef: string) => refs(api("3.1.0", { Pet: { $id, type: "object", properties: { child: { $dynamicRef } } } }, "#/components/schemas/Pet"));
+    assert.equal(await below("a.json", "gone.json#n"), 1, "the $id says what the file is called anyway");
+    assert.equal(await below("tree", "b.json#typo"), 1, "the file was read");
+    assert.equal(await below("tree", "b.json#dog"), 0);
+    assert.equal(await refs(api("3.1.0", { Pet: { $id: "pets/tree", type: "object", properties: missing$ } }, "#/components/schemas/Pet")), 0, "relative to an $id: that is said, and is no error");
+    const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": api("3.1.0", { Pet: { ...own, properties: missing$ } }, "#/components/schemas/Pet") }), packs: [openapiPack], root: "mem:///" });
+    assert.deepEqual(issues.filter((i) => /ref-/.test(i.ruleId)).map((i) => i.ruleId), ["apiward/remote-ref-unchecked"], "it is somewhere else");
+    const sample = { get: { responses: { 200: { description: "OK" }, "x-samples": [{ source: { $ref: "list.sh" } }] } } };
+    const { documents, missing } = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", paths: { "/a": sample } }), "mem:///list.sh": "curl: [" })) as OpenApiGraph;
+    assert.deepEqual([documents.size, missing.size], [1, 0], "a code sample beside the responses");
+    assert.equal(await dynamic("#nobody"), 1, "$dynamicRef to nothing");
+    assert.equal(await dynamic("missing.json"), 1, "$dynamicRef to a file that doesn't exist");
+    assert.equal(await dynamic("#nobody", "3.0.3"), 0, "3.0 has no $dynamicRef");
+    assert.equal(await dynamic("https://x.example/a.json"), 0, "remote files aren't read, which is another rule");
     assert.equal(await refs(api("3.0.3", { Pet })), 1, "3.0 has no anchors");
     assert.equal(await refs(api("3.1.0", { Pet }, "#pets")), 1, "another name");
     assert.equal(await refs(api("3.1.0", { Pet: { type: "object", examples: [Pet] } })), 1, "data isn't a schema");

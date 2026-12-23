@@ -253,7 +253,9 @@ interface Above extends Ancestor {
 /** A node whose children are being visited, or the pointer to go back to after a reference. */
 type Frame =
   | { readonly doc: Document; readonly node: ObjectNode | ArrayNode; readonly type: string; readonly def: TypeDef; readonly above: Above | undefined; next: number; inside?: boolean }
-  | { readonly pointer: PointerSegment[] };
+  | { readonly pointer: PointerSegment[] }
+  /** The target of a reference beside the rest of a node, which comes first. */
+  | { readonly target: Target; readonly type: string; readonly via: readonly Concept[] | undefined; readonly above: Above | undefined };
 
 /** Few rules look at the ancestors, and after a chain of references there are many: they are listed when asked for. */
 class WalkVisit implements Visit {
@@ -394,15 +396,21 @@ function walk(
     }
     types.add(type);
 
-    const ref = pack.refOf(node);
-    if (ref !== undefined) {
+    const refer = (ref: string, key?: string): Target | undefined => {
       const target = graph.resolve(doc, ref);
       if (refListeners.length > 0) {
         const v = makeVisit(doc, node, type);
-        for (const l of refListeners) l(node, ref, v, target);
+        for (const l of refListeners) l(node, ref, v, target, key);
       }
       return target;
+    };
+    const beside = pack.refBeside?.(node, type, version);
+    if (beside !== undefined) {
+      const target = refer(beside.ref, beside.key);
+      if (target !== undefined) frames.push({ target, type: declared, via, above });
     }
+    const ref = pack.refOf(node);
+    if (ref !== undefined) return refer(ref);
     count++;
 
     const listeners = byType.get(type);
@@ -432,6 +440,14 @@ function walk(
       if ("pointer" in f) {
         pointer = f.pointer;
         frames.pop();
+        continue;
+      }
+      if ("target" in f) {
+        frames.pop();
+        frames.push({ pointer });
+        pointer = [...f.target.pointer];
+        above = f.above;
+        visitNode(f.target.doc, f.target.node, f.type, f.via);
         continue;
       }
       const { doc, node, type, def } = f;
@@ -524,9 +540,9 @@ function guardVisitors(rule: Rule, ctx: RuleContext, entry: Document, reporter: 
   return {
     visit,
     ...(ref && {
-      reference: (n: Node, r: string, v: Visit, t: Target | undefined) => {
+      reference: (n: Node, r: string, v: Visit, t: Target | undefined, key?: string) => {
         try {
-          ref(n, r, v, t);
+          ref(n, r, v, t, key);
         } catch (err) {
           crashed(err, v.doc, v.pointer, n);
         }
