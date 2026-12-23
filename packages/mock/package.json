@@ -1,9 +1,9 @@
 {
   "name": "@apiward/mock",
-  "version": "0.37.0",
+  "version": "0.38.0",
   "description": "HTTP server for API mocks",
   "license": "Apache-2.0",
   "type": "module",
   "exports": { ".": "./src/index.ts" },
-  "dependencies": { "@apiward/engine": "0.37.0" }
+  "dependencies": { "@apiward/engine": "0.38.0" }
 }
