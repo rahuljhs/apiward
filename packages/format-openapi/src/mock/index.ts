@@ -3,7 +3,7 @@ import type { ApiGraph, ApiMock, MockAnswer, MockForm, MockListing, MockOperatio
 import type { Family } from "../types.ts";
 import { HTTP_METHODS } from "../types.ts";
 import { FormOf } from "./form.ts";
-import { Places, step, text, type Place } from "./place.ts";
+import { Places, serverUrl, step, text, type Place } from "./place.ts";
 import { RequestCheck } from "./request.ts";
 import { problem, Responses, wantedBy } from "./response.ts";
 import { match, template } from "./route.ts";
@@ -72,11 +72,7 @@ export function operationsIn(places: Places, item: Place, family: Family): (read
 
 /** The paths of the servers. Those of single paths and operations don't count. */
 function basesOf(places: Places, family: Family): string[] {
-  const urls = family === "2.0" ? [text(places.root, "basePath") ?? ""] : places.list(places.root, "servers").map((server) => {
-    let url = text(server, "url") ?? "";
-    for (const [name, variable] of places.entries(server, "variables")) url = url.replaceAll(`{${name}}`, () => text(variable, "default") ?? "");
-    return url;
-  });
+  const urls = family === "2.0" ? [text(places.root, "basePath") ?? ""] : places.list(places.root, "servers").map((server) => serverUrl(places, server));
   const bases = urls.map((url) => {
     const start = /^[a-z][a-z\d+.-]{0,30}:\/\//i.exec(url)?.[0].length ?? (url.startsWith("//") ? 2 : 0);
     const rest = url.slice(start).split(/[?#]/, 1)[0] as string;

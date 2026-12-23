@@ -35,6 +35,8 @@ export interface DocsOperation extends DocsEntry {
   readonly id?: string;
   /** More to read elsewhere. */
   readonly link?: { readonly url: string; readonly about?: string };
+  /** Its own, when it isn't on those of the API. */
+  readonly servers?: DocsOverview["servers"];
   /** One of these lists is needed. An empty one means that it also works without credentials. */
   readonly security: readonly (readonly { readonly name: string; readonly how: string; readonly scopes: readonly string[] }[])[];
   readonly parameters: readonly DocsParameter[];
@@ -70,7 +72,10 @@ export interface DocsSchema {
   /** "read-only" or "write-only". */
   readonly access?: string;
   readonly properties?: readonly { readonly name: string; readonly required: boolean; readonly schema: DocsSchema }[];
-  readonly variants?: { readonly how: string; readonly list: readonly DocsSchema[] };
+  /** Choices. With several, each of them counts. */
+  readonly variants?: readonly { readonly how: string; readonly list: readonly DocsSchema[] }[];
+  /** What is known about each item of a list. What is inside of the items is in `properties` and `variants`. */
+  readonly items?: DocsSchema;
   /** There is more inside: ask for the schema with this key. */
   readonly more?: string;
   /** Why it can't be shown. */

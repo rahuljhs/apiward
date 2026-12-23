@@ -11,7 +11,7 @@ export interface Page {
   /** Show a place in the editor. */
   show?(place: Mistake): void;
   /** The address of the real API, for a command that calls it. */
-  server?(api: string): string | undefined;
+  server?(): string | undefined;
   /** Corrections for what is wrong there. */
   fixes?(place: Mistake): readonly { readonly title: string; apply(): void }[];
 }
@@ -248,11 +248,11 @@ export class MockPanel {
   }
 
   /** For a terminal, to send the request to the real API. */
-  private curl(method: string, url: string, { headers, body }: MockSent["request"]): HTMLElement {
-    const text = curlOf(method, url, headers, body);
+  private curl(method: string, url: string, { headers, body, parts }: MockSent["request"]): HTMLElement {
+    const text = curlOf(method, url, headers, body, parts);
     const copy = h("button", { class: "btn small", type: "button" }, "Copy");
     copy.addEventListener("click", () => void navigator.clipboard.writeText(text).then(() => (copy.textContent = "Copied"), () => (copy.textContent = "Select it to copy")));
-    return h("details", { class: "small mock-curl" }, h("summary", {}, "Command for the real API (curl)"), h("p", { class: "muted small" }, "With credentials of your own instead of the ones for the mock. ", copy), h("pre", {}, text));
+    return h("details", { class: "small mock-curl" }, h("summary", {}, "Command for the real API (curl)"), h("p", { class: "muted small" }, `With credentials of your own instead of the ones for the mock${parts?.some((p) => p.value === undefined) ? ", and the name of your file after the @" : ""}. `, copy), h("pre", {}, text));
   }
 
   private renderAnswer(method: string, { url, request, answer, mistake, next, given }: MockSent): void {
@@ -273,7 +273,7 @@ export class MockPanel {
     const from = { example: "An example from the description", "schema-examples": "Made up from the schema and its examples", generated: "Made up from the schema" };
     const wrong = status === 500 && source !== undefined && issues.length > 0;
     const place = mistake === undefined ? [] : [this.page.show && button(`Show line ${mistake.line}`, `${mistake.path}, line ${mistake.line}`, () => this.page.show?.(mistake)), ...(this.page.fixes?.(mistake) ?? []).map((f) => button(`Fix: ${f.title}`, "Change it in the editor. Undo works.", () => f.apply()))];
-    const server = this.page.server?.(this.current?.api ?? "");
+    const server = this.page.server?.();
     const shown = h("pre", { class: "mock-answer", tabindex: "0", "aria-label": "Response body" }, body.length > MOST_SHOWN ? `${body.slice(0, MOST_SHOWN)}\n… (${body.length - MOST_SHOWN} more characters)` : body);
     const headerRows = Object.entries(headers).map(([k, v]) => h("div", {}, h("span", { class: "muted" }, `${k}: `), v));
     this.result.replaceChildren(

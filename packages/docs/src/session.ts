@@ -1,5 +1,5 @@
 /** The documentation and the mocks of loaded descriptions. No server: each request is answered here. */
-import { decodePointer, markOf, type ApiDocs, type ApiGraph, type ApiMock, type DocsOverview, type FormatPack, type MockAnswer, type MockBody, type MockField, type MockForm } from "@apiward/engine";
+import { decodePointer, markOf, type ApiDocs, type ApiGraph, type ApiMock, type DocsOverview, type FormatPack, type MockAnswer, type MockBody, type MockField, type MockForm, type MockPart } from "@apiward/engine";
 
 export interface MockedApi {
   readonly id: string;
@@ -36,7 +36,7 @@ export interface MockSent {
   /** `/v1/pets?limit=3` */
   readonly url: string;
   /** The same request, for other tools. */
-  readonly request: { readonly target: string; readonly headers: Readonly<Record<string, string>>; readonly body: string };
+  readonly request: { readonly target: string; readonly headers: Readonly<Record<string, string>>; readonly body: string; readonly parts?: readonly MockPart[] };
   readonly answer: Pick<MockAnswer, "status" | "headers" | "body" | "reason" | "issues" | "source">;
   /** The place in the description that has to be corrected first. */
   readonly mistake?: Mistake;
@@ -131,7 +131,7 @@ export function openSession(apis: readonly SessionApi[], pathOf: (uri: string) =
       const given = usual !== undefined && works(usual) && usual.source !== "generated";
       const target = `${request.path}${request.query === "" ? "" : `?${request.query}`}`;
       const headers = Object.fromEntries(Object.entries(request.headers).flatMap(([k, v]) => (v === undefined ? [] : [[k, v]])));
-      return { url: `${mock.bases[0] ?? ""}${target}`, request: { target, headers, body: request.body }, answer, ...placeOf(graphs.get(api), mistake, pathOf), ...(next !== undefined ? { next } : {}), given };
+      return { url: `${mock.bases[0] ?? ""}${target}`, request: { target, headers, body: request.body, ...(request.parts !== undefined ? { parts: request.parts } : {}) }, answer, ...placeOf(graphs.get(api), mistake, pathOf), ...(next !== undefined ? { next } : {}), given };
     },
   };
 }

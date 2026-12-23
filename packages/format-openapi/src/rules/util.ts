@@ -70,6 +70,9 @@ export function asThree(value: unknown, named = false): unknown {
   if (typeof value !== "object" || value === null) return value;
   const out = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, !named && DATA.has(k) ? v : asThree(v, !named && NAMED.has(k))]));
   if (!named && out["x-nullable"] === true) out["nullable"] = true;
-  if (!named && out["type"] === "file") out["type"] = "string";
+  if (!named && out["type"] === "file") {
+    out["type"] = "string";
+    out["format"] ??= "binary";
+  }
   return out;
 }

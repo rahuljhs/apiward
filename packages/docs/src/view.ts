@@ -36,7 +36,11 @@ export class DocsView {
   /** Of the response that is shown. */
   private code: string | undefined;
   private hits: readonly { readonly index: number; readonly text: string }[] = [];
+  /** Of the operation that is open. */
+  private server: string | undefined;
+  /** For what is shown, and for the list: opening something doesn't make a list old that is still on its way. */
   private turn = 0;
+  private listTurn = 0;
 
   private readonly frame = h("div", { class: "docs" });
   private readonly menu = h("button", { class: "btn small", type: "button", "aria-expanded": "false", "aria-controls": "nav" }, "☰ Operations");
@@ -61,7 +65,7 @@ export class DocsView {
     this.panel = new MockPanel(form, source.mock, {
       ...(page.show ? { show: page.show } : {}),
       ...(page.fixes ? { fixes: page.fixes } : {}),
-      server: (api) => this.apis.find((a) => a.id === api)?.overview?.servers.map((s) => s.url.replace(/\/$/, "")).find((url) => /^https?:\/\//i.test(url)),
+      server: () => this.server,
     });
     this.frame.append(
       h("div", { class: "menu" }, this.menu, this.where, this.toForm),
@@ -83,14 +87,14 @@ export class DocsView {
 
   /** The description is another one, or was changed. What was open stays open. */
   async refresh(): Promise<void> {
-    const turn = ++this.turn;
+    const turn = ++this.listTurn;
     try {
       const [apis, mocks] = await Promise.all([this.source.list(), this.source.mock({ list: true })]);
-      if (turn !== this.turn) return;
+      if (turn !== this.listTurn) return;
       this.apis = apis;
       this.mocks = mocks.apis ?? [];
     } catch (err) {
-      if (turn === this.turn) this.fail(err instanceof Error ? err.message : String(err));
+      if (turn === this.listTurn) this.fail(err instanceof Error ? err.message : String(err));
       return;
     }
     if (!this.apis.some((a) => a.id === this.api)) this.api = this.apis[0]?.id ?? "";
@@ -100,9 +104,10 @@ export class DocsView {
   }
 
   /** Something else was loaded. */
-  reset(operation?: string): void {
+  reset(operation?: string, api = ""): void {
     this.current = operation;
-    this.api = "";
+    this.api = api;
+    this.apis = [];
     this.code = undefined;
     this.search.value = "";
     this.panel.reset();
@@ -112,8 +117,24 @@ export class DocsView {
     return this.current;
   }
 
-  /** Such as "GET /pets", or nothing for the first page. */
+  /** The API that is shown, if there are others. */
+  get chosen(): string | undefined {
+    return this.apis.length > 1 ? this.api : undefined;
+  }
+
+  /** Back to what was open before. Without an API, it is the first one. */
+  async back(operation: string | undefined, api: string | undefined): Promise<void> {
+    const to = this.apis.some((a) => a.id === api) ? api : this.apis[0]?.id;
+    if (operation !== this.current || to !== this.api) await this.open(operation, to, false);
+  }
+
+  /** Such as "GET /pets", or nothing for the first page. `tell` is for what a reader does here. */
   async open(operation: string | undefined, api = this.api, tell = true): Promise<void> {
+    // The list isn't here yet, and shows this when it comes
+    if (this.apis.length === 0) {
+      this.current = operation;
+      return;
+    }
     const other = api !== this.api;
     this.current = operation;
     this.api = api;
@@ -121,7 +142,7 @@ export class DocsView {
     this.toggle(false);
     if (tell) this.page.opened?.(operation, api);
     if (other) this.search.value = "";
-    await this.render(true, other);
+    await this.render(true, other, tell && !other);
   }
 
   /** Nothing can be shown. */
@@ -145,7 +166,7 @@ export class DocsView {
     return this.apis.find((a) => a.id === this.api)?.overview;
   }
 
-  private async render(moved: boolean, newList = true): Promise<void> {
+  private async render(moved: boolean, newList = true, focus = false): Promise<void> {
     const { overview } = this;
     if (overview === undefined) return this.fail(this.apis.find((a) => a.id === this.api)?.problem ?? this.page.nothing ?? "There is no OpenAPI description to show.");
     this.which.value = this.api;
@@ -165,6 +186,7 @@ export class DocsView {
     } else {
       const operation = await this.source.operation(this.api, index);
       if (turn !== this.turn || operation === undefined) return;
+      this.server = (operation.servers ?? overview.servers).map((s) => s.url.replace(/\/$/, "")).find((url) => /^https?:\/\//i.test(url));
       this.article.replaceChildren(...this.operationPage(operation));
     }
     this.sheet.classList.toggle("wide", !tryIt);
@@ -172,7 +194,8 @@ export class DocsView {
     this.toForm.hidden = !tryIt;
     if (moved) {
       for (const panel of [this.sheet, this.article, this.aside]) panel.scrollTop = 0;
-      this.article.querySelector("h1")?.focus({ preventScroll: true });
+      // Not when the page around this opens something: people can be typing there
+      if (focus) this.article.querySelector("h1")?.focus({ preventScroll: true });
     }
     const mock = this.mocks.find((m) => m.id === this.api);
     if (tryIt && mock !== undefined) await this.panel.open(mock, index);
@@ -237,18 +260,21 @@ export class DocsView {
       if (now) (link.setAttribute("aria-current", "page"), (first ??= link));
       else if (link.hasAttribute("aria-current")) link.removeAttribute("aria-current");
     }
-    first?.scrollIntoView({ block: "nearest" });
+    if (first === undefined) return;
+    // Only this list: `scrollIntoView` would also scroll the page around the documentation
+    const [box, at] = [this.list.getBoundingClientRect(), first.getBoundingClientRect()];
+    if (at.top < box.top) this.list.scrollTop -= box.top - at.top;
+    else if (at.bottom > box.bottom) this.list.scrollTop += at.bottom - box.bottom;
   }
 
   // ---------- pages ----------
 
   private firstPage(o: DocsOverview): Node[] {
-    const facts = (list: readonly { readonly head: string; readonly about?: string }[]) => h("ul", { class: "facts-list" }, ...list.map((x) => h("li", {}, h("code", {}, x.head), x.about !== undefined && h("div", { class: "small" }, markdown(x.about)))));
     return [
       h("h1", { tabindex: "-1" }, o.title || "API"),
       h("p", { class: "muted small" }, [o.version && `Version ${o.version}`, o.format, `${o.operations.length} operation${o.operations.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")),
       ...(o.about !== undefined ? [markdown(o.about)] : []),
-      ...(o.servers.length > 0 ? [h("h2", {}, "Servers"), facts(o.servers.map((s) => ({ head: s.url, ...(s.about !== undefined ? { about: s.about } : {}) })))] : []),
+      ...serverList(o.servers),
       ...(o.security.length > 0 ? [h("h2", {}, "Security"), h("ul", { class: "facts-list" }, ...o.security.map((s) => h("li", {}, h("code", {}, s.name), ` ${s.how}`, s.about !== undefined && h("div", { class: "small" }, markdown(s.about)))))] : []),
       ...o.groups.filter((g) => g.about !== undefined).flatMap((g) => [h("h2", {}, g.name), markdown(g.about as string)]),
     ];
@@ -266,6 +292,7 @@ export class DocsView {
       ...(o.webhook ? [h("p", { class: "small muted" }, "The API sends this request to you.")] : []),
       ...(o.about !== undefined ? [markdown(o.about)] : []),
       ...(url !== undefined ? [h("p", {}, outside(url, o.link?.about ?? "More about this"))] : []),
+      ...serverList(o.servers ?? []),
       ...(o.security.some((s) => s.length > 0)
         ? [h("h2", {}, "Security"), h("ul", { class: "facts-list" }, ...o.security.map((s, i) => h("li", {}, i > 0 && "or ", s.length === 0 ? "without credentials" : s.map((x) => `${x.name}: ${x.how}${x.scopes.length > 0 ? ` (${x.scopes.join(", ")})` : ""}`).join(", and "))))]
         : []),
@@ -334,13 +361,14 @@ export class DocsView {
       ...(schema.about !== undefined ? [markdown(schema.about)] : []),
       ...(values !== undefined ? [h("div", { class: "facts" }, h("span", { class: "small muted" }, values.length === 1 ? "Always" : "One of"), ...values.map((v) => h("code", {}, v)))] : []),
       ...(facts.length > 0 || example !== undefined ? [h("div", { class: "facts" }, ...facts.map((f) => h("code", {}, f)), example !== undefined && h("code", {}, `such as ${example}`))] : []),
+      ...(schema.items !== undefined ? [h("div", { class: "each" }, h("span", { class: "small muted" }, "Each item"), ...this.details(schema.items))] : []),
     ];
   }
 
   private inside(schema: DocsSchema): Node[] {
     return [
       ...(schema.properties ?? []).map((p) => this.row(p.name, p.required, p.schema)),
-      ...(schema.variants !== undefined ? [h("div", { class: "row small muted" }, `${schema.variants.how}:`), ...schema.variants.list.map((v) => this.row("", false, v))] : []),
+      ...(schema.variants ?? []).flatMap(({ how, list }) => [h("div", { class: "row small muted" }, `${how}:`), ...list.map((v) => this.row("", false, v))]),
       ...(schema.more !== undefined ? [h("div", { class: "row" }, this.later(schema))] : []),
     ];
   }
@@ -360,6 +388,9 @@ export class DocsView {
     return box;
   }
 }
+
+const serverList = (servers: DocsOverview["servers"]): Node[] =>
+  servers.length === 0 ? [] : [h("h2", {}, "Servers"), h("ul", { class: "facts-list" }, ...servers.map((s) => h("li", {}, h("code", {}, s.url), s.about !== undefined && h("div", { class: "small" }, markdown(s.about)))))];
 
 // ---------- Markdown ----------
 

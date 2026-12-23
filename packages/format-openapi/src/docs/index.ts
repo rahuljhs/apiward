@@ -1,7 +1,7 @@
 /** What an OpenAPI description tells the readers of an API (ADR 0010). */
 import type { ApiDocs, ApiGraph, DocsEntry, DocsGroup, DocsMedia, DocsOperation, DocsOverview, DocsParameter } from "@apiward/engine";
 import { operationsIn, pathsIn } from "../mock/index.ts";
-import { flag, isObj, Places, step, text, type Place } from "../mock/place.ts";
+import { flag, isObj, Places, serverUrl, step, text, written, type Place } from "../mock/place.ts";
 import { RequestCheck, strings } from "../mock/request.ts";
 import { requirementsOf, schemeOf } from "../mock/security.ts";
 import type { Family } from "../types.ts";
@@ -61,11 +61,11 @@ class Docs implements ApiDocs {
       if (host === undefined) return base === "" ? [] : [{ url: base }];
       return (strings(root, "schemes") ?? ["https"]).map((scheme) => ({ url: `${scheme}://${host}${base === "/" ? "" : base}` }));
     }
-    return places.list(root, "servers").map((server) => {
-      let url = text(server, "url") ?? "";
-      for (const [name, variable] of places.entries(server, "variables")) url = url.replaceAll(`{${name}}`, () => written(variable, "default") ?? "");
-      return { url, ...optional("about", text(server, "description")) };
-    });
+    return this.serversOf(root);
+  }
+
+  private serversOf(place: Place): DocsOverview["servers"] {
+    return this.places.list(place, "servers").map((server) => ({ url: serverUrl(this.places, server), ...optional("about", text(server, "description")) }));
   }
 
   /** By their tags, first the ones that the description lists. */
@@ -99,12 +99,14 @@ class Docs implements ApiDocs {
     const link = places.at(place, "externalDocs");
     const url = text(link, "url");
     const sent = check.parameters.find((p) => p.in === "body");
+    const servers = family === "2.0" ? [] : [place, item].map((p) => this.serversOf(p)).find((list) => list.length > 0) ?? [];
     const about = text(family === "2.0" ? sent?.place : places.at(place, "requestBody"), "description");
     return {
       ...entry,
       ...optional("about", text(place, "description") ?? text(item, "description")),
       ...optional("id", text(place, "operationId")),
       ...(url !== undefined ? { link: { url, ...optional("about", text(link, "description")) } } : {}),
+      ...(servers.length > 0 ? { servers } : {}),
       security: requirementsOf(places, place).map((r) => Object.entries(r).map(([name, scopes]) => ({ name, how: howOf(schemeOf(places, name)), scopes: Array.isArray(scopes) ? scopes.filter((s) => typeof s === "string") : [] }))),
       parameters: check.parameters.filter((p) => p.in !== "body").map((p) => this.parameter(p.name, p.in, p.place)),
       ...(check.body !== undefined ? { body: { required: check.body.required, ...optional("about", about), media: this.media(check.body.media) } } : {}),
@@ -145,12 +147,6 @@ class Docs implements ApiDocs {
 }
 
 const plain = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
-
-/** Also numbers: a version such as 1.0 is often without quotes. */
-function written(place: Place | undefined, key: string): string | undefined {
-  const v = isObj(place?.value) ? place.value[key] : undefined;
-  return typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : undefined;
-}
 
 function optional<K extends string>(key: K, value: string | undefined): { readonly [P in K]?: string } {
   return (value === undefined || value === "" ? {} : { [key]: value }) as { readonly [P in K]?: string };

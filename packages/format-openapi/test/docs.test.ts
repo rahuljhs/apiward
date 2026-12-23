@@ -9,6 +9,15 @@ async function docs(spec: object, more: Record<string, object> = {}): Promise<Ap
   return (openapiPack.docs as NonNullable<typeof openapiPack.docs>)(graph, openapiPack.version(graph) as string);
 }
 const info = { title: "Shop", version: "1" };
+it("reads an address without an ending as what it has", () => {
+  for (const text of ["openapi: 3.1.0\ninfo: { title: A }", '{ "openapi": "3.1.0" }', '\n  {"openapi": "3.1.0"}']) {
+    const { doc, diagnostics } = openapiPack.parse(text, "https://a.test/v3/api-docs?group=b");
+    assert.deepEqual(diagnostics, [], text);
+    assert.equal(openapiPack.version({ entry: doc } as never), "3.1.0", text);
+  }
+  assert.notDeepEqual(openapiPack.parse("openapi: 3.1.0", "https://a.test/openapi.json").diagnostics, []);
+});
+
 const pet = { type: "object", required: ["id"], properties: { id: { type: "integer", description: "The number" }, name: { type: "string", maxLength: 20 } } };
 const of = (schema: object, schemas: object = {}, openapi = "3.1.0") => docs({ openapi, info, paths: { "/a": { get: { responses: { 200: { description: "OK", content: { "application/json": { schema } } } } } } }, components: { schemas } });
 const shown = async (...args: Parameters<typeof of>) => (await of(...args)).operation(0)?.responses[0]?.media[0]?.schema;
@@ -58,8 +67,36 @@ describe("documentation of an API", () => {
     assert.deepEqual(s?.properties?.map((p) => [p.name, p.required]), [["id", true], ["name", false], ["size", true]]);
     assert.deepEqual(s?.properties?.[2]?.schema.values, ['"s"', '"l"']);
     const choice = await shown({ oneOf: [{ $ref: "#/components/schemas/Pet" }, { type: "string" }, { type: "null" }] }, { Pet: pet });
-    assert.deepEqual([choice?.type, choice?.variants?.how, choice?.variants?.list.map((v) => v.type)], ["one of several or null", "One of", ["Pet", "string"]]);
+    assert.deepEqual([choice?.type, choice?.variants?.map((c) => [c.how, c.list.map((v) => v.type)])], ["one of several or null", [["One of", ["Pet", "string"]]]]);
     assert.equal((await shown({ type: "array", items: { type: "array", items: { type: "string", nullable: true } } }, {}, "3.0.3"))?.type, "array of array of string or null");
+  });
+
+  it("says what the items of a list can be, also by their position", async () => {
+    assert.deepEqual(await shown({ type: "array", maxItems: 3, items: { type: "string", description: "A state", enum: ["open", "sold"] } }), { type: "array of string", facts: ["at most 3 items"], items: { type: "string", about: "A state", facts: [], values: ['"open"', '"sold"'] } });
+    assert.equal((await shown({ type: "array", items: { type: "array", items: { type: "string", format: "uuid" } } }))?.items?.items?.facts[0], "uuid");
+    assert.equal((await shown({ type: "array", items: { type: "string" } }))?.items, undefined);
+    const point = await shown({ type: "array", prefixItems: [{ type: "number" }, { type: "string", enum: ["m", "km"] }], items: false, minItems: 1 });
+    assert.deepEqual([point?.type, point?.properties?.map((p) => [p.name, p.required, p.schema.type])], ["[number, string]", [["[0]", true, "number"], ["[1]", false, "string"]]]);
+    const open = await shown({ prefixItems: [{ type: "number" }], items: { type: "boolean" } });
+    assert.deepEqual([open?.type, open?.properties?.map((p) => p.name)], ["[number, …]", ["[0]", "(each further item)"]]);
+  });
+
+  it("has every choice, however many there are", async () => {
+    const both = await shown({ allOf: [{ oneOf: [{ title: "Card", type: "object" }, { type: "string" }] }, { anyOf: [{ type: "integer" }, { type: "boolean" }] }] });
+    assert.deepEqual(both?.variants?.map((c) => [c.how, c.list.length]), [["One of", 2], ["Any of", 2]]);
+    const properties = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`p${i}`, { type: "string" }]));
+    const d = await of({ properties, oneOf: Array.from({ length: 310 }, (_, i) => ({ type: "object", properties: { [`only${i}`]: { type: "string" } } })) });
+    const many = d.operation(0)?.responses[0]?.media[0]?.schema;
+    assert.deepEqual([many?.properties?.length, many?.variants?.[0]?.list.length], [200, 310]);
+    assert.equal(d.schema(many?.variants?.[0]?.list[309]?.more ?? "")?.properties?.[0]?.name, "only309");
+  });
+
+  it("has the servers of an operation, and names that start with x-", async () => {
+    const at = (url: string) => [{ url }];
+    const d = await docs({ openapi: "3.1.0", info, servers: at("https://api.test"), paths: { "/a": { servers: at("https://path.test"), get: { responses: {} }, post: { servers: [{ url: "https://up.test:{port}", variables: { port: { default: 8080 } } }], responses: {} } }, "/b": { get: { responses: {} } }, "x-c": {} }, webhooks: { "x-sold": { post: { responses: {} } } }, components: { securitySchemes: { "x-api-key": { type: "apiKey", in: "header", name: "x-api-key" } } } });
+    assert.deepEqual([0, 1, 2].map((i) => d.operation(i)?.servers?.[0]?.url), ["https://path.test", "https://up.test:8080", undefined]);
+    assert.deepEqual(d.overview().security.map((s) => s.name), ["x-api-key"]);
+    assert.deepEqual(d.overview().operations.map((o) => o.path), ["/a", "/a", "/b", "x-sold"]);
   });
 
   it("opens schemas that contain themselves level by level", async () => {

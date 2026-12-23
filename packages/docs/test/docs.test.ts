@@ -27,6 +27,15 @@ describe("Markdown of descriptions", () => {
 });
 
 describe("curl", () => {
+  it("asks for what the operation is", () => {
+    const at = "https://a.test/s";
+    assert.match(curlOf("GET", at, {}, "{}"), /^curl -X 'GET' --url/);
+    assert.equal(curlOf("HEAD", at, {}, ""), "curl --head --url 'https://a.test/s'");
+    const form = { "content-type": "multipart/form-data", "x-a": "1" };
+    assert.equal(curlOf("POST", at, form, "(text of the mock)", [{ name: "file" }, { name: "note", value: "@it's" }]), "curl -X 'POST' --url 'https://a.test/s' \\\n  -H 'x-a: 1' \\\n  -F 'file=@file' \\\n  --form-string 'note=@it'\\''s'");
+    assert.equal(curlOf("PUT", at, { "content-type": "image/png" }, "(text of the mock)", [{ name: "" }]), "curl -X 'PUT' --url 'https://a.test/s' \\\n  -H 'content-type: image/png' \\\n  --data-binary '@file'");
+  });
+
   it("has everything in quotes", () => {
     assert.equal(curlOf("GET", "https://a.test/x?y=1&z=$(id)", {}, ""), "curl --url 'https://a.test/x?y=1&z=$(id)'");
     assert.equal(curlOf("X`id`", "https://a.test/'", { "x-a": "it's" }, '{"a":"\'; rm -rf"}'), `curl -X 'X\`id\`' --url 'https://a.test/'\\''' \\\n  -H 'x-a: it'\\''s' \\\n  --data-raw '{"a":"'\\''; rm -rf"}'`);

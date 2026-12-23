@@ -161,6 +161,7 @@ th, td { border: 1px solid var(--border); padding: 4px 8px; text-align: start; v
 .codes button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
 .media { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-size: 12px; }
 .empty { padding: 32px 16px; color: var(--muted); text-align: center; }
+.each { margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--border); }
 .facts-list { list-style: none; padding: 0; margin: 0; }
 .facts-list li { padding: 3px 0; overflow-wrap: anywhere; }
 ${TRY_CSS}

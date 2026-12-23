@@ -41,6 +41,12 @@ export class SchemaDocs {
   }
 
   private view(schema: Place, depth: number): DocsSchema {
+    const { parts } = this.partsOf(schema);
+    return { ...this.own(schema, 0), ...(isObj(schema.value) ? this.inside(schema, parts, depth) : {}) };
+  }
+
+  /** What is known without what is inside. */
+  private own(schema: Place, lists: number): DocsSchema {
     this.left--;
     if (typeof schema.value === "boolean") return { type: schema.value ? "any" : "nothing", facts: [] };
     const { parts, lost } = this.partsOf(schema);
@@ -51,7 +57,9 @@ export class SchemaDocs {
     const fixed = parts.find((p) => Object.hasOwn(p.value, "const"));
     const example = parts.flatMap((p) => p.value["example"] ?? (Array.isArray(p.value["examples"]) ? p.value["examples"].slice(0, 1) : [])).find((v) => v !== undefined && v !== null);
     const access = parts.some((p) => p.value["readOnly"] === true) ? "read-only" : parts.some((p) => p.value["writeOnly"] === true) ? "write-only" : undefined;
-    const inside = this.inside(schema, parts, depth);
+    // Also in a list of lists
+    const each = lists > 2 ? undefined : itemsOf(parts);
+    const items = each && this.own(each, lists + 1);
     return {
       type: this.typeOf(schema, 0),
       ...(about !== undefined ? { about } : {}),
@@ -61,7 +69,7 @@ export class SchemaDocs {
       ...(parts.some((p) => p.value["deprecated"] === true) ? { deprecated: true } : {}),
       ...(access !== undefined ? { access } : {}),
       ...(lost !== undefined ? { problem: `"$ref": ${JSON.stringify(lost)} leads nowhere, so a part of this is missing` } : {}),
-      ...inside,
+      ...(items !== undefined && (items.about ?? items.values ?? items.example ?? items.items ?? items.problem ?? items.facts[0]) !== undefined ? { items } : {}),
     };
   }
 
@@ -77,29 +85,43 @@ export class SchemaDocs {
       const others = step(p, "additionalProperties");
       if (isObj(others?.value) && Object.keys(others.value).length > 0) properties.set("(any other name)", others);
     }
-    const choice = (["oneOf", "anyOf"] as const).flatMap((key) => parts.flatMap((p) => {
+    const choices = (["oneOf", "anyOf"] as const).flatMap((key) => parts.flatMap((p) => {
       const list = step(p, key);
-      return Array.isArray(list?.value) ? [{ how: key === "oneOf" ? "One of" : "Any of", list: list.value.map((_, i) => step(list, i) as Place) }] : [];
-    }))[0];
-    // "Or null" is in the type already
-    const variants = choice?.list.filter((v) => !(isObj(v.value) && v.value["type"] === "null"));
-    if (properties.size === 0 && (variants === undefined || variants.length === 0)) {
-      const items = parts.map((p) => step(p, "items")).find((i) => i !== undefined && !Array.isArray(i.value));
+      if (!Array.isArray(list?.value)) return [];
+      // "Or null" is in the type already
+      const places = list.value.map((_, i) => step(list, i) as Place).filter((v) => !(isObj(v.value) && v.value["type"] === "null"));
+      return places.length > 0 ? [{ how: key === "oneOf" ? "One of" : "Any of", list: places }] : [];
+    }));
+    const count = choices.reduce((n, c) => n + c.list.length, properties.size);
+    if (count === 0) {
+      const items = itemsOf(parts);
+      const first = firstItems(parts);
+      if (first !== undefined) {
+        const least = parts.map((p) => p.value["minItems"]).find((n) => typeof n === "number") ?? 0;
+        first.forEach((place, i) => {
+          properties.set(`[${i}]`, place);
+          if (i < least) required.add(`[${i}]`);
+        });
+        if (items !== undefined && typeof items.value !== "boolean") properties.set("(each further item)", items);
+        return this.listed(schema, properties, choices, required, depth);
+      }
       if (items === undefined || typeof items.value === "boolean") return {};
       // A list in a list in a list … ends with a key
       if (depth > DEPTH + 3 || this.left <= 0) return this.key(items);
       return this.inside(items, this.partsOf(items).parts, depth + 0.5);
     }
-    if (depth >= DEPTH || this.left < properties.size + (variants?.length ?? 0)) return depth === 0 ? this.cut(properties, required) : this.key(schema);
-    return {
-      ...(properties.size > 0 ? { properties: [...properties].map(([name, place]) => ({ name, required: required.has(name), schema: this.view(place, depth + 1) })) } : {}),
-      ...(choice !== undefined && variants !== undefined && variants.length > 0 ? { variants: { how: choice.how, list: variants.map((v) => this.view(v, depth + 1)) } } : {}),
-    };
+    return this.listed(schema, properties, choices, required, depth);
   }
 
-  /** Very many properties: each is there, and opens on its own. */
-  private cut(properties: ReadonlyMap<string, Place>, required: ReadonlySet<unknown>): Pick<DocsSchema, "properties"> {
-    return { properties: [...properties].map(([name, place]) => ({ name, required: required.has(name), schema: { type: this.typeOf(place, 0), facts: [], ...this.key(place) } })) };
+  private listed(schema: Place, properties: ReadonlyMap<string, Place>, choices: readonly { readonly how: string; readonly list: readonly Place[] }[], required: ReadonlySet<unknown>, depth: number): Pick<DocsSchema, "properties" | "variants" | "more"> {
+    const many = this.left < choices.reduce((n, c) => n + c.list.length, properties.size);
+    if (depth >= DEPTH || (many && depth > 0)) return this.key(schema);
+    // Very many of them: each is there, and opens on its own
+    const show = (place: Place): DocsSchema => (many ? { type: this.typeOf(place, 0), facts: [], ...this.key(place) } : this.view(place, depth + 1));
+    return {
+      ...(properties.size > 0 ? { properties: [...properties].map(([name, place]) => ({ name, required: required.has(name), schema: show(place) })) } : {}),
+      ...(choices.length > 0 ? { variants: choices.map(({ how, list }) => ({ how, list: list.map(show) })) } : {}),
+    };
   }
 
   private key(place: Place): { readonly more: string } {
@@ -150,16 +172,26 @@ export class SchemaDocs {
     const given = parts.map((p) => p.value["type"]).find((t) => typeof t === "string" || Array.isArray(t));
     const types = (Array.isArray(given) ? given : [given]).filter(isText);
     const has = (key: string) => parts.some((p) => Object.hasOwn(p.value, key));
-    if (types.length === 0) types.push(has("properties") || has("additionalProperties") ? "object" : has("items") ? "array" : has("oneOf") || has("anyOf") ? "" : has("enum") || has("const") ? "value" : "any");
+    if (types.length === 0) types.push(has("properties") || has("additionalProperties") ? "object" : has("items") || has("prefixItems") ? "array" : has("oneOf") || has("anyOf") ? "" : has("enum") || has("const") ? "value" : "any");
     const name = parts.map(nameOf).find((n) => n !== undefined);
     const empty = types.includes("null") || parts.some((p) => p.value["nullable"] === true || ["oneOf", "anyOf"].some((k) => Array.isArray(p.value[k]) && (p.value[k] as unknown[]).some((v) => isObj(v) && v["type"] === "null")));
     const texts = types.filter((t) => t !== "null").map((t) => {
       if (t !== "array") return t === "object" || t === "" ? (name ?? (t === "" ? "one of several" : t)) : t;
-      const items = parts.map((p) => step(p, "items")).find((i) => i !== undefined && !Array.isArray(i.value));
+      const items = itemsOf(parts);
+      const first = firstItems(parts);
+      if (first !== undefined) return depth > 1 ? "array" : `[${[...first.slice(0, 5).map((p) => this.typeOf(p, depth + 1)), ...(first.length > 5 || items?.value !== false ? ["…"] : [])].join(", ")}]`;
       return items === undefined || depth > 3 ? "array" : `array of ${this.typeOf(items, depth + 1)}`;
     });
     return [...texts, ...(empty ? ["null"] : [])].join(" or ") || "null";
   }
+}
+
+const itemsOf = (parts: readonly Part[]) => parts.map((p) => step(p, "items")).find((i) => i !== undefined && !Array.isArray(i.value));
+
+/** The items that have a schema of their own by their position. */
+function firstItems(parts: readonly Part[]): Place[] | undefined {
+  const list = parts.map((p) => step(p, "prefixItems")).find((l) => Array.isArray(l?.value) && l.value.length > 0);
+  return list && (list.value as unknown[]).map((_, i) => step(list, i) as Place);
 }
 
 const isText = (v: unknown): v is string => typeof v === "string" && v !== "";

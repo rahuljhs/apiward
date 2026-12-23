@@ -268,4 +268,14 @@ describe("text made to be slow", () => {
   it("Markdown for the documentation", () => {
     for (const part of ["*a ", "**a ", "_a ", "`a ``", "[a](", "[", "![", "](", "<br", "http://", "- ", "> ", "|a", "\\", "a|b\n|-|\n", "- a\n\n", "1. a\n  ", "```\n", "* * ", "___ x", "[*_`", " ", "\n", "#"]) quick(`Markdown ${JSON.stringify(part)}`, () => parseMarkdown(part.repeat(MB / 4 / part.length)));
   });
+
+  it("servers whose variables stand for each other", async () => {
+    const variables = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`v${i}`, { default: `{v${i + 1}}{v${i + 1}}` }]));
+    const servers = [{ url: "{v0}", variables }, { url: "{a}".repeat(MB / 10), variables: { a: { default: "b".repeat(MB) } } }, { url: "{".repeat(MB) }];
+    const graph = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, servers, paths: {} }) }));
+    const urls = quick("docs", () => openapiPack.docs!(graph, "3.1.0").overview().servers.map((s) => s.url));
+    assert.equal(urls[0], "{v1}{v1}");
+    assert.ok(urls.every((u) => u.length <= 2000));
+    quick("mock", () => openapiPack.mock!(graph, "3.1.0", { seed: 1, invalidStatus: 422 }).bases);
+  });
 });
