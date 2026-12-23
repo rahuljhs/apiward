@@ -37,9 +37,10 @@ document.getElementById("mine").focus();
 document.getElementById("docs").spec = ${JSON.stringify(HOSTILE).replaceAll("<", "\\u003c")};
 document.getElementById("docs").operation = "GET /a";
 </script><script type="module" src="/apiward-docs.js"></script></body></html>`;
-// The whole page of the guide, as people copy it
-const guide = /```html\n(<!doctype html>[\s\S]*?)```/.exec(readFileSync(join(ROOT, "docs/embed.md"), "utf8"))?.[1] ?? "";
-PAGES["/guide/"] = guide.replace(/https:\/\/cdn\.jsdelivr\.net\/npm\/apiward@[\d.]+\/docs\/apiward-docs\.js/, "/apiward-docs.js").replace('src="openapi.yaml"', 'src="/cinema-3.2.yaml"');
+// The whole pages of the guide, as people copy them: the first one to try, and the one with addresses
+const [first = "", guide = ""] = [...readFileSync(join(ROOT, "docs/embed.md"), "utf8").matchAll(/```html\n(<!doctype html>[\s\S]*?)```/g)].map((m) => (m[1] as string).replace(/https:\/\/cdn\.jsdelivr\.net\/npm\/apiward@[\d.]+\/docs\/apiward-docs\.js/, "/apiward-docs.js"));
+PAGES["/first/"] = first.replace('src="openapi.yaml"', 'src="/coffee-3.1.yaml"');
+PAGES["/guide/"] = guide.replace('src="openapi.yaml"', 'src="/cinema-3.2.yaml"');
 const { origin, server } = await serve((path) => (PAGES[path] !== undefined ? { type: "text/html", text: PAGES[path] } : (inFolder(OUT, path) ?? inFolder(join(ROOT, "packages/web/samples"), path))));
 const { page, evaluate, errors, close } = await openChrome(process.argv.includes("--chrome") ? process.argv[process.argv.indexOf("--chrome") + 1] : undefined);
 
@@ -126,6 +127,12 @@ try {
   await waitFor(`${heading} === '<b>A</b>'`, "the operation again");
   expect(await evaluate<boolean>("scrollY === 0 && document.activeElement.id === 'mine'"), "doesn't scroll the page around it or take the focus", await evaluate("[scrollY, document.activeElement.id]"));
   expect(ours().length === 0, "no errors there", ours());
+
+  await page("Page.navigate", { url: `${origin}/first/` });
+  await waitFor(`${heading} === 'Coffee shop'`, "the first page of the guide");
+  await evaluate(`${root}.querySelector('[data-operation="POST /orders"]').click()`);
+  await waitFor(`${heading} === 'Place an order' && ${root}.querySelector('.mock-line')?.textContent.includes('201')`, "the mock's answer there");
+  expect(ours().length === 0, "the page to try first works, with the mock", ours());
 
   await page("Page.navigate", { url: `${origin}/guide/#${encodeURIComponent("QUERY /films")}` });
   await waitFor(`${heading} === 'Search films'`, "the operation from the address of the guide's page");
