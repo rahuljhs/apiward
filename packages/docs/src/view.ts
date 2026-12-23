@@ -68,7 +68,7 @@ export class DocsView {
   private readonly menu = h("button", { class: "btn small", type: "button", "aria-expanded": "false", "aria-controls": "nav" }, "☰ Operations");
   private readonly where = h("span", { class: "muted" });
   private readonly toForm = h("button", { class: "btn small", type: "button" }, "Try it");
-  private readonly which = h("select", { class: "select apis", "aria-label": "API", hidden: "" });
+  private readonly which = h("select", { class: "apis", "aria-label": "Version or API", hidden: "" });
   private readonly title = h("strong", {});
   private readonly search = h("input", { type: "search", placeholder: "Find an operation", "aria-label": "Find an operation" });
   private readonly list = h("div", { class: "nav-list" });
@@ -136,7 +136,7 @@ export class DocsView {
     );
     this.frame.append(
       h("div", { class: "menu" }, this.menu, this.where, this.toForm),
-      h("nav", { class: "nav", id: "nav", "aria-label": "Operations" }, h("div", { class: "nav-top" }, h("div", { class: "nav-title" }, this.title, page.withoutTry !== true && h("div", { class: "codes layouts", role: "group", "aria-label": "Layout" }, ...this.layouts), page.corner ?? false), this.which, this.search, page.extra ?? false), this.list, this.foot),
+      h("nav", { class: "nav", id: "nav", "aria-label": "Operations" }, h("div", { class: "nav-top" }, h("div", { class: "nav-title" }, h("div", { class: "named" }, this.title, this.which), h("div", { class: "tools" }, page.withoutTry !== true && h("div", { class: "codes layouts", role: "group", "aria-label": "Layout" }, ...this.layouts), page.corner ?? false)), this.search, page.extra ?? false), this.list, this.foot),
       this.sheet,
     );
     root.append(this.frame);
@@ -191,6 +191,7 @@ export class DocsView {
     this.which.hidden = names.length < 2;
     this.which.replaceChildren(...names.map((name) => h("option", { value: name }, name)));
     this.which.value = chosen;
+    this.which.title = chosen;
   }
 
   /** Which buttons there are to export a collection. */
@@ -383,7 +384,7 @@ export class DocsView {
   private async render(moved: boolean, newList = true, focus = false): Promise<void> {
     const { overview } = this;
     if (overview === undefined) return this.fail(this.apis.find((a) => a.id === this.api)?.problem ?? this.page.nothing ?? "There is no OpenAPI description to show.");
-    if (this.page.choices === undefined) this.which.value = this.api;
+    if (this.page.choices === undefined) this.which.value = this.which.title = this.api;
     if (moved) this.saved.textContent = "";
     this.exportFor(this.exports);
     this.title.textContent = overview.title;
