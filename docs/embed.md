@@ -184,6 +184,7 @@ Below the list, **Export for** saves all operations as a file that [Postman](htt
 - The address is in the variable `baseUrl`, and those of operations with a server of their own in others, such as `baseUrl_2`. In Bruno, each server is an environment.
 - Credentials aren't in the file. Fill in the variables that it has for them, such as `credential_token`, or `credential_key_X-Api-Key`. They have names of their own, so that a description can't ask for a variable that you use elsewhere.
 - Files that a request sends have to be chosen in the tool.
+- A file has room for about 20 MB of requests. If some operations don't fit or can't be written, the docs say which.
 
 ## Where the overview comes from
 
