@@ -86,6 +86,11 @@ describe("openapi pack: compliance rules", () => {
     assert.equal(await refs(JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, webhooks: { example: webhook } })), 0, "a webhook called example");
     const own = { $id: "https://x.example/tree", $dynamicAnchor: "node", type: "object", properties: { child: { $dynamicRef: "tree#node" } } };
     assert.equal(await refs(api("3.1.0", { Pet: own }, "#/components/schemas/Pet")), 0, "relative to an $id");
+    const missing$ = { child: { $dynamicRef: "missing.json#n" } };
+    assert.equal(await refs(api("3.1.0", { Pet: { type: "object", properties: { $id: { type: "string" }, ...missing$ } } }, "#/components/schemas/Pet")), 1, "a property called $id");
+    assert.equal(await refs(api("3.1.0", { Pet: { $id: "pets/tree", type: "object", properties: missing$ } }, "#/components/schemas/Pet")), 1, "no schema and no file has the address");
+    const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": api("3.1.0", { Pet: { ...own, properties: missing$ } }, "#/components/schemas/Pet") }), packs: [openapiPack], root: "mem:///" });
+    assert.deepEqual(issues.filter((i) => /ref-/.test(i.ruleId)).map((i) => i.ruleId), ["apiward/remote-ref-unchecked"], "it is somewhere else");
     const sample = { get: { responses: { 200: { description: "OK" }, "x-samples": [{ source: { $ref: "list.sh" } }] } } };
     const { documents, missing } = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", paths: { "/a": sample } }), "mem:///list.sh": "curl: [" })) as OpenApiGraph;
     assert.deepEqual([documents.size, missing.size], [1, 0], "a code sample beside the responses");

@@ -1,6 +1,6 @@
 import { HOW_TO_FIX } from "./advice.ts";
-import { at, closest, encodePointer, decodePointer, get, isObject, type Document, type Fix, type Node, type PointerSegment, type Rule, type Visit } from "@apiward/engine";
-import { isOpenApiGraph, isUnchecked, refDocumentUri, splitRef } from "../assemble.ts";
+import { at, closest, encodePointer, decodePointer, get, isObject, type Document, type Fix, type PointerSegment, type Rule } from "@apiward/engine";
+import { byAddress, isOpenApiGraph, isUnchecked, refDocumentUri, splitRef } from "../assemble.ts";
 import type { Family } from "../types.ts";
 import { complianceMeta } from "./meta.ts";
 
@@ -18,7 +18,7 @@ export function refResolvable(family: Family): Rule {
         if (target !== undefined) return;
         const { uriPart, fragment } = splitRef(ref);
         // Its `$id` says where the reference starts, and it can be the name of a schema instead of a file
-        if (key === "$dynamicRef" && uriPart !== "" && hasId(visit)) return;
+        if (key === "$dynamicRef" && uriPart !== "" && byAddress(ctx.graph, visit.doc, visit.pointer, uriPart) !== undefined) return;
         const docUri = refDocumentUri(visit.doc.uri, uriPart);
         const graph = ctx.graph;
         let reason: string;
@@ -32,16 +32,6 @@ export function refResolvable(family: Family): Rule {
       },
     }),
   };
-}
-
-/** Whether the schema, or one around it, has an address of its own. */
-function hasId({ doc, pointer }: Visit): boolean {
-  let node: Node | undefined = doc.root;
-  for (const key of pointer) {
-    if (get(node, "$id") !== undefined) return true;
-    node = node?.kind === "array" ? node.items[Number(key)] : get(node, String(key));
-  }
-  return get(node, "$id") !== undefined;
 }
 
 /** Definitions in the same place with almost the same name. */
@@ -79,7 +69,9 @@ export const remoteRefUnchecked: Rule = {
     visit: {},
     reference: (node, ref, visit, target, key = "$ref") => {
       if (target !== undefined) return;
-      if (!isUnchecked(ctx.graph, visit.doc, splitRef(ref).uriPart)) return;
+      const { uriPart } = splitRef(ref);
+      const own = key === "$dynamicRef" && uriPart !== "" ? byAddress(ctx.graph, visit.doc, visit.pointer, uriPart) : undefined;
+      if (own === "schema" || (own === undefined && !isUnchecked(ctx.graph, visit.doc, uriPart))) return;
       const value = get(node, key);
       ctx.report(visit, { message: `Remote ${key} "${ref}" was not checked (remote references are disabled)`, ...(value && { node: value, path: [key] }) });
     },

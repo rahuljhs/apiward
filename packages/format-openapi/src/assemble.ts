@@ -11,6 +11,7 @@ import {
   type Host,
   type Node,
   type ParseResult,
+  type PointerSegment,
   type Target,
 } from "@apiward/engine";
 
@@ -151,6 +152,49 @@ function anchorsOf(doc: Document): Anchors {
     }
   }
   return { named, dynamic };
+}
+
+/** What a schema's `$id` makes of the address around it. */
+function addressOf(node: Node, around: string | undefined, doc: Document): string | undefined {
+  const $id = get(node, "$id");
+  return isString($id) ? (refDocumentUri(around ?? doc.uri, splitRef($id.value).uriPart) ?? around) : around;
+}
+
+const addresses = new WeakMap<ApiGraph, ReadonlySet<string>>();
+
+/** The addresses that schemas give themselves with `$id`. */
+function schemaAddresses(graph: ApiGraph): ReadonlySet<string> {
+  let out = addresses.get(graph) as Set<string> | undefined;
+  if (out !== undefined) return out;
+  addresses.set(graph, (out = new Set()));
+  for (const doc of graph.documents.values()) {
+    const stack: { readonly node: Node; readonly around: string | undefined; readonly names: boolean }[] = [{ node: doc.root, around: undefined, names: false }];
+    for (let step = stack.pop(); step !== undefined; step = stack.pop()) {
+      const { node, names } = step;
+      const address = names ? step.around : addressOf(node, step.around, doc);
+      if (address !== undefined) out.add(address);
+      if (node.kind === "array") for (const item of node.items) stack.push({ node: item, around: address, names: false });
+      else if (node.kind === "object") for (const e of node.entries) if (names || (!DATA.has(e.key) && !e.key.startsWith("x-"))) stack.push({ node: e.value, around: address, names: !names && NAMES.has(e.key) });
+    }
+  }
+  return out;
+}
+
+/** Where a reference below an `$id` leads: to a schema with that address, or to one that isn't here. Undefined if no `$id` is around it, or it is a file. */
+export function byAddress(graph: ApiGraph, doc: Document, pointer: readonly PointerSegment[], uriPart: string): "schema" | "remote" | undefined {
+  let node: Node | undefined = doc.root;
+  let names = false;
+  let around: string | undefined;
+  for (const key of [...pointer, undefined]) {
+    if (node === undefined) return undefined;
+    if (!names) around = addressOf(node, around, doc);
+    if (key === undefined) break;
+    names = node.kind === "object" && !names && NAMES.has(String(key));
+    node = node.kind === "array" ? node.items[Number(key)] : get(node, String(key));
+  }
+  const uri = around === undefined ? undefined : refDocumentUri(around, uriPart);
+  if (uri === undefined) return undefined;
+  return schemaAddresses(graph).has(uri) ? "schema" : isRemote(uri, graph.entry?.uri) ? "remote" : undefined;
 }
 
 /** The address a document gives itself with `$self`, resolved. */
