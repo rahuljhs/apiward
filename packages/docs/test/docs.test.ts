@@ -210,7 +210,7 @@ describe("collections for other tools (packages/docs/src/collection.ts)", () => 
     assert.deepEqual([got.settings, got.request.auth, sent.request.auth], [{ encodeUrl: false }, { mode: "bearer", bearer: { token: "{{credential_token}}" } }, { mode: "none" }]);
     assert.deepEqual(got.request.params.map((p: { name: string; type: string; enabled: boolean }) => [p.name, p.type, p.enabled]), [["l", "query", true], ["l", "query", true], ["o", "query", false], ["api%20key", "query", true], ["id", "path", true]]);
     assert.deepEqual([sent.request.body.mode, JSON.parse(sent.request.body.json)], ["json", { a: 1 }]);
-    assert.deepEqual(bruno.environments.map((e: { name: string; variables: { value: string }[] }) => [e.name, e.variables[0]!.value]), [["Production", "https://a.test/v1"], ["/v2", "http://localhost/v2"]]);
+    assert.deepEqual(bruno.environments.map((e: { name: string; variables: { value: string }[] }) => [e.name, e.variables[0]!.value]), [["Production", "https://a.test/v1"], ["https://a.test/v2", "https://a.test/v2"]]);
   });
 
   const requestsOf = async (operations: object, more: object = {}) => {
@@ -240,6 +240,13 @@ describe("collections for other tools (packages/docs/src/collection.ts)", () => 
     assert.deepEqual(variables, { baseUrl: "https://a.test/v1", baseUrl_2: "https://a.test/other", baseUrl_3: "https://b.test/v2" });
     assert.deepEqual(postman.map((r: { url: { host: string[] } }) => r.url.host[0]), ["{{baseUrl_2}}", "{{baseUrl_3}}", "{{baseUrl}}", "{{baseUrl}}"]);
     assert.equal((await requestsOf({ "/a": {} }, own("//h.test/v1"))).variables["baseUrl"], "https://h.test/v1");
+    // The first that requests can go to
+    for (const servers of [[{ url: "/v0" }, { url: "https://api.x/v1" }], [{ url: "wss://api.x" }, { url: "https://api.x/v1" }]]) {
+      const { variables: found, bruno } = await requestsOf({ "/a": {} }, { servers });
+      assert.equal(found["baseUrl"], "https://api.x/v1");
+      assert.doesNotMatch(JSON.stringify(bruno), /wss|localhost/);
+    }
+    assert.equal((await requestsOf({ "/a": {} }, own("wss://api.x"))).variables["baseUrl"], "http://localhost");
   });
 
   it("leaves out what can't be written, and says so", async () => {

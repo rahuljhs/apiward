@@ -297,4 +297,26 @@ describe("text made to be slow", () => {
     session.docs();
     for (const kind of ["postman", "bruno"] as const) assert.deepEqual(quick(kind, () => session.collection("a", kind))?.skipped, []);
   });
+
+  it("a collection with credentials whose names become the same", async () => {
+    const m = 5000;
+    const keys = [...Array.from({ length: m }, (_, i) => `a__${m + i}`), ...Array.from({ length: m }, (_, i) => `a${String.fromCodePoint(0x4e00 + i)}`)];
+    const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, components: { securitySchemes: Object.fromEntries(keys.map((name, i) => [`k${i}`, { type: "apiKey", in: "header", name }])) }, paths: { "/a": { get: { security: [Object.fromEntries(keys.map((_, i) => [`k${i}`, []]))], responses: {} } } } };
+    const graph = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify(api) }));
+    const session = openSession([{ id: "a", pack: openapiPack, graph }], (uri) => uri);
+    session.docs();
+    const file = quick("postman", () => session.collection("a", "postman"))!;
+    assert.equal(new Set((JSON.parse(file.text) as { variable: { key: string }[] }).variable.map((v) => v.key)).size, 2 * m + 1);
+  });
+
+  it("a collection of many operations that share a long example", async () => {
+    const paths = Object.fromEntries(Array.from({ length: 800 }, (_, i) => [`/a${i}`, { post: { requestBody: { $ref: "#/components/requestBodies/b" }, responses: {} } }]));
+    const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, components: { requestBodies: { b: { content: { "application/json": { example: "x".repeat(MB) } } } } }, paths };
+    const graph = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify(api) }));
+    const session = openSession([{ id: "a", pack: openapiPack, graph }], (uri) => uri);
+    session.docs();
+    const file = quick("bruno", () => session.collection("a", "bruno"))!;
+    assert.ok(file.skipped.length > 700 && file.skipped.length < 800);
+    assert.ok(file.text.length < 25 * MB);
+  });
 });

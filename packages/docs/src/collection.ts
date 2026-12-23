@@ -5,7 +5,7 @@ export type CollectionKind = "postman" | "bruno";
 export interface CollectionFile {
   readonly name: string;
   readonly text: string;
-  /** Operations that can't be written, such as with a text that isn't valid. */
+  /** Operations that aren't in it: a text of theirs isn't valid, or the file would be too large. */
   readonly skipped: readonly string[];
 }
 
@@ -64,9 +64,16 @@ const pairsIn = (text: string, read = (part: string) => part): [string, string][
     const at = pair.indexOf("=");
     return at === -1 ? [read(pair), ""] : [read(pair.slice(0, at)), read(pair.slice(at + 1))];
   });
+const WEB = /^https?:\/\//i;
+type Servers = DocsOverview["servers"];
+/** The one that requests can go to, as in the docs. Some descriptions have those for sockets first. */
+const serverOf = (servers: Servers): string | undefined => (servers.find((s) => WEB.test(s.url)) ?? servers.find((s) => s.url.startsWith("//")) ?? servers.find((s) => !s.url.includes("://")) ?? servers[0])?.url;
+/** In characters, before it is indented. Many operations can share a long example, and each has a copy. */
+const LARGEST = 20_000_000;
+
 /** An address that starts from that of the description starts from `near` here. */
 function addressOf(url: string | undefined, near = "http://localhost"): string {
-  const whole = url === undefined ? near : /^https?:\/\//i.test(url) ? url : url.startsWith("//") ? `https:${url}` : `${/^https?:\/\/[^/?#]*/i.exec(near)?.[0] ?? "http://localhost"}${url.startsWith("/") ? "" : "/"}${url}`;
+  const whole = url === undefined || (/^[a-z][a-z\d+.-]*:\/\//i.test(url) && !WEB.test(url)) ? near : /^https?:\/\//i.test(url) ? url : url.startsWith("//") ? `https:${url}` : `${/^https?:\/\/[^/?#]*/i.exec(near)?.[0] ?? "http://localhost"}${url.startsWith("/") ? "" : "/"}${url}`;
   return safe(whole.replace(/\/$/, ""));
 }
 
@@ -78,6 +85,7 @@ function addressOf(url: string | undefined, near = "http://localhost"): string {
 class Variables {
   readonly values = new Map<string, string>();
   private readonly names = new Map<string, string>();
+  private readonly last = new Map<string, number>();
 
   /** `what` is the same for the same thing, and `name` is what it is called if that isn't taken. */
   use(what: string, name: string, value = ""): string {
@@ -85,7 +93,9 @@ class Variables {
     if (known === undefined) {
       const plain = name.replace(/[^\w-]/g, "_").slice(0, 100);
       known = plain;
-      for (let i = this.values.size + 1; this.values.has(known); i++) known = `${plain}_${i}`;
+      let i = this.last.get(plain) ?? 1;
+      while (this.values.has(known)) known = `${plain}_${++i}`;
+      this.last.set(plain, i);
       this.names.set(what, known);
       this.values.set(known, value);
     }
@@ -185,8 +195,8 @@ function collect(docs: ApiDocs, mock: ApiMock): Collection {
   const overview = docs.overview();
   const variables = new Variables();
   const skipped: string[] = [];
-  const main = addressOf(overview.servers[0]?.url);
-  const near = overview.servers.map((s) => addressOf(s.url)).find((url) => !url.startsWith("http://localhost")) ?? main;
+  let size = 0;
+  const main = addressOf(serverOf(overview.servers));
   const baseOf = (url: string) => variables.use(`base ${url}`, "baseUrl", url);
   baseOf(main);
   const done = new Set<number>();
@@ -199,8 +209,13 @@ function collect(docs: ApiDocs, mock: ApiMock): Collection {
       if (operation === undefined || listing === undefined) return [];
       done.add(i);
       try {
-        const base = baseOf(operation.servers === undefined ? main : addressOf(operation.servers[0]?.url, near));
-        return [requestOf(operation, listing, variables, requestName(operation.title ?? `${operation.method} ${operation.path}`), base)];
+        const base = baseOf(operation.servers === undefined ? main : addressOf(serverOf(operation.servers), main));
+        if (size > LARGEST) throw new Error("too large");
+        const request = requestOf(operation, listing, variables, requestName(operation.title ?? `${operation.method} ${operation.path}`), base);
+        const length = JSON.stringify(request).length;
+        size += length;
+        if (size > LARGEST) throw new Error("too large");
+        return [request];
       } catch {
         skipped.push(`${operation.method} ${operation.path}`);
         return [];
@@ -208,7 +223,7 @@ function collect(docs: ApiDocs, mock: ApiMock): Collection {
     });
     return requests.length === 0 ? [] : [{ name: folderName(group.name === "" ? "Other" : group.name), about: group.about ?? "", requests }];
   });
-  return { name: overview.title.trim() || "API", about: overview.about ?? "", variables: variables.values, servers: overview.servers, folders, skipped };
+  return { name: overview.title.trim() || "API", about: overview.about ?? "", variables: variables.values, servers: overview.servers.filter((s) => WEB.test(s.url) || !s.url.includes("://")).map((s) => ({ ...s, url: addressOf(s.url, main) })), folders, skipped };
 }
 
 // ---------- Postman, collection format 2.1 ----------

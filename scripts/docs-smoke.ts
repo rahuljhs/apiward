@@ -149,6 +149,10 @@ try {
   const link = (text: string) => evaluate(`[...${root}.querySelectorAll('.own .to, .nav-list > .op')].find(e => e.textContent === ${JSON.stringify(text)}).click()`);
   await link("Getting started");
   await waitFor(`${heading} === 'Getting started' && ${root}.querySelector('.own img')?.naturalWidth === 9`, "a page with a picture");
+  await evaluate(`${root}.querySelector('[data-layout=client]').click()`);
+  await new Promise((r) => setTimeout(r, 200));
+  expect((await evaluate(heading)) === "Getting started", "the other layout doesn't close a page");
+  await evaluate(`${root}.querySelector('[data-layout=docs]').click(); localStorage.clear()`);
   expect(await evaluate<boolean>(`${root}.querySelectorAll('.own img').length === 1 && document.querySelector('apiward-docs').page === 'start.md'`), "HTML in a page is text");
   await link("what fails");
   await waitFor(`${heading} === 'When it fails' && (() => { const at = ${root}.querySelector('[data-slug=retry-later]').getBoundingClientRect(); return at.top >= 0 && at.top < innerHeight; })()`, "the heading in another page");
@@ -246,12 +250,19 @@ try {
   await waitFor(`${heading} === 'No form' && ${seen(".article h1")} && ${root}.querySelector('.bar').textContent.startsWith('POST') && ${seen(".mock > .problem")}`, "the documentation without a form");
   expect((await evaluate(tabs)) === "Docs", "an operation without a form has its documentation", await evaluate(tabs));
   await evaluate(`${root}.querySelector('[data-export=postman]').click()`);
-  await waitFor(`${root}.querySelector('.nav-foot [role=status]').textContent === "Without 1 operation that can't be written: POST /f"`, "what isn't in the collection");
+  await waitFor(`${root}.querySelector('.nav-foot [role=status]').textContent === "Without 1 operation that can't be written, or that no longer fits: POST /f"`, "what isn't in the collection");
   // Light and dark
   await evaluate("window.themes = []; addEventListener('apiward-theme', (e) => themes.push(e.detail.theme)); localStorage.clear()");
   expect(!(await evaluate<boolean>(`${root}.querySelector('.theme') !== null`)), "no button for the theme unless asked for");
   await evaluate("document.querySelector('apiward-docs').themeToggle = true");
   await waitFor(seen(".theme"), "the button for the theme");
+  // Its label says what it does, also when it is there later, or dark from the start
+  const label = `${root}.querySelector('.theme')?.getAttribute('aria-label')`;
+  const isDark = "getComputedStyle(document.querySelector('apiward-docs')).colorScheme === 'dark'";
+  for (const [how, set] of [["a choice from before", "localStorage.setItem('apiward-docs-theme', 'dark'); a.removeAttribute('theme'); a.themeToggle = false; a.themeToggle = true"], ["the attribute", "localStorage.clear(); a.outerHTML = '<apiward-docs theme=dark theme-toggle src=' + a.getAttribute('src') + ' layout=docs></apiward-docs>'"]]) {
+    await evaluate(`(a => { ${set}; })(document.querySelector('apiward-docs'))`);
+    await waitFor(`${isDark} && ${label} === 'Change to light'`, `the label with ${how}`);
+  }
   const row = await evaluate<number[][]>(`[...${root}.querySelectorAll('.layouts button, .theme')].map((b) => b.getBoundingClientRect()).map((b) => [b.top, b.height])`);
   expect(row.length === 3 && row.every(([top = 0, height = 0]) => Math.abs(top - row[0]![0]!) < 0.6 && Math.abs(height - row[0]![1]!) < 0.6), "the buttons next to the title are in one line", row);
   const colour = () => evaluate<string>("getComputedStyle(document.querySelector('apiward-docs')).backgroundColor");

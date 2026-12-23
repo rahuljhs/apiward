@@ -82,7 +82,7 @@ export class DocsView {
       }
       // The overview is the same in both, so that nothing would happen
       const first = this.overview?.operations.find((o) => !o.webhook);
-      if (layout === "client" && this.aside.hidden && first !== undefined) void this.open(nameOf(first));
+      if (layout === "client" && this.current === undefined && first !== undefined) void this.open(nameOf(first));
     });
     return button;
   });
@@ -192,7 +192,7 @@ export class DocsView {
   private async save(kind: CollectionKind): Promise<void> {
     const file = await this.source.collection(this.api, kind).catch(() => undefined);
     const left = file?.skipped.length ?? 0;
-    this.saved.textContent = file === undefined ? "This can't be exported." : left > 0 ? `Without ${left} operation${left === 1 ? "" : "s"} that can't be written: ${file.skipped.slice(0, 3).join(", ")}${left > 3 ? ", …" : ""}` : "";
+    this.saved.textContent = file === undefined ? "This can't be exported." : left > 0 ? `Without ${left} operation${left === 1 ? "" : "s"} that can't be written, or that no longer fit${left === 1 ? "s" : ""}: ${file.skipped.slice(0, 3).join(", ")}${left > 3 ? ", …" : ""}` : "";
     if (file === undefined) return;
     const url = URL.createObjectURL(new Blob([file.text], { type: "application/json" }));
     const link = h("a", { href: url, download: file.name });

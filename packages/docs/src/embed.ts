@@ -41,15 +41,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
       delete (this as Partial<ApiwardDocs>)[name];
       Object.assign(this, { [name]: value });
     }
-    if (this.themeToggle) {
-      try {
-        const known = localStorage.getItem(THEME);
-        if (known === "light" || known === "dark") this.theme = known;
-      } catch {
-        // Some pages can't remember anything
-      }
-      this.showTheme();
-    }
+    this.recallTheme();
     this.reload();
   }
 
@@ -62,6 +54,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     // Only one of them is open: the last one that was set
     if (opens && now !== null) this.tellWhat(name === "page" ? `${PAGE}${now}` : now);
     if (!this.isConnected) return;
+    if (name === "theme-toggle") this.recallTheme();
     if (!opens) return this.reload();
     if (this.wanted !== this.view?.operation) void this.view?.open(this.wanted, undefined, false);
   }
@@ -194,7 +187,19 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     return scheme.includes("dark") && (!scheme.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
   }
 
+  /** What the reader chose before, if there is a button to choose it. */
+  private recallTheme(): void {
+    if (!this.themeToggle) return;
+    try {
+      const known = localStorage.getItem(THEME);
+      if (known === "light" || known === "dark") this.theme = known;
+    } catch {
+      // Some pages can't remember anything
+    }
+  }
+
   private showTheme(): void {
+    if (!this.themeToggle) return;
     const other = this.dark ? "light" : "dark";
     this.toggle.textContent = this.dark ? "☀" : "☾";
     this.toggle.title = `Change to ${other}`;
@@ -221,7 +226,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
 
   private fresh(root: ShadowRoot, session: ReturnType<typeof openSession>, pages: OwnPage[] = []): DocsView {
     root.replaceChildren();
-    return (this.view = new DocsView(root, sourceOf(session), {
+    this.view = new DocsView(root, sourceOf(session), {
       withoutTry: !this.tryIt,
       layout: this.layout,
       ...(this.themeToggle ? { corner: this.toggle } : {}),
@@ -230,7 +235,10 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
         this.tellWhat(open);
         this.tell("apiward-operation", { operation: this.operation, page: this.page });
       },
-    }));
+    });
+    // Not before: the styles that make it light or dark are there now
+    this.showTheme();
+    return this.view;
   }
 
   /** The ones that are here, and later the others. One that can't be loaded says so when it is opened. */
