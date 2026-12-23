@@ -280,6 +280,11 @@ try {
   expect((await evaluate(tabs)) === "Docs", "an operation without a form has its documentation", await evaluate(tabs));
   await evaluate(`${root}.querySelector('[data-export=postman]').click()`);
   await waitFor(`${root}.querySelector('.nav-foot [role=status]').textContent === "Without 1 operation that can't be written, or that no longer fits: POST /f"`, "what isn't in the collection");
+  // Which tools there are to export for
+  for (const [set, shown] of [["d.setAttribute('export', 'bruno')", "Bruno"], ["d.setAttribute('export', 'none')", ""], ["d.setAttribute('export', 'Postman, bruno')", "Postman,Bruno"], ["d.export = ['postman']", "Postman"], ["d.export = []", ""], ["d.export = true", "Postman,Bruno"], ["d.export = false", ""], ["d.removeAttribute('export')", "Postman,Bruno"]] as const) {
+    const now = await evaluate<string>(`(d => { ${set}; return [...${root}.querySelectorAll('.nav-foot button')].filter((b) => b.getClientRects().length > 0).map((b) => b.textContent).join(); })(document.querySelector('apiward-docs'))`);
+    expect(now === shown && (await evaluate<boolean>(`${root}.querySelector('.nav-foot').getClientRects().length > 0`)) === (shown !== ""), `exports for ${shown || "nothing"} after ${set}`, now);
+  }
   // Light and dark
   await evaluate("window.themes = []; addEventListener('apiward-theme', (e) => themes.push(e.detail.theme)); localStorage.clear()");
   expect(!(await evaluate<boolean>(`${root}.querySelector('.theme') !== null`)), "no button for the theme unless asked for");

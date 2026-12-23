@@ -1,7 +1,8 @@
 /** The operations as a collection for Postman or Bruno. */
 import type { ApiDocs, ApiMock, DocsOperation, DocsOverview, MockField, MockListing } from "@apiward/engine";
 
-export type CollectionKind = "postman" | "bruno";
+export const COLLECTIONS = { postman: "Postman", bruno: "Bruno" } as const;
+export type CollectionKind = keyof typeof COLLECTIONS;
 export interface CollectionFile {
   readonly name: string;
   readonly text: string;

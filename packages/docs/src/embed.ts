@@ -2,9 +2,10 @@
 import { HostError, type Host } from "@apiward/engine";
 import { reading } from "@apiward/format-openapi/reading";
 import { namesOf, unique } from "./apis.ts";
+import { COLLECTIONS } from "./collection.ts";
 import { h } from "./dom.ts";
 import { PAGE, readPage, titleOf, type OwnPage } from "./pages.ts";
-import type { ApiwardDocsElement, ApiwardDocsEventMap, DocsApi, DocsOptions, DocsOwnPage } from "./public.ts";
+import type { ApiwardDocsElement, ApiwardDocsEventMap, DocsApi, DocsExport, DocsOptions, DocsOwnPage } from "./public.ts";
 import { openSession } from "./session.ts";
 import { sourceOf } from "./source.ts";
 import { DocsView } from "./view.ts";
@@ -34,7 +35,7 @@ interface Description {
 }
 
 export class ApiwardDocs extends Base implements ApiwardDocsElement {
-  static readonly observedAttributes = ["src", "apis", "api", "operation", "pages", "page", "layout", "theme", "theme-toggle", "try-it"];
+  static readonly observedAttributes = ["src", "apis", "api", "operation", "pages", "page", "layout", "theme", "theme-toggle", "export", "try-it"];
   private view: DocsView | undefined;
   private given: string | object | undefined;
   private own: readonly DocsOwnPage[] | undefined;
@@ -51,7 +52,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
 
   connectedCallback(): void {
     // What was set before this script was there hides the setters
-    for (const name of ["src", "spec", "apis", "api", "theme", "operation", "pages", "page", "layout", "themeToggle", "tryIt"] as const) {
+    for (const name of ["src", "spec", "apis", "api", "theme", "operation", "pages", "page", "layout", "themeToggle", "export", "tryIt"] as const) {
       if (!Object.hasOwn(this, name)) continue;
       const value: unknown = this[name];
       delete (this as Partial<ApiwardDocs>)[name];
@@ -64,6 +65,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
   attributeChangedCallback(name: string, before: string | null, now: string | null): void {
     if (before === now || this.telling) return;
     if (name === "theme") return this.showTheme();
+    if (name === "export") return this.view?.exportFor(this.export);
     if (name === "layout") return this.view?.arrange(this.layout);
     if (name === "pages") this.own = undefined;
     if (name === "apis") this.several = undefined;
@@ -166,6 +168,17 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
   }
   set layout(value: "docs" | "client") {
     this.put("layout", value);
+  }
+  /** As a word alone it is all of them, like without it. Anything else that isn't one of them, such as "none", is nothing. */
+  get export(): readonly DocsExport[] {
+    const all = Object.keys(COLLECTIONS) as DocsExport[];
+    const text = this.getAttribute("export")?.trim().toLowerCase();
+    if (text === undefined || text === "" || text === "true") return all;
+    const wanted = listed(text);
+    return all.filter((kind) => wanted.includes(kind));
+  }
+  set export(value: readonly DocsExport[] | boolean | string | null | undefined) {
+    this.put("export", value === null || value === undefined ? null : typeof value === "object" ? value.join(" ") || "none" : value === false ? "none" : String(value));
   }
   get themeToggle(): boolean {
     return this.hasAttribute("theme-toggle") && this.getAttribute("theme-toggle") !== "false";
@@ -287,6 +300,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     this.view = new DocsView(root, sourceOf(session), {
       withoutTry: !this.tryIt,
       layout: this.layout,
+      exports: this.export,
       ...(this.themeToggle ? { corner: this.toggle } : {}),
       pages,
       ...(chosen !== undefined ? {
@@ -379,6 +393,7 @@ export function renderDocs(target: Element, options: DocsOptions): ApiwardDocsEl
   const docs = document.createElement(TAG) as unknown as ApiwardDocsElement;
   if (options.theme !== undefined) docs.theme = options.theme;
   if (options.layout !== undefined) docs.layout = options.layout;
+  if (options.export !== undefined) docs.export = options.export;
   if (options.themeToggle !== undefined) docs.themeToggle = options.themeToggle;
   if (options.tryIt !== undefined) docs.tryIt = options.tryIt;
   if (options.pages !== undefined) docs.pages = options.pages;

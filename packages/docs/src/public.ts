@@ -21,9 +21,13 @@ export interface DocsOptions {
   operation?: string;
   /** `client` shows the request on top and its answer below, as API clients do. Readers can switch, and their choice is remembered. */
   layout?: "docs" | "client";
+  /** The tools that readers can export all operations for. `false` or an empty list leaves out the buttons, and without it both are there. */
+  export?: readonly DocsExport[] | boolean;
   /** `false` leaves out the form that tries an operation. */
   tryIt?: boolean;
 }
+
+export type DocsExport = "postman" | "bruno";
 
 /** Without a name, it is what tells the addresses apart: "v1" and "v2" for "v1/openapi.yaml" and "v2/openapi.yaml". */
 export type DocsApi = string | { readonly src: string; readonly name?: string } | { readonly spec: string | object; readonly name: string };
@@ -42,6 +46,8 @@ export interface ApiwardDocsElement extends HTMLElement {
   pages: readonly DocsOwnPage[];
   page: string | null;
   layout: "docs" | "client";
+  get export(): readonly DocsExport[];
+  set export(value: readonly DocsExport[] | boolean | string | null | undefined);
   themeToggle: boolean;
   tryIt: boolean;
 }

@@ -1,6 +1,6 @@
 /** Three panels: the operations, what one of them does, and a form to try it (ADR 0010). */
 import type { DocsEntry, DocsMedia, DocsOperation, DocsOverview, DocsParameter, DocsSchema } from "@apiward/engine";
-import type { CollectionKind } from "./collection.ts";
+import { COLLECTIONS, type CollectionKind } from "./collection.ts";
 import { sameOperation } from "./apis.ts";
 import { h } from "./dom.ts";
 import { parseMarkdown, safeLink, type Block, type Inline } from "./markdown.ts";
@@ -17,6 +17,8 @@ export interface DocsPage extends Pick<Page, "show" | "fixes" | "command"> {
   href?(operation: string | undefined, api: string): string;
   /** How operations are shown at first. A reader can change it, and that is remembered. */
   readonly layout?: Layout;
+  /** The tools to export for. Without it, all of them. */
+  readonly exports?: readonly CollectionKind[];
   /** Leave out the form. */
   readonly withoutTry?: boolean;
   /** Pages of the team, below the overview. Their names start with `PAGE` where an operation is opened. */
@@ -51,6 +53,7 @@ export class DocsView {
   private apis: readonly DocumentedApi[] = [];
   private mocks: readonly MockedApi[] = [];
   private api = "";
+  private exports: readonly CollectionKind[] = [];
   private current: string | undefined;
   /** Of the response that is shown. */
   private code: string | undefined;
@@ -123,7 +126,8 @@ export class DocsView {
     this.splitting();
     this.foot.append(
       h("span", { class: "muted" }, "Export for"),
-      ...([["postman", "Postman"], ["bruno", "Bruno"]] as const).map(([kind, name]) => {
+      ...(Object.keys(COLLECTIONS) as CollectionKind[]).map((kind) => {
+        const name = COLLECTIONS[kind];
         const button = h("button", { class: "btn small", type: "button", title: `All operations as a collection that ${name} can import`, "data-export": kind }, name);
         button.addEventListener("click", () => void this.save(kind));
         return button;
@@ -154,6 +158,7 @@ export class DocsView {
       this.aside.scrollIntoView();
     });
     this.search.addEventListener("input", () => this.renderList());
+    this.exportFor(page.exports ?? (Object.keys(COLLECTIONS) as CollectionKind[]));
     if (page.choices !== undefined) this.choices(page.choices.names, page.choices.chosen);
     this.which.addEventListener("change", () => {
       const { value } = this.which;
@@ -186,6 +191,13 @@ export class DocsView {
     this.which.hidden = names.length < 2;
     this.which.replaceChildren(...names.map((name) => h("option", { value: name }, name)));
     this.which.value = chosen;
+  }
+
+  /** Which buttons there are to export a collection. */
+  exportFor(kinds: readonly CollectionKind[]): void {
+    this.exports = kinds;
+    for (const button of this.foot.querySelectorAll<HTMLElement>("[data-export]")) button.hidden = !kinds.includes(button.dataset["export"] as CollectionKind);
+    this.foot.hidden = kinds.length === 0 || this.overview?.operations.some((o) => !o.webhook) !== true;
   }
 
   /** What is open, in another description: the same page, or the same operation if it is there. */
@@ -373,7 +385,7 @@ export class DocsView {
     if (overview === undefined) return this.fail(this.apis.find((a) => a.id === this.api)?.problem ?? this.page.nothing ?? "There is no OpenAPI description to show.");
     if (this.page.choices === undefined) this.which.value = this.api;
     if (moved) this.saved.textContent = "";
-    this.foot.hidden = !overview.operations.some((o) => !o.webhook);
+    this.exportFor(this.exports);
     this.title.textContent = overview.title;
     const index = this.current === undefined ? -1 : overview.operations.findIndex((o) => nameOf(o) === this.current);
     const own = index === -1 ? this.own.find((p) => `${PAGE}${p.name}` === this.current) : undefined;
