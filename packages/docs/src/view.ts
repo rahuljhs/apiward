@@ -673,7 +673,7 @@ function aboutList({ contact, license, terms, more }: DocsOverview): Node[] {
   const mailTo = (mail: string): Node | string => {
     try {
       // Only the address: what comes after it could fill in the mail
-      return outside(`mailto:${encodeURIComponent(mail).replace("%40", "@")}`, mail);
+      return outside(`mailto:${mail.split("@").map(encodeURIComponent).join("@")}`, mail);
     } catch {
       return mail;
     }
