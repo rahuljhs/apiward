@@ -9,6 +9,10 @@ const TRY_CSS = `
 .mock-body { margin-top: 10px; }
 .mock-body .rules { margin-top: 4px; min-height: 110px; }
 .mock-body .select { max-width: 100%; min-width: 0; }
+.mock-data { display: flex; gap: 8px; align-items: center; margin-top: 10px; font-size: 12px; }
+.mock-data .codes { margin: 0; }
+.mock-data .codes button { font-family: inherit; }
+.mock-line time { margin-left: auto; white-space: nowrap; }
 .mock-go { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 10px; font-size: 12px; }
 .mock-go .btn { margin-left: auto; }
 .mock-wants { display: flex; gap: 6px; align-items: center; min-width: 0; }
@@ -186,7 +190,7 @@ ${TRY_CSS}
   .op { padding: 9px 6px; }
   .nav input, .text, .rules, .select { font-size: 16px; } /* smaller, and iPhones zoom in */
   .article h1 { font-size: 20px; }
-  .mock-go .btn { min-height: 36px; }
+  .mock-go .btn, .mock-data button { min-height: 36px; }
 }
 @container (max-width: 420px) {
   .mock-field { grid-template-columns: minmax(0, 1fr); gap: 2px; }

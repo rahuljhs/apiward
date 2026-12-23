@@ -205,7 +205,7 @@ There are also `--apiward-background`, `--apiward-background-2` (the panels at t
 
 ## What it does with a description
 
-- **Try it** sends nothing. The [mock](mock.md) runs in the page, and answers with the description's examples or with made-up data. A `curl` command for the real API is below the answer.
+- **Try it** sends nothing. The [mock](mock.md) runs in the page, and answers with new data that fits the schema each time, or, with **Spec example**, with the example in the description. A `curl` command for the real API is below the answer.
 - Descriptions can have Markdown. HTML in them appears as text, pictures aren't loaded, and links lead only to web pages and mail addresses. So you can show a description that you didn't write.
 - It works with a strict content security policy: `script-src` for the file and `connect-src` for the description are enough.
 - It needs a browser from the middle of 2024 or later (for `light-dark()`).

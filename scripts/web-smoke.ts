@@ -190,6 +190,7 @@ try {
   };
   const type = (selector: string, value: string) => callWith("function ([selector, value]) { const e = document.querySelector(selector) ?? document.getElementById('docs').shadowRoot.querySelector(selector); e.value = value; e.dispatchEvent(new Event('input')); }", [selector, value]);
   const sendIt = () => evaluate(`${D}.getElementById('mock-send').click()`);
+  const from = (data: string) => evaluate(`${D}.querySelector('[data-from=${data}]').click()`);
   const button = (label: string) => evaluate(`[...${D}.querySelectorAll('#mock-result button')].find(b => b.textContent.startsWith(${JSON.stringify(label)})).click()`);
   const toDocs = "document.getElementById('to-docs')";
   await sampleOf("graphql");
@@ -216,20 +217,27 @@ try {
   expect(true, "an empty value in the path gives 404");
   await pick("GET /pets");
   await evaluate(`window.before = ${body}`);
-  await button("New data");
+  await sendIt();
   await waitFor(`${body} && ${body} !== window.before`, "other data");
-  expect(/"name"/.test(await evaluate<string>(body)), "New data gives other data that fits");
+  expect(/"name"/.test(await evaluate<string>(body)), "Send gives other data that fits each time");
   // From an example to made-up data, and back
   await sampleOf("orders");
   await waitFor(`${D}.querySelector('[data-operation="GET /orders"]')`, "the orders");
   await pick("GET /orders");
+  await waitFor(`${body} && !${body}.includes('MUG-RED')`, "generated data, also with an example");
+  await from("example");
   await waitFor(`${body}?.includes('MUG-RED')`, "the example");
+  await evaluate(`window.line = ${D}.querySelector('.mock-line')`);
+  await sendIt();
+  await waitFor(`${D}.querySelector('.mock-line') !== window.line`, "the same example, sent again");
+  expect(await evaluate<boolean>(`${body}.includes('MUG-RED')`), "the example stays when it is sent again");
   await shot("1-docs-example");
-  await button("Make up data");
-  await waitFor(`${body} && !${body}.includes('MUG-RED')`, "made-up data");
-  await button("Use the example");
-  await waitFor(`${body}?.includes('MUG-RED')`, "the example again");
-  expect(true, "changes between the example and made-up data");
+  await from("generated");
+  await waitFor(`${body} && !${body}.includes('MUG-RED')`, "generated data");
+  await evaluate(`window.before = ${body}`);
+  await sendIt();
+  await waitFor(`${body} && ${body} !== window.before`, "other generated data");
+  expect(true, "changes between the example and generated data");
   // An edit of the description changes the answer, and what was typed stays
   const spec = `openapi: 3.1.0
 info: { title: A, version: "1" }
@@ -251,7 +259,7 @@ paths:
   await type(".mock-field input", "3");
   await sendIt();
   await waitFor(`${body}?.includes('before')`, "the example");
-  expect(await evaluate<boolean>(`${D}.querySelectorAll('.mock-from button').length === 0`), "no button for made-up data without a schema to make it from");
+  expect(await evaluate<boolean>(`/no schema/.test(${D}.querySelector('.mock-from').textContent)`), "says why the example answers without a schema");
   await type("#text", spec.replace("before", "after"));
   await waitFor(`${body}?.includes('after')`, "the new example");
   expect((await evaluate<string>(`${D}.querySelector('.mock-field input').value`)) === "3" && (await evaluate<string>(`${D}.querySelector('.mock-line code').textContent`)) === "GET /v1/n?q=3", "an edit of the description changes the answer, and keeps what was typed");
@@ -262,6 +270,7 @@ paths:
   await shot("1-docs-422");
   await evaluate(`(() => { const s = ${D}.getElementById('mock-wants'); s.selectedIndex = s.options.length - 1; s.dispatchEvent(new Event('change')); })()`);
   await waitFor(`${answer} === '404'`, "the example that was asked for");
+  expect(await evaluate<boolean>(`${D}.querySelector('[data-from=example]').getAttribute('aria-pressed') === 'true'`), "an example that is chosen by name is used");
   expect(await evaluate<boolean>(`${body}.includes('<img') && !${D}.querySelector('#mock-result img')`), "answers are shown as text");
   // Two APIs with the same operation
   await callWith("function (spec) { const files = new DataTransfer(); for (const name of ['one.yaml', 'two.yaml']) files.items.add(new File([spec], name)); const input = document.getElementById('file-input'); input.files = files.files; input.dispatchEvent(new Event('change')); }", spec);

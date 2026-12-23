@@ -33,8 +33,25 @@ export class MockPanel {
 
   private readonly inputs = h("div", { class: "mock-fields" });
   private readonly wants = h("select", { class: "select small", id: "mock-wants" });
-  /** Set when data is wanted that is made up, and not the example. */
+  /** Where data comes from. It stays for the next operation. */
+  private data: "generated" | "example" = "generated";
+  /** Each number gives other data. Without one, an example answers if there is one. */
   private made: number | undefined;
+  /** The number for data that isn't the same as what is shown. */
+  private next: number | undefined;
+  private readonly sources = (
+    [
+      ["generated", "Generated", "Data that fits the schema, new each time you send"],
+      ["example", "Spec example", "The example in the description, the same each time"],
+    ] as const
+  ).map(([data, label, title]) => {
+    const button = h("button", { type: "button", title, "data-from": data }, label);
+    button.addEventListener("click", () => {
+      this.choose(data);
+      void this.send(true);
+    });
+    return button;
+  });
   private readonly go = h("button", { class: "btn primary", type: "submit", id: "mock-send" }, "Send");
   private readonly result = h("div", { id: "mock-result", role: "status" });
   private readonly note = h("div", { class: "problem err", hidden: "" });
@@ -49,17 +66,28 @@ export class MockPanel {
       "form",
       { class: "mock-request", novalidate: "" },
       this.inputs,
+      h("div", { class: "mock-data", role: "group", "aria-label": "Data of the answer" }, h("span", {}, "Data"), h("div", { class: "codes" }, ...this.sources)),
       h("div", { class: "mock-go" }, h("label", { class: "mock-wants" }, h("span", {}, "Answer with"), this.wants), this.go),
     );
     this.root.replaceChildren(this.note, this.request, this.result, ...(page.command === undefined ? [] : [h("p", { class: "small muted mock-cli" }, "Only this page can call the mock. For your own app, run ", this.shell)]));
     this.request.addEventListener("submit", (e) => {
       e.preventDefault();
-      void this.send();
+      void this.send(true);
     });
     this.wants.addEventListener("change", () => {
-      this.made = undefined;
-      if (this.sent) void this.send();
+      this.made = this.next = undefined;
+      // An example that is chosen by its name
+      if (this.wants.value.includes("\n")) this.choose("example");
+      void this.send(true);
     });
+    this.choose(this.data);
+  }
+
+  private choose(data: "generated" | "example"): void {
+    this.data = data;
+    for (const b of this.sources) b.setAttribute("aria-pressed", String(b.dataset["from"] === data));
+    if (data === "example") this.made = this.next = undefined;
+    else this.wants.value = this.wants.value.split("\n", 1)[0] ?? "";
   }
 
   /** Something else was loaded. */
@@ -69,7 +97,7 @@ export class MockPanel {
     this.form = undefined;
     this.sent = false;
     this.typed.clear();
-    this.made = undefined;
+    this.made = this.next = undefined;
     this.wants.value = "";
     this.result.replaceChildren();
   }
@@ -83,7 +111,7 @@ export class MockPanel {
     this.current = o === undefined ? undefined : { api: api.id, operation, name: `${o.method} ${o.path}` };
     this.shell.textContent = this.page.command?.(api.id) ?? "";
     if (!same) {
-      this.made = undefined;
+      this.made = this.next = undefined;
       this.wants.value = "";
       this.result.replaceChildren();
     }
@@ -168,7 +196,8 @@ export class MockPanel {
     this.wants.value = [...this.wants.options].some((o) => o.value === before) ? before : "";
   }
 
-  private async send(): Promise<void> {
+  /** `again`: the reader asked for it, so data that is generated is new. */
+  private async send(again = false): Promise<void> {
     const { current, form } = this;
     if (current === undefined || form === undefined) return;
     this.sent = true;
@@ -177,18 +206,32 @@ export class MockPanel {
     const [code = "", example] = this.wants.value.split("\n");
     const type = mine.get("type") ?? form.bodies[0]?.type;
     const body = form.bodies.find((b) => b.type === type);
-    const { sent, error } = await this.ask({
+    const ask = (made: number | undefined) => this.ask({
       send: {
         api: current.api,
         operation: current.operation,
         fields: form.fields.map((f) => ({ in: f.in, name: f.name, value: mine.get(keyOf(f)) ?? f.value })),
         ...(body !== undefined ? { body: { type: body.type, value: mine.get(`body ${body.type}`) ?? body.value } } : {}),
-        prefer: { ...(code !== "" ? { code: Number(code) } : {}), ...(example !== undefined ? { example } : {}), ...(this.made !== undefined ? { made: this.made } : {}) },
+        prefer: { ...(code !== "" ? { code: Number(code) } : {}), ...(example !== undefined ? { example } : {}), ...(made !== undefined ? { made } : {}) },
       },
     });
-    if (turn !== this.sending || this.current?.name !== current.name) return;
+    const replaced = () => turn !== this.sending || this.current?.name !== current.name;
+    let made = again ? (this.next ?? this.made) : this.made;
+    let { sent, error } = await ask(made);
+    if (replaced()) return;
+    // The first answer says whether there is an example, and which number gives data that fits
+    const other = this.data === "generated" ? (made === undefined && sent?.answer.source !== "generated" ? sent?.next : undefined) : undefined;
+    if (other !== undefined || (this.data === "example" && sent?.given === true)) {
+      made = other;
+      ({ sent, error } = await ask(made));
+    }
+    if (replaced()) return;
+    this.made = made;
+    if (sent?.next !== undefined) this.next = sent.next;
     if (sent === undefined) this.result.replaceChildren(h("div", { class: "problem err" }, error ?? "This request can't be answered."));
     else this.renderAnswer(current.name.split(" ", 1)[0] ?? "", sent);
+    // Also when the answer is the same as before, it is clear that there is one
+    if (again && !matchMedia("(prefers-reduced-motion: reduce)").matches) this.result.animate([{ opacity: 0.2 }, { opacity: 1 }], 350);
   }
 
   /** For a terminal, to send the request to the real API. */
@@ -199,34 +242,30 @@ export class MockPanel {
     return h("details", { class: "small mock-curl" }, h("summary", {}, "Command for the real API (curl)"), h("p", { class: "muted small" }, `With credentials of your own instead of the ones for the mock${parts?.some((p) => p.value === undefined) ? ", and the name of your file after the @" : ""}. `, copy), h("pre", {}, text));
   }
 
-  private renderAnswer(method: string, { url, request, answer, mistake, next, given }: MockSent): void {
+  private renderAnswer(method: string, { url, request, answer, mistake, next }: MockSent): void {
     const { status, headers, body, reason, issues = [], source } = answer;
     const button = (label: string, title: string, run: () => void) => {
       const b = h("button", { class: "btn small", type: "button", title }, label);
       b.addEventListener("click", run);
       return b;
     };
-    const data = (label: string, title: string, made: number | undefined) => button(label, title, () => {
-      this.made = made;
-      void this.send();
-    });
-    const buttons = [
-      next !== undefined && (source === "generated" ? data("New data", "Other data that fits the schema", next) : data("Make up data", "Data that fits the schema, instead of examples", next)),
-      given && data("Use the example", "What the description has", undefined),
-    ];
-    const from = { example: "An example from the description", "schema-examples": "Made up from the schema and its examples", generated: "Made up from the schema" };
+    const from = {
+      example: this.data === "generated" ? "An example from the description: there is no schema that data can be generated from" : "An example from the description, the same each time",
+      "schema-examples": "From the examples in the schema",
+      generated: `Generated from the schema${this.data === "example" ? ", because there is no example" : ""}${next !== undefined ? ". Send again for other data" : ""}`,
+    };
     const wrong = status === 500 && source !== undefined && issues.length > 0;
     const place = mistake === undefined ? [] : [this.page.show && button(`Show line ${mistake.line}`, `${mistake.path}, line ${mistake.line}`, () => this.page.show?.(mistake)), ...(this.page.fixes?.(mistake) ?? []).map((f) => button(`Fix: ${f.title}`, "Change it in the editor. Undo works.", () => f.apply()))];
     const server = this.page.server?.();
     const shown = h("pre", { class: "mock-answer", tabindex: "0", "aria-label": "Response body" }, body.length > MOST_SHOWN ? `${body.slice(0, MOST_SHOWN)}\n… (${body.length - MOST_SHOWN} more characters)` : body);
     const headerRows = Object.entries(headers).map(([k, v]) => h("div", {}, h("span", { class: "muted" }, `${k}: `), v));
     this.result.replaceChildren(
-      h("div", { class: "mock-line" }, h("span", { class: `badge ${status < 300 ? "b-ok" : status < 400 ? "b-info" : status < 500 ? "b-warn" : "b-err"}` }, String(status)), h("code", {}, `${method} ${url.length > 300 ? `${url.slice(0, 300)}…` : url}`)),
+      h("div", { class: "mock-line" }, h("span", { class: `badge ${status < 300 ? "b-ok" : status < 400 ? "b-info" : status < 500 ? "b-warn" : "b-err"}` }, String(status)), h("code", {}, `${method} ${url.length > 300 ? `${url.slice(0, 300)}…` : url}`), h("time", { class: "muted small" }, new Date().toLocaleTimeString())),
       // Without a mistake, it is Apiward that can't make data
       ...(wrong && mistake !== undefined ? [h("p", { class: "mock-reason" }, h("strong", {}, "The description has a mistake, so there is no answer."))] : []),
       ...(reason !== undefined ? [h("p", { class: "mock-reason" }, `${reason.charAt(0).toUpperCase()}${reason.slice(1)}${issues.length > 0 ? ":" : "."}`)] : []),
       ...(issues.length > 0 ? [h("ul", { class: "mock-issues" }, ...issues.map((i) => h("li", {}, i.message)))] : []),
-      ...(source !== undefined ? [h("div", { class: `mock-from${wrong ? "" : " small"}` }, ...(wrong ? place : [h("span", { class: "muted" }, from[source])]), ...buttons)] : []),
+      ...(source !== undefined ? [h("div", { class: `mock-from${wrong ? "" : " small"}` }, ...(wrong ? place : [h("span", { class: "muted" }, from[source])]))] : []),
       ...(headerRows.length > 0 ? [h("details", { class: "small mono" }, h("summary", {}, `${headerRows.length} header${headerRows.length === 1 ? "" : "s"}`), ...headerRows)] : []),
       // The problems are listed above already
       body === "" ? h("p", { class: "muted small" }, "No body") : issues.length > 0 ? h("details", { class: "small" }, h("summary", {}, "Body of the answer"), shown) : shown,
