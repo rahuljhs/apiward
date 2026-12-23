@@ -84,7 +84,8 @@ export const DOCS_CSS = `
   container-type: inline-size;
   color: var(--text);
   background: var(--bg);
-  font: 14px/1.55 var(--apiward-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
+  --font: var(--apiward-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
+  font: 14px/1.55 var(--font);
   text-align: start;
 }
 :host([hidden]) { display: none; }
@@ -103,6 +104,12 @@ h1:focus-visible { outline: none; }
 .nav { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--panel-2); }
 .nav-top { padding: 12px; display: grid; gap: 8px; }
 .nav-top strong { overflow-wrap: anywhere; }
+.nav-title { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; }
+.nav-title .select { min-width: 0; }
+.nav-title > strong, .nav-title > .select { margin-right: auto; }
+.nav-title > .theme { flex: none; align-self: center; box-sizing: border-box; display: grid; place-items: center; width: 28px; height: 20px; padding: 0; border-radius: 99px; line-height: 1; }
+.nav-title > .layouts { margin: 0; align-items: center; flex: none; flex-wrap: nowrap; }
+.layouts.codes button { box-sizing: border-box; height: 20px; font: 600 11px/1 var(--font); padding: 0 8px; }
 .nav input { width: 100%; font: inherit; font-size: 13px; padding: 5px 9px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); }
 .examples { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
 .examples [aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); }
@@ -201,5 +208,72 @@ ${TRY_CSS}
 @container (max-width: 420px) {
   .mock-field { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
+/* As in an API client: the request on top, its parts behind tabs, the answer below. The form is the same, so what was typed stays. */
+.bar, .tabs, .split, .mock-command { display: none; }
+.nav-foot [role=status] { flex-basis: 100%; overflow-wrap: anywhere; }
+.nav-foot [role=status]:empty { display: none; }
+.bar:focus { outline: none; }
+.nav-foot { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--border); }
+.client .page:not(.wide) .split { grid-area: split; display: block; height: 9px; margin-bottom: -1px; cursor: row-resize; touch-action: none; border-top: 1px solid var(--border); background: linear-gradient(var(--muted), var(--muted)) center / 36px 2px no-repeat var(--panel-2); }
+.client .split:is(:hover, :focus-visible, :active) { background-color: var(--accent-soft); }
+.client .mock-curl { display: none; }
+.client .page[data-part="curl"] .mock-command { grid-area: main; display: block; overflow: auto; padding: 12px 16px 16px; }
+.mock-command p { margin: 0; }
+.mock-command pre { margin: 8px 0 0; padding: 10px; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; }
+.client { --tab: light-dark(#c2410c, #ff9a62); }
+.client .verb.POST { color: var(--warn); }
+.client .verb.PUT { color: var(--info); }
+.client .verb.PATCH { color: light-dark(#7a3fb0, #c79bf2); }
+.client .page:not(.wide) {
+  display: grid; overflow: auto; font-size: 13px;
+  grid-template: "bar bar send" auto "tabs tabs tabs" auto "note note note" auto "main main main" var(--request, fit-content(46%)) "split split split" auto "data wants wants" auto "about about about" auto "result result result" minmax(120px, 1fr) "cli cli cli" auto / minmax(0, 1fr) auto auto;
+}
+.client .page:not(.wide) :is(.aside:not([hidden]), .mock, .mock-request, .mock-go) { display: contents; }
+.client .page:not(.wide) .bar { grid-area: bar; display: flex; gap: 10px; align-items: center; min-width: 0; margin: 14px 0 6px 16px; padding: 8px 12px; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); }
+.client .bar .verb { flex: none; font-size: 12px; }
+.client .bar code { overflow-x: auto; white-space: nowrap; font-size: 13px; scrollbar-width: none; }
+.client .page:not(.wide) .mock-go .btn { grid-area: send; margin: 14px 16px 6px 8px; padding: 0 22px; font-weight: 600; }
+.client .page:not(.wide) .tabs { grid-area: tabs; display: flex; gap: 2px; padding: 0 16px; border-bottom: 1px solid var(--border); overflow: auto hidden; min-height: 38px; scrollbar-width: none; }
+.tabs button { font: inherit; font-size: 13px; color: var(--muted); background: none; border: 0; border-bottom: 2px solid transparent; padding: 7px 10px; cursor: pointer; white-space: nowrap; }
+.tabs button:hover { color: var(--text); }
+.tabs button[aria-pressed="true"] { color: var(--text); font-weight: 600; border-color: var(--tab); }
+.tabs button:focus-visible { outline-offset: -2px; }
+.client .page:not(.wide) .article, .client .mock-fields { grid-area: main; overflow: auto; padding: 12px 16px 16px; }
+.client .page:not(.wide) .address, .client .aside > h2, .client .mock-line code { display: none; }
+.client .page:not(.wide):not([data-part="docs"]) .article, .client .page:is([data-part="docs"], [data-part="curl"]) .mock-fields { display: none; }
+.client .page[data-part="params"] .mock-fields > :not([data-part="params"]),
+.client .page[data-part="auth"] .mock-fields > :not([data-part="auth"]),
+.client .page[data-part="headers"] .mock-fields > :not([data-part="headers"]),
+.client .page[data-part="body"] .mock-fields > :not([data-part="body"]) { display: none; }
+.client .mock-field { grid-template-columns: minmax(0, 220px) minmax(0, 1fr); margin: 0; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.client .mock-body { margin: 0; height: 100%; display: flex; flex-direction: column; }
+.client .mock-body .rules { flex: 1; resize: none; min-height: 200px; }
+.client .page[style*="--request"] .mock-body .rules { min-height: 60px; }
+.client .mock > .problem { grid-area: note; margin: 8px 16px 0; }
+.client .mock-data { grid-area: data; margin: 0; padding: 8px 0 8px 16px; }
+.client .mock-wants { grid-area: wants; padding: 8px 16px 8px 8px; font-size: 12px; }
+.client .mock-data, .client .mock-wants { background: var(--panel-2); }
+.client .aside > p { grid-area: about; margin: 0; padding: 0 16px 6px; background: var(--panel-2); border-bottom: 1px solid var(--border); }
+.client #mock-result { grid-area: result; margin: 0; padding: 10px 16px 16px; border: 0; overflow: auto; }
+.client .mock-answer { max-height: none; }
+.client .mock-cli { grid-area: cli; margin: 0; padding: 6px 16px; border-top: 1px solid var(--border); }
+@container (max-width: 700px) {
+  .layouts.codes button { height: 32px; padding: 0 12px; }
+  .nav-title > .theme { width: 40px; height: 32px; }
+  .client .page:not(.wide) { grid-template: "bar send" auto "tabs tabs" auto "note note" auto "main main" auto "data data" auto "wants wants" auto "about about" auto "result result" auto "cli cli" auto / minmax(0, 1fr) auto; align-content: start; }
+  .client .page:not(.wide) .article, .client .mock-fields, .client .page .mock-command, .client #mock-result { overflow: visible; }
+  .client .page:not(.wide) .split { display: none; }
+  .client .mock-data { border-top: 1px solid var(--border); }
+  .client .page:not(.wide) .bar { margin: 10px 0 4px 10px; }
+  .client .page:not(.wide) .mock-go .btn { margin: 10px 10px 4px 6px; padding: 0 16px; }
+  .client .mock-body { height: auto; }
+  .client .mock-body .rules { min-height: 180px; }
+  .client .mock-wants { padding-left: 16px; border-top: 0; }
+  .client .menu > button:last-child { display: none; }
+}
+@container (max-width: 420px) {
+  .client .mock-field { grid-template-columns: minmax(0, 1fr); }
+}
+@media print { .client .page:not(.wide):not(.wide) { display: block; } .client .page:not(.wide):not([data-part="x"]) .article { display: block; } .client .page:not(.wide) :is(.aside:not([hidden]), .bar, .tabs, .split) { display: none; } }
 @media print { :host { height: auto; } .nav, .aside, .menu { display: none; } .docs, .page { display: block; overflow: visible; } }
 `;

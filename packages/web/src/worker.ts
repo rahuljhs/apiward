@@ -30,7 +30,7 @@ interface UpgradeRequest {
 
 interface MockRequest {
   readonly id: number;
-  readonly mock: { readonly list?: true; readonly form?: { readonly api: string; readonly operation: number }; readonly send?: MockSend };
+  readonly mock: { readonly list?: true; readonly form?: { readonly api: string; readonly operation: number }; readonly send?: MockSend; readonly request?: MockSend };
 }
 
 interface DocsRequest {
@@ -81,8 +81,8 @@ scope.onmessage = async (event) => {
   if ("mock" in event.data) {
     const { id, mock } = event.data;
     try {
-      const { apis, form, send } = await sessionNow();
-      return scope.postMessage({ id, ok: true, ...(mock.list ? { apis } : {}), ...(mock.form ? { form: form(mock.form.api, mock.form.operation) } : {}), ...(mock.send ? { sent: send(mock.send) } : {}) });
+      const { apis, form, send, request } = await sessionNow();
+      return scope.postMessage({ id, ok: true, ...(mock.list ? { apis } : {}), ...(mock.form ? { form: form(mock.form.api, mock.form.operation) } : {}), ...(mock.request ? { request: request(mock.request) } : {}), ...(mock.send ? { sent: send(mock.send) } : {}) });
     } catch (err) {
       return scope.postMessage({ id, ok: false, error: err instanceof Error ? err.message : String(err) });
     }

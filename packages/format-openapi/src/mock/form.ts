@@ -112,7 +112,7 @@ export class FormOf {
   }
 
   /** The request that has these values. Those that are empty aren't sent. */
-  request(fields: readonly Pick<MockField, "in" | "name" | "value">[], body: MockBody | undefined): MockRequest {
+  request(fields: readonly Pick<MockField, "in" | "name" | "value">[], body: MockBody | undefined, withPath = true): MockRequest {
     const inPath = new Map<string, string>();
     const query: string[] = [];
     const cookies: string[] = [];
@@ -132,7 +132,7 @@ export class FormOf {
     if (cookies.length > 0) headers["cookie"] = cookies.join("; ");
     const sent = form.length > 0 ? { type: FORM, value: form.join("&") } : body;
     if (sent !== undefined && sent.value !== "") headers["content-type"] = sent.type;
-    const path = this.route.replace(IN_PATH, (part, name: string) => inPath.get(name) ?? part);
+    const path = !withPath ? "" : this.route.replace(IN_PATH, (part, name: string) => inPath.get(name) ?? part);
     const parts = form.length > 0 ? this.oldParts(fields) : body && this.parts(body);
     return { path, query: query.join("&"), headers, body: sent?.value ?? "", ...(parts !== undefined ? { parts } : {}) };
   }

@@ -11,8 +11,12 @@ export interface DocsOptions {
   page?: string;
   /** Without one, it is light or dark as the page's `color-scheme` says. `auto` follows the system. */
   theme?: "light" | "dark" | "auto";
+  /** A button for readers to change between light and dark. Their choice is remembered. */
+  themeToggle?: boolean;
   /** The operation to open, such as "GET /pets/{petId}". */
   operation?: string;
+  /** `client` shows the request on top and its answer below, as API clients do. Readers can switch, and their choice is remembered. */
+  layout?: "docs" | "client";
   /** `false` leaves out the form that tries an operation. */
   tryIt?: boolean;
 }
@@ -28,6 +32,8 @@ export interface ApiwardDocsElement extends HTMLElement {
   operation: string | null;
   pages: readonly DocsOwnPage[];
   page: string | null;
+  layout: "docs" | "client";
+  themeToggle: boolean;
   tryIt: boolean;
 }
 
@@ -36,6 +42,8 @@ export interface ApiwardDocsEventMap {
   "apiward-ready": CustomEvent<{ title: string; operations: string[] }>;
   /** A reader opened an operation, or a page of your own. Both are `null` for the overview. */
   "apiward-operation": CustomEvent<{ operation: string | null; page: string | null }>;
+  /** A reader chose light or dark, so that the page around can follow. */
+  "apiward-theme": CustomEvent<{ theme: "light" | "dark" }>;
   /** The description can't be shown. */
   "apiward-error": CustomEvent<{ message: string }>;
 }

@@ -163,6 +163,29 @@ In these pages, an address starts from the file that it is in:
 
 HTML in Markdown appears as text. List only pages that you trust, because their pictures are loaded.
 
+## Two layouts
+
+Readers choose above the list how an operation is shown:
+
+- **Docs**: the documentation, with a form next to it.
+- **Client**: the request on top, its parameters, authorization, headers and body behind tabs, and the answer below, as many know it from API clients. The documentation and the `curl` command for the real API are tabs too. The line between the request and the answer can be dragged; a double-click brings back the height that fits.
+
+What was typed stays when they switch, and their browser remembers the choice for your site. To start with the second one:
+
+```html
+<apiward-docs src="openapi.yaml" layout="client"></apiward-docs>
+```
+
+## A collection for Postman or Bruno
+
+Below the list, **Export for** saves all operations as a file that [Postman](https://www.postman.com/) or [Bruno](https://www.usebruno.com/) can import. It is made in the browser.
+
+- The groups are folders, and each request has the examples of the description filled in. Parameters that aren't required are there, but switched off.
+- The address is in the variable `baseUrl`, and those of operations with a server of their own in others, such as `baseUrl_2`. In Bruno, each server is an environment.
+- Credentials aren't in the file. Fill in the variables that it has for them, such as `credential_token`, or `credential_key_X-Api-Key`. They have names of their own, so that a description can't ask for a variable that you use elsewhere.
+- Files that a request sends have to be chosen in the tool.
+- A file has room for about 20 MB of requests. If some operations don't fit or can't be written, the docs say which.
+
 ## Where the overview comes from
 
 The first page is made from the description. To change it, change these parts:
@@ -243,13 +266,22 @@ To publish it on GitHub Pages, set **Settings → Pages** to the branch and fold
 | `pages` | `pages` | [Your own pages](#your-own-pages) in Markdown |
 | `page` | `page` | The one of them to open, as it is in `pages`, or its title if it is a text. It changes like `operation` |
 | `theme` | `theme` | `light`, `dark`, or `auto` for what the system has. Without it, the page's [`color-scheme`](https://developer.mozilla.org/en-US/docs/Web/CSS/color-scheme) decides |
+| `themeToggle` | `theme-toggle` | Gives readers a button for light and dark, and remembers their choice. Without it, there is no button, because many sites have their own |
+| `layout` | `layout` | `docs`, or `client` for [the look of an API client](#two-layouts) |
 | `tryIt` | `try-it` | `false` leaves out the form |
 
 | Event | `detail` |
 |---|---|
 | `apiward-ready` | `title`, and `operations` as a list of names |
 | `apiward-operation` | `operation` or `page`: what a reader opened. Both are `null` for the overview |
+| `apiward-theme` | `theme`: `light` or `dark`, when a reader changes it with the button. The page around can follow |
 | `apiward-error` | `message`: why the description can't be shown |
+
+A button for light and dark is one word in the tag:
+
+```html
+<apiward-docs src="openapi.yaml" theme-toggle></apiward-docs>
+```
 
 ## Size and colours
 

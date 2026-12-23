@@ -1,5 +1,6 @@
 /** The documentation and the mocks of loaded descriptions. No server: each request is answered here. */
-import { at, decodePointer, markOf, positionAt, type ApiDocs, type ApiGraph, type ApiMock, type DocsOverview, type FormatPack, type MockAnswer, type MockBody, type MockField, type MockForm, type MockPart } from "@apiward/engine";
+import { collectionOf, type CollectionFile, type CollectionKind } from "./collection.ts";
+import { at, decodePointer, markOf, positionAt, type ApiDocs, type ApiGraph, type ApiMock, type DocsOverview, type FormatPack, type MockAnswer, type MockBody, type MockField, type MockForm, type MockPart, type MockRequest } from "@apiward/engine";
 
 export interface MockedApi {
   readonly id: string;
@@ -50,6 +51,7 @@ export interface MockSent {
 export interface MockAsk {
   (what: { readonly list: true }): Promise<{ readonly apis?: readonly MockedApi[]; readonly error?: string }>;
   (what: { readonly form: { readonly api: string; readonly operation: number } }): Promise<{ readonly form?: MockForm; readonly error?: string }>;
+  (what: { readonly request: MockSend }): Promise<{ readonly request?: MockSent["request"]; readonly error?: string }>;
   (what: { readonly send: MockSend }): Promise<{ readonly sent?: MockSent; readonly error?: string }>;
 }
 
@@ -68,11 +70,22 @@ export interface Session {
   /** The operation that is written at a line, or the first one of the path there. */
   at(path: string, line: number): { readonly api: string; readonly operation: string } | undefined;
   form(api: string, operation: number): MockForm | undefined;
+  /** The operations as a file for another tool. */
+  collection(api: string, kind: CollectionKind): CollectionFile | undefined;
+  /** What would be sent. */
+  request(what: MockSend): MockSent["request"] | undefined;
   send(what: MockSend): MockSent | undefined;
 }
 
 /** A 500 can also be what was asked for. */
 const works = (answer: MockAnswer) => answer.source !== undefined && answer.issues === undefined;
+
+const sentOf = ({ path, query, headers, body, parts }: MockRequest): MockSent["request"] => ({
+  target: `${path}${query === "" ? "" : `?${query}`}`,
+  headers: Object.fromEntries(Object.entries(headers).flatMap(([k, v]) => (v === undefined ? [] : [[k, v]]))),
+  body,
+  ...(parts !== undefined ? { parts } : {}),
+});
 
 /** Some schemas allow only a few values, which come again. */
 const TRIES = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -130,7 +143,15 @@ export function openSession(apis: readonly SessionApi[], pathOf: (uri: string) =
       }
       return undefined;
     },
+    collection(api, kind) {
+      const [docs, mock] = [docsOf(api), mocks.get(api)];
+      return docs === undefined || mock === undefined ? undefined : collectionOf(kind, docs, mock);
+    },
     form: (api, operation) => mocks.get(api)?.operations[operation]?.form(),
+    request({ api, operation, fields, body }) {
+      const made = mocks.get(api)?.operations[operation]?.request(fields, body);
+      return made && sentOf(made);
+    },
     send({ api, operation, fields, body, prefer }) {
       const mock = mocks.get(api);
       const chosen = mock?.operations[operation];
@@ -151,9 +172,8 @@ export function openSession(apis: readonly SessionApi[], pathOf: (uri: string) =
       });
       const usual = prefer.made === undefined ? undefined : ask(undefined);
       const given = usual !== undefined && works(usual) && usual.source !== "generated";
-      const target = `${request.path}${request.query === "" ? "" : `?${request.query}`}`;
-      const headers = Object.fromEntries(Object.entries(request.headers).flatMap(([k, v]) => (v === undefined ? [] : [[k, v]])));
-      return { url: `${mock.bases[0] ?? ""}${target}`, request: { target, headers, body: request.body, ...(request.parts !== undefined ? { parts: request.parts } : {}) }, answer, ...placeOf(graphs.get(api), mistake, pathOf), ...(next !== undefined ? { next } : {}), given };
+      const sent = sentOf(request);
+      return { url: `${mock.bases[0] ?? ""}${sent.target}`, request: sent, answer, ...placeOf(graphs.get(api), mistake, pathOf), ...(next !== undefined ? { next } : {}), given };
     },
   };
 }

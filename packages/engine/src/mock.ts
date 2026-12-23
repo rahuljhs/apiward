@@ -87,7 +87,8 @@ export interface MockListing {
   readonly path: string;
   readonly about?: string;
   form(): MockForm;
-  request(fields: readonly Pick<MockField, "in" | "name" | "value">[], body: MockBody | undefined): MockRequest;
+  /** Without the path, it doesn't have to be made again for each of many parameters. */
+  request(fields: readonly Pick<MockField, "in" | "name" | "value">[], body: MockBody | undefined, withPath?: boolean): MockRequest;
 }
 
 export interface ApiMock {

@@ -149,6 +149,10 @@ try {
   const link = (text: string) => evaluate(`[...${root}.querySelectorAll('.own .to, .nav-list > .op')].find(e => e.textContent === ${JSON.stringify(text)}).click()`);
   await link("Getting started");
   await waitFor(`${heading} === 'Getting started' && ${root}.querySelector('.own img')?.naturalWidth === 9`, "a page with a picture");
+  await evaluate(`${root}.querySelector('[data-layout=client]').click()`);
+  await new Promise((r) => setTimeout(r, 200));
+  expect((await evaluate(heading)) === "Getting started", "the other layout doesn't close a page");
+  await evaluate(`${root}.querySelector('[data-layout=docs]').click(); localStorage.clear()`);
   expect(await evaluate<boolean>(`${root}.querySelectorAll('.own img').length === 1 && document.querySelector('apiward-docs').page === 'start.md'`), "HTML in a page is text");
   await link("what fails");
   await waitFor(`${heading} === 'When it fails' && (() => { const at = ${root}.querySelector('[data-slug=retry-later]').getBoundingClientRect(); return at.top >= 0 && at.top < innerHeight; })()`, "the heading in another page");
@@ -181,6 +185,102 @@ try {
   await page("Page.navigate", { url: `${origin}/early/` });
   await waitFor(`${heading} === 'Get your stamps'`, "the operation that was set before the script came");
   expect(true, "an early property counts more than the attribute");
+
+  // As an API client
+  const seen = (selector: string) => `(e => e !== null && e.checkVisibility() && e.getBoundingClientRect().height > 0)(${root}.querySelector(${JSON.stringify(selector)}))`;
+  await page("Page.navigate", { url: `${origin}/first/` });
+  await waitFor(`${heading} === 'Coffee shop'`, "the coffee shop");
+  await evaluate(`${root}.querySelector('[data-layout=client]').click()`);
+  await waitFor(`${seen(".bar")} && ${root}.querySelector('.bar').textContent === 'GEThttps://api.coffee.example.com/v1/drinks'`, "the first operation in a client");
+  await evaluate(`${root}.querySelector('[data-operation="GET /drinks/{drinkId}"]').click()`);
+  await waitFor(`${root}.querySelector('.bar code').textContent.endsWith('/v1/drinks/flat-white')`, "the address with its parameter");
+  await evaluate(`(i => { i.value = 'a/b'; i.dispatchEvent(new Event('input', { bubbles: true })); })(${root}.querySelector('[data-key="path drinkId"]'))`);
+  expect(await evaluate<boolean>(`${root}.querySelector('.bar code').textContent.endsWith('/v1/drinks/a%2Fb')`), "the address follows what is typed");
+  await evaluate(`${root}.querySelector('[data-operation="POST /orders"]').click()`);
+  await waitFor(`${seen("#mock-body")} && ${root}.querySelector('.mock-line .badge')?.textContent === '201'`, "the body and the answer");
+  const tabs = `[...${root}.querySelectorAll('.tabs button')].map(b => b.textContent).join()`;
+  expect((await evaluate(tabs)) === "Docs,curl,Authorization 1,Headers 1,Body", "has a tab for each part", await evaluate(tabs));
+  await evaluate(`${root}.querySelector('.tabs [data-part=auth]').click()`);
+  expect(await evaluate<boolean>(`${seen('.mock-field[data-part="auth"] input')} && !${seen('.mock-field[data-part="headers"] input')} && !${seen("#mock-body")} && !${seen(".article")}`), "shows one part at a time");
+  await evaluate(`${root}.querySelector('.tabs [data-part=docs]').click()`);
+  expect(await evaluate<boolean>(`${seen(".article h1")} && !${seen(".mock-fields")} && ${seen("#mock-result")}`), "the documentation is one of them");
+  await evaluate(`${root}.querySelector('.tabs [data-part=headers]').click(); (i => { i.value = 'mine'; i.dispatchEvent(new Event('input', { bubbles: true })); })(${root}.querySelector('[data-key="header Idempotency-Key"]')); ${root}.querySelector('.tabs [data-part=curl]').click()`);
+  await waitFor(`${seen(".mock-command pre")} && /https:\\/\\/api\\.coffee\\.example\\.com\\/v1\\/orders[^]*idempotency-key: mine/.test(${root}.querySelector('.mock-command pre').textContent)`, "the command for what is filled in");
+  expect(await evaluate<boolean>(`!${seen(".mock-curl")} && !${seen(".mock-fields")}`), "the command for the real API is a tab");
+  // The height of the request: what fits, or where somebody drags it
+  await evaluate(`${root}.querySelector('[data-operation="GET /drinks"]').click()`);
+  await waitFor(`${root}.querySelector('.mock-fields').dataset.of === 'GET /drinks'`, "the drinks");
+  const box = (selector: string) => evaluate<{ top: number; bottom: number; height: number; left: number; width: number }>(`(b => ({ top: b.top, bottom: b.bottom, height: b.height, left: b.left, width: b.width }))(${root}.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`);
+  const [last, fits] = [await box(".mock-field:last-child"), await box(".split")];
+  expect(fits.top - last.bottom < 30, "the request has the height that it needs", [last, fits]);
+  const mouse = (type: string, y: number) => page("Input.dispatchMouseEvent", { type, x: fits.left + fits.width / 2, y, button: "left", buttons: 1, clickCount: 1 });
+  await mouse("mousePressed", fits.top + 4);
+  await mouse("mouseMoved", fits.top + 104);
+  await mouse("mouseReleased", fits.top + 104);
+  const dragged = await box(".split");
+  expect(Math.abs(dragged.top - fits.top - 100) <= 2, "can be dragged", [fits, dragged]);
+  await evaluate(`${root}.querySelector('.split').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }))`);
+  expect((await box(".split")).top < dragged.top - 5 && (await evaluate<string>("localStorage.getItem('apiward-docs-split')")) !== null, "moves with the keyboard, and is remembered");
+  await evaluate(`${root}.querySelector('.split').dispatchEvent(new MouseEvent('dblclick'))`);
+  expect((await box(".split")).top === fits.top, "a double-click brings back the height that fits");
+  // Collections
+  await evaluate("window.saved = []; URL.createObjectURL = (blob) => (saved.push(blob), 'data:,'); HTMLAnchorElement.prototype.click = function () { saved.push(this.download); }");
+  for (const kind of ["postman", "bruno"]) await evaluate(`${root}.querySelector('[data-export=${kind}]').click()`);
+  await waitFor("saved.length === 4", "two files");
+  const files = await evaluate<string>("Promise.all(saved.map(async (s) => (typeof s === 'string' ? s : JSON.parse(await s.text()).items?.length ?? JSON.parse(await s.text()).item.length))).then((l) => l.join())");
+  expect(files === "3,coffee-shop.postman_collection.json,3,coffee-shop.bruno.json", "exports collections for Postman and Bruno", files);
+  await evaluate(`${root}.querySelector('.tabs [data-part=docs]').click()`);
+  for (const [width, height] of [[1300, 700], [900, 700], [360, 640]]) {
+    await page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width === 360 });
+    const cut = await evaluate<string>(`(() => { const r = ${root}; const out = [...r.querySelectorAll('.bar, .tabs, #mock-send, .mock-data, .mock-wants, #mock-result, .article')].filter(e => { const b = e.getBoundingClientRect(); return b.height < 20 || b.left < 0 || b.right > innerWidth + 1; }).map(e => e.id || e.className); const p = r.querySelector('.page'); if (p.scrollWidth > p.clientWidth) out.push('page'); return out.join(); })()`);
+    expect(cut === "", `the client fits ${width} pixels`, cut);
+  }
+  await page("Emulation.clearDeviceMetricsOverride");
+  // Lists are written as the description says, and what has no form still has its documentation
+  await evaluate(`${root}.querySelector('[data-operation="GET /drinks"]').click()`);
+  await waitFor(`${root}.querySelector('.mock-fields').dataset.of === 'GET /drinks'`, "the drinks again");
+  expect(await evaluate<boolean>(`${root}.activeElement?.className === 'bar'`), "the focus goes to the request");
+  await evaluate(`(i => { i.value = 'coffee,tea'; i.dispatchEvent(new Event('input', { bubbles: true })); })(${root}.querySelector('[data-key="query kind"]'))`);
+  await waitFor(`${root}.querySelector('.bar code').textContent.endsWith('?kind=coffee&kind=tea')`, "the address with a list");
+  await evaluate(`document.querySelector('apiward-docs').spec = '{"openapi":"3.1.0","info":{"title":"Bad","version":"1"},"paths":{"/a":{"get":{"responses":{}}},"/f":{"post":{"summary":"No form","responses":{},"requestBody":{"content":{"application/x-www-form-urlencoded":{"example":{"a":"\\\\ud800"}}}}}}}}'`);
+  await waitFor(`${heading} === 'Bad'`, "the bad description");
+  await evaluate(`${root}.querySelector('[data-operation="GET /a"]').click()`);
+  await waitFor(`${root}.querySelector('.bar').textContent.startsWith('GET')`, "the good operation");
+  await evaluate(`${root}.querySelector('[data-operation="POST /f"]').click()`);
+  await waitFor(`${heading} === 'No form' && ${seen(".article h1")} && ${root}.querySelector('.bar').textContent.startsWith('POST') && ${seen(".mock > .problem")}`, "the documentation without a form");
+  expect((await evaluate(tabs)) === "Docs", "an operation without a form has its documentation", await evaluate(tabs));
+  await evaluate(`${root}.querySelector('[data-export=postman]').click()`);
+  await waitFor(`${root}.querySelector('.nav-foot [role=status]').textContent === "Without 1 operation that can't be written, or that no longer fits: POST /f"`, "what isn't in the collection");
+  // Light and dark
+  await evaluate("window.themes = []; addEventListener('apiward-theme', (e) => themes.push(e.detail.theme)); localStorage.clear()");
+  expect(!(await evaluate<boolean>(`${root}.querySelector('.theme') !== null`)), "no button for the theme unless asked for");
+  await evaluate("document.querySelector('apiward-docs').themeToggle = true");
+  await waitFor(seen(".theme"), "the button for the theme");
+  // Its label says what it does, also when it is there later, or dark from the start
+  const label = `${root}.querySelector('.theme')?.getAttribute('aria-label')`;
+  const isDark = "getComputedStyle(document.querySelector('apiward-docs')).colorScheme === 'dark'";
+  for (const [how, set] of [["a choice from before", "localStorage.setItem('apiward-docs-theme', 'dark'); a.removeAttribute('theme'); a.themeToggle = false; a.themeToggle = true"], ["the attribute", "localStorage.clear(); a.outerHTML = '<apiward-docs theme=dark theme-toggle src=' + a.getAttribute('src') + ' layout=docs></apiward-docs>'"]]) {
+    await evaluate(`(a => { ${set}; })(document.querySelector('apiward-docs'))`);
+    await waitFor(`${isDark} && ${label} === 'Change to light'`, `the label with ${how}`);
+  }
+  const row = await evaluate<number[][]>(`[...${root}.querySelectorAll('.layouts button, .theme')].map((b) => b.getBoundingClientRect()).map((b) => [b.top, b.height])`);
+  expect(row.length === 3 && row.every(([top = 0, height = 0]) => Math.abs(top - row[0]![0]!) < 0.6 && Math.abs(height - row[0]![1]!) < 0.6), "the buttons next to the title are in one line", row);
+  const colour = () => evaluate<string>("getComputedStyle(document.querySelector('apiward-docs')).backgroundColor");
+  const first = await colour();
+  await evaluate(`${root}.querySelector('.theme').click()`);
+  const second = await colour();
+  await evaluate(`${root}.querySelector('.theme').click()`);
+  expect(first !== second && first === (await colour()) && (await evaluate<string>("[new Set(themes).size, localStorage.getItem('apiward-docs-theme') === themes[1]].join()")) === "2,true", "a button changes between light and dark, and is remembered", [first, second]);
+  await evaluate("localStorage.clear(); localStorage.setItem('apiward-docs-layout', 'client')");
+  // It is remembered, also over what the page says; and the overview is as before
+  await page("Page.reload");
+  await waitFor(`${heading} === 'Coffee shop' && ${root}.querySelector('[data-layout=client]').getAttribute('aria-pressed') === 'true' && !${seen(".bar")}`, "the layout after a reload");
+  await evaluate("localStorage.clear(); document.querySelector('apiward-docs').layout = 'docs'");
+  await evaluate(`${root}.querySelector('[data-operation="POST /orders"]').click()`);
+  await waitFor(`${heading} === 'Place an order' && ${seen(".aside h2")} && ${seen(".article")} && !${seen(".tabs")}`, "the documentation again");
+  await evaluate("document.querySelector('apiward-docs').layout = 'client'");
+  expect(await evaluate<boolean>(`${seen(".bar")} && ${root}.querySelector('.mock-answer') !== null`), "changes without loading anything again");
+  expect(ours().length === 0, "no errors in the client", ours());
 
   await page("Page.navigate", { url: `${origin}/guide/#${encodeURIComponent("QUERY /films")}` });
   await waitFor(`${heading} === 'Search films'`, "the operation from the address of the guide's page");
