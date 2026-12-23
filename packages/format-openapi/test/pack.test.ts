@@ -90,6 +90,10 @@ describe("openapi pack: compliance rules", () => {
     assert.equal(await refs(api("3.1.0", { Pet: { type: "object", properties: { $id: { type: "string" }, ...missing$ } } }, "#/components/schemas/Pet")), 1, "a property called $id");
     const named = { Tree: { $id: "tree", $dynamicAnchor: "node" }, Pet: { type: "object", properties: { child: { $dynamicRef: "tree#node" } } } };
     assert.equal(await refs(api("3.1.0", named, "#/components/schemas/Pet")), 0, "the $id of another schema");
+    const below = ($id: string, $dynamicRef: string) => refs(api("3.1.0", { Pet: { $id, type: "object", properties: { child: { $dynamicRef } } } }, "#/components/schemas/Pet"));
+    assert.equal(await below("a.json", "gone.json#n"), 1, "the $id says what the file is called anyway");
+    assert.equal(await below("tree", "b.json#typo"), 1, "the file was read");
+    assert.equal(await below("tree", "b.json#dog"), 0);
     assert.equal(await refs(api("3.1.0", { Pet: { $id: "pets/tree", type: "object", properties: missing$ } }, "#/components/schemas/Pet")), 0, "relative to an $id: that is said, and is no error");
     const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": api("3.1.0", { Pet: { ...own, properties: missing$ } }, "#/components/schemas/Pet") }), packs: [openapiPack], root: "mem:///" });
     assert.deepEqual(issues.filter((i) => /ref-/.test(i.ruleId)).map((i) => i.ruleId), ["apiward/remote-ref-unchecked"], "it is somewhere else");

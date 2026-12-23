@@ -159,18 +159,19 @@ type ById = "schema" | "elsewhere";
 const byIds = new WeakMap<ApiGraph, ReadonlyMap<Node, ById>>();
 
 /**
- * Whether the `$dynamicRef` of a schema depends on an `$id`: it leads to the schema with that address, or it is below one
- * and leads elsewhere. Such files aren't looked for. Undefined for all others, which are relative to the file.
+ * Whether a `$dynamicRef` depends on an `$id`: it leads to a schema with that address, or it is below one and leads
+ * elsewhere. Such files aren't looked for. Undefined for all others, whose file is where they say.
  */
-export function dynamicRefById(graph: ApiGraph, schema: Node): ById | undefined {
+export function dynamicRefById(graph: ApiGraph, ref: Node): ById | undefined {
   let out = byIds.get(graph) as Map<Node, ById> | undefined;
   if (out === undefined) {
     byIds.set(graph, (out = new Map()));
-    const ids = new Set<string>();
-    const refs: { readonly node: Node; readonly uri: string | undefined; readonly below: boolean }[] = [];
-    const resolve = (base: string, uri: string) => (base.length + uri.length > LONGEST_ADDRESS ? undefined : refDocumentUri(base, uri));
+    /** The anchors below each address. */
+    const ids = new Map<string, Set<string>>();
+    const refs: { readonly node: Node; readonly name: string; readonly uri: string | undefined; readonly file: string | undefined; readonly below: boolean }[] = [];
+    const resolve = (base: string | undefined, uri: string) => (base === undefined || base.length + uri.length > LONGEST_ADDRESS ? undefined : refDocumentUri(base, uri));
     for (const doc of graph.documents.values()) {
-      const stack: { readonly node: Node; readonly base: string; readonly below: boolean; readonly names: boolean }[] = [{ node: doc.root, base: doc.uri, below: false, names: false }];
+      const stack: { readonly node: Node; /** Undefined below one that is too long. */ readonly base: string | undefined; readonly below: boolean; readonly names: boolean }[] = [{ node: doc.root, base: doc.uri, below: false, names: false }];
       for (let step = stack.pop(); step !== undefined; step = stack.pop()) {
         const { node, names } = step;
         let { base, below } = step;
@@ -179,20 +180,29 @@ export function dynamicRefById(graph: ApiGraph, schema: Node): ById | undefined 
         const $id = names ? undefined : get(node, "$id");
         if (isString($id) && !$id.value.startsWith("#")) {
           below = true;
-          base = resolve(base, splitRef($id.value).uriPart) ?? base;
-          ids.add(base);
+          base = resolve(base, splitRef($id.value).uriPart);
+          if (base !== undefined && !ids.has(base)) ids.set(base, new Set());
+        }
+        for (const key of names || !below || base === undefined ? [] : ["$anchor", "$dynamicAnchor"]) {
+          const name = get(node, key);
+          if (isString(name)) ids.get(base as string)?.add(name.value);
         }
         const ref = names ? undefined : get(node, "$dynamicRef");
-        if (isString(ref) && splitRef(ref.value).uriPart !== "") refs.push({ node, uri: resolve(base, splitRef(ref.value).uriPart), below });
+        if (isString(ref) && splitRef(ref.value).uriPart !== "") {
+          const { uriPart, fragment } = splitRef(ref.value);
+          refs.push({ node: ref, name: fragment, uri: resolve(base, uriPart), file: resolve(doc.uri, uriPart), below });
+        }
         for (const e of node.entries) if (names || (!DATA.has(e.key) && !e.key.startsWith("x-"))) stack.push({ node: e.value, base, below, names: !names && NAMES.has(e.key) });
       }
     }
-    for (const { node, uri, below } of refs) {
-      if (uri !== undefined && ids.has(uri)) out.set(node, "schema");
-      else if (below) out.set(node, "elsewhere");
+    for (const { node, name, uri, file, below } of refs) {
+      if (file !== undefined && graph.documents.has(file)) continue; // it was read
+      const anchors = uri === undefined ? undefined : ids.get(uri);
+      if (anchors !== undefined) out.set(node, name === "" || name.startsWith("/") || anchors.has(name) ? "schema" : "elsewhere");
+      else if (below && uri !== file) out.set(node, "elsewhere");
     }
   }
-  return out.get(schema);
+  return out.get(ref);
 }
 
 /** The address a document gives itself with `$self`, resolved. */
