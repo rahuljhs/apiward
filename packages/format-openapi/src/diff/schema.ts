@@ -41,6 +41,8 @@ const STEPS_PER_CHARACTER = 0.1;
 const CHEAP_STEP = 0.02;
 /** A place that a `$dynamicRef` can lead to. */
 const DYNAMIC_STEP = 1;
+/** A variant of a `oneOf` or `anyOf`: thousands of schemas can share a long list of them. */
+const VARIANT_STEP = 0.5;
 /** Lengths and counts: a minimum of zero is no limit. */
 const AT_LEAST_ZERO: ReadonlySet<string> = new Set(["minLength", "minItems", "minProperties"]);
 const NULLABILITY: ReadonlySet<string> = new Set(["nullable-added", "nullable-removed"]);
@@ -625,10 +627,12 @@ function shared(x: Iterable<string>, y: Iterable<string>): string[] {
   return [...new Set([...[...a].filter((t) => covered(t, b)), ...[...b].filter((t) => covered(t, a))])];
 }
 
+const REFUSED = "that more than one variant of its oneOf allows";
+
 function ambiguous(types: ReadonlySet<string>, before: Located, after: Located): SchemaChange {
   // An integer is a number: naming both says nothing more
   const names = [...types].filter((t) => t !== "integer" || !types.has("number")).map((t) => (/^[aeiou]/.test(t) ? `an ${t}` : t === "null" ? t : `a ${t}`));
-  return { kind: "constraint-tightened", path: [], detail: `no longer accepts ${names.join(" or ")} that more than one variant of its oneOf allows`, before, after };
+  return { kind: "constraint-tightened", path: [], detail: `no longer accepts ${names.join(" or ")} ${REFUSED}`, before, after };
 }
 
 /** JSON text that is the same whatever order an object's keys are written in. */
@@ -942,11 +946,11 @@ export class SchemaDiffer {
 
   private readonly variantTypes = new WeakMap<View, Types>();
 
-  /** Whether `anyOf` or `oneOf` only says which types there are, which `type: [string, integer]` says too. */
-  private onlyTypes(graph: ApiGraph, view: View, union: { readonly node: Node; readonly loc: Located }): boolean {
+  /** Whether `anyOf` or `oneOf` only says which types there are, which `type: [string, integer]` says too. With `told`, the types that a `oneOf` has twice were reported. */
+  private onlyTypes(graph: ApiGraph, view: View, union: { readonly node: Node; readonly loc: Located }, told = false): boolean {
     if (view.setting.has("type") || union.node.kind !== "array" || all(view, "oneOf").length + all(view, "anyOf").length > 1) return false;
     const seen = new Set<string>();
-    const exclusive = union.loc.pointer.at(-1) === "oneOf";
+    const exclusive = union.loc.pointer.at(-1) === "oneOf" && !told;
     return union.node.items.every((item, i) => {
       const { node } = derefPure(graph, child(union.loc, [i], item));
       if (node.kind !== "object" || node.entries.some((e) => e.key === "$ref" || (e.key !== "type" && !ANNOTATION_KEYS.has(e.key)))) return false;
@@ -968,14 +972,15 @@ export class SchemaDiffer {
     return shared(typesIn(x, xs), typesIn(y, ys));
   }
 
-  private readonly refusedBy = new WeakMap<View, ReadonlySet<string>>();
+  private readonly refusedBy = new WeakMap<Node, ReadonlySet<string>>();
 
   /** The types whose values a `oneOf` refuses, as two of its variants allow all of them. */
   private refused(graph: ApiGraph, view: View): ReadonlySet<string> {
-    let refused = this.refusedBy.get(view) as Set<string> | undefined;
-    if (refused === undefined) {
-      this.refusedBy.set(view, (refused = new Set()));
-      for (const { node, loc } of all(view, "oneOf")) {
+    const out = new Set<string>();
+    for (const { node, loc } of all(view, "oneOf")) {
+      let refused = this.refusedBy.get(node) as Set<string> | undefined;
+      if (refused === undefined) {
+        this.refusedBy.set(node, (refused = new Set()));
         const seen = new Set<string>();
         for (const [i, item] of (node.kind === "array" ? node.items : []).entries()) {
           const whole = wholeOf(viewOf(graph, derefPure(graph, child(loc, [i], item))));
@@ -984,8 +989,22 @@ export class SchemaDiffer {
           for (const t of whole) seen.add(t);
         }
       }
+      for (const t of refused) out.add(t);
     }
-    return refused;
+    return out;
+  }
+
+  /** Whether each value that the schema allows also fits the `anyOf`: one of its variants asks for nothing that the schema doesn't. */
+  private implies(view: View, own: Types, graph: ApiGraph, union: { readonly node: Node; readonly loc: Located }): boolean {
+    if (union.loc.pointer.at(-1) !== "anyOf" || union.node.kind !== "array") return false;
+    return union.node.items.some((item, i) => {
+      const variant = viewOf(graph, derefPure(graph, child(union.loc, [i], item)));
+      if (variant.lost !== undefined || variant.layers.length === 0) return false;
+      if (![...variant.setting.keys()].every((k) => k === "type" || k === "required" || k === "nullable" || k.startsWith("x-") || ANNOTATION_KEYS.has(k))) return false;
+      const { types, nullable } = typesOf(variant);
+      const typed = types === undefined ? !variant.setting.has("type") : own.types !== undefined && [...own.types].every((t) => covered(t, types)) && (nullable || !own.nullable);
+      return typed && [...variant.required].every((name) => view.required.has(name));
+    });
   }
 
   /**
@@ -1107,6 +1126,7 @@ export class SchemaDiffer {
       return;
     }
 
+    for (const v of [bv, av]) for (const { node } of [...all(v, "oneOf"), ...all(v, "anyOf")]) this.step((node.kind === "array" ? node.items.length : 0) * VARIANT_STEP);
     // Wrapping a schema in oneOf/anyOf (or unwrapping it) is a variant change, not a rewrite
     if (this.wrapping(bv, av, b, a, dir, out, children)) return;
 
@@ -1388,11 +1408,12 @@ export class SchemaDiffer {
     // oneOf / anyOf variants, matched by $ref or by position
     const unions = (v: View) => [...all(v, "oneOf"), ...all(v, "anyOf")].filter((x) => x.node.kind === "array");
     const keyword = (x: { loc: Located }) => String(x.loc.pointer[x.loc.pointer.length - 1]);
-    const same = pairUp(unions(bv), unions(av), (x) => `${keyword(x)} ${json(toValue(x.node))}`, keyword);
+    const same = pairUp(unions(bv), unions(av), (x) => `${keyword(x)} ${textOf(x.node)}`, keyword);
     // When the types changed too, that has been reported
     if (!out.some((c) => c.path.length === 0 && c.kind.startsWith("type-"))) {
-      for (const x of same.added) if (!this.onlyTypes(this.after, av, x)) out.push({ kind: "constraint-tightened", path: [], detail: `must now also match its ${keyword(x)}`, before: b, after: x.layer });
-      for (const x of same.removed) if (!this.onlyTypes(this.before, bv, x)) out.push({ kind: "constraint-loosened", path: [], detail: `no longer has to match its ${keyword(x)}`, before: x.layer, after: a });
+      const refuses = out.some((c) => c.detail.endsWith(REFUSED));
+      for (const x of same.added) if (!this.onlyTypes(this.after, av, x, refuses) && !this.implies(bv, bt, this.after, x)) out.push({ kind: "constraint-tightened", path: [], detail: `must now also match its ${keyword(x)}`, before: b, after: x.layer });
+      for (const x of same.removed) if (!this.onlyTypes(this.before, bv, x) && !this.implies(av, at, this.before, x)) out.push({ kind: "constraint-loosened", path: [], detail: `no longer has to match its ${keyword(x)}`, before: x.layer, after: a });
     }
     for (const [bo, ao] of same.pairs) {
       const kw = keyword(ao);
@@ -1418,6 +1439,14 @@ export class SchemaDiffer {
       }
     }
   }
+}
+
+const texts = new WeakMap<Node, string>();
+/** Thousands of schemas can share a long one. */
+function textOf(node: Node): string {
+  let text = texts.get(node);
+  if (text === undefined) texts.set(node, (text = json(toValue(node))));
+  return text;
 }
 
 interface Variant {
@@ -1459,25 +1488,38 @@ function matchVariants<T extends Variant>(bl: readonly T[], al: readonly T[], sa
   const matched: [T, T][] = [];
   let removed = [...bl];
   let added = [...al];
-  const pass = (pairs: (x: T, y: T) => boolean) => {
-    const left: T[] = [];
-    for (const x of removed) {
-      const y = added.find((c) => pairs(x, c));
-      if (y === undefined) left.push(x);
-      else {
-        matched.push([x, y]);
-        added = added.filter((c) => c !== y);
-      }
+  /** Pairs each one with the first that has the same name, or none, and that `fits`. */
+  const pass = (name: (x: T) => string | undefined, fits: (x: T, y: T) => boolean = () => true) => {
+    const named = new Map<string, Set<T>>();
+    for (const y of added) {
+      const k = name(y);
+      if (k === undefined) continue;
+      const others = named.get(k);
+      if (others === undefined) named.set(k, new Set([y]));
+      else others.add(y);
     }
-    removed = left;
+    const taken = new Set<T>();
+    removed = removed.filter((x) => {
+      const others = named.get(name(x) ?? "");
+      if (others === undefined || name(x) === undefined) return true;
+      for (const y of others) {
+        if (!fits(x, y)) continue;
+        matched.push([x, y]);
+        taken.add(y);
+        others.delete(y);
+        return false;
+      }
+      return true;
+    });
+    added = added.filter((y) => !taken.has(y));
   };
   const isRef = (v: T) => !v.key.startsWith("title:") && !/^#\d+$/.test(v.key);
-  pass((x, y) => isRef(x) && x.key === y.key);
-  pass((x, y) => x.key === y.key && same(x, y));
-  pass(same);
+  pass((x) => (isRef(x) ? x.key : undefined));
+  pass((x) => x.key, same);
+  pass(() => "", same);
   // The same component, moved to or from a file of its own
-  pass((x, y) => isRef(x) && isRef(y) && baseName(x.key) === baseName(y.key));
-  pass((x, y) => x.key === y.key);
+  pass((x) => (isRef(x) ? baseName(x.key) : undefined));
+  pass((x) => x.key);
   return { matched, removed, added };
 }
 

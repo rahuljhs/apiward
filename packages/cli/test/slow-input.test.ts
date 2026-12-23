@@ -164,6 +164,11 @@ describe("text made to be slow", () => {
     const scopes = (prefix: string) => ({ security: each(20_000, (i) => ({ o: [`${prefix}${i}`] })) });
     const servers = (n: number, prefix: string) => ({ servers: each(n, (i) => ({ url: `https://${prefix}${i}.example` })) });
     const callback = (n: number, type: string) => ({ components: { callbacks: { c: Object.fromEntries(each(n, (i) => [`{$request.query.u${i}}`, { post: { requestBody: { content: { "application/json": { schema: { type } } } } } }])) } } });
+    const answers = (n: number, type: string) => ({ components: { callbacks: { c: { "{$request.query.u}": { post: { responses: Object.fromEntries(each(n, (i) => [`x${i}`, { description: "", content: { a: { schema: { type } } } }])) } } } } } });
+    const leadsTo = (schema: object) => ({ requestBody: { content: { "application/json": { schema } } } });
+    const shares = (i: number, more: object) => leadsTo({ type: "object", title: String(i), ...more, allOf: [{ $ref: "#/components/schemas/U" }] });
+    const union = (key: string, variant: object) => ({ components: { schemas: { U: { [key]: each(50_000, () => variant) } } } });
+    const titled = (type: string) => ({ components: { schemas: { U: { oneOf: each(10_000, (i) => ({ title: "T", type, maxLength: i })) } } } });
     const called = () => ({ callbacks: { c: { $ref: "#/components/callbacks/c" } } });
     const dynamic = (type: string) => ({ components: { schemas: Object.fromEntries(each(5000, (i) => [`S${i}`, { $dynamicAnchor: "n", type, title: String(i) }])) } });
     const leads = (i: number) => ({ requestBody: { content: { "application/json": { schema: { $dynamicRef: "#n", title: String(i) } } } } });
@@ -178,6 +183,10 @@ describe("text made to be slow", () => {
       servers: [api(5000, () => ({}), servers(5000, "a")), api(5000, () => servers(1, "b"), servers(5000, "a")), /too many servers/],
       "a callback without changes": [api(5000, called, callback(5000, "string")), api(5000, called, callback(5000, "string"))],
       "a callback with changes": [api(5000, called, callback(5000, "string")), api(5000, called, callback(5000, "integer")), /too many callbacks/],
+      "answers to a callback with changes": [api(5000, called, answers(5000, "string")), api(5000, called, answers(5000, "integer")), /too many callbacks/],
+      "a oneOf that thousands of operations share": [api(5000, (i) => shares(i, {}), union("oneOf", { type: "string" })), api(5000, (i) => shares(i, { minProperties: 1 }), union("oneOf", { type: "integer" })), /too many different variants/],
+      "a oneOf with very many other variants": [api(1, (i) => shares(i, {}), titled("string")), api(1, (i) => shares(i, {}), titled("integer")), /too many different variants/],
+      "a new anyOf that thousands of operations share": [api(5000, (i) => leadsTo({ type: "object", title: String(i) })), api(5000, (i) => shares(i, {}), union("anyOf", { required: ["a"] })), /too many different variants/],
       "dynamic anchors": [api(5000, leads, dynamic("string")), api(5000, leads, dynamic("integer")), /too many/],
       "server variables": [api(1, () => ({}), variables(100_000)), api(1, () => ({}), variables(100_000))],
       "server variables that repeat a long text": [api(1, () => ({}), { servers: [{ url: "{v}".repeat(20_000), variables: { v: { default: "x".repeat(100_000) } } }] }), api(1, () => ({}))],
