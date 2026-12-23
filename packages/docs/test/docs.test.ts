@@ -65,7 +65,7 @@ components: {}
   };
   const session = openSession([{ id: "a", pack: openapiPack, graph: await openapiPack.assemble("mem:///a.yaml", new MemoryHost(files)) }], (uri) => uri.slice(7));
   const lines = (path: string, count: number) => Array.from({ length: count }, (_, i) => session.at(path, i + 1)?.operation);
-  assert.deepEqual(lines("a.yaml", 13), [undefined, undefined, undefined, "GET /a", "GET /a", "GET /a", "GET /a", "POST /a", "POST /a", "GET /a", "GET /b", undefined, undefined]);
+  assert.deepEqual(lines("a.yaml", 13), [undefined, undefined, undefined, "GET /a", "GET /a", "GET /a", "GET /a", "POST /a", "POST /a", "GET /a", "GET /b", "DELETE /c", undefined]);
   assert.deepEqual(lines("c.yaml", 2), ["DELETE /c", "DELETE /c"]);
   assert.equal(session.at("other.yaml", 1), undefined);
 });

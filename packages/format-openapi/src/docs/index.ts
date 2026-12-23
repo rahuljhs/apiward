@@ -143,7 +143,10 @@ class Docs implements ApiDocs {
 
   writtenAt(index: number) {
     const found = this.found[index];
-    return found === undefined ? [] : [found.place, found.item].map(({ uri, pointer }) => ({ uri, pointer }));
+    if (found === undefined) return [];
+    const paths = this.places.at(this.places.root, found.entry.webhook ? "webhooks" : "paths");
+    const named = paths && step(paths, found.entry.path);
+    return [found.place, found.item, ...(named !== undefined ? [named] : [])].map(({ uri, pointer }) => ({ uri, pointer }));
   }
 
   schema(key: string) {

@@ -137,6 +137,7 @@ export class DocsView {
     this.api = api;
     this.code = undefined;
     this.search.value = "";
+    this.toggle(false);
     await this.refresh(true);
   }
 

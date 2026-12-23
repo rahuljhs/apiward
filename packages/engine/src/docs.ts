@@ -89,6 +89,6 @@ export interface ApiDocs {
   overview(): DocsOverview;
   operation(index: number): DocsOperation | undefined;
   schema(key: string): DocsSchema | undefined;
-  /** Where an operation is written, and then what it belongs to, such as its path. */
+  /** Where an operation is written, then what it belongs to, such as its path, and then where that is named: it can be in another file. */
   writtenAt(index: number): readonly { readonly uri: string; readonly pointer: readonly PointerSegment[] }[];
 }

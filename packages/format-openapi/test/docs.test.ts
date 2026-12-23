@@ -63,8 +63,8 @@ describe("documentation of an API", () => {
 
   it("knows where an operation is written, also in a file of its own", async () => {
     const d = await docs({ openapi: "3.1.0", info, paths: { "/a": { get: { responses: {} } }, "/b": { $ref: "b.json" } } }, { "b.json": { post: { responses: {} } } });
-    assert.deepEqual(d.writtenAt(0), [{ uri: "file:///api.json", pointer: ["paths", "/a", "get"] }, { uri: "file:///api.json", pointer: ["paths", "/a"] }]);
-    assert.deepEqual(d.writtenAt(1), [{ uri: "file:///b.json", pointer: ["post"] }, { uri: "file:///b.json", pointer: [] }]);
+    assert.deepEqual(d.writtenAt(0), [{ uri: "file:///api.json", pointer: ["paths", "/a", "get"] }, { uri: "file:///api.json", pointer: ["paths", "/a"] }, { uri: "file:///api.json", pointer: ["paths", "/a"] }]);
+    assert.deepEqual(d.writtenAt(1), [{ uri: "file:///b.json", pointer: ["post"] }, { uri: "file:///b.json", pointer: [] }, { uri: "file:///api.json", pointer: ["paths", "/b"] }]);
     assert.deepEqual(d.writtenAt(2), []);
   });
 

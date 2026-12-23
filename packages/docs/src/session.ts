@@ -111,7 +111,7 @@ export function openSession(apis: readonly SessionApi[], pathOf: (uri: string) =
     }),
     api: docsOf,
     at(path, line) {
-      for (const level of [0, 1]) {
+      for (const level of [0, 1, 2]) {
         let best: { api: string; operation: string; line: number } | undefined;
         for (const [id, graph] of graphs) {
           const docs = docsOf(id);
