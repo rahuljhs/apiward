@@ -145,6 +145,31 @@ try {
     await press("Show what is inside");
     await waitFor(`${docs}.querySelector('details.more[open] .row .name')?.textContent === 'amount'`, "what is inside");
     expect(/^curl -X 'POST' --url 'https:\/\/api\.example\.com\/v2\/orders\?key=mock-key'/.test(await evaluate<string>(`${docs}.querySelector('.mock-curl pre').textContent`)), "has the command for the real API", await evaluate<string>(`${docs}.querySelector('.mock-curl pre').textContent`));
+    // Two APIs with the same operation: links and Back know which
+    const load = (names: string[]) => callWith("function (names) { const files = new DataTransfer(); for (const name of names) files.items.add(new File([`openapi: 3.1.0\\ninfo: { title: ${name}, version: '1' }\\npaths:\\n  /same:\\n    get: { summary: In ${name}, responses: { '200': { description: OK } } }\\n`], `${name}.yaml`)); const input = document.getElementById('file-input'); input.files = files.files; input.dispatchEvent(new Event('change')); }", names);
+    await load(["one", "two"]);
+    await waitFor(`${heading} === 'one'`, "two APIs");
+    await press("In one");
+    await waitFor(`${heading} === 'In one'`, "the operation of the first");
+    await evaluate(`(() => { const s = ${docs}.querySelector('.nav select'); s.selectedIndex = 1; s.dispatchEvent(new Event('change')); })()`);
+    await waitFor(`${heading} === 'two'`, "the second API");
+    await press("In two");
+    await waitFor(`${heading} === 'In two'`, "the operation of the second");
+    await evaluate("(() => { navigator.clipboard.writeText = async (t) => { window.copied = t; }; document.getElementById('share').click(); })()");
+    await waitFor("window.copied", "the link");
+    const both = await evaluate<string>("window.copied");
+    await evaluate("history.go(-2)");
+    await waitFor(`${heading} === 'In one'`, "the first API again");
+    expect(true, "Back goes to the operation of the other API");
+    // Something is opened while other files are on their way
+    await load(["three"]);
+    await press("In one");
+    await waitFor(`${heading} === 'three' || ${heading} === 'In three'`, "the new files");
+    expect(true, "opening something doesn't stop new files from being shown");
+    await s("Page.navigate", { url: both });
+    await waitFor(`${heading} === 'In two'`, "the shared operation of the second API");
+    await evaluate("document.getElementById('mode-check').click()");
+    expect(await evaluate<boolean>("location.hash.startsWith('#s=')"), "a shared link opens the right API, and stays in the address in Check");
     await s("Page.navigate", { url: `${origin}/` });
     await waitFor(checked, "the start page");
   }

@@ -199,7 +199,7 @@ const docsSource: DocsSource = {
 const docsView = new DocsView(el.docs.attachShadow({ mode: "open" }), docsSource, {
   ...inEditor,
   nothing: "The docs show Swagger 2.0 and OpenAPI descriptions. Open one in Check, or choose a sample there.",
-  opened: (operation) => history.pushState({ docs: true, operation }, "", address()),
+  opened: (operation, api) => history.pushState({ docs: true, operation, api }, "", address()),
   href: (operation) => address(operation),
 });
 /** What the docs show is about an older check. */
@@ -211,13 +211,14 @@ function showDocs() {
 }
 
 /** The address of this page as it is now, for a reload or a bookmark. Files that were dropped or edited aren't in it. */
-function address(operation = docsView.operation): string {
+function address(operation = docsView.operation, api = docsView.chosen): string {
   const query = new URLSearchParams();
   if (state.url) query.set("url", state.url);
   else if (state.mode === "docs" && state.sample !== undefined) query.set("sample", state.sample);
-  else if (state.mode === "docs") return location.href;
+  else if (state.mode === "docs" || (state.sample === undefined && location.hash.startsWith("#s="))) return location.pathname + location.hash; // shared files are in it
   if (state.mode === "docs") {
     query.set("view", "docs");
+    if (api !== undefined) query.set("api", api);
     if (operation !== undefined) query.set("op", operation);
   }
   const text = query.toString().replaceAll("%2F", "/");
@@ -282,14 +283,21 @@ async function runCheck() {
 }
 
 // ---------- loading ----------
-function load(files: Record<string, string>, options: { url?: string; select?: string; sample?: string; operation?: string } = {}) {
+/** What to open in the docs. */
+interface Opened {
+  readonly operation?: string;
+  readonly api?: string;
+}
+const openedOf = (operation: unknown, api: unknown): Opened => ({ ...(typeof operation === "string" ? { operation } : {}), ...(typeof api === "string" ? { api } : {}) });
+
+function load(files: Record<string, string>, options: { url?: string; select?: string; sample?: string; operation?: string; api?: string } = {}) {
   state.edited = true;
   // Until something else is loaded, also when it is edited
   for (const b of document.querySelectorAll<HTMLElement>("[data-sample]")) b.setAttribute("aria-current", String(b.dataset["sample"] === options.sample));
   delete state.fixed;
   delete state.upgraded;
   mockPanel.reset();
-  docsView.reset(options.operation);
+  docsView.reset(options.operation, options.api);
   if (options.sample !== undefined) state.sample = options.sample;
   else delete state.sample;
   state.files = stripCommonFolder(files);
@@ -298,7 +306,7 @@ function load(files: Record<string, string>, options: { url?: string; select?: s
   state.focus = undefined;
   const paths = Object.keys(state.files);
   state.selected = options.select ?? pickEntry(paths);
-  history.replaceState(history.state, "", options.url || options.sample ? address(options.operation) : location.pathname);
+  history.replaceState(history.state, "", options.url || options.sample ? address(options.operation, options.api) : location.pathname);
   renderTree();
   renderEditor();
   schedule(0);
@@ -369,7 +377,7 @@ async function entriesFromDrop(items: DataTransferItemList): Promise<Record<stri
   return readFiles(files, (f) => paths.get(f) ?? f.name);
 }
 
-async function loadSample(name: string, operation?: string) {
+async function loadSample(name: string, open: Opened = {}) {
   const res = await fetch(new URL(`../../../samples/${name}.json`, import.meta.url));
   if (!res.ok) return toast(`Couldn't load the ${name} sample (HTTP ${res.status})`);
   const files = (await res.json()) as Record<string, string>;
@@ -381,7 +389,7 @@ async function loadSample(name: string, operation?: string) {
     load(part("new/"), { sample: name });
   } else {
     if (state.mode === "compare") setMode("check");
-    load(files, { sample: name, ...(operation !== undefined ? { operation } : {}) });
+    load(files, { sample: name, ...open });
   }
 }
 
@@ -443,14 +451,14 @@ function oldFrom(files: Record<string, string>) {
 
 const changes = (): readonly PlainChange[] => (comparing() ? (state.output?.changes ?? []) : []);
 
-async function loadUrl(url: string, operation?: string) {
+async function loadUrl(url: string, open: Opened = {}) {
   try {
     new URL(url);
   } catch {
     toast("That doesn't look like a URL");
     return;
   }
-  load({}, { url, select: url, ...(operation !== undefined ? { operation } : {}) });
+  load({}, { url, select: url, ...open });
 }
 
 // ---------- tree ----------
@@ -973,7 +981,7 @@ async function share() {
     link = `${location.origin}${location.pathname}?url=${encodeURIComponent(state.url)}${old?.version.url ? `&old=${encodeURIComponent(old.version.url)}` : ""}`;
     if (state.mode === "docs") link = `${location.origin}${address()}`;
   } else {
-    const code = await encodeShare({ v: 1, files: state.files, rules: state.rules, ruleset: state.ruleset, selected: state.selected, ...(state.mode === "docs" ? { docs: { operation: docsView.operation } } : {}), ...(old ? { old: { name: old.name, ...old.version } } : {}) });
+    const code = await encodeShare({ v: 1, files: state.files, rules: state.rules, ruleset: state.ruleset, selected: state.selected, ...(state.mode === "docs" ? { docs: { operation: docsView.operation, api: docsView.chosen } } : {}), ...(old ? { old: { name: old.name, ...old.version } } : {}) });
     link = `${location.origin}${location.pathname}#s=${code}`;
     if (link.length > SHARE_WARN) toast(`Link copied, but it's ${Math.round(link.length / 1000)} kB: some chat tools cut long links`);
   }
@@ -1174,18 +1182,18 @@ document.addEventListener("drop", async (e) => {
 function switchTo(mode: State["mode"]) {
   if (mode === state.mode) return;
   setMode(mode);
-  const at = mode === "docs" ? { docs: true, operation: docsView.operation } : null;
+  const at = mode === "docs" ? { docs: true, operation: docsView.operation, api: docsView.chosen } : null;
   if (mode === "docs") history.pushState(at, "", address());
   else history.replaceState(at, "", address());
 }
 window.addEventListener("popstate", (e) => {
-  const at = e.state as { docs?: boolean; operation?: string } | null;
+  const at = e.state as ({ docs?: boolean } & Opened) | null;
   if (at?.docs !== true) {
     if (state.mode === "docs") setMode("check");
     return;
   }
   if (state.mode !== "docs") setMode("docs");
-  if (at.operation !== docsView.operation) void docsView.open(at.operation, undefined, false);
+  void docsView.back(at.operation, at.api);
 });
 
 // Light, dark, or as the system is
@@ -1224,8 +1232,9 @@ el.version.textContent = `Engine ${VERSION}`;
   const params = new URLSearchParams(location.search);
   const url = params.get("url");
   if (location.hash.startsWith("#s=")) {
+    const { hash } = location; // loading takes it out
     try {
-      const data = (await decodeShare(location.hash.slice(3))) as { files?: Record<string, string>; rules?: string; ruleset?: string; selected?: string; docs?: { operation?: string }; old?: OldVersion & { name?: string } };
+      const data = (await decodeShare(location.hash.slice(3))) as { files?: Record<string, string>; rules?: string; ruleset?: string; selected?: string; docs?: { operation?: string; api?: string }; old?: OldVersion & { name?: string } };
       if (data.rules) {
         state.rules = el.rules.value = data.rules;
         ($("try") as HTMLDetailsElement).open = true;
@@ -1236,8 +1245,8 @@ el.version.textContent = `Engine ${VERSION}`;
       }
       if (data.old) setOld({ files: data.old.files ?? {}, ...(data.old.url ? { url: data.old.url } : {}) }, data.old.name ?? "the old version");
       if (data.docs) setMode("docs");
-      load(data.files ?? {}, { ...(data.selected ? { select: data.selected } : {}), ...(typeof data.docs?.operation === "string" ? { operation: data.docs.operation } : {}) });
-      history.replaceState(data.docs ? { docs: true, operation: data.docs.operation } : null, "", location.pathname + location.hash);
+      load(data.files ?? {}, { ...(data.selected ? { select: data.selected } : {}), ...openedOf(data.docs?.operation, data.docs?.api) });
+      history.replaceState(data.docs ? { docs: true, ...openedOf(data.docs.operation, data.docs.api) } : null, "", location.pathname + hash);
       return;
     } catch {
       toast("That share link is damaged; loaded a sample instead");
@@ -1245,13 +1254,13 @@ el.version.textContent = `Engine ${VERSION}`;
   }
   const old = params.get("old");
   if (url && old && URL.canParse(old)) setOld({ files: {}, url: old }, display(old));
-  const operation = params.get("op") ?? undefined;
+  const open = openedOf(params.get("op"), params.get("api"));
   if (params.get("view") === "docs") {
     setMode("docs");
-    history.replaceState({ docs: true, operation }, "");
+    history.replaceState({ docs: true, ...open }, "");
   }
-  if (url) return void loadUrl(url, operation);
+  if (url) return void loadUrl(url, open);
   // ?sample=changes, for links from elsewhere
   const sample = params.get("sample");
-  await loadSample([...document.querySelectorAll<HTMLElement>("[data-sample]")].some((b) => b.dataset["sample"] === sample) ? (sample as string) : "petstore", operation);
+  await loadSample([...document.querySelectorAll<HTMLElement>("[data-sample]")].some((b) => b.dataset["sample"] === sample) ? (sample as string) : "petstore", open);
 })();
