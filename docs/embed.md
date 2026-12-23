@@ -184,6 +184,8 @@ Give a list instead of `src`, and readers get a menu to choose from. The first o
 <apiward-docs apis="v2/openapi.yaml v1/openapi.yaml"></apiward-docs>
 ```
 
+Put spaces or commas between the addresses. A comma in an address is written as `%2C`.
+
 They are called by what tells their addresses apart, here `v2` and `v1`. In JavaScript you can give them names:
 
 ```js
