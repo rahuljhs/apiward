@@ -413,4 +413,23 @@ describe("mock: the answer", () => {
     const { call } = await mockOf(api({ "/#T=a": op("a"), "/#T=b": op("b") }));
     assert.deepEqual([call("POST", "/", { "x-target": "a" }).json, call("POST", "/", { "x-target": "b" }).json, call("POST", "/", { "x-target": "c" }).status], ["a", "b", 422]);
   });
+
+  it("says where the data is from, and where the mistake is", async () => {
+    const schema = { type: "object", required: ["id"], properties: { id: { type: "integer" } } };
+    const get = (content: object) => ({ get: { responses: { 200: { description: "OK", content: { "application/json": content } } } } });
+    const { mock } = await mockOf(api({ "/given": get({ schema, example: { id: 1 } }), "/made": get({ schema }), "/wrong": get({ schema, examples: { a: { value: { id: "x" } } } }), "/lost": get({ schema: { $ref: "#/nope" } }) }));
+    const ask = (path: string, query = "") => {
+      const found = mock.find("GET", path);
+      assert.ok(found !== undefined && "answer" in found);
+      const { status, source, mistake } = found.answer({ path, query, headers: {}, body: "" });
+      return [status, source, mistake?.replace(/^[^#]*/, "")];
+    };
+    assert.deepEqual(ask("/given"), [200, "example", undefined]);
+    assert.deepEqual(ask("/given", "__dynamic=true&__seed=7"), [200, "generated", undefined]);
+    assert.deepEqual(ask("/made"), [200, "generated", undefined]);
+    assert.deepEqual(ask("/wrong"), [500, "example", "#/paths/~1wrong/get/responses/200/content/application~1json/examples/a/value/id"]);
+    assert.deepEqual(ask("/lost"), [500, "generated", "#/paths/~1lost/get/responses/200/content/application~1json/schema/$ref"]);
+    assert.equal(ask("/made", "__seed=x")[0], 400);
+    assert.equal(ask("/made", "__seed=4294967296")[0], 400);
+  });
 });

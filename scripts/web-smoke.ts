@@ -190,12 +190,25 @@ try {
   await waitFor(`${answer} === '200'`, "an answer");
   expect(true, "the Mock tab answers a request as it is filled in");
   await shot("1-mock");
+  const button = (label: string) => callWith("function (label) { [...document.querySelectorAll('#mock-result button')].find(b => b.textContent.startsWith(label)).click(); }", label);
+  const shownBody = () => evaluate<string>("document.querySelector('.mock-answer').textContent");
+  const firstBody = await shownBody();
+  await callWith("function (body) { window.before = body; }", firstBody);
+  await button("New data");
+  await waitFor("document.querySelector('.mock-answer')?.textContent !== window.before", "other data");
+  expect(/"name"/.test(await shownBody()), "New data gives other data that fits");
   const operations = await evaluate<string[]>("[...document.querySelectorAll('#mock-operation option')].map(o => o.textContent)");
   const withPath = operations.find((o) => o.startsWith("GET") && o.includes("{")) as string;
   await pick(withPath);
   await sendIt();
   await waitFor(`${answer} === '500'`, "the mistake in the sample");
   expect(/leads nowhere/.test(await evaluate<string>("document.getElementById('mock-result').textContent")), "says what is wrong with the description");
+  await shot("1-mock-mistake");
+  await button("Show line 36");
+  expect(await evaluate<boolean>("!document.getElementById('hl').hidden"), "shows the mistake in the editor");
+  await button("Fix: ");
+  await waitFor(`${answer} === '200'`, "the answer after the fix");
+  expect(true, "a fix in the Mock tab gives an answer at once");
   await type(".mock-field input[data-key^=path]", "");
   await sendIt();
   await waitFor(`${answer} === '404'`, "404 without the value in the path");
@@ -204,6 +217,39 @@ try {
   await sampleOf("petstore");
   await waitFor("document.querySelector('.mock-fields').dataset.of && document.getElementById('mock-result').textContent === ''", "a new start");
   expect(await evaluate<boolean>("document.getElementById('tab-mock').getAttribute('aria-selected') === 'true'"), "the Mock tab stays when something else is loaded");
+  // From an example to made-up data, and back
+  await sampleOf("orders");
+  await waitFor("document.querySelector('.mock-fields').dataset.of === 'GET /orders'", "the orders");
+  await sendIt();
+  await waitFor("document.querySelector('.mock-answer')?.textContent.includes('MUG-RED')", "the example");
+  await shot("1-mock-example");
+  await button("Make up data");
+  await waitFor("document.querySelector('.mock-answer') && !document.querySelector('.mock-answer').textContent.includes('MUG-RED')", "made-up data");
+  await button("Use the example");
+  await waitFor("document.querySelector('.mock-answer')?.textContent.includes('MUG-RED')", "the example again");
+  expect(true, "changes between the example and made-up data");
+  // What was chosen for one operation isn't for the one that takes its place
+  await button("Make up data");
+  await waitFor("[...document.querySelectorAll('#mock-result button')].some(b => b.textContent === 'Use the example')", "made-up data");
+  const two = (first: string) => `openapi: 3.1.0
+info: { title: A, version: "1" }
+paths:
+  /b: { get: { responses: { "200": { description: OK, content: { application/json: { schema: { type: string }, example: Rex } } } } } }
+  ${first}: { get: { responses: { "200": { description: OK, content: { application/json: { schema: { type: string } } } } } } }
+`;
+  await sampleOf("petstore");
+  await type("#text", two("/a"));
+  await waitFor("document.querySelectorAll('#mock-operation option').length === 2 && document.querySelector('.mock-fields').dataset.of === 'GET /b'", "two operations");
+  await pick("GET /a");
+  await sendIt();
+  await waitFor("document.querySelector('.mock-answer')", "made-up text");
+  await button("New data");
+  await type("#text", two("/c"));
+  await waitFor("document.querySelector('.mock-fields').dataset.of === 'GET /b' && document.getElementById('mock-result').textContent === ''", "the other operation");
+  await sendIt();
+  await waitFor("document.querySelector('.mock-answer')", "its answer");
+  expect(/Rex/.test(await shownBody()), "an operation that takes the place of another starts with its example");
+  await sampleOf("petstore");
   // An edit of the description changes the answer, and what was typed stays
   const spec = `openapi: 3.1.0
 info: { title: A, version: "1" }
@@ -221,6 +267,7 @@ paths:
   await type(".mock-field input", "3");
   await sendIt();
   await waitFor("document.querySelector('.mock-answer')?.textContent.includes('before')", "the example");
+  expect(await evaluate<boolean>("document.querySelectorAll('.mock-from button').length === 0"), "no button for made-up data without a schema to make it from");
   await type("#text", spec.replace("before", "after"));
   await waitFor("document.querySelector('.mock-answer')?.textContent.includes('after')", "the new example");
   expect((await evaluate<string>("document.querySelector('.mock-field input').value")) === "3" && (await evaluate<string>("document.querySelector('.mock-line code').textContent")) === "GET /v1/n?q=3", "an edit of the description changes the answer, and keeps what was typed");

@@ -199,6 +199,7 @@ button.link:hover { text-decoration: underline; }
 #mock-result:not(:empty) { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px; }
 .mock-line { display: flex; gap: 8px; align-items: baseline; }
 .mock-line code, .mock-reason, .mock-issues, .mock details { overflow-wrap: anywhere; }
+.mock-from { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 6px 0; }
 .mock-reason { margin: 6px 0; }
 .mock-issues { margin: 0 0 6px; padding-left: 18px; }
 .mock-answer { margin: 6px 0 0; padding: 8px; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow-y: auto; }

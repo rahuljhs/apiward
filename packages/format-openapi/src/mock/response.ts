@@ -1,5 +1,5 @@
 /** Chooses what an operation answers: its examples, or data made from the schema. */
-import type { MockAnswer, MockForm, MockIssue, MockRequest, SchemaError } from "@apiward/engine";
+import { encodePointer, type MockAnswer, type MockForm, type MockIssue, type MockRequest, type SchemaError } from "@apiward/engine";
 import { isJson } from "../rules/util.ts";
 import type { Family } from "../types.ts";
 import { isObj, pointerText, step, text, type Place, type Places } from "./place.ts";
@@ -10,6 +10,8 @@ export interface Wanted {
   readonly code?: number;
   readonly example?: string;
   readonly dynamic: boolean;
+  /** For other generated data than usual. */
+  readonly seed?: number;
 }
 
 /** An answer that explains what is wrong. */
@@ -35,7 +37,9 @@ export function wantedBy(request: MockRequest): Wanted | MockAnswer {
   const code = given.get("code");
   if (code !== undefined && !/^[2-5]\d\d$/.test(code)) return problem(400, "The mock can't do that", "the code to answer with must be a status from 200 to 599, such as code=404");
   const example = given.get("example");
-  return { ...(code !== undefined ? { code: Number(code) } : {}), ...(example !== undefined ? { example } : {}), dynamic: given.get("dynamic") === "true" };
+  const seed = given.get("seed");
+  if (seed !== undefined && !(/^\d{1,10}$/.test(seed) && Number(seed) <= 4294967295)) return problem(400, "The mock can't do that", "the seed must be a whole number up to 4294967295, such as seed=2");
+  return { ...(seed !== undefined ? { seed: Number(seed) } : {}), ...(code !== undefined ? { code: Number(code) } : {}), ...(example !== undefined ? { example } : {}), dynamic: given.get("dynamic") === "true" };
 }
 
 /** Node writes these itself, or they are about the connection. */
@@ -46,10 +50,11 @@ interface Example {
   readonly value?: unknown;
   /** The text as it is sent. */
   readonly written?: string;
+  readonly place: Place;
 }
 
 /** `unwritable`: another media type may work. */
-type Body = { readonly text: string } | { readonly failed: MockAnswer; readonly unwritable?: boolean };
+type Body = { readonly text: string; readonly source?: MockAnswer["source"] } | { readonly failed: MockAnswer; readonly unwritable?: boolean };
 
 export class Responses {
   private readonly places: Places;
@@ -109,7 +114,7 @@ export class Responses {
     for (const m of accepted) {
       const body = this.body(m, status, wanted);
       // What was asked for by name may be in another media type
-      if ("text" in body) return { status, headers: { ...headers, "content-type": concrete(m.type) }, body: body.text };
+      if ("text" in body) return { status, headers: { ...headers, "content-type": concrete(m.type) }, body: body.text, ...(body.source !== undefined ? { source: body.source } : {}) };
       failed ??= body.failed;
       if (wanted.example === undefined && body.unwritable !== true) break;
     }
@@ -142,10 +147,11 @@ export class Responses {
       if (OWN_HEADERS.test(name) || !/^[\w!#$%&'*+.^`|~-]+$/.test(name)) continue;
       const media = this.places.entries(place, "content")[0]?.[1];
       const schema = this.family === "2.0" ? place : step(media ?? place, "schema");
-      const example = wanted.dynamic ? undefined : this.examples(media ?? place)[0]?.value;
+      const given = wanted.dynamic ? undefined : this.examples(media ?? place)[0];
+      const example = given?.value;
       if (example === undefined && schema === undefined) continue;
       const { value, errors } = example !== undefined ? { value: example, errors: schema === undefined ? [] : this.places.schemas.validateExample(schema, example, "output") } : this.generate(schema as Place, wanted);
-      if (errors.length > 0) return this.mistake(`header "${name}"`, example !== undefined, errors, { in: "header", name });
+      if (errors.length > 0) return this.mistake(`header "${name}"`, example !== undefined ? given?.place : undefined, errors, { in: "header", name });
       const written = media !== undefined ? JSON.stringify(value) : simple(value);
       if (written !== "") out[name.toLowerCase()] = written.replace(/[^\t\x20-\x7e]/g, "?");
     }
@@ -153,17 +159,17 @@ export class Responses {
   }
 
   private generate(schema: Place, wanted: Wanted) {
-    return this.places.schemas.generate(schema, { seed: this.seed, direction: "output", prefer: wanted.dynamic ? "generated" : "examples" });
+    return this.places.schemas.generate(schema, { seed: wanted.seed ?? this.seed, direction: "output", prefer: wanted.dynamic ? "generated" : "examples" });
   }
 
   private examples(owner: Place): Example[] {
     const single = step(owner, "example");
     return [
-      ...(single !== undefined ? [{ value: single.value }] : []),
+      ...(single !== undefined ? [{ value: single.value, place: single }] : []),
       ...this.places.entries(owner, "examples").flatMap(([name, place]): Example[] => {
         const written = step(place, "serializedValue")?.value;
         const value = step(place, "dataValue") ?? step(place, "value");
-        return value !== undefined ? [{ name, value: value.value }] : typeof written === "string" ? [{ name, written }] : [];
+        return value !== undefined ? [{ name, value: value.value, place: value }] : typeof written === "string" ? [{ name, written, place }] : [];
       }),
     ];
   }
@@ -172,42 +178,48 @@ export class Responses {
     const schema = step(place, "schema");
     const item = this.family === "3.2" ? step(place, "itemSchema") : undefined;
     const mine = this.family === "2.0" ? step(step(place, "examples") ?? place, type) : undefined;
-    const examples: Example[] = this.family === "2.0" ? (mine !== undefined && mine.pointer.at(-2) === "examples" ? [{ value: mine.value }] : []) : this.examples(place);
+    const examples: Example[] = this.family === "2.0" ? (mine !== undefined && mine.pointer.at(-2) === "examples" ? [{ value: mine.value, place: mine }] : []) : this.examples(place);
     let example = examples[0];
     if (wanted.example !== undefined) {
       example = examples.find((e) => e.name === wanted.example);
       const names = examples.flatMap((e) => (e.name !== undefined ? [e.name] : [])).slice(0, 20);
       if (example === undefined) return { failed: problem(400, "The mock can't do that", `response ${status} has no example "${clip(wanted.example)}"${names.length > 0 ? `; it has ${names.join(", ")}` : ""}`) };
     } else if (wanted.dynamic && (schema !== undefined || item !== undefined)) example = undefined;
-    if (example?.written !== undefined) return { text: example.written };
+    if (example?.written !== undefined) return { text: example.written, source: "example" };
 
     const { schemas } = this.places;
     let value: unknown;
     let errors: readonly SchemaError[] = [];
+    let given = false;
     if (example !== undefined) {
       value = example.value;
       // Of what isn't JSON, an example can be the text as it is sent
-      if (typeof value === "string" && !isJson(type)) return { text: value };
+      if (typeof value === "string" && !isJson(type)) return { text: value, source: "example" };
       if (schema !== undefined) errors = schemas.validateExample(schema, value, "output");
       else if (item !== undefined && Array.isArray(value)) errors = value.flatMap((v, i) => schemas.validateExample(item, v, "output").map((e) => ({ ...e, instancePointer: [i, ...e.instancePointer] })));
-    } else if (schema !== undefined) ({ value, errors } = this.generate(schema, wanted));
+    } else if (schema !== undefined) ({ value, errors, given } = this.generate(schema, wanted));
     else if (item !== undefined) {
       const one = this.generate(item, wanted);
-      [value, errors] = [[one.value], one.errors];
+      [value, errors, given] = [[one.value], one.errors, one.given];
     } else return { text: "" };
-    if (errors.length > 0) return { failed: this.mistake(`response ${status}`, example !== undefined, errors, { in: "response" }) };
+    if (errors.length > 0) return { failed: this.mistake(`response ${status}`, example?.place, errors, { in: "response" }) };
     const written = write(type, value);
-    return written !== undefined ? { text: written } : { unwritable: true, failed: problem(500, "The mock can't answer", `Apiward can't write ${type}; give the response an example that is the text itself`) };
+    return written !== undefined ? { text: written, source: example !== undefined ? "example" : given ? "schema-examples" : "generated" } : { unwritable: true, failed: problem(500, "The mock can't answer", `Apiward can't write ${type}; give the response an example that is the text itself`) };
   }
 
-  private mistake(what: string, given: boolean, errors: readonly SchemaError[], where: { readonly in: string; readonly name?: string }): MockAnswer {
+  private mistake(what: string, example: Place | undefined, errors: readonly SchemaError[], where: { readonly in: string; readonly name?: string }): MockAnswer {
+    const given = example !== undefined;
     const issues = errors.slice(0, 20).map((e): MockIssue => {
+      const ref = /^cannot resolve reference (.*)$/s.exec(e.message)?.[1];
+      if (ref !== undefined) return { ruleId: "mock/response-valid", severity: "error", message: `"$ref": ${ref} leads nowhere`, ...where };
       const pointer = pointerText(e.instancePointer);
       return { ruleId: "mock/response-valid", severity: "error", message: `${given ? "The example" : "The generated value"}${pointer === "" ? "" : ` at ${pointer}`}: ${e.message}`, ...where, ...(pointer === "" ? {} : { pointer }) };
     });
     const lost = errors.find((e) => e.keyword === "$ref");
-    if (lost !== undefined) return problem(500, "The mock can't answer", `the schema of ${what} has a reference that leads nowhere`, { issues });
-    return problem(500, "The mock can't answer", given ? `the example for ${what} doesn't match its schema; correct one of them, or ask for generated data with "Prefer: dynamic=true"` : `Apiward can't make data that matches the schema of ${what}; add an example`, { issues });
+    const source = given ? "example" : "generated";
+    if (lost !== undefined) return { ...problem(500, "The mock can't answer", `the schema of ${what} has a reference that leads nowhere`, { issues }), source, mistake: lost.schemaPointer };
+    const place = example === undefined ? {} : { mistake: `${example.uri}#${encodePointer([...example.pointer, ...(errors[0]?.instancePointer ?? [])])}` };
+    return { ...problem(500, "The mock can't answer", given ? `the example for ${what} doesn't match its schema; correct one of them, or ask for generated data with "Prefer: dynamic=true"` : `Apiward can't make data that matches the schema of ${what}; add an example`, { issues }), source, ...place };
   }
 }
 

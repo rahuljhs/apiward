@@ -34,6 +34,8 @@ export interface Generated {
   readonly value: unknown;
   /** Why the value doesn't match the schema. Empty when it does. */
   readonly errors: readonly SchemaError[];
+  /** Whether some of it is from examples or defaults in the schema. */
+  readonly given: boolean;
 }
 
 /** What a value can look like, to read one that is written as text. */
@@ -109,7 +111,7 @@ export class Schemas {
     for (let variant = 0; variant < VARIANTS; variant++) {
       const run = new Run(this, options, variant);
       const value = run.make([schema], "", 0, new Set());
-      const found = value === NONE ? { value: undefined, errors: [problem("Apiward can't make an example for this schema")] } : { value, errors: this.validate(schema, value, options.direction) };
+      const found = value === NONE ? { value: undefined, errors: [problem("Apiward can't make an example for this schema")], given: false } : { value, errors: this.validate(schema, value, options.direction), given: run.given };
       if (found.errors.length === 0) return found;
       first ??= found;
       if (!run.chose) break; // the others would be the same
@@ -220,6 +222,8 @@ const WORDS = ["amber", "birch", "cedar", "delta", "ember", "fjord", "grove", "h
 /** One attempt at a value. */
 class Run {
   chose = false;
+  /** Something is from an example or default. */
+  given = false;
   private values = 0;
   private readonly schemas: Schemas;
   private readonly options: GenerateOptions;
@@ -247,7 +251,11 @@ class Run {
     if (this.options.prefer !== "generated") {
       for (const { value } of parts) {
         const given = [value["example"], ...(Array.isArray(value["examples"]) ? value["examples"] : []), value["default"]].slice(0, 10);
-        for (const v of given) if (v !== undefined && fits(v)) return v;
+        for (const v of given) {
+          if (v === undefined || !fits(v)) continue;
+          this.given = true;
+          return v;
+        }
       }
     }
     const random = randomFor(this.options.seed, path);

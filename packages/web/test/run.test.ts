@@ -406,7 +406,7 @@ describe("playground upgrade", () => {
         assert.equal(api.problem, undefined);
         for (const [operation, o] of api.operations.entries()) {
           const form = mocks.form(api.id, operation);
-          const sent = mocks.send({ api: api.id, operation, fields: form?.fields ?? [], ...(form?.bodies[0] ? { body: form.bodies[0] } : {}), prefer: { dynamic: true } });
+          const sent = mocks.send({ api: api.id, operation, fields: form?.fields ?? [], ...(form?.bodies[0] ? { body: form.bodies[0] } : {}), prefer: { made: 2 } });
           // The pet store has mistakes for people to find
           if (sample.startsWith("petstore") && /reference that leads nowhere/.test(sent?.answer.reason ?? "")) continue;
           assert.ok(sent !== undefined && sent.answer.status < 400, `${sample} ${o.method} ${o.path}: ${sent?.answer.status} ${sent?.answer.reason} ${sent?.answer.issues?.[0]?.message}`);
@@ -421,8 +421,100 @@ describe("playground upgrade", () => {
     const spec = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "OK", content: { "application/json": { examples: { one: { value: 1 }, "none, empty; &": { value: 2 } } } } } } } } } };
     const input: RunInput = { files: { "a.json": JSON.stringify(spec) }, recommended: true, useConfig: true, today: "2026-12-22" };
     const mocks = await prepareMocks(input, (await run(input, packs, "test")).apis, packs);
-    const sent = mocks.send({ api: "a", operation: 0, fields: [], prefer: { code: 200, example: "none, empty; &", dynamic: false } });
+    const sent = mocks.send({ api: "a", operation: 0, fields: [], prefer: { code: 200, example: "none, empty; &" } });
     assert.deepEqual([sent?.answer.status, sent?.answer.body.trim(), sent?.url], [200, "2", "/a"]);
+  });
+
+  it("makes up other data each time, and says where data is from", async () => {
+    const files = { "petstore-3.0.yaml": readFileSync(join(SAMPLES, "petstore-3.0.yaml"), "utf8") };
+    const input: RunInput = { files, recommended: true, useConfig: true, today: "2026-12-22" };
+    const { apis, issues } = await run(input, packs, "test");
+    const mocks = await prepareMocks(input, apis, packs);
+    const list = (made?: number) => mocks.send({ api: "petstore-3.0", operation: 0, fields: [], prefer: made === undefined ? {} : { made } });
+    const answers = [list(), list(2), list(3), list(4)];
+    assert.ok(answers.every((a) => a?.answer.status === 200 && a.answer.source === "generated"));
+    assert.equal(new Set(answers.map((a) => a?.answer.body)).size, 4);
+    assert.equal(list(3)?.answer.body, list(3)?.answer.body);
+    // The mistake is where the check finds it
+    const wrong = mocks.send({ api: "petstore-3.0", operation: 1, fields: [{ in: "path", name: "petId", value: "1" }], prefer: {} });
+    const issue = issues.find((i) => i.ruleId === "oas3.0/ref-resolvable");
+    assert.deepEqual([wrong?.answer.status, wrong?.mistake?.line, wrong?.mistake?.pointer], [500, 36, issue?.pointer]);
+    assert.ok((issue?.fixes?.length ?? 0) > 0);
+  });
+
+  it("offers other data only where there is some, and the way back to an example", async () => {
+    const get = (code: string, content: object) => ({ get: { responses: { 200: { description: "OK" }, [code]: { description: "OK", content: { "application/json": content } } } } });
+    const text = { type: "object", required: ["a"], properties: { a: { type: "string" } } };
+    const hard = { type: "string", pattern: "^(?=.*[0-9])(?=.*[a-z]).{8}$" };
+    const paths = {
+      "/error": get("500", { schema: text }),
+      "/inside": get("200", { schema: { ...text, example: { a: "Rex" } } }),
+      "/example": get("200", { schema: text, example: { a: "Rex" } }),
+      "/one": get("200", { schema: { const: 1 } }),
+      "/hard": get("200", { schema: hard }),
+      "/hard-example": get("200", { schema: hard, example: "abcdefg1" }),
+    };
+    const input: RunInput = { files: { "a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths }) }, recommended: true, useConfig: true, today: "2026-12-22" };
+    const mocks = await prepareMocks(input, (await run(input, packs, "test")).apis, packs);
+    const ask = (path: string, prefer: { code?: number; made?: number } = {}) => {
+      const sent = mocks.send({ api: "a", operation: Object.keys(paths).indexOf(path), fields: [], prefer });
+      return [sent?.answer.status, sent?.answer.source, sent?.next !== undefined, sent?.given, sent?.mistake !== undefined];
+    };
+    assert.deepEqual(ask("/error", { code: 500 }), [500, "generated", true, false, false]);
+    assert.deepEqual(ask("/inside"), [200, "schema-examples", true, false, false]);
+    assert.deepEqual(ask("/inside", { made: 2 }), [200, "generated", true, true, false]);
+    assert.deepEqual(ask("/example"), [200, "example", true, false, false]);
+    assert.deepEqual(ask("/example", { made: 2 }), [200, "generated", true, true, false]);
+    assert.deepEqual(ask("/one"), [200, "generated", false, false, false]);
+    assert.deepEqual(ask("/hard"), [500, "generated", false, false, false]);
+    assert.deepEqual(ask("/hard-example", { made: 2 }), [500, "generated", false, true, false]);
+  });
+
+  it("mocks Swagger 2.0 and every version of OpenAPI alike", async () => {
+    const pet = { type: "object", required: ["id", "name"], properties: { id: { type: "integer" }, name: { type: "string" } } };
+    const rex = { id: 7, name: "Rex" };
+    const info = { title: "A", version: "1" };
+    const three = (openapi: string) => ({
+      openapi,
+      info,
+      servers: [{ url: "https://api.example.com/v1" }],
+      paths: {
+        "/pets/{id}": {
+          get: { parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }], responses: { 200: { description: "OK", content: { "application/json": { schema: { $ref: "#/components/schemas/Pet" }, example: rex } } } } },
+          put: { parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }], requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/Pet" } } } }, responses: { 200: { description: "OK", content: { "application/json": { schema: { $ref: "#/components/schemas/Pet" } } } } } },
+        },
+      },
+      components: { schemas: { Pet: pet } },
+    });
+    const id = { name: "id", in: "path", required: true, type: "integer" };
+    const two = {
+      swagger: "2.0",
+      info,
+      basePath: "/v1",
+      paths: {
+        "/pets/{id}": {
+          get: { parameters: [id], responses: { 200: { description: "OK", schema: { $ref: "#/definitions/Pet" }, examples: { "application/json": rex } } } },
+          put: { parameters: [id, { name: "pet", in: "body", required: true, schema: { $ref: "#/definitions/Pet" } }], responses: { 200: { description: "OK", schema: { $ref: "#/definitions/Pet" } } } },
+        },
+      },
+      definitions: { Pet: pet },
+    };
+    for (const spec of [two, ...["3.0.0", "3.0.1", "3.0.2", "3.0.3", "3.0.4", "3.1.0", "3.1.1", "3.1.2", "3.2.0"].map(three)]) {
+      const version = "swagger" in spec ? spec.swagger : spec.openapi;
+      const input: RunInput = { files: { "a.json": JSON.stringify(spec) }, recommended: true, useConfig: true, today: "2026-12-22" };
+      const mocks = await prepareMocks(input, (await run(input, packs, "test")).apis, packs);
+      const send = (operation: number, change: (value: string) => string = (v) => v, made?: number) => {
+        const form = mocks.form("a", operation);
+        return mocks.send({ api: "a", operation, fields: (form?.fields ?? []).map((f) => ({ ...f, value: change(f.value) })), ...(form?.bodies[0] ? { body: form.bodies[0] } : {}), prefer: made === undefined ? {} : { made } });
+      };
+      const [given, other, wrong, put, again] = [send(0), send(0, undefined, 2), send(0, () => "x"), send(1), send(1, undefined, 2)];
+      assert.deepEqual([given?.answer.status, given?.answer.source, JSON.parse(given?.answer.body ?? "")], [200, "example", rex], version);
+      assert.match(given?.url ?? "", /^\/v1\/pets\/\d+$/, version);
+      assert.deepEqual([other?.answer.status, other?.answer.source, other?.given], [200, "generated", true], version);
+      assert.deepEqual([wrong?.answer.status, wrong?.answer.issues?.[0]?.name], [422, "id"], version);
+      assert.deepEqual([put?.answer.status, again?.answer.status], [200, 200], version);
+      assert.notEqual(put?.answer.body, again?.answer.body, version);
+    }
   });
 
   it("says why there is no mock", async () => {

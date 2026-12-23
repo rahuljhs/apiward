@@ -149,9 +149,25 @@ const mockAsk = ((mock: object) =>
     pending.set(id, resolve as (r: Reply) => void);
     worker.postMessage({ id, mock });
   })) as unknown as MockAsk;
-const mockPanel = new MockPanel(el.mock, mockAsk, (api) => {
-  const entry = state.output?.configUsed ? "" : (state.output?.apis.find((a) => a.format === "openapi" && (api === undefined || a.id === api))?.entry ?? "");
-  return `npx apiward mock${entry === "" ? "" : ` ${/^[\w./-]+$/.test(entry) && !entry.startsWith("-") ? entry : "openapi.yaml"}`}`;
+const mockPanel = new MockPanel(el.mock, mockAsk, {
+  show: (place) => focusSpot(place, ""),
+  fixes(place) {
+    // Another problem at the same place would not get an answer
+    const about = /\/(?:ref-resolvable|examples-valid)$/;
+    const issue = state.output?.issues.find((i) => i.fixes !== undefined && i.suppressed === undefined && i.path === place.path && i.pointer === place.pointer && about.test(i.ruleId));
+    return (issue?.fixes ?? []).map((title, n) => ({
+      title,
+      apply() {
+        // After another check, the button is about to be replaced
+        const index = issue === undefined ? -1 : (state.output?.issues.indexOf(issue) ?? -1);
+        if (index !== -1) void applyFix(index, n);
+      },
+    }));
+  },
+  command(api) {
+    const entry = state.output?.configUsed ? "" : (state.output?.apis.find((a) => a.format === "openapi" && (api === undefined || a.id === api))?.entry ?? "");
+    return `npx apiward mock${entry === "" ? "" : ` ${/^[\w./-]+$/.test(entry) && !entry.startsWith("-") ? entry : "openapi.yaml"}`}`;
+  },
 });
 /** Only what is OpenAPI can be mocked, and a comparison is about something else. */
 const canMock = () => state.mode === "check" && (state.output?.apis.some((a) => a.format === "openapi") ?? false);
