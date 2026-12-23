@@ -8,6 +8,7 @@ export { fixAll, likelyFix, safeFix, type Fixed, type FixedFile, type FixRun } f
 export { isMade, planValue, rewrite, type Made, type Plan, type PlanEntry, type PlanItem, type Rewritten } from "./rewrite.ts";
 export * from "./engine.ts";
 export * from "./mock.ts";
+export * from "./docs.ts";
 export { parseJson } from "./syntax/json.ts";
 export { parseYaml } from "./syntax/yaml/index.ts";
 export * from "./report/index.ts";
