@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { MemoryHost } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 import { literal } from "../../../scripts/build-docs.ts";
+import { answerWith, type Turn } from "../src/data.ts";
 import { curlOf, openSession, parseInline, parseMarkdown, safeLink } from "../src/index.ts";
 
 describe("Markdown of descriptions", () => {
@@ -74,4 +75,45 @@ it("the file for other pages can be a part of HTML", () => {
   const data = { "</script>": ["<!--", "\u2028\u2029", "\"'\\"] };
   assert.doesNotMatch(literal(data), /[<>\u2028\u2029]/);
   assert.deepEqual(JSON.parse(literal(data)), data);
+});
+
+describe("data of the answers (packages/docs/src/data.ts)", () => {
+  const object = { type: "object", required: ["id"], properties: { id: { type: "integer" } } };
+  /** What a reader sees who sends this often: where the data is from, and the body. */
+  const sends = async (contents: readonly object[], data: "generated" | "example") => {
+    let shown: Turn = {};
+    const seen: { status: number | undefined; source: string | undefined; body: string | undefined }[] = [];
+    for (const [i, content] of contents.entries()) {
+      const spec = JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "OK", content } } } } } });
+      const session = openSession([{ id: "a", pack: openapiPack, graph: await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": spec })) }], (uri) => uri);
+      const ask = async (made: number | undefined) => ({ sent: session.send({ api: "a", operation: 0, fields: [], prefer: made === undefined ? {} : { made } })! });
+      // Loaded, and then sent; an edit of the description loads it again
+      for (const again of i === 0 ? [false, true, true] : [false, true]) {
+        const { sent, turn } = await answerWith(ask, data, shown, again);
+        shown = turn;
+        seen.push({ status: sent?.answer.status, source: sent?.answer.source, body: sent?.answer.body });
+      }
+    }
+    return seen;
+  };
+  const both = { "application/json": { schema: object, example: { id: 7 } } };
+
+  it("generates other data each time, or gives the same example", async () => {
+    const generated = await sends([both], "generated");
+    assert.ok(generated.every((s) => s.status === 200 && s.source === "generated"));
+    assert.equal(new Set(generated.map((s) => s.body)).size, 3);
+    const example = await sends([both], "example");
+    assert.ok(example.every((s) => s.source === "example" && s.body === example[0]?.body));
+    assert.equal(new Set((await sends([{ "application/json": { schema: object } }], "example")).map((s) => s.body)).size, 3, "without an example");
+  });
+
+  it("keeps showing what is wrong with the example", async () => {
+    assert.deepEqual((await sends([{ "application/json": { schema: object, example: { id: "x" } } }], "example")).map((s) => s.status), [500, 500, 500]);
+  });
+
+  it("gives the example where nothing can be generated, also after an edit", async () => {
+    const xml = { "application/xml": { schema: object, example: "<order/>" } };
+    assert.ok((await sends([xml], "generated")).every((s) => s.status === 200 && s.source === "example"));
+    assert.deepEqual((await sends([both, xml], "generated")).slice(3).map((s) => [s.status, s.source]), [[200, "example"], [200, "example"]]);
+  });
 });

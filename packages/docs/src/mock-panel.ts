@@ -1,6 +1,7 @@
 /** A request to fill in, and what the description makes of it: "Try it" in the documentation. */
 import type { MockField, MockForm } from "@apiward/engine";
 import { curlOf } from "./curl.ts";
+import { answerWith, type Data, type Turn } from "./data.ts";
 import { h } from "./dom.ts";
 import type { Mistake, MockAsk, MockedApi, MockSent } from "./session.ts";
 
@@ -34,11 +35,8 @@ export class MockPanel {
   private readonly inputs = h("div", { class: "mock-fields" });
   private readonly wants = h("select", { class: "select small", id: "mock-wants" });
   /** Where data comes from. It stays for the next operation. */
-  private data: "generated" | "example" = "generated";
-  /** Each number gives other data. Without one, an example answers if there is one. */
-  private made: number | undefined;
-  /** The number for data that isn't the same as what is shown. */
-  private next: number | undefined;
+  private data: Data = "generated";
+  private shown: Turn = {};
   private readonly sources = (
     [
       ["generated", "Generated", "Data that fits the schema, new each time you send"],
@@ -75,7 +73,7 @@ export class MockPanel {
       void this.send(true);
     });
     this.wants.addEventListener("change", () => {
-      this.made = this.next = undefined;
+      this.shown = {};
       // An example that is chosen by its name
       if (this.wants.value.includes("\n")) this.choose("example");
       void this.send(true);
@@ -83,10 +81,10 @@ export class MockPanel {
     this.choose(this.data);
   }
 
-  private choose(data: "generated" | "example"): void {
+  private choose(data: Data): void {
     this.data = data;
     for (const b of this.sources) b.setAttribute("aria-pressed", String(b.dataset["from"] === data));
-    if (data === "example") this.made = this.next = undefined;
+    if (data === "example") this.shown = {};
     else this.wants.value = this.wants.value.split("\n", 1)[0] ?? "";
   }
 
@@ -97,7 +95,7 @@ export class MockPanel {
     this.form = undefined;
     this.sent = false;
     this.typed.clear();
-    this.made = this.next = undefined;
+    this.shown = {};
     this.wants.value = "";
     this.result.replaceChildren();
   }
@@ -111,7 +109,7 @@ export class MockPanel {
     this.current = o === undefined ? undefined : { api: api.id, operation, name: `${o.method} ${o.path}` };
     this.shell.textContent = this.page.command?.(api.id) ?? "";
     if (!same) {
-      this.made = this.next = undefined;
+      this.shown = {};
       this.wants.value = "";
       this.result.replaceChildren();
     }
@@ -215,19 +213,9 @@ export class MockPanel {
         prefer: { ...(code !== "" ? { code: Number(code) } : {}), ...(example !== undefined ? { example } : {}), ...(made !== undefined ? { made } : {}) },
       },
     });
-    const replaced = () => turn !== this.sending || this.current?.name !== current.name;
-    let made = again ? (this.next ?? this.made) : this.made;
-    let { sent, error } = await ask(made);
-    if (replaced()) return;
-    // The first answer says whether there is an example, and which number gives data that fits
-    const other = this.data === "generated" ? (made === undefined && sent?.answer.source !== "generated" ? sent?.next : undefined) : undefined;
-    if (other !== undefined || (this.data === "example" && sent?.given === true)) {
-      made = other;
-      ({ sent, error } = await ask(made));
-    }
-    if (replaced()) return;
-    this.made = made;
-    if (sent?.next !== undefined) this.next = sent.next;
+    const { sent, error, turn: shown } = await answerWith(ask, this.data, this.shown, again);
+    if (turn !== this.sending || this.current?.name !== current.name) return;
+    this.shown = shown;
     if (sent === undefined) this.result.replaceChildren(h("div", { class: "problem err" }, error ?? "This request can't be answered."));
     else this.renderAnswer(current.name.split(" ", 1)[0] ?? "", sent);
     // Also when the answer is the same as before, it is clear that there is one
@@ -250,7 +238,7 @@ export class MockPanel {
       return b;
     };
     const from = {
-      example: this.data === "generated" ? "An example from the description: there is no schema that data can be generated from" : "An example from the description, the same each time",
+      example: this.data === "generated" ? "An example from the description. No other data can be generated here" : "An example from the description, the same each time",
       "schema-examples": "From the examples in the schema",
       generated: `Generated from the schema${this.data === "example" ? ", because there is no example" : ""}${next !== undefined ? ". Send again for other data" : ""}`,
     };

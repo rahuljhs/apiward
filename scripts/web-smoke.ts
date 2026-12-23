@@ -259,7 +259,7 @@ paths:
   await type(".mock-field input", "3");
   await sendIt();
   await waitFor(`${body}?.includes('before')`, "the example");
-  expect(await evaluate<boolean>(`/no schema/.test(${D}.querySelector('.mock-from').textContent)`), "says why the example answers without a schema");
+  expect(await evaluate<boolean>(`/No other data/.test(${D}.querySelector('.mock-from').textContent)`), "says why the example answers without a schema");
   await type("#text", spec.replace("before", "after"));
   await waitFor(`${body}?.includes('after')`, "the new example");
   expect((await evaluate<string>(`${D}.querySelector('.mock-field input').value`)) === "3" && (await evaluate<string>(`${D}.querySelector('.mock-line code').textContent`)) === "GET /v1/n?q=3", "an edit of the description changes the answer, and keeps what was typed");
