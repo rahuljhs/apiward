@@ -1,5 +1,5 @@
 /** Drives a headless Chrome over the DevTools protocol, with Node's own WebSocket and no dependencies. For tests and benchmarks of pages. */
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -18,21 +18,42 @@ export interface Chrome {
   close(): Promise<void>;
 }
 
-export async function openChrome(path = process.env["CHROME_PATH"] ?? PLACES.find((p) => existsSync(p))): Promise<Chrome> {
-  if (path === undefined) throw new Error("no Chrome found: pass --chrome <path> or set CHROME_PATH");
+/** Starts Chrome with a profile of its own. If it doesn't start, nothing of it is left. */
+async function start(path: string): Promise<{ chrome: ChildProcess; profile: string; wsUrl: string }> {
   const profile = mkdtempSync(join(tmpdir(), "apiward-chrome-"));
   const chrome = spawn(path, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--window-size=1440,900", "about:blank"], {
     stdio: ["ignore", "ignore", "pipe"],
   });
-  const wsUrl = await new Promise<string>((resolve, reject) => {
-    let buf = "";
-    chrome.stderr.on("data", (d: Buffer) => {
-      buf += d.toString();
-      const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf);
-      if (m?.[1]) resolve(m[1]);
+  let said = "";
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const wsUrl = await new Promise<string>((resolve, reject) => {
+      chrome.stderr.on("data", (d: Buffer) => {
+        said += d.toString();
+        const m = /DevTools listening on (ws:\/\/\S+)/.exec(said);
+        if (m?.[1]) resolve(m[1]);
+      });
+      chrome.on("error", reject);
+      chrome.on("exit", (code) => reject(new Error(`Chrome exited (${code}): ${said.slice(-500)}`)));
+      timer = setTimeout(() => reject(new Error(`Chrome didn't start in 20 seconds: ${said.slice(-500)}`)), 20_000);
     });
-    chrome.on("exit", (code) => reject(new Error(`Chrome exited (${code}): ${buf.slice(-500)}`)));
-    setTimeout(() => reject(new Error("Chrome didn't start")), 20_000);
+    return { chrome, profile, wsUrl };
+  } catch (e) {
+    chrome.kill("SIGKILL");
+    await new Promise((r) => setTimeout(r, 300));
+    rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function openChrome(path = process.env["CHROME_PATH"] ?? PLACES.find((p) => existsSync(p))): Promise<Chrome> {
+  if (path === undefined) throw new Error("no Chrome found: pass --chrome <path> or set CHROME_PATH");
+  // On GitHub's machines, it sometimes hangs before it has opened anything
+  const { chrome, profile, wsUrl } = await start(path).catch((e: Error) => {
+    process.stderr.write(`${e.message}\nTrying once more\n`);
+    return start(path);
   });
 
   const ws = new WebSocket(wsUrl);
