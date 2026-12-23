@@ -9,6 +9,39 @@ To see it with your API first, open a description in the [playground](https://ra
   <img src="images/docs-light.png" alt="The documentation of an API: its operations on the left, the body and the responses of one in the middle, and on the right a form with the mock's answer">
 </picture>
 
+## Try it on your computer
+
+All you need is a page and a description. Save this as `index.html` in a new folder:
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Coffee shop API</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; }
+      apiward-docs { height: 100vh; }
+    </style>
+    <script type="module" src="https://cdn.jsdelivr.net/npm/apiward@0.36/docs/apiward-docs.js"></script>
+  </head>
+  <body>
+    <apiward-docs src="openapi.yaml"></apiward-docs>
+  </body>
+</html>
+```
+
+Then get an example, or put your own `openapi.yaml` next to the page, and start a web server in that folder:
+
+```bash
+curl -o openapi.yaml https://raw.githubusercontent.com/rahuljhs/apiward/main/packages/web/samples/coffee-3.1.yaml
+python3 -m http.server 8123 --bind 127.0.0.1
+```
+
+Open <http://127.0.0.1:8123/>, choose **Place an order** and press **Send**: the mock answers, without any setup. The web server is needed because a browser doesn't let a page that is opened from a folder read the file next to it.
+
 ## Which way fits
 
 | You have | Use |
@@ -28,7 +61,7 @@ To see it with your API first, open a description in the [playground](https://ra
 
 `src` is the address of your description. Files that it refers to are loaded too. If it is on another server, that server must allow your page to read it (CORS).
 
-`@0.35` follows corrections of this version. To decide about each update yourself, name an exact version, such as `@0.35.0`. Or serve the file from your own site: it is `docs/apiward-docs.js` in the [npm package](https://www.npmjs.com/package/apiward), and needs nothing else.
+`@0.36` follows corrections of this version. To decide about each update yourself, name an exact version, such as `@0.36.0`. Or serve the file from your own site: it is `docs/apiward-docs.js` in the [npm package](https://www.npmjs.com/package/apiward), and needs nothing else.
 
 ## An app
 
@@ -102,7 +135,7 @@ export class ApiDocsComponent {}
 
 ## A page of its own
 
-This is a whole site. Put it next to your description as `index.html`:
+This is a whole site, where each operation has an address of its own. Put it next to your description as `index.html`:
 
 ```html
 <!doctype html>
@@ -128,7 +161,7 @@ This is a whole site. Put it next to your description as `index.html`:
 </html>
 ```
 
-A web server has to deliver it: a browser doesn't let a page that is opened from a folder read other files. To look at it on your computer, run `npx serve` or `python3 -m http.server` in that folder.
+A web server has to deliver it, also [on your computer](#try-it-on-your-computer).
 
 To publish it on GitHub Pages, set **Settings → Pages** to the branch and folder with these two files. Each change to the description is then in the documentation after a push. To publish only what passes the checks, run [`apiward check`](ci.md) on pull requests.
 

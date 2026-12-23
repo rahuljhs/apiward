@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { nextVersion, setVersion } from "../release.ts";
+import { checkOptions, nextVersion, setVersion } from "../release.ts";
 
 describe("release script", () => {
   it("steps versions and accepts only higher explicit ones", () => {
@@ -21,8 +21,15 @@ describe("release script", () => {
     const readme = "**Status: 0.2.** uses: rahuljhs/apiward/action@v0.2";
     assert.equal(setVersion("README.md", readme, "0.2.2", "0.2.3"), readme);
     assert.equal(setVersion("docs/gateways.md", "FROM ghcr.io/rahuljhs/apiward:0.2\n", "0.2.2", "0.3.0"), "FROM ghcr.io/rahuljhs/apiward:0.3\n");
+    const embed = "npm/apiward@0.2/docs/ `@0.2` follows, `@0.2.0` is exact";
+    assert.equal(setVersion("docs/embed.md", embed, "0.2.2", "0.3.0"), embed.replaceAll("0.2", "0.3"));
     const gitlab = '# .../apiward/v0.2/gitlab/apiward.yml\n    APIWARD_VERSION: "0.2"\n';
     assert.equal(setVersion("gitlab/apiward.yml", gitlab, "0.2.2", "0.3.0"), gitlab.replaceAll("0.2", "0.3"));
     assert.equal(setVersion("README.md", readme, "0.2.2", "0.3.0"), "**Status: 0.3.** uses: rahuljhs/apiward/action@v0.3");
+  });
+
+  it("releases nothing with an option that it doesn't know", () => {
+    checkOptions(["minor", "--dry-run", "--no-checks", "--trailer=Co-Authored-By: Someone"]);
+    for (const option of ["--help", "-h", "--dryrun", "--dry-run=true", "--trailer"]) assert.throws(() => checkOptions(["patch", option]), /there is no option/);
   });
 });
