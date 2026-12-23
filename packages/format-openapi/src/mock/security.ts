@@ -3,7 +3,7 @@ import { isObj, text, type Obj, type Place, type Places } from "./place.ts";
 import { pairsOf } from "./read.ts";
 
 /** By its name or, from 3.2, by its address. */
-function schemeOf(places: Places, name: string): Place | undefined {
+export function schemeOf(places: Places, name: string): Place | undefined {
   const { root } = places;
   return places.at(root, "components", "securitySchemes", name) ?? places.at(root, "securityDefinitions", name) ?? (name.includes("/") ? places.at(places.resolve(root.uri, name)) : undefined);
 }
@@ -26,7 +26,7 @@ export function schemesFor(places: Places, operation: Place): { readonly in: str
   });
 }
 
-function requirementsOf(places: Places, operation: Place): Obj[] {
+export function requirementsOf(places: Places, operation: Place): Obj[] {
   const own = isObj(operation.value) ? operation.value["security"] : undefined;
   const list = own ?? (isObj(places.root.value) ? places.root.value["security"] : undefined);
   return Array.isArray(list) ? list.filter(isObj) : [];

@@ -1,0 +1,173 @@
+/** `<apiward-docs>`: the documentation as a part of any page. Importing this defines the element. */
+import { HostError, type Host } from "@apiward/engine";
+import { reading } from "@apiward/format-openapi/reading";
+import type { ApiwardDocsElement, ApiwardDocsEventMap, DocsOptions } from "./public.ts";
+import { openSession } from "./session.ts";
+import { sourceOf } from "./source.ts";
+import { DocsView } from "./view.ts";
+
+const TAG = "apiward-docs";
+const HERE = "mem:///openapi";
+
+// Pages that are first made on a server import this too, where there are no elements
+const Base = (globalThis.HTMLElement ?? class {}) as typeof HTMLElement;
+
+export class ApiwardDocs extends Base implements ApiwardDocsElement {
+  static readonly observedAttributes = ["src", "operation", "try-it"];
+  private view: DocsView | undefined;
+  private given: string | object | undefined;
+  private turn = 0;
+  private waiting = false;
+
+  connectedCallback(): void {
+    // What was set before this script was there hides the setters
+    for (const name of ["src", "spec", "theme", "operation", "tryIt"] as const) {
+      if (!Object.hasOwn(this, name)) continue;
+      const value: unknown = this[name];
+      delete (this as Partial<ApiwardDocs>)[name];
+      Object.assign(this, { [name]: value });
+    }
+    this.reload();
+  }
+
+  attributeChangedCallback(name: string, before: string | null, now: string | null): void {
+    if (before === now || !this.isConnected) return;
+    if (name !== "operation") this.reload();
+    else if ((now ?? undefined) !== this.view?.operation) void this.view?.open(now ?? undefined, undefined, false);
+  }
+
+  get src(): string | null {
+    return this.getAttribute("src");
+  }
+  set src(value: string | null) {
+    this.put("src", value);
+  }
+  get spec(): string | object | undefined {
+    return this.given;
+  }
+  set spec(value: string | object | undefined) {
+    this.given = value;
+    if (this.isConnected) this.reload();
+  }
+  get theme(): "light" | "dark" | "auto" | null {
+    return this.getAttribute("theme") as "light" | "dark" | "auto" | null;
+  }
+  set theme(value: "light" | "dark" | "auto" | null) {
+    this.put("theme", value);
+  }
+  get operation(): string | null {
+    return this.getAttribute("operation");
+  }
+  set operation(value: string | null) {
+    this.put("operation", value);
+  }
+  get tryIt(): boolean {
+    return this.getAttribute("try-it") !== "false";
+  }
+  set tryIt(value: boolean) {
+    this.put("try-it", value ? null : "false");
+  }
+
+  private put(name: string, value: string | null | undefined): void {
+    if (value === null || value === undefined) this.removeAttribute(name);
+    else this.setAttribute(name, value);
+  }
+
+  /** Once, however many things are set at the same time. */
+  private reload(): void {
+    if (this.waiting) return;
+    this.waiting = true;
+    queueMicrotask(() => {
+      this.waiting = false;
+      if (this.isConnected) void this.load();
+    });
+  }
+
+  private async load(): Promise<void> {
+    const turn = ++this.turn;
+    const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
+    try {
+      const { host, entry } = this.files();
+      // First on its own: the reason why it can't be loaded would be lost otherwise
+      const text = await host.readText(entry);
+      const graph = await reading.assemble(entry, { readText: async (uri) => (uri === entry ? text : host.readText(uri)) });
+      if (turn !== this.turn) return;
+      const mistake = graph.diagnostics.find((d) => (d.severity ?? "error") === "error");
+      if (mistake !== undefined || reading.version(graph) === undefined) throw new Error(mistake?.message ?? "This is not a Swagger 2.0 or OpenAPI 3 description.");
+      const session = openSession([{ id: "api", pack: reading, graph }], (uri) => uri);
+      const problem = session.apis[0]?.problem;
+      if (problem !== undefined) throw new Error(problem);
+      const operation = this.operation ?? undefined;
+      const view = this.fresh(root, session);
+      await view.refresh();
+      if (operation !== undefined) await view.open(operation, undefined, false);
+      if (turn !== this.turn) return;
+      const overview = session.docs()[0]?.overview;
+      this.tell("apiward-ready", { title: overview?.title ?? "", operations: overview?.operations.map((o) => `${o.method} ${o.path}`) ?? [] });
+    } catch (err) {
+      if (turn !== this.turn) return;
+      const message = err instanceof Error ? err.message : String(err);
+      this.fresh(root, openSession([], (uri) => uri)).fail(`The API description can't be shown: ${message}`);
+      this.tell("apiward-error", { message });
+    }
+  }
+
+  private fresh(root: ShadowRoot, session: ReturnType<typeof openSession>): DocsView {
+    root.replaceChildren();
+    return (this.view = new DocsView(root, sourceOf(session), {
+      withoutTry: !this.tryIt,
+      opened: (operation) => {
+        this.operation = operation ?? null;
+        this.tell("apiward-operation", { operation: operation ?? null });
+      },
+    }));
+  }
+
+  private files(): { readonly host: Host; readonly entry: string } {
+    const { given, src } = this;
+    if (given !== undefined) {
+      const text = typeof given === "string" ? given : JSON.stringify(given);
+      const entry = `${HERE}.${/^[\s\uFEFF]*[{[]/.test(text) ? "json" : "yaml"}`;
+      return {
+        entry,
+        host: {
+          async readText(uri) {
+            if (uri === entry) return text;
+            throw new HostError("not-found", uri, "a description that is given as text can't refer to other files");
+          },
+        },
+      };
+    }
+    if (src === null || src === "") throw new Error("set src to its address, or spec to its text.");
+    const entry = new URL(src, document.baseURI).href;
+    return {
+      entry,
+      host: {
+        async readText(uri) {
+          const res = await fetch(uri).catch(() => undefined);
+          if (res === undefined) throw new HostError("io", uri, `${uri} can't be loaded: it is offline, or its server doesn't let this page read it (CORS)`);
+          if (!res.ok) throw new HostError(res.status === 404 ? "not-found" : "io", uri, `${uri} answered HTTP ${res.status}`);
+          return res.text();
+        },
+      },
+    };
+  }
+
+  private tell<K extends keyof ApiwardDocsEventMap>(name: K, detail: ApiwardDocsEventMap[K]["detail"]): void {
+    this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
+  }
+}
+
+if (globalThis.customElements !== undefined && customElements.get(TAG) === undefined) customElements.define(TAG, ApiwardDocs);
+
+/** Puts the documentation into an element of the page. */
+export function renderDocs(target: Element, options: DocsOptions): ApiwardDocsElement {
+  const docs = document.createElement(TAG) as unknown as ApiwardDocsElement;
+  if (options.theme !== undefined) docs.theme = options.theme;
+  if (options.tryIt !== undefined) docs.tryIt = options.tryIt;
+  if (options.operation !== undefined) docs.operation = options.operation;
+  if (options.spec !== undefined) docs.spec = options.spec;
+  if (options.src !== undefined) docs.src = options.src;
+  target.replaceChildren(docs);
+  return docs;
+}

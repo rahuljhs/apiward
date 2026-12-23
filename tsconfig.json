@@ -17,6 +17,7 @@
   ],
   "exclude": [
     "packages/web/src",
+    "packages/docs/src",
     "packages/vscode/src"
   ]
 }

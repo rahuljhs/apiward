@@ -1,22 +1,19 @@
-/** The Mock tab: a request to fill in, and what the description makes of it. */
+/** A request to fill in, and what the description makes of it. The Mock tab of the playground, and "Try it" in the documentation. */
 import type { MockField, MockForm } from "@apiward/engine";
+import { curlOf } from "./curl.ts";
 import { h } from "./dom.ts";
-import type { Mistake, MockedApi, MockSend, MockSent } from "./mock.ts";
-
-export interface MockAsk {
-  (what: { readonly list: true }): Promise<{ readonly apis?: readonly MockedApi[]; readonly error?: string }>;
-  (what: { readonly form: { readonly api: string; readonly operation: number } }): Promise<{ readonly form?: MockForm; readonly error?: string }>;
-  (what: { readonly send: MockSend }): Promise<{ readonly sent?: MockSent; readonly error?: string }>;
-}
+import type { Mistake, MockAsk, MockedApi, MockSent } from "./session.ts";
 
 /** What the rest of the page does for the tab. */
 export interface Page {
   /** The command that does the same outside of this page. */
-  command(api: string | undefined): string;
+  command?(api: string | undefined): string;
   /** Show a place in the editor. */
-  show(place: Mistake): void;
+  show?(place: Mistake): void;
+  /** The address of the real API, for a command that calls it. */
+  server?(): string | undefined;
   /** Corrections for what is wrong there. */
-  fixes(place: Mistake): readonly { readonly title: string; apply(): void }[];
+  fixes?(place: Mistake): readonly { readonly title: string; apply(): void }[];
 }
 
 const MOST_SHOWN = 100_000;
@@ -45,20 +42,21 @@ export class MockPanel {
   private readonly note = h("div", { class: "problem err", hidden: "" });
   private readonly request: HTMLFormElement;
   private readonly shell = h("code", {});
+  private readonly chooser: HTMLElement;
 
   constructor(root: HTMLElement, ask: MockAsk, page: Page) {
     this.root = root;
     this.ask = ask;
     this.page = page;
+    this.chooser = h("div", {}, h("label", { class: "sr", for: "mock-operation" }, "Operation"), this.picker);
     this.request = h(
       "form",
       { class: "mock-request", novalidate: "" },
-      h("label", { class: "sr", for: "mock-operation" }, "Operation"),
-      this.picker,
+      this.chooser,
       this.inputs,
       h("div", { class: "mock-go" }, h("label", { class: "mock-wants" }, h("span", {}, "Answer with"), this.wants), this.go),
     );
-    this.root.replaceChildren(this.note, this.request, this.result, h("p", { class: "small muted mock-cli" }, "Only this page can call the mock. For your own app, run ", this.shell));
+    this.root.replaceChildren(this.note, this.request, this.result, ...(page.command === undefined ? [] : [h("p", { class: "small muted mock-cli" }, "Only this page can call the mock. For your own app, run ", this.shell)]));
     this.request.addEventListener("submit", (e) => {
       e.preventDefault();
       void this.send();
@@ -90,6 +88,25 @@ export class MockPanel {
     this.result.replaceChildren();
   }
 
+  /** Shows this operation and what it answers, without a choice of others. */
+  async open(api: MockedApi, operation: number): Promise<void> {
+    const turn = ++this.turn;
+    const o = api.operations[operation];
+    const same = this.current?.api === api.id && this.current.name === `${o?.method} ${o?.path}`;
+    this.apis = [api];
+    this.chooser.hidden = true;
+    this.note.hidden = true;
+    this.request.hidden = false;
+    this.choose(api.id, operation);
+    if (!same) {
+      this.made = undefined;
+      this.wants.value = "";
+      this.result.replaceChildren();
+    }
+    this.sent = true;
+    await this.loadForm(turn);
+  }
+
   /** The description was checked again. */
   async refresh(): Promise<void> {
     const turn = ++this.turn;
@@ -104,7 +121,7 @@ export class MockPanel {
     // What was answered stays while something is typed that can't be read
     this.request.hidden = empty;
     if (empty) {
-      this.shell.textContent = this.page.command(undefined);
+      this.shell.textContent = this.page.command?.(undefined) ?? "";
       this.result.replaceChildren();
       return;
     }
@@ -127,7 +144,7 @@ export class MockPanel {
   private choose(api: string, operation: number): void {
     const o = this.apis.find((a) => a.id === api)?.operations[operation];
     this.current = o === undefined ? undefined : { api, operation, name: `${o.method} ${o.path}` };
-    this.shell.textContent = this.page.command(api);
+    this.shell.textContent = this.page.command?.(api) ?? "";
   }
 
   private get mine(): Map<string, string> {
@@ -161,7 +178,8 @@ export class MockPanel {
   private renderInputs(form: MockForm): void {
     const { mine } = this;
     // Typing continues where it was
-    const focused = document.activeElement instanceof HTMLElement && this.inputs.contains(document.activeElement) ? document.activeElement.dataset["key"] : undefined;
+    const active = (this.root.getRootNode() as Document | ShadowRoot).activeElement;
+    const focused = active instanceof HTMLElement && this.inputs.contains(active) ? active.dataset["key"] : undefined;
     const keep = (key: string, input: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) => {
       input.dataset["key"] = key;
       input.value = mine.get(key) ?? value;
@@ -229,7 +247,15 @@ export class MockPanel {
     else this.renderAnswer(current.name.split(" ", 1)[0] ?? "", sent);
   }
 
-  private renderAnswer(method: string, { url, answer, mistake, next, given }: MockSent): void {
+  /** For a terminal, to send the request to the real API. */
+  private curl(method: string, url: string, { headers, body, parts }: MockSent["request"]): HTMLElement {
+    const text = curlOf(method, url, headers, body, parts);
+    const copy = h("button", { class: "btn small", type: "button" }, "Copy");
+    copy.addEventListener("click", () => void navigator.clipboard.writeText(text).then(() => (copy.textContent = "Copied"), () => (copy.textContent = "Select it to copy")));
+    return h("details", { class: "small mock-curl" }, h("summary", {}, "Command for the real API (curl)"), h("p", { class: "muted small" }, `With credentials of your own instead of the ones for the mock${parts?.some((p) => p.value === undefined) ? ", and the name of your file after the @" : ""}. `, copy), h("pre", {}, text));
+  }
+
+  private renderAnswer(method: string, { url, request, answer, mistake, next, given }: MockSent): void {
     const { status, headers, body, reason, issues = [], source } = answer;
     const button = (label: string, title: string, run: () => void) => {
       const b = h("button", { class: "btn small", type: "button", title }, label);
@@ -246,7 +272,8 @@ export class MockPanel {
     ];
     const from = { example: "An example from the description", "schema-examples": "Made up from the schema and its examples", generated: "Made up from the schema" };
     const wrong = status === 500 && source !== undefined && issues.length > 0;
-    const place = mistake === undefined ? [] : [button(`Show line ${mistake.line}`, `${mistake.path}, line ${mistake.line}`, () => this.page.show(mistake)), ...this.page.fixes(mistake).map((f) => button(`Fix: ${f.title}`, "Change it in the editor. Undo works.", () => f.apply()))];
+    const place = mistake === undefined ? [] : [this.page.show && button(`Show line ${mistake.line}`, `${mistake.path}, line ${mistake.line}`, () => this.page.show?.(mistake)), ...(this.page.fixes?.(mistake) ?? []).map((f) => button(`Fix: ${f.title}`, "Change it in the editor. Undo works.", () => f.apply()))];
+    const server = this.page.server?.();
     const shown = h("pre", { class: "mock-answer", tabindex: "0", "aria-label": "Response body" }, body.length > MOST_SHOWN ? `${body.slice(0, MOST_SHOWN)}\n… (${body.length - MOST_SHOWN} more characters)` : body);
     const headerRows = Object.entries(headers).map(([k, v]) => h("div", {}, h("span", { class: "muted" }, `${k}: `), v));
     this.result.replaceChildren(
@@ -259,6 +286,7 @@ export class MockPanel {
       ...(headerRows.length > 0 ? [h("details", { class: "small mono" }, h("summary", {}, `${headerRows.length} header${headerRows.length === 1 ? "" : "s"}`), ...headerRows)] : []),
       // The problems are listed above already
       body === "" ? h("p", { class: "muted small" }, "No body") : issues.length > 0 ? h("details", { class: "small" }, h("summary", {}, "Body of the answer"), shown) : shown,
+      ...(server !== undefined ? [this.curl(method, `${server}${request.target}`, request)] : []),
     );
   }
 }

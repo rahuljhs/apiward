@@ -1,0 +1,32 @@
+/** What teams use to put the documentation into their own pages. Published as `apiward/docs`. */
+
+export interface DocsOptions {
+  /** The address of a Swagger 2.0 or OpenAPI 3 description, in YAML or JSON. */
+  src?: string;
+  /** The description itself, instead of `src`: its text, or the object that it stands for. */
+  spec?: string | object;
+  /** Without one, it is light or dark as the page's `color-scheme` says. `auto` follows the system. */
+  theme?: "light" | "dark" | "auto";
+  /** The operation to open, such as "GET /pets/{petId}". */
+  operation?: string;
+  /** `false` leaves out the form that tries an operation. */
+  tryIt?: boolean;
+}
+
+/** `<apiward-docs src="/openapi.yaml"></apiward-docs>` */
+export interface ApiwardDocsElement extends HTMLElement {
+  src: string | null;
+  spec: string | object | undefined;
+  theme: "light" | "dark" | "auto" | null;
+  operation: string | null;
+  tryIt: boolean;
+}
+
+export interface ApiwardDocsEventMap {
+  /** The description is there and shown. */
+  "apiward-ready": CustomEvent<{ title: string; operations: string[] }>;
+  /** A reader opened an operation. `null` is the first page. */
+  "apiward-operation": CustomEvent<{ operation: string | null }>;
+  /** The description can't be shown. */
+  "apiward-error": CustomEvent<{ message: string }>;
+}

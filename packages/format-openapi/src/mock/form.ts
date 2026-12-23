@@ -1,9 +1,9 @@
 /** What a request to an operation can have, filled in with values that work, and the request that comes of it. */
-import type { MockBody, MockField, MockForm, MockRequest } from "@apiward/engine";
+import type { MockBody, MockField, MockForm, MockPart, MockRequest } from "@apiward/engine";
 import { isJson } from "../rules/util.ts";
 import type { Family } from "../types.ts";
 import { flag, isObj, step, text, type Place, type Places } from "./place.ts";
-import { mediaType, type Parameter, type RequestCheck } from "./request.ts";
+import { mediaType, strings, type Parameter, type RequestCheck } from "./request.ts";
 import { schemesFor } from "./security.ts";
 
 const FORM = "application/x-www-form-urlencoded";
@@ -133,7 +133,30 @@ export class FormOf {
     const sent = form.length > 0 ? { type: FORM, value: form.join("&") } : body;
     if (sent !== undefined && sent.value !== "") headers["content-type"] = sent.type;
     const path = this.route.replace(IN_PATH, (part, name: string) => inPath.get(name) ?? part);
-    return { path, query: query.join("&"), headers, body: sent?.value ?? "" };
+    const parts = form.length > 0 ? this.oldParts(fields) : body && this.parts(body);
+    return { path, query: query.join("&"), headers, body: sent?.value ?? "", ...(parts !== undefined ? { parts } : {}) };
+  }
+
+  /** In Swagger 2.0, the fields of the form are parameters. */
+  private oldParts(fields: readonly Pick<MockField, "in" | "name" | "value">[]): MockPart[] | undefined {
+    const types = (strings(this.operation, "consumes") ?? strings(this.places.root, "consumes") ?? []).map(mediaType);
+    const isFile = (name: string) => isBinary(this.parameters.get(keyOf({ in: "formData", name }))?.place);
+    const sent = fields.filter((f) => f.in === "formData" && f.value !== "");
+    if (!sent.some((f) => isFile(f.name)) && (types.includes(FORM) || !types.includes("multipart/form-data"))) return undefined;
+    return sent.map(({ name, value }) => (isFile(name) ? { name } : { name, value }));
+  }
+
+  private parts(body: MockBody): MockPart[] | undefined {
+    const media = this.check.body?.media.find((m) => m.type === body.type)?.place;
+    const schema = this.places.at(media, "schema");
+    if (!/^multipart\//i.test(body.type)) return body.value === SOME_FILE || isBinary(schema) || /^(?:image|audio|video)\/|^application\/(?:octet-stream|pdf|zip)\b/i.test(body.type) ? [{ name: "" }] : undefined;
+    const value = media && this.value(media, step(media, "schema"));
+    if (!isObj(value)) return [];
+    return Object.entries(value).flatMap(([name, v]): MockPart[] => {
+      const property = this.places.at(schema, "properties", name);
+      if (isBinary(property) || isBinary(this.places.at(property, "items"))) return [{ name }];
+      return (Array.isArray(v) ? v : [v]).map((x) => ({ name, value: plainText(x) }));
+    });
   }
 
   private inPath(name: string, value: string): string {
@@ -184,6 +207,8 @@ export class FormOf {
     return types.has("array") ? value.split(",") : value;
   }
 }
+
+const isBinary = (schema: Place | undefined) => text(schema, "format") === "binary" || text(schema, "contentMediaType") !== undefined;
 
 function plainText(value: unknown): string {
   return typeof value === "string" ? value : value === undefined || value === null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);

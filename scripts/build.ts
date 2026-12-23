@@ -14,6 +14,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildDocs } from "./build-docs.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const OUT = join(ROOT, "build", "apiward");
@@ -70,6 +71,9 @@ for (const [from, to] of [
 mkdirSync(join(OUT, "schema"), { recursive: true });
 cpSync(join(ROOT, "packages/engine/src/project/config-v1.json"), join(OUT, "schema", "config-v1.json"));
 
+// The documentation for web pages, in one file: https://cdn.jsdelivr.net/npm/apiward/docs/apiward-docs.js
+const docs = buildDocs(join(OUT, "docs"));
+
 // 3. Manifests. cli/package.json lets main.js read its version from "../package.json".
 const cli = JSON.parse(readFileSync(join(ROOT, "packages/cli/package.json"), "utf8")) as { version: string; description: string };
 const root = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { engines?: Record<string, string> };
@@ -88,10 +92,11 @@ const manifest = {
     ".": "./engine/src/index.js",
     "./openapi": "./format-openapi/src/index.js",
     "./graphql": "./format-graphql/src/index.js",
+    "./docs": { types: "./docs/apiward-docs.d.ts", default: "./docs/apiward-docs.js" },
     "./schema/config-v1.json": "./schema/config-v1.json",
     "./package.json": "./package.json",
   },
-  files: ["cli", "engine", "format-openapi", "format-graphql", "mock", "schema", "LICENSE", "README.md"],
+  files: ["cli", "engine", "format-openapi", "format-graphql", "mock", "docs", "schema", "LICENSE", "README.md"],
 };
 writeFileSync(join(OUT, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 writeFileSync(join(OUT, "cli", "package.json"), `${JSON.stringify({ name: "apiward-cli-internal", version: cli.version, type: "module", private: true }, null, 2)}\n`);
@@ -102,7 +107,7 @@ chmodSync(join(OUT, "cli", "src", "main.js"), 0o755);
 
 const files = walk(OUT);
 const bytes = files.reduce((n, f) => n + statSync(f).size, 0);
-process.stdout.write(`✔ build/apiward: ${files.length} files, ${(bytes / 1024 / 1024).toFixed(1)} MB, ${rewritten} workspace imports rewritten\n`);
+process.stdout.write(`✔ build/apiward: ${files.length} files, ${(bytes / 1024 / 1024).toFixed(1)} MB, ${rewritten} workspace imports rewritten\n✔ docs/apiward-docs.js: ${Math.round(docs.packed / 1024)} kB compressed\n`);
 
 if (process.argv.includes("--pack")) {
   const out = execFileSync("npm", ["pack", "--pack-destination", join(ROOT, "build")], { cwd: OUT, encoding: "utf8" });

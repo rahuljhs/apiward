@@ -1,5 +1,6 @@
 import type { Fix } from "./fix.ts";
 import type { Host } from "./host.ts";
+import type { ApiDocs } from "./docs.ts";
 import type { ApiMock, MockOptions } from "./mock.ts";
 import type { Severity } from "./issue.ts";
 import type { Document, Node, PointerSegment } from "./model.ts";
@@ -152,6 +153,8 @@ export interface FormatPack {
   readonly diff?: ChangeCatalog;
   /** Answers requests as the API would (ADR 0008). */
   mock?(graph: ApiGraph, version: string, options: MockOptions): ApiMock;
+  /** What readers of the API want to know (ADR 0010). */
+  docs?(graph: ApiGraph, version: string): ApiDocs;
   /**
    * Concept nodes that the type tree can't express structurally (GraphQL `Operation`
    * = a root type's field, `Deprecation` = `@deprecated`). Dispatched after the walk,

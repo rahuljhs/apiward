@@ -153,7 +153,7 @@ More: [Spectral rulesets](from-spectral.md)
 2. Clients send their requests to it. One that breaks the contract gets `422` with the reasons.
 3. For a whole team, one server can take descriptions over HTTP: `APIWARD_TOKEN=<secret> npx apiward mock --uploads ./mocks --host 0.0.0.0`.
 
-To look at the answers without installing anything, choose **Mock** in the [playground](https://rahuljhs.github.io/apiward/).
+To look at the answers without installing anything, choose **Docs** in the [playground](https://rahuljhs.github.io/apiward/) and open an operation. The same view can be [in your own pages](embed.md).
 
 More: [Mocks](mock.md)
 

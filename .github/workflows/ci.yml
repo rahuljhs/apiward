@@ -61,6 +61,7 @@ jobs:
       - run: npm ci
       - run: npm run bench:fetch
       - run: npm run bench
+      - run: npm run bench:ui
 
   vscode:
     name: VS Code extension, in VS Code
@@ -94,6 +95,7 @@ jobs:
       - run: npm ci
       - run: npm run build:web
       - run: node scripts/web-smoke.ts --chrome "$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)" --screenshot "$RUNNER_TEMP"
+      - run: node scripts/docs-smoke.ts --chrome "$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

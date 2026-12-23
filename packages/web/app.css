@@ -1,54 +1,32 @@
 /* Apiward playground. Colours from the design mockups (docs/mockups/mockups.css). No external assets. */
 :root {
-  --bg: #f7f7f8;
-  --panel: #ffffff;
-  --panel-2: #f1f2f4;
-  --border: #dfe1e5;
-  --text: #1c1e21;
-  --muted: #5f6670;
-  --accent: #2f5fd0;
-  --accent-soft: #e6edfb;
-  --err: #c9302c;
-  --err-soft: #fbe9e8;
-  --warn: #a86400;
-  --warn-soft: #fdf2e0;
-  --info: #3b6ea8;
-  --info-soft: #e7f0fa;
-  --ok: #2b7a3d;
-  --ok-soft: #e5f4e8;
-  --break: #8e2bb0;
-  --break-soft: #f4e8fa;
-  --code-bg: #fbfbfc;
-  --line-no: #9aa0a8;
+  --bg: light-dark(#f7f7f8, #141518);
+  --panel: light-dark(#ffffff, #1b1d21);
+  --panel-2: light-dark(#f1f2f4, #23262b);
+  --border: light-dark(#dfe1e5, #33373e);
+  --text: light-dark(#1c1e21, #e4e6ea);
+  --muted: light-dark(#5f6670, #9aa1ab);
+  --accent: light-dark(#2f5fd0, #7aa2ff);
+  --accent-soft: light-dark(#e6edfb, #1f2a44);
+  --err: light-dark(#c9302c, #ff7b72);
+  --err-soft: light-dark(#fbe9e8, #3a1f1f);
+  --warn: light-dark(#a86400, #e3a64a);
+  --warn-soft: light-dark(#fdf2e0, #3a2d17);
+  --info: light-dark(#3b6ea8, #79b0f0);
+  --info-soft: light-dark(#e7f0fa, #1b2a3c);
+  --ok: light-dark(#2b7a3d, #6cc983);
+  --ok-soft: light-dark(#e5f4e8, #18301f);
+  --break: light-dark(#8e2bb0, #d79bf0);
+  --break-soft: light-dark(#f4e8fa, #33203d);
+  --code-bg: light-dark(#fbfbfc, #17191c);
+  --line-no: light-dark(#9aa0a8, #5c626b);
   --radius: 6px;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light dark;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #141518;
-    --panel: #1b1d21;
-    --panel-2: #23262b;
-    --border: #33373e;
-    --text: #e4e6ea;
-    --muted: #9aa1ab;
-    --accent: #7aa2ff;
-    --accent-soft: #1f2a44;
-    --err: #ff7b72;
-    --err-soft: #3a1f1f;
-    --warn: #e3a64a;
-    --warn-soft: #3a2d17;
-    --info: #79b0f0;
-    --info-soft: #1b2a3c;
-    --ok: #6cc983;
-    --ok-soft: #18301f;
-    --break: #d79bf0;
-    --break-soft: #33203d;
-    --code-bg: #17191c;
-    --line-no: #5c626b;
-  }
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 /* ---------- Playground ---------- */
 :root { --line: 20px; }
@@ -115,8 +93,10 @@ button.link:hover { text-decoration: underline; }
 .b-ok { background: var(--ok-soft); color: var(--ok); }
 .b-break { background: var(--break-soft); color: var(--break); }
 .b-mute { background: var(--panel-2); color: var(--muted); }
-.modes { display: flex; margin-bottom: 12px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-.modes button { flex: auto; white-space: nowrap; font: inherit; font-size: 12px; padding: 5px 6px; border: 0; background: none; color: var(--muted); cursor: pointer; }
+[data-mode="docs"] #ruleset { display: none; } /* it is about checking */
+.docs-view { flex: 1; min-height: 0; height: auto; }
+.modes { display: flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.modes button { flex: auto; white-space: nowrap; font: inherit; font-size: 12px; padding: 5px 12px; border: 0; background: none; color: var(--muted); cursor: pointer; }
 .modes button[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); font-weight: 600; }
 .version { border: 1.5px dashed var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
 .version.over { border-color: var(--accent); background: var(--accent-soft); }
@@ -181,29 +161,7 @@ button.link:hover { text-decoration: underline; }
 .dot.info { background: var(--info); }
 .empty { padding: 24px 12px; color: var(--muted); text-align: center; }
 
-/* Mock */
-/* Positioned, so that the hidden label scrolls with it and not with the page */
-.mock { flex: 1; position: relative; }
-.mock-request > .select { width: 100%; font-family: var(--mono); font-size: 12px; }
-.mock-field { display: grid; grid-template-columns: minmax(0, 40%) minmax(0, 1fr); gap: 8px; align-items: center; margin-top: 6px; }
-.mock-field label { overflow-wrap: anywhere; }
-.mock .req { color: var(--err); }
-.text { width: 100%; font: 12px var(--mono); padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--code-bg); color: var(--text); }
-.mock-body { margin-top: 10px; }
-.mock-body .rules { margin-top: 4px; min-height: 110px; }
-.mock-body .select { max-width: 100%; min-width: 0; }
-.mock-go { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 10px; font-size: 12px; }
-.mock-go .btn { margin-left: auto; }
-.mock-wants { display: flex; gap: 6px; align-items: center; min-width: 0; }
-.mock-wants .select { min-width: 0; max-width: 200px; }
-#mock-result:not(:empty) { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px; }
-.mock-line { display: flex; gap: 8px; align-items: baseline; }
-.mock-line code, .mock-reason, .mock-issues, .mock details { overflow-wrap: anywhere; }
-.mock-from { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 6px 0; }
-.mock-reason { margin: 6px 0; }
-.mock-issues { margin: 0 0 6px; padding-left: 18px; }
-.mock-answer { margin: 6px 0 0; padding: 8px; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow-y: auto; }
-.mock-cli { margin: 14px 0 0; }
+/* The request form of the Mock tab: packages/docs/src/styles.ts */
 
 .card { border-top: 1px solid var(--border); }
 .try summary { padding: 8px 12px; cursor: pointer; display: flex; gap: 8px; align-items: baseline; list-style: none; }
@@ -221,11 +179,19 @@ dialog input[type=url] { width: 100%; font: inherit; padding: 6px 8px; border: 1
 
 @media (max-width: 900px) {
   .main { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; overflow: auto; }
-  .topbar { flex-wrap: wrap; }
+  .topbar { flex-wrap: wrap; gap: 6px 10px; }
   .pane { border-right: 0; border-bottom: 1px solid var(--border); }
   .editor-pane { height: 60vh; }
   .results { overflow: visible; overflow-wrap: anywhere; } /* so that its header stays in view, and nothing is wider than the screen */
   .file-h { position: static; } /* that header can have two lines here */
   .tree { max-height: 40vh; overflow: auto; }
   .privacy { display: none; }
+}
+@media (max-width: 600px) {
+  .topbar { padding: 6px 10px; }
+  .topbar .light, .topbar .guide, .statusbar .where { display: none; }
+  .topbar .spacer { display: none; }
+  .topbar .modes { flex: 1 0 auto; }
+  .statusbar { white-space: nowrap; overflow: hidden; }
+  .statusbar > :first-child { overflow: hidden; text-overflow: ellipsis; }
 }

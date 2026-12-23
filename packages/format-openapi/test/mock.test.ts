@@ -433,3 +433,21 @@ describe("mock: the answer", () => {
     assert.equal(ask("/made", "__seed=4294967296")[0], 400);
   });
 });
+
+it("says what other tools have to send for files", async () => {
+  const OK = { responses: { 200: { description: "OK" } } };
+  const partsOf = async (spec: object) => {
+    const graph = await openapiPack.assemble("mem:///f.json", new MemoryHost({ "mem:///f.json": JSON.stringify(spec) }));
+    const mock = openapiPack.mock!(graph, openapiPack.version(graph)!, { seed: 1, invalidStatus: 422 });
+    return mock.operations.map((o) => {
+      const { fields, bodies } = o.form();
+      return o.request(fields.map((x) => ({ ...x, value: x.value || "a" })), bodies[0]).parts;
+    });
+  };
+  const info = { title: "A", version: "1" };
+  const old = (consumes: string[], type: string) => ({ post: { ...OK, consumes, parameters: [{ name: "f", in: "formData", type, required: true }, { name: "note", in: "formData", type: "string", enum: ["n"], required: true }] } });
+  assert.deepEqual(await partsOf({ swagger: "2.0", info, paths: { "/a": old(["multipart/form-data"], "file"), "/b": old(["application/x-www-form-urlencoded"], "string") } }), [[{ name: "f" }, { name: "note", value: "n" }], undefined]);
+  const body = (type: string, schema: object) => ({ post: { ...OK, requestBody: { required: true, content: { [type]: { schema } } } } });
+  const form = { type: "object", required: ["f", "many", "note"], properties: { f: { type: "string", format: "binary" }, many: { type: "array", minItems: 1, items: { type: "string", format: "binary" } }, note: { enum: ["n"] } } };
+  assert.deepEqual(await partsOf({ openapi: "3.0.3", info, paths: { "/a": body("multipart/form-data", form), "/b": body("image/png", { type: "string", format: "binary" }), "/c": body("application/json", { type: "object" }) } }), [[{ name: "f" }, { name: "many" }, { name: "note", value: "n" }], [{ name: "" }], undefined]);
+});

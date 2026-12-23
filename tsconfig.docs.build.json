@@ -1,0 +1,17 @@
+{
+  "//": "For scripts/build-docs.ts, which puts the files into one.",
+  "extends": "./tsconfig.web.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "noCheck": true,
+    "module": "commonjs",
+    "moduleResolution": "bundler",
+    "verbatimModuleSyntax": false,
+    "rewriteRelativeImportExtensions": true,
+    "removeComments": true,
+    "rootDir": "packages",
+    "declaration": false,
+    "sourceMap": false
+  },
+  "include": ["packages/docs/src", "packages/engine/src", "packages/format-openapi/src"]
+}

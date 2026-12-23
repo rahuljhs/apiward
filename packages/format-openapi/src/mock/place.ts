@@ -87,15 +87,37 @@ export class Places {
     return Array.isArray(list?.value) ? list.value.flatMap((_, i) => this.at(list, i) ?? []) : [];
   }
 
-  /** The entries of a map, without extensions. */
+  /** The entries of a map. Only some maps can have extensions: in the others, `x-` starts a name like any other. */
   entries(from: Place | undefined, key: string): (readonly [string, Place])[] {
     const map = this.at(from, key);
     if (!isObj(map?.value)) return [];
     return Object.keys(map.value).flatMap((name) => {
-      const place = name.startsWith("x-") && key !== "headers" ? undefined : this.at(map, name);
+      const place = name.startsWith("x-") && EXTENDED.has(key) ? undefined : this.at(map, name);
       return place === undefined ? [] : [[name, place] as const];
     });
   }
+}
+
+const EXTENDED: ReadonlySet<string> = new Set(["paths", "responses"]);
+
+const LONGEST_URL = 2000;
+
+/** The address of a server, with the default values of its variables. Those can have braces too, which stay: what they stand for could be endless. */
+export function serverUrl(places: Places, server: Place): string {
+  const values = new Map(places.entries(server, "variables"));
+  let url = "";
+  for (const part of (text(server, "url") ?? "").slice(0, LONGEST_URL).split(/(\{[^{}]*\})/)) {
+    const variable = part.startsWith("{") ? values.get(part.slice(1, -1)) : undefined;
+    url += variable === undefined ? part : (written(variable, "default") ?? "").slice(0, LONGEST_URL);
+    if (url.length > LONGEST_URL) return url.slice(0, LONGEST_URL);
+  }
+  return url;
+}
+
+/** Also numbers: a version such as 1.0 is often without quotes. */
+export function written(place: Place | undefined, key: string): string | undefined {
+  const v = isObj(place?.value) ? place.value[key] : undefined;
+  return typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : undefined;
 }
 
 /** One level down, without following a `$ref`: a schema keeps it, as what is next to it can count. */

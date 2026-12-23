@@ -3,7 +3,7 @@ import type { ApiGraph, ApiMock, MockAnswer, MockForm, MockListing, MockOperatio
 import type { Family } from "../types.ts";
 import { HTTP_METHODS } from "../types.ts";
 import { FormOf } from "./form.ts";
-import { Places, step, text, type Place } from "./place.ts";
+import { Places, serverUrl, step, text, type Place } from "./place.ts";
 import { RequestCheck } from "./request.ts";
 import { problem, Responses, wantedBy } from "./response.ts";
 import { match, template } from "./route.ts";
@@ -12,10 +12,9 @@ import { missingCredentials, unknownSchemes } from "./security.ts";
 export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOptions): ApiMock {
   const places = new Places(graph, family);
   const unknown = new Set(unknownSchemes(places, places.root));
-  const paths = places.entries(places.root, "paths").flatMap(([path, item]) => {
-    if (!path.startsWith("/")) return [];
+  const paths = pathsIn(places, family).flatMap(({ path, item, operations: found }) => {
     const operations = new Map<string, Operation>();
-    for (const [method, place] of operationsIn(places, item, family)) {
+    for (const [method, place] of found) {
       for (const name of unknownSchemes(places, place)) unknown.add(name);
       operations.set(method, new Operation(method, path, places, family, item, place, options));
     }
@@ -57,7 +56,12 @@ function bestOf(operations: readonly Operation[], request: MockRequest, path: Re
 
 const withoutMark = (path: string | undefined) => path?.split(/[?#]/, 1)[0];
 
-function operationsIn(places: Places, item: Place, family: Family): (readonly [string, Place])[] {
+/** The operations that can be called. The documentation has them in the same order. */
+export function pathsIn(places: Places, family: Family): { readonly path: string; readonly item: Place; readonly operations: readonly (readonly [string, Place])[] }[] {
+  return places.entries(places.root, "paths").flatMap(([path, item]) => (path.startsWith("/") ? [{ path, item, operations: [...new Map(operationsIn(places, item, family))] }] : []));
+}
+
+export function operationsIn(places: Places, item: Place, family: Family): (readonly [string, Place])[] {
   const methods = family === "3.2" ? [...HTTP_METHODS, "query"] : HTTP_METHODS;
   const more = family === "3.2" ? places.entries(item, "additionalOperations").filter(([method]) => /^[\w!#$%&'*+.^`|~-]+$/.test(method)) : [];
   return [...methods.flatMap((m) => {
@@ -68,11 +72,7 @@ function operationsIn(places: Places, item: Place, family: Family): (readonly [s
 
 /** The paths of the servers. Those of single paths and operations don't count. */
 function basesOf(places: Places, family: Family): string[] {
-  const urls = family === "2.0" ? [text(places.root, "basePath") ?? ""] : places.list(places.root, "servers").map((server) => {
-    let url = text(server, "url") ?? "";
-    for (const [name, variable] of places.entries(server, "variables")) url = url.replaceAll(`{${name}}`, () => text(variable, "default") ?? "");
-    return url;
-  });
+  const urls = family === "2.0" ? [text(places.root, "basePath") ?? ""] : places.list(places.root, "servers").map((server) => serverUrl(places, server));
   const bases = urls.map((url) => {
     const start = /^[a-z][a-z\d+.-]{0,30}:\/\//i.exec(url)?.[0].length ?? (url.startsWith("//") ? 2 : 0);
     const rest = url.slice(start).split(/[?#]/, 1)[0] as string;

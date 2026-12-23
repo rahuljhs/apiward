@@ -66,6 +66,7 @@ apiward/
 │   ├── format-asyncapi/ # (later) reuses syntax/ and schema/
 │   ├── format-graphql/  # (later) own SDL parser, types, compliance, change catalog
 │   ├── mock/            # @apiward/mock: mock server (node:http); the validation proxy is planned
+│   ├── docs/            # @apiward/docs: documentation in three panels, for the playground and other pages (ADR 0010)
 │   ├── cli/             # @apiward/cli: NodeHost, commands, watch, single binary
 │   ├── lsp/             # @apiward/lsp: hand-written JSON-RPC + LSP subset
 │   ├── vscode/          # VS Code extension (thin LSP client)
@@ -344,7 +345,7 @@ Budgets (NFR-PERF): GitHub spec cold check **< 3 s, < 1 GB**; incremental **< 30
 | Reverse dependency index | Only re-validate APIs affected by a change |
 | Worker threads per API | Parallel checks in monorepos with many APIs |
 
-The `bench/` harness runs the Stripe and GitHub specs (JSON and YAML) in CI and fails on budget breaches or regressions over 10% (NFR-PERF-4).
+The `bench/` harness runs the Stripe and GitHub specs (JSON and YAML) in CI and fails on budget breaches or regressions over 10% (NFR-PERF-4). `bench/ui.ts` does the same for the documentation in Chrome.
 
 ---
 

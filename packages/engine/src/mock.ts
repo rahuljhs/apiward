@@ -14,6 +14,14 @@ export interface MockRequest {
   /** Names in small letters. */
   readonly headers: Readonly<Record<string, string | undefined>>;
   readonly body: string;
+  /** What other tools have to send instead of `body`, which only the mock takes: a form with files, or one file, which has no name. */
+  readonly parts?: readonly MockPart[];
+}
+
+export interface MockPart {
+  readonly name: string;
+  /** Without one, it is a file. */
+  readonly value?: string;
 }
 
 /** Something that breaks the contract. Messages have no text from the values of a request, as that can be secret. */

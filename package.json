@@ -14,6 +14,7 @@
     "check:deps": "node scripts/check-deps.ts",
     "bench:fetch": "node bench/fetch-specs.ts",
     "bench": "node bench/run.ts",
+    "bench:ui": "node bench/ui.ts",
     "release": "node scripts/release.ts",
     "ci": "npm run typecheck && npm run check:deps && npm test && npm run check:docs",
     "apiward": "node packages/cli/src/main.ts",
@@ -33,7 +34,7 @@
     "build:web": "node scripts/build-web.ts",
     "build:vscode": "node scripts/build-vscode.ts",
     "test:vscode": "node scripts/vscode-smoke.ts",
-    "test:web": "node scripts/build-web.ts && node scripts/web-smoke.ts"
+    "test:web": "node scripts/build-web.ts && node scripts/web-smoke.ts && node scripts/docs-smoke.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

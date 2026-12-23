@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+/**
+ * Browser test of the documentation for other pages: the file of the npm
+ * package, in pages as teams write them.
+ *
+ *   node scripts/docs-smoke.ts [--chrome <path>]
+ */
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { buildDocs } from "./build-docs.ts";
+import { inFolder, openChrome, serve } from "./chrome.ts";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const OUT = join(ROOT, "build", "docs");
+buildDocs(OUT);
+
+const HOSTILE = {
+  openapi: "3.1.0",
+  info: { title: "<img src=x onerror=alert(1)>", version: "1", description: "<script>window.hacked = 1</script> [a](javascript:window.hacked=1) ![p](https://example.com/track.png) **bold**" },
+  paths: { "/a": { get: { summary: "<b>A</b>", description: "<img src=x onerror=window.hacked=1>", responses: { "200": { description: "OK", content: { "application/json": { schema: { $ref: "#/components/schemas/Node" } } } } } } } },
+  components: { schemas: { Node: { type: "object", properties: { name: { type: "string", description: "<svg onload=window.hacked=1>" }, next: { $ref: "#/components/schemas/Node" } } } } },
+};
+const PAGES: Record<string, string> = {
+  // As strict as pages get
+  "/tag": `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'"></head><body><h1>Portal</h1><apiward-docs src="cinema-3.2.yaml" operation="QUERY /films"></apiward-docs><script type="module" src="/apiward-docs.js"></script></body></html>`,
+  "/script": `<!doctype html><html><head><style>:root { color-scheme: dark } h1, button, .row { color: rgb(1, 2, 3) !important; font-size: 99px !important } #here { width: 500px; height: 400px } apiward-docs { height: 100%; --apiward-accent: rgb(200, 0, 100) }</style></head><body><div id="here"></div><script type="module">
+import { renderDocs } from "/apiward-docs.js";
+window.events = [];
+for (const name of ["apiward-ready", "apiward-operation", "apiward-error"]) document.addEventListener(name, (e) => events.push([name, e.detail]));
+window.docs = renderDocs(document.getElementById("here"), { spec: ${JSON.stringify(HOSTILE).replaceAll("<", "\\u003c")}, tryIt: false });
+</script></body></html>`,
+};
+PAGES["/below"] = `<!doctype html><html><body><input id="mine"><p style="height: 3000px">Our introduction</p><apiward-docs id="docs"></apiward-docs><script>
+document.getElementById("mine").focus();
+document.getElementById("docs").spec = ${JSON.stringify(HOSTILE).replaceAll("<", "\\u003c")};
+document.getElementById("docs").operation = "GET /a";
+</script><script type="module" src="/apiward-docs.js"></script></body></html>`;
+const { origin, server } = await serve((path) => (PAGES[path] !== undefined ? { type: "text/html", text: PAGES[path] } : (inFolder(OUT, path) ?? inFolder(join(ROOT, "packages/web/samples"), path))));
+const { page, evaluate, errors, close } = await openChrome(process.argv.includes("--chrome") ? process.argv[process.argv.indexOf("--chrome") + 1] : undefined);
+
+let failures = 0;
+const expect = (ok: boolean, label: string, detail: unknown = "") => {
+  process.stdout.write(`${ok ? "✔" : "✖"} ${label}${ok ? "" : `\n    ${JSON.stringify(detail)}`}\n`);
+  if (!ok) failures++;
+};
+const waitFor = async (expression: string, what: string) => {
+  for (let i = 0; i < 100; i++) {
+    const r = await page<{ result: { value: unknown }; exceptionDetails?: unknown }>("Runtime.evaluate", { expression, returnByValue: true });
+    if (r.exceptionDetails === undefined && Boolean(r.result.value)) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`timed out waiting for ${what}; the docs: ${await evaluate<string>(`${root}?.querySelector('.article')?.textContent ?? "none"`)}; errors: ${errors.join(" | ")}`);
+};
+// Before a browser: a server imports it, and TypeScript reads its types
+const loaded = (await import(pathToFileURL(join(OUT, "apiward-docs.js")).href)) as object;
+expect(JSON.stringify(Object.keys(loaded)) === '["ApiwardDocs","renderDocs"]', "a server can import it", Object.keys(loaded));
+{
+  const dir = mkdtempSync(join(OUT, "types-"));
+  writeFileSync(join(dir, "use.ts"), `import { ApiwardDocs, renderDocs } from "../apiward-docs.js";
+const docs = renderDocs(document.body, { spec: { openapi: "3.1.0" }, theme: "dark", tryIt: false });
+docs.operation = "GET /a";
+document.querySelector("apiward-docs")!.src = "/a.yaml";
+document.body.append(new ApiwardDocs());
+// @ts-expect-error there is no such theme
+renderDocs(document.body, { theme: "blue" });
+`);
+  let said = "";
+  try {
+    execFileSync(process.execPath, [join(ROOT, "node_modules/typescript/bin/tsc"), "--ignoreConfig", "--noEmit", "--strict", "--types", "", "--target", "es2022", "--lib", "es2022,dom", "--module", "nodenext", join(dir, "use.ts")], { encoding: "utf8" });
+  } catch (err) {
+    said = String((err as { stdout?: string }).stdout ?? err);
+  }
+  rmSync(dir, { recursive: true, force: true });
+  expect(said === "", "its types are right", said);
+}
+
+const root = "document.querySelector('apiward-docs').shadowRoot";
+const heading = `${root}.querySelector('h1')?.textContent`;
+const ours = () => errors.filter((e) => !e.includes("favicon"));
+
+try {
+  await page("Page.navigate", { url: `${origin}/tag` });
+  await waitFor(`${heading} === 'Search films' && ${root}.querySelector('.mock-line')?.textContent.includes('200')`, "the docs in a page");
+  expect(ours().length === 0, "works as a tag, with a strict content security policy", ours());
+  expect(await evaluate<boolean>(`${root}.querySelector('.docs').getBoundingClientRect().width > 700 && getComputedStyle(${root}.querySelector('.docs')).display === 'grid'`), "has its styles");
+  await evaluate("document.querySelector('apiward-docs').src = 'parcels-2.0.yaml'");
+  await waitFor(`${heading} === 'Parcels'`, "another description");
+  await evaluate("document.querySelector('apiward-docs').src = 'missing.yaml'");
+  await waitFor(`/HTTP 404/.test(${root}.querySelector('[role=alert]')?.textContent)`, "the reason why there are none");
+  expect(true, "shows another description, and says why it can't");
+  errors.length = 0;
+
+  await page("Page.navigate", { url: `${origin}/script` });
+  await waitFor(`window.events?.[0]?.[0] === 'apiward-ready' && ${heading}`, "the docs from a script");
+  expect((await evaluate<string>("JSON.stringify(events[0][1].operations)")) === '["GET /a"]', "says when it is ready, and what it has");
+  expect((await evaluate<string>(heading)) === HOSTILE.info.title, "text of a description stays text");
+  await evaluate(`${root}.querySelector('[data-operation="GET /a"]').click()`);
+  await waitFor(`${heading} === '<b>A</b>'`, "an operation");
+  for (let i = 1; i <= 4; i++) {
+    await evaluate(`[...${root}.querySelectorAll('details.more:not([open]) > summary')].at(-1).click()`);
+    await waitFor(`${root}.querySelectorAll('details.more[open] .row .name').length >= ${2 * i}`, `level ${i} of a schema that contains itself`);
+  }
+  expect(true, "opens a schema that contains itself, level by level");
+  expect(await evaluate<boolean>(`window.hacked === undefined && ${root}.querySelectorAll('img, script, svg, a[href^="javascript"]').length === 0`), "runs and loads nothing that is in a description");
+  expect((await evaluate<string>("JSON.stringify(events.at(-1))")) === '["apiward-operation",{"operation":"GET /a"}]' && (await evaluate<string>("docs.operation")) === "GET /a", "tells the page what was opened");
+  const look = await evaluate<{ size: string; color: string; fits: boolean; dark: string; aside: boolean }>(`({ size: getComputedStyle(${root}.querySelector('h1')).fontSize, color: getComputedStyle(${root}.querySelector('h1')).color, fits: ${root}.querySelector('.docs').getBoundingClientRect().width <= 500 && ${root}.querySelector('.article').scrollWidth <= 500, dark: getComputedStyle(docs).backgroundColor, aside: ${root}.querySelector('.aside').hidden })`);
+  expect(look.size === "20px" && look.color !== "rgb(1, 2, 3)", "the page's styles stay outside", look);
+  expect(look.fits, "fits into a part of a page", look);
+  expect(look.dark === "rgb(27, 29, 33)", "is dark in a dark page", look);
+  expect(look.aside, "leaves out the form if asked to");
+  await evaluate("docs.theme = 'light'");
+  expect((await evaluate<string>("getComputedStyle(docs).backgroundColor")) === "rgb(255, 255, 255)", "can be light in a dark page");
+  expect(ours().length === 0, "no errors on the page", ours());
+
+  await page("Page.navigate", { url: `${origin}/below` });
+  await waitFor(`${heading} === '<b>A</b>' && ${root}.querySelector('.mock-line')`, "what was set before the script came");
+  expect(true, "takes what was set before the script came");
+  await evaluate(`(() => { const s = ${root}.querySelector('input[type=search]'); s.value = 'a'; s.dispatchEvent(new Event('input')); docs.operation = null; })()`);
+  await waitFor(`${heading} === ${JSON.stringify(HOSTILE.info.title)}`, "the first page");
+  await evaluate("docs.operation = 'GET /a'");
+  await waitFor(`${heading} === '<b>A</b>'`, "the operation again");
+  expect(await evaluate<boolean>("scrollY === 0 && document.activeElement.id === 'mine'"), "doesn't scroll the page around it or take the focus", await evaluate("[scrollY, document.activeElement.id]"));
+  expect(ours().length === 0, "no errors there", ours());
+} catch (err) {
+  expect(false, "the test ran to the end", String(err));
+} finally {
+  server.close();
+  await close();
+}
+process.exit(failures > 0 ? 1 : 0);
