@@ -19,7 +19,7 @@ npx apiward check openapi.yaml    # what is wrong, and what is missing
 
 **New here? Follow [Getting started](docs/getting-started.md).**
 
-> **Status: 0.36.** Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2 compliance, `apiward:recommended`, custom rules, rule packs, baselines, waivers and breaking-change detection work today, for OpenAPI and GraphQL SDL. Mocks and documentation are for Swagger 2.0 and OpenAPI. Node 24 or later; TypeScript custom rules need Node 26. See [ROADMAP.md](ROADMAP.md).
+> **Status: 0.37.** Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2 compliance, `apiward:recommended`, custom rules, rule packs, baselines, waivers and breaking-change detection work today, for OpenAPI and GraphQL SDL. Mocks and documentation are for Swagger 2.0 and OpenAPI. Node 24 or later; TypeScript custom rules need Node 26. See [ROADMAP.md](ROADMAP.md).
 
 ## Why another validator?
 
