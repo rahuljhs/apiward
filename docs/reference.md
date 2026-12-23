@@ -200,7 +200,7 @@ Found by comparing the project's config with the base revision's. Allowed when t
 |---|---|---|---|---|
 | `api-removed` | breaking | An API was removed from the project | Nothing checks or publishes this contract any more, so its clients can lose every operation at once. | Set `status: retired` on the API and merge that first. Remove it later, when nobody uses it any more. |
 
-## OpenAPI breaking-change kinds (97)
+## OpenAPI breaking-change kinds (98)
 
 Directions: `input` is data clients send (requests), `output` is data clients receive (responses). Inputs may widen but not narrow; outputs may grow but not shrink.
 
@@ -254,6 +254,7 @@ Directions: `input` is data clients send (requests), `output` is data clients re
 | `property-became-write-only` | input: safe, output: breaking, both: breaking | A property became writeOnly | Responses no longer include it. | Keep returning it. If it is secret, announce that it goes away, or return it masked. |
 | `property-no-longer-accepted` | input: breaking, output: safe, both: breaking | A property was removed from a request that allows no others | Requests that still have it will be rejected. | Keep it and mark it `deprecated: true`, even if the server ignores it. Or allow additional properties. |
 | `receiver-body-added` | risky | The answer of receivers of a webhook or callback has a body now | Receivers answer without one, which the API may not accept. | Keep accepting answers without a body, and say so in the description of the response. |
+| `receiver-body-removed` | risky | The answer of receivers of a webhook or callback has no body any more | The API may ignore what receivers say in it. | Keep reading the body until receivers no longer send it, and say in its description that it isn't needed. |
 | `receiver-header-added` | safe | Receivers of a webhook or callback can answer with one more header | Answers without it remain valid. |  |
 | `receiver-header-became-optional` | safe | Receivers of a webhook or callback no longer have to answer with a header | Answers that have it remain valid. |  |
 | `receiver-header-removed` | risky | A header in the answer of receivers of a webhook or callback was removed | The API may ignore what receivers say with it. | Mark the header `deprecated: true` and keep reading it until receivers no longer send it. |

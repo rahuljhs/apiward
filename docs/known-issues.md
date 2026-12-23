@@ -19,7 +19,7 @@ None at the moment.
 | 0.42.0 | OpenAPI: `apiward diff` didn't compare the responses of webhooks and callbacks | Adding callbacks |
 | 0.42.0 | OpenAPI: `apiward diff` took `oneOf: [{ type: integer }, { type: number }]` for a list of types, although it refuses integers | A test of 0.41.0 |
 | 0.42.0 | OpenAPI 3.1: a file that only a `$dynamicRef` names wasn't read, and `apiward check` didn't say so when a `$dynamicRef` leads nowhere | Review of 0.41.0 |
-| 0.42.0 | OpenAPI: a long `oneOf` that thousands of schemas share kept `apiward diff` busy for a minute | Hostile input for the fixes above |
+| 0.42.0 | OpenAPI: a long `oneOf` that thousands of schemas share kept `apiward diff` busy for a minute, and thousands of made-up type names for seconds | Hostile input for the fixes above |
 | 0.41.0 | OpenAPI: `apiward diff` missed `additionalProperties` that went from missing or `true` to a schema, or back | Making known changes to small descriptions |
 | 0.41.0 | OpenAPI: `apiward diff` kept only the first of several security requirements with the same scheme, so it missed a removed one, and took another order for a change | Same |
 | 0.41.0 | OpenAPI: `apiward diff` didn't compare callbacks and servers, and missed a webhook payload that was removed | Same |
