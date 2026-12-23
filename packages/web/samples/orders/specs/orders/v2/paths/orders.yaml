@@ -17,6 +17,17 @@ get:
             type: array
             items:
               $ref: ../schemas/order.yaml
+          examples:
+            two orders:
+              value:
+                - id: 5f0c7e0a-3a52-4c1b-9d57-1f2f4d3f6a10
+                  total: { amount: 1999, currency: EUR }
+                  createdAt: "2026-12-01T09:30:00Z"
+                  items: [{ sku: MUG-RED, quantity: 2 }]
+                - id: 0b9b2f5e-7f0e-4f0a-8a52-6f3c1f1d2b77
+                  total: { amount: 450, currency: EUR }
+            no orders:
+              value: []
 post:
   operationId: createOrder
   summary: Create an order

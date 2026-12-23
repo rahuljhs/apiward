@@ -1,12 +1,22 @@
 /** The Mock tab: a request to fill in, and what the description makes of it. */
 import type { MockField, MockForm } from "@apiward/engine";
 import { h } from "./dom.ts";
-import type { MockedApi, MockSend, MockSent } from "./mock.ts";
+import type { Mistake, MockedApi, MockSend, MockSent } from "./mock.ts";
 
 export interface MockAsk {
   (what: { readonly list: true }): Promise<{ readonly apis?: readonly MockedApi[]; readonly error?: string }>;
   (what: { readonly form: { readonly api: string; readonly operation: number } }): Promise<{ readonly form?: MockForm; readonly error?: string }>;
   (what: { readonly send: MockSend }): Promise<{ readonly sent?: MockSent; readonly error?: string }>;
+}
+
+/** What the rest of the page does for the tab. */
+export interface Page {
+  /** The command that does the same outside of this page. */
+  command(api: string | undefined): string;
+  /** Show a place in the editor. */
+  show(place: Mistake): void;
+  /** Corrections for what is wrong there. */
+  fixes(place: Mistake): readonly { readonly title: string; apply(): void }[];
 }
 
 const MOST_SHOWN = 100_000;
@@ -15,8 +25,7 @@ const keyOf = (f: Pick<MockField, "in" | "name">) => `${f.in} ${f.name}`;
 export class MockPanel {
   private readonly root: HTMLElement;
   private readonly ask: MockAsk;
-  /** The command that does the same outside of this page. */
-  private readonly command: (api: string | undefined) => string;
+  private readonly page: Page;
   private apis: readonly MockedApi[] = [];
   private current: { api: string; operation: number; name: string } | undefined;
   private form: MockForm | undefined;
@@ -29,24 +38,27 @@ export class MockPanel {
   private readonly picker = h("select", { class: "select", id: "mock-operation" });
   private readonly inputs = h("div", { class: "mock-fields" });
   private readonly wants = h("select", { class: "select small", id: "mock-wants" });
-  private readonly dynamic = h("input", { type: "checkbox", id: "mock-dynamic" });
+  /** Set when data is wanted that is made up, and not the example. */
+  private made: number | undefined;
+  /** Whether there is an example to go back to. */
+  private given = false;
   private readonly go = h("button", { class: "btn primary", type: "submit", id: "mock-send" }, "Send");
   private readonly result = h("div", { id: "mock-result", role: "status" });
   private readonly note = h("div", { class: "problem err", hidden: "" });
   private readonly request: HTMLFormElement;
   private readonly shell = h("code", {});
 
-  constructor(root: HTMLElement, ask: MockAsk, command: (api: string | undefined) => string) {
+  constructor(root: HTMLElement, ask: MockAsk, page: Page) {
     this.root = root;
     this.ask = ask;
-    this.command = command;
+    this.page = page;
     this.request = h(
       "form",
       { class: "mock-request", novalidate: "" },
       h("label", { class: "sr", for: "mock-operation" }, "Operation"),
       this.picker,
       this.inputs,
-      h("div", { class: "mock-go" }, h("label", { class: "mock-wants" }, h("span", {}, "Answer with"), this.wants), h("label", { title: "Also when the description has an example" }, this.dynamic, " made-up data"), this.go),
+      h("div", { class: "mock-go" }, h("label", { class: "mock-wants" }, h("span", {}, "Answer with"), this.wants), this.go),
     );
     this.root.replaceChildren(this.note, this.request, this.result, h("p", { class: "small muted mock-cli" }, "Only this page can call the mock. For your own app, run ", this.shell));
     this.request.addEventListener("submit", (e) => {
@@ -57,11 +69,15 @@ export class MockPanel {
       const [api = "", operation = "0"] = this.picker.value.split("\n");
       this.choose(api, Number(operation));
       this.sent = false;
+      this.made = undefined;
       this.wants.value = "";
       this.result.replaceChildren();
       void this.loadForm(++this.turn);
     });
-    for (const x of [this.wants, this.dynamic]) x.addEventListener("change", () => void (this.sent && this.send()));
+    this.wants.addEventListener("change", () => {
+      this.made = undefined;
+      if (this.sent) void this.send();
+    });
   }
 
   /** Something else was loaded. */
@@ -71,7 +87,7 @@ export class MockPanel {
     this.form = undefined;
     this.sent = false;
     this.typed.clear();
-    this.dynamic.checked = false;
+    this.made = undefined;
     this.wants.value = "";
     this.result.replaceChildren();
   }
@@ -90,7 +106,7 @@ export class MockPanel {
     // What was answered stays while something is typed that can't be read
     this.request.hidden = empty;
     if (empty) {
-      this.shell.textContent = this.command(undefined);
+      this.shell.textContent = this.page.command(undefined);
       this.result.replaceChildren();
       return;
     }
@@ -111,7 +127,7 @@ export class MockPanel {
   private choose(api: string, operation: number): void {
     const o = this.apis.find((a) => a.id === api)?.operations[operation];
     this.current = o === undefined ? undefined : { api, operation, name: `${o.method} ${o.path}` };
-    this.shell.textContent = this.command(api);
+    this.shell.textContent = this.page.command(api);
   }
 
   private get mine(): Map<string, string> {
@@ -205,7 +221,7 @@ export class MockPanel {
         operation: current.operation,
         fields: form.fields.map((f) => ({ in: f.in, name: f.name, value: mine.get(keyOf(f)) ?? f.value })),
         ...(body !== undefined ? { body: { type: body.type, value: mine.get(`body ${body.type}`) ?? body.value } } : {}),
-        prefer: { ...(code !== "" ? { code: Number(code) } : {}), ...(example !== undefined ? { example } : {}), dynamic: this.dynamic.checked },
+        prefer: { ...(code !== "" ? { code: Number(code) } : {}), ...(example !== undefined ? { example } : {}), ...(this.made !== undefined ? { made: this.made } : {}) },
       },
     });
     if (turn !== this.sending || this.current?.name !== current.name) return;
@@ -213,15 +229,40 @@ export class MockPanel {
     else this.renderAnswer(current.name.split(" ", 1)[0] ?? "", sent);
   }
 
-  private renderAnswer(method: string, { url, answer }: MockSent): void {
-    const { status, headers, body, reason, issues = [] } = answer;
+  private renderAnswer(method: string, { url, answer, mistake, next }: MockSent): void {
+    const { status, headers, body, reason, issues = [], source } = answer;
+    if (this.made === undefined) this.given = source === "example";
+    const button = (label: string, title: string, run: () => void) => {
+      const b = h("button", { class: "btn small", type: "button", title }, label);
+      b.addEventListener("click", run);
+      return b;
+    };
+    const data = (label: string, title: string, made: number | undefined) => button(label, title, () => {
+      this.made = made;
+      void this.send();
+    });
+    const makeUp = next !== undefined && source === "example" && data("Make up data", "Data that fits the schema, instead of the example", next);
+    const from = h(
+      "div",
+      { class: "mock-from small" },
+      h("span", { class: "muted" }, source === "example" ? "An example from the description" : "Made up from the schema"),
+      makeUp || (next !== undefined && data("New data", "Other data that fits the schema", next)),
+      this.made !== undefined && this.given && data("Use the example", "The example from the description", undefined),
+    );
+    const wrong = status === 500 && issues.length > 0;
+    const place = mistake === undefined ? [] : [button(`Show line ${mistake.line}`, `${mistake.path}, line ${mistake.line}`, () => this.page.show(mistake)), ...this.page.fixes(mistake).map((f) => button(`Fix: ${f.title}`, "Change it in the editor. Undo works.", () => f.apply()))];
+    const shown = h("pre", { class: "mock-answer", tabindex: "0", "aria-label": "Response body" }, body.length > MOST_SHOWN ? `${body.slice(0, MOST_SHOWN)}\n… (${body.length - MOST_SHOWN} more characters)` : body);
     const headerRows = Object.entries(headers).map(([k, v]) => h("div", {}, h("span", { class: "muted" }, `${k}: `), v));
     this.result.replaceChildren(
       h("div", { class: "mock-line" }, h("span", { class: `badge ${status < 300 ? "b-ok" : status < 400 ? "b-info" : status < 500 ? "b-warn" : "b-err"}` }, String(status)), h("code", {}, `${method} ${url.length > 300 ? `${url.slice(0, 300)}…` : url}`)),
+      ...(wrong ? [h("p", { class: "mock-reason" }, h("strong", {}, "The description has a mistake, so there is no answer."))] : []),
       ...(reason !== undefined ? [h("p", { class: "mock-reason" }, `${reason.charAt(0).toUpperCase()}${reason.slice(1)}${issues.length > 0 ? ":" : "."}`)] : []),
       ...(issues.length > 0 ? [h("ul", { class: "mock-issues" }, ...issues.map((i) => h("li", {}, i.message)))] : []),
+      ...(wrong && (place.length > 0 || makeUp !== false) ? [h("div", { class: "mock-from" }, ...place, makeUp)] : []),
+      ...(source !== undefined && !wrong ? [from] : []),
       ...(headerRows.length > 0 ? [h("details", { class: "small mono" }, h("summary", {}, `${headerRows.length} header${headerRows.length === 1 ? "" : "s"}`), ...headerRows)] : []),
-      body === "" ? h("p", { class: "muted small" }, "No body") : h("pre", { class: "mock-answer", tabindex: "0", "aria-label": "Response body" }, body.length > MOST_SHOWN ? `${body.slice(0, MOST_SHOWN)}\n… (${body.length - MOST_SHOWN} more characters)` : body),
+// The problems are listed above already
+      body === "" ? h("p", { class: "muted small" }, "No body") : issues.length > 0 ? h("details", { class: "small" }, h("summary", {}, "Body of the answer"), shown) : shown,
     );
   }
 }

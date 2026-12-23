@@ -406,7 +406,7 @@ describe("playground upgrade", () => {
         assert.equal(api.problem, undefined);
         for (const [operation, o] of api.operations.entries()) {
           const form = mocks.form(api.id, operation);
-          const sent = mocks.send({ api: api.id, operation, fields: form?.fields ?? [], ...(form?.bodies[0] ? { body: form.bodies[0] } : {}), prefer: { dynamic: true } });
+          const sent = mocks.send({ api: api.id, operation, fields: form?.fields ?? [], ...(form?.bodies[0] ? { body: form.bodies[0] } : {}), prefer: { made: 2 } });
           // The pet store has mistakes for people to find
           if (sample.startsWith("petstore") && /reference that leads nowhere/.test(sent?.answer.reason ?? "")) continue;
           assert.ok(sent !== undefined && sent.answer.status < 400, `${sample} ${o.method} ${o.path}: ${sent?.answer.status} ${sent?.answer.reason} ${sent?.answer.issues?.[0]?.message}`);
@@ -421,8 +421,25 @@ describe("playground upgrade", () => {
     const spec = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "OK", content: { "application/json": { examples: { one: { value: 1 }, "none, empty; &": { value: 2 } } } } } } } } } };
     const input: RunInput = { files: { "a.json": JSON.stringify(spec) }, recommended: true, useConfig: true, today: "2026-12-22" };
     const mocks = await prepareMocks(input, (await run(input, packs, "test")).apis, packs);
-    const sent = mocks.send({ api: "a", operation: 0, fields: [], prefer: { code: 200, example: "none, empty; &", dynamic: false } });
+    const sent = mocks.send({ api: "a", operation: 0, fields: [], prefer: { code: 200, example: "none, empty; &" } });
     assert.deepEqual([sent?.answer.status, sent?.answer.body.trim(), sent?.url], [200, "2", "/a"]);
+  });
+
+  it("makes up other data each time, and says where data is from", async () => {
+    const files = { "petstore-3.0.yaml": readFileSync(join(SAMPLES, "petstore-3.0.yaml"), "utf8") };
+    const input: RunInput = { files, recommended: true, useConfig: true, today: "2026-12-22" };
+    const { apis, issues } = await run(input, packs, "test");
+    const mocks = await prepareMocks(input, apis, packs);
+    const list = (made?: number) => mocks.send({ api: "petstore-3.0", operation: 0, fields: [], prefer: made === undefined ? {} : { made } });
+    const answers = [list(), list(2), list(3), list(4)];
+    assert.ok(answers.every((a) => a?.answer.status === 200 && a.answer.source === "generated"));
+    assert.equal(new Set(answers.map((a) => a?.answer.body)).size, 4);
+    assert.equal(list(3)?.answer.body, list(3)?.answer.body);
+    // The mistake is where the check finds it
+    const wrong = mocks.send({ api: "petstore-3.0", operation: 1, fields: [{ in: "path", name: "petId", value: "1" }], prefer: {} });
+    const issue = issues.find((i) => i.ruleId === "oas3.0/ref-resolvable");
+    assert.deepEqual([wrong?.answer.status, wrong?.mistake?.line, wrong?.mistake?.pointer], [500, 36, issue?.pointer]);
+    assert.ok((issue?.fixes?.length ?? 0) > 0);
   });
 
   it("says why there is no mock", async () => {
