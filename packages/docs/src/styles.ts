@@ -106,6 +106,8 @@ h1:focus-visible { outline: none; }
 .nav input { width: 100%; font: inherit; font-size: 13px; padding: 5px 9px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); }
 .examples { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
 .examples [aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); }
+.section { padding: 6px 6px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.section:not(:first-child) { margin-top: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
 .nav-list { flex: 1; overflow: auto; padding: 0 6px 16px; overscroll-behavior: contain; }
 .nav summary { cursor: pointer; padding: 6px; font-weight: 600; font-size: 13px; overflow-wrap: anywhere; border-radius: var(--radius); }
 .op { display: grid; grid-template-columns: 50px minmax(0, 1fr); gap: 6px; align-items: baseline; width: 100%; font: inherit; font-size: 13px; line-height: 1.35; text-align: start; color: var(--text); background: none; border: 0; padding: 5px 6px; border-radius: var(--radius); cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 28px; }
@@ -139,12 +141,16 @@ h1:focus-visible { outline: none; }
 .md > :last-child { margin-bottom: 0; }
 .md p, .md ul, .md ol, .md pre, .md blockquote, .md .scroll { margin: 8px 0; }
 .md h4 { margin: 16px 0 4px; font-size: 14px; }
+.md.own { margin-top: 14px; line-height: 1.6; }
+.md.own h3 { margin: 20px 0 6px; font-size: 14px; }
+.md.own img { max-width: 100%; height: auto; }
+.md .to { padding: 0; border: 0; background: none; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; text-align: left; }
 .md code { background: var(--panel-2); border-radius: 4px; padding: 1px 4px; }
 .md pre { padding: 10px; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); overflow: auto; }
 .md pre code { background: none; padding: 0; }
 .md blockquote { padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted); }
 .md ul, .md ol { padding-left: 22px; }
-.scroll { overflow-x: auto; }
+.scroll { overflow-x: auto; overflow-wrap: normal; }
 table { border-collapse: collapse; }
 th, td { border: 1px solid var(--border); padding: 4px 8px; text-align: start; vertical-align: top; }
 

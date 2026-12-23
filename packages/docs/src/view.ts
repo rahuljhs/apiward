@@ -2,6 +2,7 @@
 import type { DocsEntry, DocsMedia, DocsOperation, DocsOverview, DocsParameter, DocsSchema } from "@apiward/engine";
 import { h } from "./dom.ts";
 import { parseMarkdown, safeLink, type Block, type Inline } from "./markdown.ts";
+import { PAGE, plain, slugOf, type OwnPage } from "./pages.ts";
 import { MockPanel, type Page } from "./mock-panel.ts";
 import type { DocumentedApi, MockedApi } from "./session.ts";
 import type { DocsSource } from "./source.ts";
@@ -14,6 +15,8 @@ export interface DocsPage extends Pick<Page, "show" | "fixes" | "command"> {
   href?(operation: string | undefined, api: string): string;
   /** Leave out the form. */
   readonly withoutTry?: boolean;
+  /** Pages of the team, below the overview. Their names start with `PAGE` where an operation is opened. */
+  readonly pages?: readonly OwnPage[];
   /** Something of the page, below the search. */
   readonly extra?: Node;
   /** What to say when there is nothing to show. */
@@ -76,6 +79,10 @@ export class DocsView {
       this.sheet,
     );
     root.append(this.frame);
+    if (this.own.length > 0) {
+      this.menu.textContent = "☰ Contents";
+      for (const name of ["placeholder", "aria-label"]) this.search.setAttribute(name, "Find a page or an operation");
+    }
     this.menu.addEventListener("click", () => this.toggle());
     this.toForm.addEventListener("click", () => {
       this.toggle(false);
@@ -114,6 +121,21 @@ export class DocsView {
     this.code = undefined;
     this.search.value = "";
     this.panel.reset();
+  }
+
+  private get own(): readonly OwnPage[] {
+    return this.page.pages ?? [];
+  }
+
+  /** A page that was on its way. The list stays as the reader has it. */
+  arrived(index: number, page: OwnPage): void {
+    if (this.own[index] !== page || this.overview === undefined) return;
+    const name = `${PAGE}${page.name}`;
+    if (this.search.value.trim() !== "") this.renderList();
+    else for (const link of this.list.querySelectorAll<HTMLElement>(":scope > .op")) if (link.dataset["operation"] === name) link.textContent = page.title;
+    if (this.current !== name) return;
+    this.where.textContent = page.title;
+    this.article.replaceChildren(...this.ownPage(page));
   }
 
   get operation(): string | undefined {
@@ -186,8 +208,9 @@ export class DocsView {
     this.title.textContent = overview.title;
     this.title.hidden = this.apis.length > 1;
     const index = this.current === undefined ? -1 : overview.operations.findIndex((o) => nameOf(o) === this.current);
-    if (index === -1) this.current = undefined;
-    this.where.textContent = this.current ?? overview.title;
+    const own = index === -1 ? this.own.find((p) => `${PAGE}${p.name}` === this.current) : undefined;
+    if (index === -1 && own === undefined) this.current = undefined;
+    this.where.textContent = own?.title ?? this.current ?? overview.title;
     if (newList || !moved) {
       this.hits = overview.operations.map((o, i) => ({ index: i, text: `${o.method} ${o.path} ${o.title ?? ""}`.toLowerCase() }));
       this.renderList();
@@ -195,7 +218,7 @@ export class DocsView {
     const turn = ++this.turn;
     const tryIt = index !== -1 && overview.operations[index]?.webhook === false && this.page.withoutTry !== true;
     if (index === -1) {
-      this.article.replaceChildren(...this.firstPage(overview));
+      this.article.replaceChildren(...(own !== undefined ? this.ownPage(own) : this.firstPage(overview)));
     } else {
       const operation = await this.source.operation(this.api, index);
       if (turn !== this.turn || operation === undefined) return;
@@ -222,15 +245,25 @@ export class DocsView {
     const words = this.search.value.toLowerCase().split(/\s+/).filter((w) => w !== "");
     if (words.length > 0) {
       const found = this.hits.filter((hit) => words.every((w) => hit.text.includes(w)));
+      const pages = this.own.filter((p) => {
+        const text = [p.title, ...p.blocks.map((b) => (b.kind === "h" ? plain(b.list) : ""))].join(" ").toLowerCase();
+        return words.every((w) => text.includes(w));
+      });
       this.list.replaceChildren(
+        ...this.section("Guides", pages.length > 0),
+        ...pages.map((p) => this.pageLink(p)),
+        ...this.section("API reference", found.length > 0),
         ...found.slice(0, MOST_HITS).map((hit) => this.link(overview, hit.index)),
-        ...(found.length === 0 ? [h("p", { class: "empty small" }, "No operation has that in its path or title.")] : found.length > MOST_HITS ? [h("p", { class: "empty small" }, `${found.length - MOST_HITS} more. Type more to find them.`)] : []),
+        ...(found.length === 0 ? (pages.length > 0 ? [] : [h("p", { class: "empty small" }, "No operation has that in its path or title.")]) : found.length > MOST_HITS ? [h("p", { class: "empty small" }, `${found.length - MOST_HITS} more. Type more to find them.`)] : []),
       );
     } else {
       const all = overview.operations.length <= MOST_OPEN;
       const first = this.entry("Overview", undefined, "op first");
       this.list.replaceChildren(
+        ...this.section("Guides"),
         first,
+        ...this.own.map((p) => this.pageLink(p)),
+        ...this.section("API reference", overview.groups.length > 0),
         ...overview.groups.map((group) => {
           // Filled when it is opened: an API can have thousands of operations
           const box = h("details", {}, h("summary", {}, group.name === "" ? (overview.groups.length > 1 ? "Other operations" : "Operations") : group.name));
@@ -246,6 +279,15 @@ export class DocsView {
     this.mark();
   }
 
+  /** Tells what the team wrote from what the description says. Without pages of the team, there is nothing to tell apart. */
+  private section(name: string, any = true): Node[] {
+    return any && this.own.length > 0 ? [h("h2", { class: "section" }, name)] : [];
+  }
+
+  private pageLink(p: OwnPage): HTMLElement {
+    return this.entry(p.title, `${PAGE}${p.name}`, "op first");
+  }
+
   private link(overview: DocsOverview, index: number): HTMLElement {
     const o = overview.operations[index] as DocsEntry;
     return this.entry([h("span", { class: `verb ${/^[A-Z]+$/.test(o.method) ? o.method : ""}` }, o.method === "DELETE" ? "DEL" : o.method), h("span", {}, o.title ?? o.path)], nameOf(o), `op${o.deprecated ? " old" : ""}`);
@@ -253,7 +295,7 @@ export class DocsView {
 
   private entry(content: string | Node[], operation: string | undefined, name: string): HTMLElement {
     const href = this.page.href?.(operation, this.api);
-    const attributes = { class: name, title: operation ?? "", "data-operation": operation ?? "" };
+    const attributes = { class: name, title: operation?.startsWith(PAGE) === true ? "" : (operation ?? ""), "data-operation": operation ?? "" };
     const inside = typeof content === "string" ? [content] : content;
     const node = href === undefined ? h("button", { ...attributes, type: "button" }, ...inside) : h("a", { ...attributes, href }, ...inside);
     node.addEventListener("click", (event) => {
@@ -291,6 +333,40 @@ export class DocsView {
       ...(o.security.length > 0 ? [h("h2", {}, "Security"), h("ul", { class: "facts-list" }, ...o.security.map((s) => h("li", {}, h("code", {}, s.name), ` ${s.how}`, s.about !== undefined && h("div", { class: "small" }, markdown(s.about)))))] : []),
       ...o.groups.filter((g) => g.about !== undefined).flatMap((g) => [h("h2", {}, g.name), markdown(g.about as string)]),
     ];
+  }
+
+  private ownPage(p: OwnPage): Node[] {
+    if (p.loading === true) return [h("h1", { tabindex: "-1" }, p.title), h("p", { class: "empty", role: "status" }, "Loading…")];
+    if (p.problem !== undefined) return [h("h1", { tabindex: "-1" }, p.title), h("p", { class: "empty", role: "alert" }, `This page can't be shown: ${p.problem}`)];
+    const link = (href: string, content: (Node | string)[]): Node => {
+      const [address = "", part = ""] = href.split("#", 2);
+      const page = p.base?.split("#", 1)[0] === address ? p : this.own.find((o) => o.address === address);
+      if (page === undefined) return outside(href, ...content);
+      let name = part;
+      try {
+        name = decodeURIComponent(part);
+      } catch {
+        // As it is written
+      }
+      const operation = this.overview?.operations.find((o) => nameOf(o) === name);
+      const to = h("button", { type: "button", class: "to" }, ...content);
+      to.addEventListener("click", async () => {
+        if (operation !== undefined) return this.open(nameOf(operation));
+        if (page !== p) await this.open(`${PAGE}${page.name}`);
+        if (name !== "") [...this.article.querySelectorAll<HTMLElement>("[data-slug]")].find((e) => e.dataset["slug"] === name)?.scrollIntoView({ block: "start" });
+      });
+      return to;
+    };
+    // The second one with the same text is "example-1", as on GitHub
+    const slugs = new Map<string, number>();
+    const slug = (list: readonly Inline[]): string => {
+      const text = slugOf(list);
+      let name = text;
+      for (let i = slugs.get(text) ?? 0; slugs.has(name); ) (name = `${text}-${++i}`), slugs.set(text, i);
+      slugs.set(name, slugs.get(name) ?? 0);
+      return name;
+    };
+    return [h("h1", { tabindex: "-1", ...(p.headed === true ? { "data-slug": slug([p.title]) } : {}) }, p.title), h("div", { class: "md own" }, ...p.blocks.map((b) => blockNode(b, { link, slug })))];
   }
 
   private operationPage(o: DocsOperation): Node[] {
@@ -410,29 +486,37 @@ const serverList = (servers: DocsOverview["servers"]): Node[] =>
 const outside = (href: string, ...content: (Node | string)[]) => h("a", { href, target: "_blank", rel: "noopener noreferrer nofollow" }, ...content);
 
 export function markdown(text: string): HTMLElement {
-  return h("div", { class: "md" }, ...parseMarkdown(text).map(blockNode));
+  return h("div", { class: "md" }, ...parseMarkdown(text).map((b) => blockNode(b)));
 }
 
-function blockNode(b: Block): Node {
+/** For a page of the team. In descriptions all links lead out, and headings have no address. */
+interface Own {
+  link(href: string, content: (Node | string)[]): Node;
+  slug(list: readonly Inline[]): string;
+}
+
+function blockNode(b: Block, own?: Own): Node {
+  const inline = (n: Inline) => inlineNode(n, own);
+  const block = (inner: Block) => blockNode(inner, own);
   switch (b.kind) {
     case "p":
-      return h("p", {}, ...b.list.map(inlineNode));
+      return h("p", {}, ...b.list.map(inline));
     case "h":
-      return h("h4", {}, ...b.list.map(inlineNode));
+      return own === undefined ? h("h4", {}, ...b.list.map(inline)) : h(b.level <= 2 ? "h2" : b.level === 3 ? "h3" : "h4", { "data-slug": own.slug(b.list) }, ...b.list.map(inline));
     case "code":
       return h("pre", {}, h("code", {}, b.text));
     case "quote":
-      return h("blockquote", {}, ...b.blocks.map(blockNode));
+      return h("blockquote", {}, ...b.blocks.map(block));
     case "rule":
       return h("hr");
     case "list":
-      return h(b.ordered ? "ol" : "ul", b.ordered ? { start: String(b.start) } : {}, ...b.items.map((item) => h("li", {}, ...(item.length === 1 && item[0]?.kind === "p" ? item[0].list.map(inlineNode) : item.map(blockNode)))));
+      return h(b.ordered ? "ol" : "ul", b.ordered ? { start: String(b.start) } : {}, ...b.items.map((item) => h("li", {}, ...(item.length === 1 && item[0]?.kind === "p" ? item[0].list.map(inline) : item.map(block)))));
     case "table":
-      return h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ...b.head.map((c) => h("th", {}, ...c.map(inlineNode))))), h("tbody", {}, ...b.rows.map((r) => h("tr", {}, ...r.map((c) => h("td", {}, ...c.map(inlineNode))))))));
+      return h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ...b.head.map((c) => h("th", {}, ...c.map(inline))))), h("tbody", {}, ...b.rows.map((r) => h("tr", {}, ...r.map((c) => h("td", {}, ...c.map(inline))))))));
   }
 }
 
-function inlineNode(n: Inline): Node | string {
+function inlineNode(n: Inline, own?: Own): Node | string {
   if (typeof n === "string") return n;
   switch (n.kind) {
     case "code":
@@ -440,8 +524,13 @@ function inlineNode(n: Inline): Node | string {
     case "break":
       return h("br");
     case "link":
-      return outside(n.href, ...n.list.map(inlineNode));
+      {
+      const content = n.list.map((i) => inlineNode(i, own));
+      return own === undefined ? outside(n.href, ...content) : own.link(n.href, content);
+    }
+    case "image":
+      return h("img", { src: n.src, alt: n.text, loading: "lazy" });
     default:
-      return h(n.kind, {}, ...n.list.map(inlineNode));
+      return h(n.kind, {}, ...n.list.map((i) => inlineNode(i, own)));
   }
 }
