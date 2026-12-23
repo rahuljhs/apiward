@@ -9,7 +9,56 @@ the fix probably goes.
 
 ## Open
 
-None.
+All of these were found on 2026-12-23, by making known changes to small
+descriptions and running `apiward diff` on them. Most important first.
+
+### `apiward diff` misses breaking changes (OpenAPI)
+
+It ends with "No breaking changes" and exit code 0 for each of these:
+
+- **Typed maps.** `additionalProperties` that goes from missing or `true` to a
+  schema in a request, or from a schema to missing in a response. Only two
+  schemas, or `false` on one side, are compared. Fix: `compareViews` in
+  `diff/schema.ts`; a missing one is like `true`, as for `items`.
+- **Security alternatives with the same scheme.** From
+  `security: [{ o: [r] }, { o: [w] }]` to `[{ o: [r] }]`: clients with only
+  `w` lose access. Changing the order of the two is reported as breaking, which
+  is a false alarm. Fix: `security` in `diff/catalog.ts` keeps only the first
+  requirement for each set of scheme names.
+- **Callbacks.** Removing one, or changing its payload. Nothing in
+  `diff/catalog.ts` reads `callbacks`; they can be compared like webhooks.
+- **Webhook payloads that are removed.** Changes inside a payload are found, but
+  not that `requestBody` is gone. Fix: `operation` in `diff/catalog.ts`.
+- **Servers.** Removing one, or changing its path (`/v1` to `/v2`). Needs a
+  decision on the level, as adding a staging server or moving a host can be fine.
+- **How a parameter is sent.** From `schema` to `content`, from one media type in
+  `content` to another, and `allowReserved` that is removed. Fix: `parameters`
+  in `diff/catalog.ts`.
+- **`$dynamicRef`.** A change in the schema it leads to, if nothing else refers
+  to that schema.
+- **Properties removed from a closed request.** With
+  `additionalProperties: false`, a client that still sends the property is
+  refused, but the change is only "risky" (`optional-property-removed`).
+
+### A `$ref` to an `$anchor` is refused (OpenAPI 3.1 and later)
+
+`$ref: "#n"` with `$anchor: n` in a component is valid JSON Schema 2020-12.
+`apiward check` reports `oas3.1/ref-resolvable`, an error that can't be turned
+off. `apiward diff` can't follow the reference in either version, so it compares
+nothing behind it, says nothing about that, and ends with exit code 0. The same
+silence applies to any `$ref` that is broken in both versions. Fix: how the
+graph resolves references (`assemble.ts`), and `fill` and `lost` in the diff.
+
+### `apiward diff` reports changes that aren't any (OpenAPI)
+
+Each of these is "breaking", although the same values are allowed:
+
+- `minLength: 0` or `minItems: 0` is added to a request
+- `enum: [true, false]` is added to a boolean in a request
+- `type: [string, integer]` becomes `anyOf` with one variant for each type
+- response `200` becomes `2XX` with the same content
+
+Fix: `compareViews` in `diff/schema.ts`, and `responses` in `diff/catalog.ts`.
 
 ## Fixed
 
