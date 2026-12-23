@@ -20,7 +20,7 @@ import {
   type ProjectConfig,
 } from "@apiward/engine";
 import { GitFiles } from "./git-files.ts";
-import { expandGlobs } from "./project.ts";
+import { ConfigProblem, expandGlobs } from "./project.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -135,6 +135,9 @@ export async function diffProject(
   const out: ApiDiff[] = [];
   const selected = (a: ApiConfig) => only.length === 0 || only.includes(a.id);
   const baseApis = await apisAtBase(config, base);
+  // A misspelled name must not look like an API without changes. One that is gone is still known at the base
+  const unknown = only.filter((id) => ![...config.apis, ...baseApis].some((a) => a.id === id));
+  if (unknown.length > 0) throw new ConfigProblem(unknown.map((id) => ({ uri: config.uri, pointer: "/apis", message: `no API named "${id}" in ${config.uri}` })));
 
   for (const api of config.apis.filter(selected)) {
     const headFiles = api.files !== undefined ? await expandGlobs(config.root, api.files) : undefined;
