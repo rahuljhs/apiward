@@ -133,6 +133,65 @@ import "apiward/docs";
 export class ApiDocsComponent {}
 ```
 
+## Your own pages
+
+Guides that aren't part of the description can be next to it. List their Markdown files in `pages`, with spaces between them:
+
+```html
+<apiward-docs src="openapi.yaml" pages="guides/getting-started.md guides/errors.md"></apiward-docs>
+```
+
+They are in the list on the left, between **Overview** and the operations, in this order, and the search finds them by their headings. The title of a page is the `title` in its front matter, or else its first heading, or else the name of the file.
+
+From JavaScript, a page can also have a title of its own, or be a text:
+
+```ts
+renderDocs(place, {
+  src: "/openapi.yaml",
+  pages: ["guides/getting-started.md", { src: "guides/errors.md", title: "When it fails" }, { title: "Limits", text: "At most **100** requests a minute." }],
+});
+```
+
+In these pages, an address starts from the file that it is in:
+
+| Write | It leads to |
+|---|---|
+| `[Errors](errors.md)` | Another page of the list. `errors.md#retries` is a heading there |
+| `[Place an order](#POST%20/orders)` | An operation |
+| `[Status](https://status.example.com)` | Any other page, in a new tab |
+| `![How it works](flow.png)` | A picture |
+
+HTML in Markdown appears as text. List only pages that you trust, because their pictures are loaded.
+
+## Where the overview comes from
+
+The first page is made from the description. To change it, change these parts:
+
+| In the overview | OpenAPI 3 | Swagger 2.0 |
+|---|---|---|
+| Title and version | `info.title`, `info.version` | the same |
+| Text, with headings, lists and tables | `info.description`, in Markdown | the same |
+| Servers | `servers`, with the `description` of each | `schemes`, `host` and `basePath` |
+| Security | `components.securitySchemes`, with the `description` of each | `securityDefinitions` |
+| Text about each group of operations | `tags`, with the `description` of each | the same |
+
+For example:
+
+```yaml
+info:
+  title: Coffee shop
+  version: 1.4.0
+  description: |
+    Order coffee before you get there.
+
+    ## How an order works
+
+    1. Look at the **menu** and choose drinks.
+    2. Place an order.
+```
+
+The groups on the left are the `tags` of the operations. Use the overview for what everybody has to know, because other tools show it too, and [your own pages](#your-own-pages) for longer guides.
+
 ## A page of its own
 
 This is a whole site, where each operation has an address of its own. Put it next to your description as `index.html`:
@@ -150,12 +209,15 @@ This is a whole site, where each operation has an address of its own. Put it nex
   <body>
     <apiward-docs src="openapi.yaml"></apiward-docs>
     <script>
-      // The address names the operation, so that people can share it
+      // The address names the operation or your own page, so that people can share it
       const docs = document.querySelector("apiward-docs");
-      const open = () => docs.setAttribute("operation", decodeURIComponent(location.hash.slice(1)));
+      const open = () => {
+        const name = decodeURIComponent(location.hash.slice(1));
+        docs.setAttribute(name.includes(" ") ? "operation" : "page", name);
+      };
       if (location.hash) open();
       addEventListener("hashchange", open);
-      docs.addEventListener("apiward-operation", (e) => { location.hash = encodeURIComponent(e.detail.operation ?? ""); });
+      docs.addEventListener("apiward-operation", (e) => { location.hash = encodeURIComponent(e.detail.operation ?? e.detail.page ?? ""); });
     </script>
   </body>
 </html>
@@ -178,13 +240,15 @@ To publish it on GitHub Pages, set **Settings → Pages** to the branch and fold
 | `src` | `src` | The address of the description, in YAML or JSON |
 | `spec` | (property only) | The description itself, as text or as an object, instead of `src`. It can't refer to other files |
 | `operation` | `operation` | The operation to open, such as `GET /pets/{petId}`. It changes when a reader opens another |
+| `pages` | `pages` | [Your own pages](#your-own-pages) in Markdown |
+| `page` | `page` | The one of them to open, as it is in `pages`, or its title if it is a text. It changes like `operation` |
 | `theme` | `theme` | `light`, `dark`, or `auto` for what the system has. Without it, the page's [`color-scheme`](https://developer.mozilla.org/en-US/docs/Web/CSS/color-scheme) decides |
 | `tryIt` | `try-it` | `false` leaves out the form |
 
 | Event | `detail` |
 |---|---|
 | `apiward-ready` | `title`, and `operations` as a list of names |
-| `apiward-operation` | `operation`: what a reader opened, or `null` for the first page |
+| `apiward-operation` | `operation` or `page`: what a reader opened. Both are `null` for the overview |
 | `apiward-error` | `message`: why the description can't be shown |
 
 ## Size and colours
@@ -207,7 +271,7 @@ There are also `--apiward-background`, `--apiward-background-2` (the panels at t
 
 - **Try it** sends nothing. The [mock](mock.md) runs in the page, and answers with new data that fits the schema each time, or, with **Spec example**, with the example in the description. A `curl` command for the real API is below the answer.
 - Descriptions can have Markdown. HTML in them appears as text, pictures aren't loaded, and links lead only to web pages and mail addresses. So you can show a description that you didn't write.
-- It works with a strict content security policy: `script-src` for the file and `connect-src` for the description are enough.
+- It works with a strict content security policy: `script-src` for the file and `connect-src` for the description are enough, and `img-src` for pictures in your own pages.
 - It needs a browser from the middle of 2024 or later (for `light-dark()`).
 
 ## Speed
