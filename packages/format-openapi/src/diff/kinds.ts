@@ -40,6 +40,7 @@ export const OPENAPI_CHANGE_KINDS: readonly ChangeKind[] = [
   k("receiver-status-undescribed", "risky", "What a status from receivers of a webhook or callback means isn't described any more", "The API may treat receivers that answer with it in another way, for example send the request again."),
   k("receiver-status-added", "safe", "Receivers of a webhook or callback can answer with one more status", "Receivers can keep answering as they do."),
   k("receiver-body-added", "risky", "The answer of receivers of a webhook or callback has a body now", "Receivers answer without one, which the API may not accept."),
+  k("receiver-body-removed", "risky", "The answer of receivers of a webhook or callback has no body any more", "The API may ignore what receivers say in it."),
   k("receiver-header-required", "breaking", "Receivers of a webhook or callback have to answer with a header", "Receivers don't send it yet, so their answers will be rejected."),
   k("receiver-header-added", "safe", "Receivers of a webhook or callback can answer with one more header", "Answers without it remain valid."),
   k("receiver-header-became-optional", "safe", "Receivers of a webhook or callback no longer have to answer with a header", "Answers that have it remain valid."),

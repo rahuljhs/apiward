@@ -385,14 +385,15 @@ class OpenApiDiff {
     const known = new Set(was.map((x) => x.key));
     const onlyDefault = known.has("DEFAULT") && !was.some((x) => success(x.key));
     for (const x of was) {
-      const y = byKey.get(x.key) ?? byKey.get(rangeOf(x.key) ?? "") ?? (success(x.key) ? fallback : undefined);
+      const y = byKey.get(x.key) ?? byKey.get(rangeOf(x.key) ?? "") ?? (success(x.key) ? fallback : byKey.get("DEFAULT"));
       if (y !== undefined) {
         this.answer(x.loc, y.loc, `${x.label} response`, what, group, `${subject} response ${x.key}`);
         continue;
       }
-      const accepted = success(x.key) || (x.key === "DEFAULT" && onlyDefault);
+      const any = x.key === "DEFAULT" && onlyDefault;
+      const accepted = success(x.key) || (any && !byKey.has("2XX"));
       // `2XX` that became `200`: what is left of it is compared, and the others are gone
-      const parts = x.key.endsWith("XX") ? is.filter((p) => rangeOf(p.key) === x.key) : accepted && x.key === "DEFAULT" ? is.filter((p) => success(p.key)) : [];
+      const parts = /^[1-5]XX$/.test(x.key) ? is.filter((p) => rangeOf(p.key) === x.key) : any ? is.filter((p) => success(p.key)) : [];
       for (const p of parts) if (!known.has(p.key)) this.answer(x.loc, p.loc, `${p.label} response`, what, group, `${subject} response ${p.key}`);
       const status = x.key === "DEFAULT" ? "any status (default)" : `status ${x.label}`;
       this.push({
@@ -434,6 +435,7 @@ class OpenApiDiff {
       if (bs !== undefined && as !== undefined) this.schemaChanges(this.schemas.compare(bs, as, "input"), "input", `${what} response header ${y.label}`, "", group, `${subject} header ${y.key}`);
     }
     if (size(b) === 0 && size(a) > 0) this.push({ kind: "receiver-body-added", direction: "input", message: `${cap(whole)} has a body now`, subject, group, before: b, after: a });
+    else if (size(b) > 0 && size(a) === 0) this.push({ kind: "receiver-body-removed", direction: "input", message: `${cap(whole)} has no body any more`, subject, group, before: b, after: a });
     else this.content(b, a, "input", `${label}`, group, subject, "response property");
   }
 
@@ -834,8 +836,9 @@ class OpenApiDiff {
 
   private responsesOf(graph: ApiGraph, op: Located): { readonly key: string; readonly label: string; readonly use: Located; readonly loc: Located }[] {
     const r = get(op.node, "responses");
+    const seen = new Set<string>();
     return r?.kind === "object"
-      ? r.entries.filter((e) => !e.key.startsWith("x-")).map((e) => ({ key: e.key.toUpperCase(), label: e.key, use: loc(op, ["responses", e.key], e.value), loc: derefPure(graph, loc(op, ["responses", e.key], e.value)) }))
+      ? r.entries.filter((e) => !e.key.startsWith("x-") && !seen.has(e.key.toUpperCase()) && seen.add(e.key.toUpperCase())).map((e) => ({ key: e.key.toUpperCase(), label: e.key, use: loc(op, ["responses", e.key], e.value), loc: derefPure(graph, loc(op, ["responses", e.key], e.value)) }))
       : [];
   }
 

@@ -12,6 +12,7 @@ export const INSTEAD: Readonly<Record<string, string>> = {
   "receiver-status-removed": "Keep accepting the old status next to the new one until receivers have moved.",
   "receiver-status-undescribed": "Keep describing it, and keep treating it in the same way.",
   "receiver-body-added": "Keep accepting answers without a body, and say so in the description of the response.",
+  "receiver-body-removed": "Keep reading the body until receivers no longer send it, and say in its description that it isn't needed.",
   "receiver-header-required": "Keep the header optional, and document what happens without it.",
   "receiver-header-removed": "Mark the header `deprecated: true` and keep reading it until receivers no longer send it.",
   "server-removed": "Keep the old address working, for example with a redirect, and list both until clients have moved.",

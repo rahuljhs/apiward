@@ -35,14 +35,14 @@ const USUAL_LAYERS = 64;
 const SPARE_LAYERS = 2_000_000;
 /** Pairs of schemas to look at. To match variants and `allOf` members, each can be compared with every other one.
  * More for a large description: Microsoft Graph (26 MB) needs 300,000. */
-const MIN_STEPS = 500_000;
-const STEPS_PER_CHARACTER = 0.1;
+const MIN_STEPS = 200_000;
+const STEPS_PER_CHARACTER = 0.05;
 /** A pair that was compared before. */
 const CHEAP_STEP = 0.02;
 /** A place that a `$dynamicRef` can lead to. */
 const DYNAMIC_STEP = 1;
 /** A variant of a `oneOf` or `anyOf`: thousands of schemas can share a long list of them. */
-const VARIANT_STEP = 0.5;
+const VARIANT_STEP = 0.1;
 /** Lengths and counts: a minimum of zero is no limit. */
 const AT_LEAST_ZERO: ReadonlySet<string> = new Set(["minLength", "minItems", "minProperties"]);
 const NULLABILITY: ReadonlySet<string> = new Set(["nullable-added", "nullable-removed"]);
@@ -586,10 +586,25 @@ function typesOf(view: View): Types {
 
 const declaredTypes = new WeakMap<View, Types>();
 
+/** There are seven types. Of names that are none, a file can have any number, and thousands of schemas can share them. */
+const MOST_UNKNOWN_TYPES = 100;
+const typeNames = new WeakMap<Node, readonly string[]>();
+
+function namesIn(type: Node): readonly string[] {
+  let names = typeNames.get(type);
+  if (names === undefined) {
+    const all = new Set((type.kind === "array" ? type.items : [type]).flatMap((i) => (i.kind === "scalar" && typeof i.value === "string" ? [i.value] : [])));
+    let unknown = 0;
+    names = [...all].filter((t) => ALL_TYPES.has(t) || t === "integer" || ++unknown <= MOST_UNKNOWN_TYPES);
+    typeNames.set(type, names);
+  }
+  return names;
+}
+
 function combineTypes(view: View): Types {
   let types: Set<string> | undefined;
   for (const { node: t } of all(view, "type")) {
-    const own = new Set(t.kind === "array" ? t.items.flatMap((i) => (i.kind === "scalar" && typeof i.value === "string" ? [i.value] : [])) : t.kind === "scalar" && typeof t.value === "string" ? [t.value] : []);
+    const own = new Set(namesIn(t));
     if (own.size === 0) continue;
     own.delete("null");
     if (own.size === 0) continue; // only null
@@ -599,8 +614,14 @@ function combineTypes(view: View): Types {
   return { types, nullable: view.nullable };
 }
 
-function covered(type: string, by: Set<string>): boolean {
+function covered(type: string, by: ReadonlySet<string>): boolean {
   return by.has(type) || (type === "integer" && by.has("number"));
+}
+
+/** Without a copy: thousands of variants can share a long list. */
+function allCovered(types: ReadonlySet<string>, by: ReadonlySet<string>): boolean {
+  for (const t of types) if (!covered(t, by)) return false;
+  return true;
 }
 
 const ALL_TYPES: ReadonlySet<string> = new Set(["object", "array", "string", "number", "boolean", "null"]);
@@ -622,9 +643,8 @@ function wholeOf(view: View): ReadonlySet<string> {
 }
 
 /** The types that both have: an integer is a number too. */
-function shared(x: Iterable<string>, y: Iterable<string>): string[] {
-  const [a, b] = [new Set(x), new Set(y)];
-  return [...new Set([...[...a].filter((t) => covered(t, b)), ...[...b].filter((t) => covered(t, a))])];
+function shared(x: ReadonlySet<string>, y: ReadonlySet<string>): string[] {
+  return ["integer", ...ALL_TYPES].filter((t) => covered(t, x) && covered(t, y)); // whatever else a file has for a type
 }
 
 const REFUSED = "that more than one variant of its oneOf allows";
@@ -968,7 +988,7 @@ export class SchemaDiffer {
     if (x.lost !== undefined || y.lost !== undefined) return [];
     const [xs, ys] = [wholeOf(x), wholeOf(y)];
     if (xs.size === 0 && ys.size === 0) return [];
-    const typesIn = (v: View, whole: ReadonlySet<string>) => (whole.size > 0 ? whole : (this.typesWithVariants(graph, v).types ?? []));
+    const typesIn = (v: View, whole: ReadonlySet<string>) => (whole.size > 0 ? whole : (this.typesWithVariants(graph, v).types ?? new Set<string>()));
     return shared(typesIn(x, xs), typesIn(y, ys));
   }
 
@@ -1040,7 +1060,9 @@ export class SchemaDiffer {
       if (wrapped && kw === "oneOf") for (const t of this.overlap(graph, kept, variant)) refused.add(t);
       // All of its values are also values of the schema that is still there, or was there before
       const { types } = this.typesWithVariants(graph, variant);
-      if (variant.lost === undefined && types !== undefined && types.size > 0 && [...types].every((t) => covered(t, wholeOf(kept) as Set<string>))) continue;
+      const size = (v: View) => { const f = first(v, "format"); return f === undefined ? undefined : toValue(f.node); };
+      const fits = size(kept) === undefined || size(kept) === size(variant) || numberRange(types, typesOf(kept).types, size(variant), size(kept)) === "number-format-widened";
+      if (variant.lost === undefined && types !== undefined && types.size > 0 && fits && allCovered(types, wholeOf(kept))) continue;
       const name = refName(refOf(x.raw) ?? `#${x.i}`) ?? `variant ${x.i + 1}`;
       out.push(
         wrapped
@@ -1048,9 +1070,10 @@ export class SchemaDiffer {
           : { kind: "variant-removed", path: [], detail: `can no longer be the ${kw} ${name}`, before: x.loc, after: a },
       );
     }
-    if (refused.size > 0) out.push(ambiguous(refused, b, list.loc));
     // Nullability is decided by the whole union (wrapper `nullable` or a null variant)
-    const bn = this.typesWithVariants(this.before, bv).nullable;
+    const { types: accepted, nullable: bn } = this.typesWithVariants(this.before, bv);
+    const lost = accepted === undefined ? refused : new Set(shared(refused, new Set([...accepted, ...(bn ? ["null"] : [])])));
+    if (lost.size > 0) out.push(ambiguous(lost, b, list.loc));
     const an = this.typesWithVariants(this.after, av).nullable;
     if (!bn && an) out.push({ kind: "nullable-added", path: [], detail: "can now be null", before: b, after: a });
     if (bn && !an) out.push({ kind: "nullable-removed", path: [], detail: "can no longer be null", before: b, after: a });
@@ -1155,7 +1178,7 @@ export class SchemaDiffer {
     // A value that two variants of a `oneOf` allow isn't allowed
     const refused = this.refused(this.after, av);
     if (refused.size > 0) {
-      const before = this.refused(this.before, bv) as Set<string>;
+      const before = this.refused(this.before, bv);
       const accepted = bt.types === undefined ? undefined : new Set([...bt.types, ...(bt.nullable ? ["null"] : [])]);
       const lost = (accepted === undefined ? [...refused] : shared(refused, accepted)).filter((t) => !covered(t, before));
       if (lost.length > 0) out.push(ambiguous(new Set(lost), b, first(av, "oneOf")?.loc ?? a));
