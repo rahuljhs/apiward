@@ -57,8 +57,8 @@ npm trust github apiward --file release.yml --repo rahuljhs/apiward --env npm --
 
 | What | Where |
 |---|---|
-| Tests on Linux (Node 24 and 26), Windows and macOS (macOS doesn't block: its runners can take long to start), the npm package, the image, the playground in Chrome, the extension in VS Code, performance | `ci.yml`, on every pull request. `main` only takes pull requests that passed it |
-| Real projects and histories, the newest VS Code and Node | `weekly.yml`. A failure opens an issue |
+| Tests on Linux (Node 24 and 26), Windows, the npm package, the image, the playground in Chrome, the extension in VS Code, performance | `ci.yml`, on every pull request. `main` only takes pull requests that passed it |
+| Real projects and histories, the newest VS Code and Node, tests on macOS | `weekly.yml`. A failure opens an issue |
 | Updates of actions, dev dependencies and the base image | Dependabot, as pull requests |
 | The release button | `start-release.yml`. Needs "Allow GitHub Actions to create and approve pull requests" in the repository's settings |
 | Publishing, release notes, the `v0.x` tag, then installing what was published | `release.yml` |
