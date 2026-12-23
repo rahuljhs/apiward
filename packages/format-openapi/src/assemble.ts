@@ -170,16 +170,16 @@ export function hasAnchors(version: string): boolean {
  */
 function collectRefs(root: Node, dynamic: boolean): { readonly ref: string; readonly inExtension: boolean }[] {
   const refs: { ref: string; inExtension: boolean }[] = [];
-  /** `names`: its keys are names. `data`: it is a value, such as an example. */
-  interface Step { readonly node: Node; readonly inExtension: boolean; readonly names: boolean; readonly data: boolean }
+  /** `names`: its keys are names. `extended`: except those with `x-`. `data`: it is a value, such as an example. */
+  interface Step { readonly node: Node; readonly key?: string; readonly inExtension: boolean; readonly names: boolean; readonly extended?: boolean; readonly data: boolean }
   const stack: Step[] = [{ node: root, inExtension: false, names: false, data: false }];
   while (stack.length > 0) {
-    const { node, inExtension, names, data } = stack.pop() as Step;
+    const { node, key, inExtension, names, extended, data } = stack.pop() as Step;
     if (node.kind === "object") {
       for (const e of node.entries) {
         if (e.key === "$ref" && e.value.kind === "scalar" && typeof e.value.value === "string") refs.push({ ref: e.value.value, inExtension });
         else if (dynamic && !names && !data && !inExtension && e.key === "$dynamicRef" && isString(e.value)) refs.push({ ref: e.value.value, inExtension });
-        else stack.push({ node: e.value, inExtension: inExtension || (!names && e.key.startsWith("x-")), names: !names && NAMES.has(e.key), data: data || (!names && DATA.has(e.key)) });
+        else stack.push({ node: e.value, key: e.key, inExtension: inExtension || ((!names || extended === true) && e.key.startsWith("x-")), names: !names && NAMES.has(e.key), extended: e.key === "responses" && key !== "components", data: data || (!names && DATA.has(e.key)) });
         if (e.key === "security" && e.value.kind === "array") {
           for (const r of e.value.items) if (r.kind === "object") refs.push(...r.entries.map((x) => x.key).filter((k) => k.includes("/")).map((ref) => ({ ref, inExtension })));
         }

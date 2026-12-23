@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
 import { discoverApis, applyChanges, check, diffApis, exitCode, fixesFor, HostError, MemoryHost, type Host } from "@apiward/engine";
+import type { OpenApiGraph } from "../src/assemble.ts";
 import { familyOf, openapiPack, planUpgrade, upgradeOpenApi } from "../src/index.ts";
 
 const FIXTURES = new URL("./fixtures/", import.meta.url).href;
@@ -83,6 +84,11 @@ describe("openapi pack: compliance rules", () => {
     assert.equal(await refs(api("3.1.0", { Pet: { $anchor: "pet", ...far } })), 0, "a property called x-meta");
     const webhook = { post: { requestBody: { content: { "application/json": { schema: { $dynamicRef: "b.json#dog" } } } }, responses: { 200: { description: "OK" } } } };
     assert.equal(await refs(JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, webhooks: { example: webhook } })), 0, "a webhook called example");
+    const own = { $id: "https://x.example/tree", $dynamicAnchor: "node", type: "object", properties: { child: { $dynamicRef: "tree#node" } } };
+    assert.equal(await refs(api("3.1.0", { Pet: own }, "#/components/schemas/Pet")), 0, "relative to an $id");
+    const sample = { get: { responses: { 200: { description: "OK" }, "x-samples": [{ source: { $ref: "list.sh" } }] } } };
+    const { documents, missing } = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", paths: { "/a": sample } }), "mem:///list.sh": "curl: [" })) as OpenApiGraph;
+    assert.deepEqual([documents.size, missing.size], [1, 0], "a code sample beside the responses");
     assert.equal(await dynamic("#nobody"), 1, "$dynamicRef to nothing");
     assert.equal(await dynamic("missing.json"), 1, "$dynamicRef to a file that doesn't exist");
     assert.equal(await dynamic("#nobody", "3.0.3"), 0, "3.0 has no $dynamicRef");

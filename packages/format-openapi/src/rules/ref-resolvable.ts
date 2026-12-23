@@ -1,5 +1,5 @@
 import { HOW_TO_FIX } from "./advice.ts";
-import { at, closest, encodePointer, decodePointer, get, isObject, type Document, type Fix, type PointerSegment, type Rule } from "@apiward/engine";
+import { at, closest, encodePointer, decodePointer, get, isObject, type Document, type Fix, type Node, type PointerSegment, type Rule, type Visit } from "@apiward/engine";
 import { isOpenApiGraph, isUnchecked, refDocumentUri, splitRef } from "../assemble.ts";
 import type { Family } from "../types.ts";
 import { complianceMeta } from "./meta.ts";
@@ -17,6 +17,8 @@ export function refResolvable(family: Family): Rule {
       reference: (node, ref, visit, target, key = "$ref") => {
         if (target !== undefined) return;
         const { uriPart, fragment } = splitRef(ref);
+        // Its `$id` says where the reference starts, and it can be the name of a schema instead of a file
+        if (key === "$dynamicRef" && uriPart !== "" && hasId(visit)) return;
         const docUri = refDocumentUri(visit.doc.uri, uriPart);
         const graph = ctx.graph;
         let reason: string;
@@ -30,6 +32,16 @@ export function refResolvable(family: Family): Rule {
       },
     }),
   };
+}
+
+/** Whether the schema, or one around it, has an address of its own. */
+function hasId({ doc, pointer }: Visit): boolean {
+  let node: Node | undefined = doc.root;
+  for (const key of pointer) {
+    if (get(node, "$id") !== undefined) return true;
+    node = node?.kind === "array" ? node.items[Number(key)] : get(node, String(key));
+  }
+  return get(node, "$id") !== undefined;
 }
 
 /** Definitions in the same place with almost the same name. */
