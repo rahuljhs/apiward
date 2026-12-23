@@ -79,6 +79,10 @@ describe("openapi pack: compliance rules", () => {
     const dynamic = ($dynamicRef: string, openapi = "3.1.0") => refs(api(openapi, { Pet: { $anchor: "pet", type: "object", properties: { a: { $dynamicRef } } } }, "#/components/schemas/Pet"));
     assert.equal(await dynamic("#pet"), 0);
     assert.equal(await dynamic("b.json#dog"), 0, "the file is read");
+    const far = { type: "object", properties: { "x-meta": { $dynamicRef: "b.json#dog" } } };
+    assert.equal(await refs(api("3.1.0", { Pet: { $anchor: "pet", ...far } })), 0, "a property called x-meta");
+    const webhook = { post: { requestBody: { content: { "application/json": { schema: { $dynamicRef: "b.json#dog" } } } }, responses: { 200: { description: "OK" } } } };
+    assert.equal(await refs(JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, webhooks: { example: webhook } })), 0, "a webhook called example");
     assert.equal(await dynamic("#nobody"), 1, "$dynamicRef to nothing");
     assert.equal(await dynamic("missing.json"), 1, "$dynamicRef to a file that doesn't exist");
     assert.equal(await dynamic("#nobody", "3.0.3"), 0, "3.0 has no $dynamicRef");

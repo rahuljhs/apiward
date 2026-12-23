@@ -112,7 +112,7 @@ interface Anchors {
 
 /** Keys whose value is data, unless they are names, such as the `default` response. */
 const DATA = new Set(["enum", "const", "default", "example", "examples"]);
-const NAMES = new Set(["properties", "patternProperties", "dependentSchemas", "$defs", "definitions", "schemas", "responses", "headers", "parameters", "requestBodies", "callbacks", "pathItems", "mediaTypes", "content", "encoding"]);
+const NAMES = new Set(["webhooks", "properties", "patternProperties", "dependentSchemas", "$defs", "definitions", "schemas", "responses", "headers", "parameters", "requestBodies", "callbacks", "pathItems", "mediaTypes", "content", "encoding"]);
 
 /** The names that schemas of a document give themselves. The first one counts. */
 function anchorsOf(doc: Document): Anchors {
@@ -179,7 +179,7 @@ function collectRefs(root: Node, dynamic: boolean): { readonly ref: string; read
       for (const e of node.entries) {
         if (e.key === "$ref" && e.value.kind === "scalar" && typeof e.value.value === "string") refs.push({ ref: e.value.value, inExtension });
         else if (dynamic && !names && !data && !inExtension && e.key === "$dynamicRef" && isString(e.value)) refs.push({ ref: e.value.value, inExtension });
-        else stack.push({ node: e.value, inExtension: inExtension || e.key.startsWith("x-"), names: !names && NAMES.has(e.key), data: data || (!names && DATA.has(e.key)) });
+        else stack.push({ node: e.value, inExtension: inExtension || (!names && e.key.startsWith("x-")), names: !names && NAMES.has(e.key), data: data || (!names && DATA.has(e.key)) });
         if (e.key === "security" && e.value.kind === "array") {
           for (const r of e.value.items) if (r.kind === "object") refs.push(...r.entries.map((x) => x.key).filter((k) => k.includes("/")).map((ref) => ({ ref, inExtension })));
         }
