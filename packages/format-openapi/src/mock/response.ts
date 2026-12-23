@@ -190,20 +190,21 @@ export class Responses {
     const { schemas } = this.places;
     let value: unknown;
     let errors: readonly SchemaError[] = [];
+    let given = false;
     if (example !== undefined) {
       value = example.value;
       // Of what isn't JSON, an example can be the text as it is sent
       if (typeof value === "string" && !isJson(type)) return { text: value, source: "example" };
       if (schema !== undefined) errors = schemas.validateExample(schema, value, "output");
       else if (item !== undefined && Array.isArray(value)) errors = value.flatMap((v, i) => schemas.validateExample(item, v, "output").map((e) => ({ ...e, instancePointer: [i, ...e.instancePointer] })));
-    } else if (schema !== undefined) ({ value, errors } = this.generate(schema, wanted));
+    } else if (schema !== undefined) ({ value, errors, given } = this.generate(schema, wanted));
     else if (item !== undefined) {
       const one = this.generate(item, wanted);
-      [value, errors] = [[one.value], one.errors];
+      [value, errors, given] = [[one.value], one.errors, one.given];
     } else return { text: "" };
     if (errors.length > 0) return { failed: this.mistake(`response ${status}`, example?.place, errors, { in: "response" }) };
     const written = write(type, value);
-    return written !== undefined ? { text: written, source: example !== undefined ? "example" : "generated" } : { unwritable: true, failed: problem(500, "The mock can't answer", `Apiward can't write ${type}; give the response an example that is the text itself`) };
+    return written !== undefined ? { text: written, source: example !== undefined ? "example" : given ? "schema-examples" : "generated" } : { unwritable: true, failed: problem(500, "The mock can't answer", `Apiward can't write ${type}; give the response an example that is the text itself`) };
   }
 
   private mistake(what: string, example: Place | undefined, errors: readonly SchemaError[], where: { readonly in: string; readonly name?: string }): MockAnswer {
