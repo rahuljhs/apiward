@@ -23,7 +23,7 @@ rulesets:
 - The name of the file comes before the names of the rules: `must-have-owner` in `payments.spectral.yaml` is `payments/must-have-owner`. In a plain `.spectral.yaml` it is `spectral/must-have-owner`. Use these names in `gate`, `rules` and waivers.
 - Nothing is copied, so a change of the file counts at the next check. `serve` picks it up without a restart.
 - A rule that [can't be used](#what-happens-to-each-rule) is named at every check, and in the `notes` of `GET /v1/rules`. If it is mandatory, that is an error and not a gap.
-- In the [playground](https://rahuljhs.github.io/apiward/), drop the ruleset next to your files, or paste it under "Try a rule".
+- In the [playground](https://rahuljhs.github.io/apiward/), drop the ruleset next to your files, or paste it under "Try a rule". The sample **Library** has one.
 
 ## Convert it
 

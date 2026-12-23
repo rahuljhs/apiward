@@ -25,6 +25,9 @@ npm run apiward -- check path/to/openapi.json          # run the CLI from source
 npm run apiward -- check spec.json --format sarif      # text | json | sarif
 npm run apiward -- explain oas3.1/path-params-declared
 
+npm run test:web            # the playground in Chrome
+npm run docs:images         # its screenshots in docs/images, after a visible change
+
 npm run bench:fetch         # download the pinned Stripe and GitHub specs (once)
 npm run bench               # check them against the performance budgets
 ```

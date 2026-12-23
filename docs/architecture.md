@@ -1,6 +1,6 @@
 # Apiward architecture
 
-> **This is the plan from before the first release, kept for its reasons and for the requirement IDs.** Apiward has changed since: Swagger 2.0, OpenAPI 3.2, GraphQL, the editor extension, the playground and the service exist, in another order than planned here, and the version numbers below (v1.0, v1.x) were not used. For what works today, see the [documentation](README.md); for what is next, the [roadmap](../ROADMAP.md).
+> **This is the plan from before the first release, kept for its reasons and for the requirement IDs.** Apiward has changed since: Swagger 2.0, OpenAPI 3.2, GraphQL, the editor extension, the playground, the service and mocks exist, in another order than planned here, and the version numbers below (v1.0, v1.x) were not used. For what works today, see the [documentation](README.md); for what is next, the [roadmap](../ROADMAP.md).
 
 Written 2026-12-17 · Requirements: [requirements.md](requirements.md)
 

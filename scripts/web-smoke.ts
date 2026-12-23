@@ -5,7 +5,7 @@
  * dependencies), and checks that every sample is checked in the worker and
  * the expected findings appear on the page.
  *
- *   node scripts/build-web.ts && node scripts/web-smoke.ts [--chrome <path>] [--screenshot <dir>]
+ *   node scripts/build-web.ts && node scripts/web-smoke.ts [--chrome <path>] [--screenshot <dir>] [--docs-images]
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -24,6 +24,8 @@ const CHROME =
   process.env["CHROME_PATH"] ??
   ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"].find((p) => existsSync(p));
 const SHOTS = arg("--screenshot");
+/** Also take the screenshots of the documentation. */
+const DOCS_IMAGES = process.argv.includes("--docs-images");
 if (arg("--url") === undefined && !existsSync(join(SITE, "index.html"))) throw new Error("build/site is missing: run node scripts/build-web.ts");
 if (CHROME === undefined) throw new Error("no Chrome found: pass --chrome <path> or set CHROME_PATH");
 
@@ -130,6 +132,17 @@ const shot = async (name: string) => {
   const { data } = await s<{ data: string }>("Page.captureScreenshot", { format: "png" });
   writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(data, "base64"));
 };
+/** In light and dark, without the version, which would soon look old. */
+const docsImage = async (name: string) => {
+  if (!DOCS_IMAGES) return;
+  await evaluate("document.getElementById('version').style.visibility = 'hidden'");
+  for (const value of ["dark", "light"]) {
+    await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+    const { data } = await s<{ data: string }>("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(import.meta.dirname, "../docs/images", `${name}-${value}.png`), Buffer.from(data, "base64"));
+  }
+  await evaluate("document.getElementById('version').style.visibility = ''");
+};
 const checked = "document.getElementById('status').textContent.startsWith('Checked')";
 
 let failures = 0;
@@ -223,6 +236,7 @@ try {
   await sendIt();
   await waitFor("document.querySelector('.mock-answer')?.textContent.includes('MUG-RED')", "the example");
   await shot("1-mock-example");
+  await docsImage("mock");
   await button("Make up data");
   await waitFor("document.querySelector('.mock-answer') && !document.querySelector('.mock-answer').textContent.includes('MUG-RED')", "made-up data");
   await button("Use the example");
@@ -459,7 +473,10 @@ paths:
   })()`));
   await evaluate("[...document.querySelectorAll('.issue')].find(e => e.textContent.includes('type-changed')).click()");
   expect((await evaluate<string>("(() => { const t = document.getElementById('text'); return t.value.slice(t.selectionStart).split('\\n')[0]; })()")).startsWith("price:"), "clicking one goes to it");
+  const heading = await evaluate<number[]>("(() => { const h = document.querySelector('.results .pane-h'); const box = h.getBoundingClientRect(); const inside = [...h.children].map(e => e.getBoundingClientRect()); return [box.top, Math.min(...inside.map(r => r.top)), Math.max(...inside.map(r => r.bottom)), box.bottom].map(Math.round); })()");
+  expect(heading[1]! - heading[0]! >= 6 && heading[3]! - heading[2]! >= 6, "a heading with two lines keeps its space", JSON.stringify(heading));
   await shot("6-changes");
+  await docsImage("playground");
   await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
   await shot("6-changes-dark");
   await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });

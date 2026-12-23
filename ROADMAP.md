@@ -39,7 +39,7 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] Project model: config (validated by its own JSON Schema), APIs, entry and file-set resolution, lineage, `init` discovery (FR-IN)
 - [x] Full spec compliance for 3.0 + 3.1 with verified citations; OAI test documents; 154-spec real-world corpus (FR-SC)
 - [x] Custom rules: Tier 1 YAML + Tier 3 TS, sandboxed; rule tests ✔ · rule packs from local paths and npm (`extends`, pinned in `apiward.lock`) ✔ (FR-RU, D5)
-- [x] `apiward:recommended` completeness rules (FR-CP-1): 23 rules, tuned on 29 real specs
+- [x] `apiward:recommended` completeness rules (FR-CP-1): 24 rules, tuned on 29 real specs
 - [x] Baselines (FR-BL) and waivers (FR-WV)
 - [x] Breaking-change diff with version lineage (FR-BC-1–3, 5); checked against oasdiff's 648 cases · acknowledgements (FR-BC-4) ✔
 - [x] CLI: `init`, `check`, `explain`, `baseline`, `rules test`, `diff`; text/JSON/SARIF/Markdown
@@ -85,9 +85,11 @@ Prove the architecture end to end on real data before building the remaining par
 - [ ] Cross-format rules on shared concepts; mixed-format projects
 
 ## Phase 7: Contract-aware mocking (ADR 0008)
-- [ ] `@apiward/mock`: `apiward mock` for OpenAPI, examples first then seeded generation (FR-MOCK-1–3)
-- [ ] Request and response validation, `422` problem+json, security schemes (FR-MOCK-4/5/7)
-- [ ] Multiple API versions, `Deprecation`/`Sunset` headers, reload on change (FR-MOCK-6/8)
+- [x] `@apiward/mock`: `apiward mock` for OpenAPI, examples first then seeded generation (FR-MOCK-1–3; [docs/mock.md](docs/mock.md))
+- [x] Request and response validation, `422` problem+json, security schemes (FR-MOCK-4/5/7)
+- [x] Multiple API versions, `Deprecation`/`Sunset` headers, reload on change (FR-MOCK-6/8)
+- [x] Mocks in the playground, for requests made on its page
+- [x] A mock service that takes descriptions over HTTP: `apiward mock --uploads` (FR-MOCK-15)
 - [ ] Validation proxy mode with JSON/SARIF report (FR-MOCK-9)
 
 ## Later
@@ -98,4 +100,4 @@ Prove the architecture end to end on real data before building the remaining par
 - [ ] Health score trends and compliance reports
 - [ ] Cross-format consistency rules (D8)
 - [ ] Arazzo pack; protobuf pack
-- [ ] Mocking extras: proxy findings in baselines, latency/failure injection, in-browser mocks, GraphQL/AsyncAPI mocks, stateful mocks (FR-MOCK-10–14)
+- [ ] Mocking extras: proxy findings in baselines, latency/failure injection, mocks in the browser that other pages can call, GraphQL/AsyncAPI mocks, stateful mocks (FR-MOCK-10–14)

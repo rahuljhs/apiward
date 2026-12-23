@@ -9,7 +9,7 @@ npx apiward mock orders-v2          # one of them
 ```
 
 ```
-Apiward 0.32.0 mocks on http://127.0.0.1:4010
+Apiward 0.33.0 mocks on http://127.0.0.1:4010
   openapi: http://127.0.0.1:4010/v1 (12 operations)
 GET /v1/orders 200 4 ms
 POST /v1/orders 422 1 ms: 1 problem in the request for POST /orders
@@ -18,7 +18,12 @@ POST /v1/orders 422 1 ms: 1 problem in the request for POST /orders
 
 It works for Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2. When you save a description, the mock uses the new one. If that has a mistake, it says so and keeps the last good one. When it starts, it also names references and security schemes that lead nowhere.
 
-To try it without installing anything, open a description in the [playground](https://rahuljhs.github.io/apiward/) and choose **Mock** above the results. It fills in a request to each operation, and answers it in your browser. When you edit the description, the answer changes too. Other programs can't call that mock; for those, use the command.
+To try it without installing anything, open a description in the [playground](https://rahuljhs.github.io/apiward/) and choose **Mock** above the results. It fills in a request to each operation, and answers it in your browser. **New data** and **Make up data** give other answers. If a mistake in the description prevents an answer, you see its line, and a fix if there is one. When you edit the description, the answer changes too. Other programs can't call that mock; for those, use the command.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/mock-dark.png">
+  <img src="images/mock-light.png" alt="The Mock tab of the playground: a request to GET /v2/orders, and the example from the description as its answer">
+</picture>
 
 ## What it answers
 

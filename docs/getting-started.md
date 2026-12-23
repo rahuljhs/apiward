@@ -156,6 +156,7 @@ It runs both checks and writes one comment, as on this [example pull request](ht
 ## Next steps
 
 - See [the flows](flows.md) for everything else: many teams, a gateway, old versions
+- Let clients start before the API exists, with [a mock](mock.md): `npx apiward mock openapi.yaml`
 - Turn your API style guide into [rules](rules.md)
 - [Use or convert a Spectral ruleset](from-spectral.md)
 - Look up a field in the [configuration reference](configuration.md)
