@@ -6,7 +6,7 @@
  *   node scripts/docs-smoke.ts [--chrome <path>]
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildDocs } from "./build-docs.ts";
@@ -37,6 +37,9 @@ document.getElementById("mine").focus();
 document.getElementById("docs").spec = ${JSON.stringify(HOSTILE).replaceAll("<", "\\u003c")};
 document.getElementById("docs").operation = "GET /a";
 </script><script type="module" src="/apiward-docs.js"></script></body></html>`;
+// The whole page of the guide, as people copy it
+const guide = /```html\n(<!doctype html>[\s\S]*?)```/.exec(readFileSync(join(ROOT, "docs/embed.md"), "utf8"))?.[1] ?? "";
+PAGES["/guide/"] = guide.replace(/https:\/\/cdn\.jsdelivr\.net\/npm\/apiward@[\d.]+\/docs\/apiward-docs\.js/, "/apiward-docs.js").replace('src="openapi.yaml"', 'src="/cinema-3.2.yaml"');
 const { origin, server } = await serve((path) => (PAGES[path] !== undefined ? { type: "text/html", text: PAGES[path] } : (inFolder(OUT, path) ?? inFolder(join(ROOT, "packages/web/samples"), path))));
 const { page, evaluate, errors, close } = await openChrome(process.argv.includes("--chrome") ? process.argv[process.argv.indexOf("--chrome") + 1] : undefined);
 
@@ -123,6 +126,16 @@ try {
   await waitFor(`${heading} === '<b>A</b>'`, "the operation again");
   expect(await evaluate<boolean>("scrollY === 0 && document.activeElement.id === 'mine'"), "doesn't scroll the page around it or take the focus", await evaluate("[scrollY, document.activeElement.id]"));
   expect(ours().length === 0, "no errors there", ours());
+
+  await page("Page.navigate", { url: `${origin}/guide/#${encodeURIComponent("QUERY /films")}` });
+  await waitFor(`${heading} === 'Search films'`, "the operation from the address of the guide's page");
+  await evaluate(`${root}.querySelector('[data-operation="GET /films"]').click()`);
+  await waitFor(`location.hash === '#GET%20%2Ffilms' && ${heading} === 'List films'`, "the address of another operation");
+  await evaluate("history.back()");
+  await waitFor(`${heading} === 'Search films'`, "the operation before");
+  await evaluate(`${root}.querySelector('[data-operation=""]').click()`);
+  await waitFor(`location.hash === '' && ${heading} === 'Cinema'`, "the first page");
+  expect(ours().length === 0, "the page of the guide works, with an address for each operation", ours());
 } catch (err) {
   expect(false, "the test ran to the end", String(err));
 } finally {
