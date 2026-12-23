@@ -1,0 +1,167 @@
+openapi: 3.1.0
+info:
+  title: Coffee shop
+  version: 2.0.0
+  description: |
+    Order coffee before you get there.
+
+    ## What is new in version 2
+
+    - A price has a **currency**, and is in cents.
+    - Orders can be cancelled.
+    - `GET /menu` is gone: use `GET /drinks`.
+  contact:
+    name: The people behind the counter
+    url: https://coffee.example.com/help
+    email: api@coffee.example.com
+  license:
+    name: Apache 2.0
+    identifier: Apache-2.0
+servers:
+  - url: https://api.coffee.example.com/v2
+    description: Production
+security:
+  - token: []
+tags:
+  - name: Menu
+    description: What we have today
+  - name: Orders
+    description: Place an order and follow it
+paths:
+  /drinks:
+    get:
+      tags: [Menu]
+      operationId: listDrinks
+      summary: List drinks
+      description: Everything on the menu, with the most popular first
+      parameters:
+        - name: limit
+          in: query
+          description: How many drinks to get
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: The menu
+          content:
+            application/json:
+              schema: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/Drink" } }
+              example:
+                - { id: flat-white, name: Flat white, price: { amount: 380, currency: EUR } }
+        "400": { $ref: "#/components/responses/Problem" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orders:
+    post:
+      tags: [Orders]
+      operationId: placeOrder
+      summary: Place an order
+      description: The drink is ready a few minutes later.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewOrder" }
+            example: { drinkId: flat-white, quantity: 2 }
+      responses:
+        "201":
+          description: We have your order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+              example: { id: o-1001, drinkId: flat-white, quantity: 2, status: received }
+        "409": { $ref: "#/components/responses/Problem" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orders/{orderId}:
+    parameters:
+      - name: orderId
+        in: path
+        required: true
+        description: The order, as you got it when you placed it
+        schema: { type: string, maxLength: 40 }
+        example: o-1001
+    get:
+      tags: [Orders]
+      operationId: getOrder
+      summary: Follow an order
+      description: Its status changes while you are on your way.
+      responses:
+        "200":
+          description: The order as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+              example: { id: o-1001, drinkId: flat-white, quantity: 2, status: ready }
+        "404": { $ref: "#/components/responses/Problem" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [Orders]
+      operationId: cancelOrder
+      summary: Cancel an order
+      description: Until somebody starts to make it
+      responses:
+        "204":
+          description: The order is cancelled
+        "409": { $ref: "#/components/responses/Problem" }
+        default: { $ref: "#/components/responses/Problem" }
+components:
+  securitySchemes:
+    token:
+      type: http
+      scheme: bearer
+      description: The token of your app
+  responses:
+    Problem:
+      description: What went wrong
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: "https://coffee.example.com/problems/sold-out", title: Sold out, status: 409 }
+  schemas:
+    Drink:
+      type: object
+      description: Something on the menu
+      examples:
+        - { id: flat-white, name: Flat white, price: { amount: 380, currency: EUR } }
+      required: [id, name, price]
+      properties:
+        id: { type: string, maxLength: 40, description: Its name in addresses }
+        name: { type: string, maxLength: 100, description: As it is on the menu }
+        price: { $ref: "#/components/schemas/Money" }
+    Money:
+      type: object
+      description: An amount in the smallest unit of its currency
+      examples:
+        - { amount: 380, currency: EUR }
+      required: [amount, currency]
+      properties:
+        amount: { type: integer, minimum: 0, maximum: 100000, description: Such as cents }
+        currency: { type: string, enum: [EUR, GBP, USD], description: Three letters from ISO 4217 }
+    NewOrder:
+      type: object
+      description: What you want
+      examples:
+        - { drinkId: flat-white, quantity: 2 }
+      required: [drinkId, quantity]
+      properties:
+        drinkId: { type: string, maxLength: 40, description: A drink from the menu }
+        quantity: { type: integer, minimum: 1, maximum: 20, description: How many }
+    Order:
+      type: object
+      description: What you ordered, and how far it is
+      examples:
+        - { id: o-1001, drinkId: flat-white, quantity: 2, status: ready }
+      required: [id, drinkId, quantity, status]
+      properties:
+        id: { type: string, maxLength: 40, description: The number of the order }
+        drinkId: { type: string, maxLength: 40, description: The drink }
+        quantity: { type: integer, minimum: 1, maximum: 20, description: How many }
+        status: { type: string, enum: [received, preparing, ready, done, cancelled], description: How far it is }
+    Problem:
+      type: object
+      description: A problem document (RFC 9457)
+      examples:
+        - { type: "https://coffee.example.com/problems/sold-out", title: Sold out, status: 409 }
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri, maxLength: 200, description: "The kind of problem, which never changes" }
+        title: { type: string, maxLength: 200, description: The same in words }
+        status: { type: integer, minimum: 400, maximum: 599, description: The HTTP status }

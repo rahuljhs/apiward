@@ -1,9 +1,10 @@
 /** `<apiward-docs>`: the documentation as a part of any page. Importing this defines the element. */
 import { HostError, type Host } from "@apiward/engine";
 import { reading } from "@apiward/format-openapi/reading";
+import { namesOf, unique } from "./apis.ts";
 import { h } from "./dom.ts";
 import { PAGE, readPage, titleOf, type OwnPage } from "./pages.ts";
-import type { ApiwardDocsElement, ApiwardDocsEventMap, DocsOptions, DocsOwnPage } from "./public.ts";
+import type { ApiwardDocsElement, ApiwardDocsEventMap, DocsApi, DocsOptions, DocsOwnPage } from "./public.ts";
 import { openSession } from "./session.ts";
 import { sourceOf } from "./source.ts";
 import { DocsView } from "./view.ts";
@@ -22,11 +23,26 @@ async function load(uri: string): Promise<string> {
   return res.text();
 }
 
+/** Between spaces or lines, also with commas. */
+const listed = (text: string | null): string[] => (text ?? "").split(/\s+/).map((p) => (p.endsWith(",") ? p.slice(0, -1) : p)).filter((p) => p !== "");
+
+/** A description to load. */
+interface Description {
+  readonly name?: string;
+  readonly src?: string | null;
+  readonly spec?: string | object | undefined;
+}
+
 export class ApiwardDocs extends Base implements ApiwardDocsElement {
-  static readonly observedAttributes = ["src", "operation", "pages", "page", "layout", "theme", "theme-toggle", "try-it"];
+  static readonly observedAttributes = ["src", "apis", "api", "operation", "pages", "page", "layout", "theme", "theme-toggle", "try-it"];
   private view: DocsView | undefined;
   private given: string | object | undefined;
   private own: readonly DocsOwnPage[] | undefined;
+  private several: readonly DocsApi[] | undefined;
+  /** The one that is shown, or on its way. */
+  private shown: string | undefined;
+  /** A reader chose another one, which is on its way. */
+  private choosing = false;
   /** While both attributes for what is open change. */
   private telling = false;
   private button: HTMLButtonElement | undefined;
@@ -35,7 +51,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
 
   connectedCallback(): void {
     // What was set before this script was there hides the setters
-    for (const name of ["src", "spec", "theme", "operation", "pages", "page", "layout", "themeToggle", "tryIt"] as const) {
+    for (const name of ["src", "spec", "apis", "api", "theme", "operation", "pages", "page", "layout", "themeToggle", "tryIt"] as const) {
       if (!Object.hasOwn(this, name)) continue;
       const value: unknown = this[name];
       delete (this as Partial<ApiwardDocs>)[name];
@@ -50,6 +66,9 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     if (name === "theme") return this.showTheme();
     if (name === "layout") return this.view?.arrange(this.layout);
     if (name === "pages") this.own = undefined;
+    if (name === "apis") this.several = undefined;
+    // The first one is there without a name too
+    if (name === "api" && this.chosen?.name === this.shown) return;
     const opens = name === "operation" || name === "page";
     // Only one of them is open: the last one that was set
     if (opens && now !== null) this.tellWhat(name === "page" ? `${PAGE}${now}` : now);
@@ -98,8 +117,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     this.put("operation", value);
   }
   get pages(): readonly DocsOwnPage[] {
-    // Between spaces or lines, also with commas
-    return this.own ?? (this.getAttribute("pages") ?? "").split(/\s+/).map((p) => (p.endsWith(",") ? p.slice(0, -1) : p)).filter((p) => p !== "");
+    return this.own ?? listed(this.getAttribute("pages"));
   }
   set pages(value: readonly DocsOwnPage[] | string | null | undefined) {
     // React and Vue set the property also for what is written like an attribute
@@ -108,6 +126,34 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
       this.put("pages", value);
     } else this.own = value ?? undefined;
     if (this.isConnected) this.reload();
+  }
+  get apis(): readonly DocsApi[] {
+    return this.several ?? listed(this.getAttribute("apis"));
+  }
+  set apis(value: readonly DocsApi[] | string | null | undefined) {
+    if (typeof value === "string") {
+      this.several = undefined;
+      this.put("apis", value);
+    } else this.several = value ?? undefined;
+    if (this.isConnected) this.reload();
+  }
+  get api(): string | null {
+    return this.getAttribute("api");
+  }
+  set api(value: string | null) {
+    this.put("api", value);
+  }
+  /** Each with a name of its own. */
+  private get named(): (Description & { readonly name: string })[] {
+    const all = this.apis.map((a): Description => (typeof a === "string" ? { src: a } : a));
+    const names = namesOf(all.map((a) => a.src ?? ""));
+    const own = unique(all.map((a, i) => a.name ?? names[i] ?? ""));
+    return all.map((a, i) => ({ ...a, name: own[i] ?? "" }));
+  }
+  /** Without `apis`, there is nothing to choose. A name that isn't there any more is the first one. */
+  private get chosen(): (Description & { readonly name: string }) | undefined {
+    const all = this.named;
+    return all.find((a) => a.name === this.api) ?? all[0];
   }
   get page(): string | null {
     return this.getAttribute("page");
@@ -151,12 +197,14 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
 
   private async load(): Promise<void> {
     const turn = ++this.turn;
+    const { chosen } = this;
+    this.shown = chosen?.name;
     const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
     try {
       let view: DocsView | undefined;
       // The description doesn't wait for them
       const pages = this.ownPages((i, page) => (view === undefined || turn !== this.turn ? undefined : view.arrived(i, page)));
-      const { host, entry } = this.files();
+      const { host, entry } = this.files(chosen ?? { src: this.src, spec: this.given });
       // First on its own: the reason why it can't be loaded would be lost otherwise
       const text = await host.readText(entry);
       const graph = await reading.assemble(entry, { readText: async (uri) => (uri === entry ? text : host.readText(uri)) });
@@ -166,15 +214,23 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
       const session = openSession([{ id: "api", pack: reading, graph }], (uri) => uri);
       const problem = session.apis[0]?.problem;
       if (problem !== undefined) throw new Error(problem);
-      const open = this.wanted;
       view = this.fresh(root, session, pages);
       await view.refresh();
+      if (turn !== this.turn) return;
+      const { wanted } = this;
+      const open = chosen === undefined ? wanted : view.same(wanted);
       if (open !== undefined) await view.open(open, undefined, false);
       if (turn !== this.turn) return;
+      if (this.choosing) {
+        this.choosing = false;
+        this.tellWhat(view.operation);
+        this.tellOpened();
+      }
       const overview = session.docs()[0]?.overview;
-      this.tell("apiward-ready", { title: overview?.title ?? "", operations: overview?.operations.map((o) => `${o.method} ${o.path}`) ?? [] });
+      this.tell("apiward-ready", { title: overview?.title ?? "", operations: overview?.operations.map((o) => `${o.method} ${o.path}`) ?? [], api: chosen?.name ?? null });
     } catch (err) {
       if (turn !== this.turn) return;
+      this.choosing = false;
       const message = err instanceof Error ? err.message : String(err);
       this.fresh(root, openSession([], (uri) => uri)).fail(`The API description can't be shown: ${message}`);
       this.tell("apiward-error", { message });
@@ -225,20 +281,38 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
   }
 
   private fresh(root: ShadowRoot, session: ReturnType<typeof openSession>, pages: OwnPage[] = []): DocsView {
+    const { named, chosen } = this;
+    const choosing = root.activeElement?.matches(".apis") === true;
     root.replaceChildren();
     this.view = new DocsView(root, sourceOf(session), {
       withoutTry: !this.tryIt,
       layout: this.layout,
       ...(this.themeToggle ? { corner: this.toggle } : {}),
       pages,
+      ...(chosen !== undefined ? {
+        choices: {
+          names: named.map((a) => a.name),
+          chosen: chosen.name,
+          choose: (name: string) => {
+            this.choosing = true;
+            this.put("api", name);
+          },
+        },
+      } : {}),
       opened: (open) => {
         this.tellWhat(open);
-        this.tell("apiward-operation", { operation: this.operation, page: this.page });
+        this.tellOpened();
       },
     });
+    // It is a new list, and people can be going through it with the keyboard
+    if (choosing) root.querySelector<HTMLElement>(".apis")?.focus();
     // Not before: the styles that make it light or dark are there now
     this.showTheme();
     return this.view;
+  }
+
+  private tellOpened(): void {
+    this.tell("apiward-operation", { operation: this.operation, page: this.page, api: this.shown ?? null });
   }
 
   /** The ones that are here, and later the others. One that can't be loaded says so when it is opened. */
@@ -269,8 +343,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     return pages;
   }
 
-  private files(): { readonly host: Host; readonly entry: string } {
-    const { given, src } = this;
+  private files({ src, spec: given }: Description): { readonly host: Host; readonly entry: string } {
     if (given !== undefined) {
       const text = typeof given === "string" ? given : JSON.stringify(given);
       const entry = `${HERE}.${/^[\s\uFEFF]*[{[]/.test(text) ? "json" : "yaml"}`;
@@ -284,7 +357,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
         },
       };
     }
-    if (src === null || src === "") throw new Error("set src to its address, or spec to its text.");
+    if (src === undefined || src === null || src === "") throw new Error("set src to its address, or spec to its text.");
     const entry = new URL(src, document.baseURI).href;
     return {
       entry,
@@ -312,6 +385,8 @@ export function renderDocs(target: Element, options: DocsOptions): ApiwardDocsEl
   if (options.page !== undefined) docs.page = options.page;
   if (options.operation !== undefined) docs.operation = options.operation;
   if (options.spec !== undefined) docs.spec = options.spec;
+  if (options.api !== undefined) docs.api = options.api;
+  if (options.apis !== undefined) docs.apis = options.apis;
   if (options.src !== undefined) docs.src = options.src;
   target.replaceChildren(docs);
   return docs;

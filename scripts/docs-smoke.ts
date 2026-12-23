@@ -44,6 +44,7 @@ PAGES["/own/"] = `<!doctype html><html><body><apiward-docs src="/coffee-3.1.yaml
   gone.md" page="errors.md"></apiward-docs><script type="module" src="/apiward-docs.js"></script></body></html>`;
 PAGES["/own/start.md"] = `# Getting started\n\nSee [what fails](errors.md#retry-later) or [order](#POST%20/orders), <img src=x onerror=alert(1)>.\n\n![A cup](cup.svg)\n`;
 PAGES["/own/errors.md"] = `---\ntitle: When it fails\n---\n${"Text\n\n".repeat(80)}## Retry later\n\nWait.\n`;
+PAGES["/versions/"] = `<!doctype html><html><body><apiward-docs apis="/versions/coffee-shop/v2/openapi.yaml, /versions/coffee-shop/v1/openapi.yaml /gone.yaml" pages="/own/start.md"></apiward-docs><script type="module" src="/apiward-docs.js"></script></body></html>`;
 PAGES["/early/"] = `<!doctype html><html><body><apiward-docs src="/coffee-3.1.yaml" operation="GET /drinks"></apiward-docs><script>document.querySelector("apiward-docs").operation = "GET /loyalty"</script><script type="module" src="/apiward-docs.js"></script></body></html>`;
 PAGES["/own/cup.svg"] = `<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>`;
 PAGES["/guide/"] = guide.replace('src="openapi.yaml"', 'src="/cinema-3.2.yaml"');
@@ -88,7 +89,7 @@ renderDocs(document.body, { theme: "blue" });
 
 const root = "document.querySelector('apiward-docs').shadowRoot";
 const heading = `${root}.querySelector('h1')?.textContent`;
-const ours = () => errors.filter((e) => !e.includes("gone.md") && !e.includes("favicon"));
+const ours = () => errors.filter((e) => !/gone\.(?:md|yaml)/.test(e) && !e.includes("favicon"));
 
 try {
   await page("Page.navigate", { url: `${origin}/tag` });
@@ -114,7 +115,7 @@ try {
   }
   expect(true, "opens a schema that contains itself, level by level");
   expect(await evaluate<boolean>(`window.hacked === undefined && ${root}.querySelectorAll('img, script, svg, a[href^="javascript"]').length === 0`), "runs and loads nothing that is in a description");
-  expect((await evaluate<string>("JSON.stringify(events.at(-1))")) === '["apiward-operation",{"operation":"GET /a","page":null}]' && (await evaluate<string>("docs.operation")) === "GET /a", "tells the page what was opened");
+  expect((await evaluate<string>("JSON.stringify(events.at(-1))")) === '["apiward-operation",{"operation":"GET /a","page":null,"api":null}]' && (await evaluate<string>("docs.operation")) === "GET /a", "tells the page what was opened");
   const look = await evaluate<{ size: string; color: string; fits: boolean; dark: string; aside: boolean }>(`({ size: getComputedStyle(${root}.querySelector('h1')).fontSize, color: getComputedStyle(${root}.querySelector('h1')).color, fits: ${root}.querySelector('.docs').getBoundingClientRect().width <= 500 && ${root}.querySelector('.article').scrollWidth <= 500, dark: getComputedStyle(docs).backgroundColor, aside: ${root}.querySelector('.aside').hidden })`);
   expect(look.size === "20px" && look.color !== "rgb(1, 2, 3)", "the page's styles stay outside", look);
   expect(look.fits, "fits into a part of a page", look);
@@ -139,6 +140,34 @@ try {
   await evaluate(`${root}.querySelector('[data-operation="POST /orders"]').click()`);
   await waitFor(`${heading} === 'Place an order' && ${root}.querySelector('.mock-line')?.textContent.includes('201')`, "the mock's answer there");
   expect(ours().length === 0, "the page to try first works, with the mock", ours());
+
+  // Versions: one at a time, on the same operation
+  await page("Page.navigate", { url: `${origin}/versions/` });
+  await waitFor(`${heading} === 'Coffee shop' && ${root}.querySelector('.article').textContent.includes('2.0.0')`, "the first version");
+  const picker = `${root}.querySelector('.apis')`;
+  expect((await evaluate(`[...${picker}.options].map(o => o.value).join()`)) === "versions/coffee-shop/v2/openapi,versions/coffee-shop/v1/openapi,gone", "lists the versions", await evaluate(`[...${picker}.options].map(o => o.value).join()`));
+  expect((await evaluate("performance.getEntriesByType('resource').filter(r => /v1|gone/.test(r.name)).length")) === 0, "loads only the version that is shown");
+  await evaluate("window.opened = []; addEventListener('apiward-operation', (e) => opened.push([e.detail.api, e.detail.operation, e.detail.page].join('|'))); (d => { d.apis = [{ src: '/versions/coffee-shop/v2/openapi.yaml', name: 'v2' }, { src: '/versions/coffee-shop/v1/openapi.yaml', name: 'v1' }, { src: '/gone.yaml', name: 'v0' }, { spec: { openapi: '3.1.0', info: { title: 'Next', version: '3' }, paths: {} }, name: 'v3' }]; })(document.querySelector('apiward-docs'))");
+  await waitFor(`${picker}.value === 'v2'`, "names of its own");
+  const choose = (name: string) => evaluate(`(s => { s.focus(); s.value = ${JSON.stringify(name)}; s.dispatchEvent(new Event('change')); })(${picker})`);
+  await evaluate(`${root}.querySelector('[data-operation="GET /drinks"]').click()`);
+  await waitFor(`${heading} === 'List drinks'`, "an operation of version 2");
+  await choose("v1");
+  await waitFor(`${picker}.value === 'v1' && ${heading} === 'List drinks' && ${root}.querySelector('[data-operation="GET /menu"]') && opened.length === 2`, "the same operation of version 1");
+  expect((await evaluate("opened.join()")) === "v2|GET /drinks|,v1|GET /drinks|" && (await evaluate<boolean>(`${root}.activeElement === ${picker}`)), "stays on the operation in another version, and says so", await evaluate("opened"));
+  await evaluate(`${root}.querySelector('[data-operation="GET /menu"]').click()`);
+  await waitFor(`${heading} === 'Get the menu'`, "what is only in version 1");
+  await choose("v2");
+  await waitFor(`${picker}.value === 'v2' && ${heading} === 'Coffee shop' && document.querySelector('apiward-docs').operation === null`, "the overview, without that operation");
+  await choose("v0");
+  await waitFor(`${root}.querySelector('[role=alert]')?.textContent.includes('404') && !${picker}.hidden && ${picker}.value === 'v0'`, "why a version isn't there");
+  await choose("v3");
+  await waitFor(`${heading} === 'Next'`, "a version that is given as an object");
+  await evaluate("document.querySelector('apiward-docs').page = '/own/start.md'");
+  await waitFor(`${heading} === 'Getting started'`, "a page of the team");
+  await evaluate("(d => { d.api = 'v1'; })(document.querySelector('apiward-docs'))");
+  await waitFor(`${picker}.value === 'v1' && ${heading} === 'Getting started'`, "the same page in another version");
+  expect(true, "a version that fails doesn't take the others away, and pages stay open");
 
   await page("Page.navigate", { url: `${origin}/own/` });
   await waitFor(`${heading} === 'When it fails'`, "the page of the team that is asked for");

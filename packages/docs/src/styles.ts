@@ -105,8 +105,9 @@ h1:focus-visible { outline: none; }
 .nav-top { padding: 12px; display: grid; gap: 8px; }
 .nav-top strong { overflow-wrap: anywhere; }
 .nav-title { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; }
-.nav-title .select { min-width: 0; }
-.nav-title > strong, .nav-title > .select { margin-right: auto; }
+.nav-top > .select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.nav-top > .select[hidden] { display: none; }
+.nav-title > strong { margin-right: auto; }
 .nav-title > .theme { flex: none; align-self: center; box-sizing: border-box; display: grid; place-items: center; width: 28px; height: 20px; padding: 0; border-radius: 99px; line-height: 1; }
 .nav-title > .layouts { margin: 0; align-items: center; flex: none; flex-wrap: nowrap; }
 .layouts.codes button { box-sizing: border-box; height: 20px; font: 600 11px/1 var(--font); padding: 0 8px; }

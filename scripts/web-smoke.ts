@@ -152,13 +152,11 @@ try {
     await press("In one");
     await waitFor(`${heading} === 'In one'`, "the operation of the first");
     await evaluate(`(() => { const s = ${docs}.querySelector('.nav select'); s.selectedIndex = 1; s.dispatchEvent(new Event('change')); })()`);
-    await waitFor(`${heading} === 'two'`, "the second API");
-    await press("In two");
-    await waitFor(`${heading} === 'In two'`, "the operation of the second");
+    await waitFor(`${heading} === 'In two'`, "the same operation of the second");
     await evaluate("(() => { navigator.clipboard.writeText = async (t) => { window.copied = t; }; document.getElementById('share').click(); })()");
     await waitFor("window.copied", "the link");
     const both = await evaluate<string>("window.copied");
-    await evaluate("history.go(-2)");
+    await evaluate("history.go(-1)");
     await waitFor(`${heading} === 'In one'`, "the first API again");
     expect(true, "Back goes to the operation of the other API");
     // Something is opened while other files are on their way
@@ -292,15 +290,20 @@ paths:
   await waitFor(`${D}.querySelector('[role=alert]')`, "why there are no docs");
   // Well-made examples, also from there
   const title = `${D}.querySelector('h1')?.textContent`;
-  for (const [name, heading] of [["trains", "Train tickets"], ["coffee", "Coffee shop"]]) {
+  for (const [name, heading] of [["trains", "Train tickets"], ["versions", "Coffee shop"], ["coffee", "Coffee shop"]]) {
     await evaluate(`${D}.querySelector('[data-example=${name}]').click()`);
     await waitFor(`${title} === '${heading}' && ${D}.querySelector('[data-example=${name}]').getAttribute('aria-pressed') === 'true'`, heading as string);
+    if (name === "versions") {
+      const versions = await evaluate<string>(`[...${D}.querySelectorAll('.apis option')].map((o) => o.value).join()`);
+      expect(versions === "v1,v2", "a sample with two versions", versions);
+    }
   }
+  expect(await evaluate<boolean>(`${D}.querySelector('.apis').hidden`), "nothing to choose with one description");
   await pick("POST /orders");
   expect((await evaluate<string>(answer)) === "201" && (await evaluate<string>("location.search")) === "?sample=coffee&view=docs&op=POST+/orders", "the docs have examples to play with", await evaluate<string>("location.search"));
   await shot("1-docs-coffee");
   // Back, to the other example and to files that are nowhere else
-  await evaluate("history.go(-2)");
+  await evaluate("history.go(-3)");
   await waitFor(`${title} === 'Train tickets' && location.search.startsWith('?sample=trains')`, "the example before");
   await evaluate("history.back()");
   await waitFor(`${D}.querySelector('[role=alert]') && document.getElementById('text').value === 'openapi: ['`, "the text before the examples");

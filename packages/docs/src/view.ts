@@ -1,6 +1,7 @@
 /** Three panels: the operations, what one of them does, and a form to try it (ADR 0010). */
 import type { DocsEntry, DocsMedia, DocsOperation, DocsOverview, DocsParameter, DocsSchema } from "@apiward/engine";
 import type { CollectionKind } from "./collection.ts";
+import { sameOperation } from "./apis.ts";
 import { h } from "./dom.ts";
 import { parseMarkdown, safeLink, type Block, type Inline } from "./markdown.ts";
 import { PAGE, plain, slugOf, type OwnPage } from "./pages.ts";
@@ -20,6 +21,8 @@ export interface DocsPage extends Pick<Page, "show" | "fixes" | "command"> {
   readonly withoutTry?: boolean;
   /** Pages of the team, below the overview. Their names start with `PAGE` where an operation is opened. */
   readonly pages?: readonly OwnPage[];
+  /** Descriptions to choose from, of which only one is loaded. */
+  readonly choices?: { readonly names: readonly string[]; readonly chosen: string; choose(name: string): void };
   /** Something next to the title. */
   readonly corner?: Node;
   /** Something of the page, below the search. */
@@ -62,7 +65,7 @@ export class DocsView {
   private readonly menu = h("button", { class: "btn small", type: "button", "aria-expanded": "false", "aria-controls": "nav" }, "☰ Operations");
   private readonly where = h("span", { class: "muted" });
   private readonly toForm = h("button", { class: "btn small", type: "button" }, "Try it");
-  private readonly which = h("select", { class: "select", "aria-label": "API" });
+  private readonly which = h("select", { class: "select apis", "aria-label": "API", hidden: "" });
   private readonly title = h("strong", {});
   private readonly search = h("input", { type: "search", placeholder: "Find an operation", "aria-label": "Find an operation" });
   private readonly list = h("div", { class: "nav-list" });
@@ -129,7 +132,7 @@ export class DocsView {
     );
     this.frame.append(
       h("div", { class: "menu" }, this.menu, this.where, this.toForm),
-      h("nav", { class: "nav", id: "nav", "aria-label": "Operations" }, h("div", { class: "nav-top" }, h("div", { class: "nav-title" }, this.which, this.title, page.withoutTry !== true && h("div", { class: "codes layouts", role: "group", "aria-label": "Layout" }, ...this.layouts), page.corner ?? false), this.search, page.extra ?? false), this.list, this.foot),
+      h("nav", { class: "nav", id: "nav", "aria-label": "Operations" }, h("div", { class: "nav-top" }, h("div", { class: "nav-title" }, this.title, page.withoutTry !== true && h("div", { class: "codes layouts", role: "group", "aria-label": "Layout" }, ...this.layouts), page.corner ?? false), this.which, this.search, page.extra ?? false), this.list, this.foot),
       this.sheet,
     );
     root.append(this.frame);
@@ -151,7 +154,12 @@ export class DocsView {
       this.aside.scrollIntoView();
     });
     this.search.addEventListener("input", () => this.renderList());
-    this.which.addEventListener("change", () => void this.open(undefined, this.which.value));
+    if (page.choices !== undefined) this.choices(page.choices.names, page.choices.chosen);
+    this.which.addEventListener("change", () => {
+      const { value } = this.which;
+      if (page.choices !== undefined) page.choices.choose(value);
+      else void this.open(this.same(this.current, value), value);
+    });
     this.frame.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && this.frame.classList.contains("open")) (this.toggle(false), this.menu.focus());
     });
@@ -170,9 +178,20 @@ export class DocsView {
       return;
     }
     if (!this.apis.some((a) => a.id === this.api)) this.api = this.apis[0]?.id ?? "";
-    this.which.hidden = this.apis.length < 2;
-    this.which.replaceChildren(...this.apis.map((a) => h("option", { value: a.id }, a.id)));
+    if (this.page.choices === undefined) this.choices(this.apis.map((a) => a.id), this.api);
     await this.render(moved);
+  }
+
+  private choices(names: readonly string[], chosen: string): void {
+    this.which.hidden = names.length < 2;
+    this.which.replaceChildren(...names.map((name) => h("option", { value: name }, name)));
+    this.which.value = chosen;
+  }
+
+  /** What is open, in another description: the same page, or the same operation if it is there. */
+  same(open: string | undefined, api = this.api): string | undefined {
+    if (open === undefined || this.own.some((p) => `${PAGE}${p.name}` === open)) return open;
+    return sameOperation(this.apis.find((a) => a.id === api)?.overview?.operations ?? [], open);
   }
 
   /** Something else was loaded. */
@@ -352,11 +371,10 @@ export class DocsView {
   private async render(moved: boolean, newList = true, focus = false): Promise<void> {
     const { overview } = this;
     if (overview === undefined) return this.fail(this.apis.find((a) => a.id === this.api)?.problem ?? this.page.nothing ?? "There is no OpenAPI description to show.");
-    this.which.value = this.api;
+    if (this.page.choices === undefined) this.which.value = this.api;
     if (moved) this.saved.textContent = "";
     this.foot.hidden = !overview.operations.some((o) => !o.webhook);
     this.title.textContent = overview.title;
-    this.title.hidden = this.apis.length > 1;
     const index = this.current === undefined ? -1 : overview.operations.findIndex((o) => nameOf(o) === this.current);
     const own = index === -1 ? this.own.find((p) => `${PAGE}${p.name}` === this.current) : undefined;
     if (index === -1 && own === undefined) this.current = undefined;

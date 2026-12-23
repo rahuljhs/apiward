@@ -6,6 +6,7 @@ import { literal } from "../../../scripts/build-docs.ts";
 import { answerWith, type Turn } from "../src/data.ts";
 import { readPage, slugOf } from "../src/pages.ts";
 import { curlOf, openSession, parseInline, parseMarkdown, safeLink } from "../src/index.ts";
+import { namesOf, sameOperation } from "../src/apis.ts";
 
 describe("Markdown of descriptions", () => {
   it("reads what descriptions use", () => {
@@ -295,5 +296,26 @@ describe("collections for other tools (packages/docs/src/collection.ts)", () => 
       paths: { "/a/{{token}}": { post: { responses, servers: [{ url: "https://b.test/{{x}}" }], parameters: [{ name: "{{q}}", in: "query", required: true, schema: { type: "string" }, example: bad }, { name: "X-{{h}}", in: "header", required: true, schema: { type: "string" }, example: bad }], requestBody: { content: { "application/json": { example: { a: bad } } } } } } },
     });
     for (const file of [postman, bruno]) assert.deepEqual([...new Set(JSON.stringify(file).match(/\{\{.{0,9}/g))], ["{{baseUrl_2"]);
+  });
+});
+
+describe("several descriptions (packages/docs/src/apis.ts)", () => {
+  it("names them by what is different", () => {
+    for (const [addresses, names] of [
+      [["v2/openapi.yaml", "v1/openapi.yaml"], ["v2", "v1"]],
+      [["/specs/orders.yaml", "/specs/payments.json"], ["orders", "payments"]],
+      [["https://a.test/api/v1/x.yaml?y=1/2", "https://a.test/api/v2/x.yaml"], ["v1", "v2"]],
+      [["coffee.yaml", "old/coffee.yaml"], ["coffee", "old/coffee"]],
+      [["./openapi.yaml"], ["openapi"]],
+      [["/api?version=1", "/api?version=2"], ["/api?version=1", "/api?version=2"]],
+      [["a.yaml", "a.yaml"], ["a.yaml", "a.yaml (2)"]],
+      [["", ""], ["", " (2)"]],
+      [[], []],
+    ] as const) assert.deepEqual(namesOf(addresses), names);
+  });
+
+  it("finds an operation in another version", () => {
+    const operations = [["GET", "/v2/pets/{petId}"], ["GET", "/v2/pets"], ["POST", "/orders"]].map(([method = "", path = ""]) => ({ method, path }));
+    for (const [name, found] of [["GET /v1/pets/{id}", "GET /v2/pets/{petId}"], ["GET /pets", "GET /v2/pets"], ["POST /orders", "POST /orders"], ["DELETE /v1/pets", undefined], ["GET /video/pets", undefined]] as const) assert.equal(sameOperation(operations, name), found);
   });
 });
