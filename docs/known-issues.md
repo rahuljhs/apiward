@@ -9,6 +9,9 @@ the fix probably goes.
 
 ## Open
 
+- **A file that only a `$dynamicRef` names isn't read (OpenAPI 3.1).** `apiward check` says
+  nothing about it, also not when it doesn't exist; `apiward diff` says that it wasn't compared.
+  Fix: the walk in `engine.ts` has to follow `$dynamicRef` too, then `collectRefs` can read the file
 - **`apiward diff` doesn't compare the responses of webhooks and callbacks (OpenAPI).**
   Only the payload is compared. When an API that accepted `200` or `202` from
   subscribers now wants `204`, nothing is reported. Found on 2026-12-23 while

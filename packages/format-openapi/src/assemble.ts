@@ -159,7 +159,7 @@ function selfUri(doc: Document): string | undefined {
   return isString($self) ? refDocumentUri(doc.uri, $self.value) : undefined;
 }
 
-/** Every `$ref` and `$dynamicRef` string anywhere in a tree (generic scan, no type knowledge), and security schemes named by URI (OAS 3.2). */
+/** Every `$ref` string anywhere in a tree (generic scan, no type knowledge), and security schemes named by URI (OAS 3.2). */
 function collectRefs(root: Node): { readonly ref: string; readonly inExtension: boolean }[] {
   const refs: { ref: string; inExtension: boolean }[] = [];
   const stack: { node: Node; inExtension: boolean }[] = [{ node: root, inExtension: false }];
@@ -167,7 +167,7 @@ function collectRefs(root: Node): { readonly ref: string; readonly inExtension: 
     const { node, inExtension } = stack.pop() as (typeof stack)[number];
     if (node.kind === "object") {
       for (const e of node.entries) {
-        if ((e.key === "$ref" || e.key === "$dynamicRef") && e.value.kind === "scalar" && typeof e.value.value === "string") refs.push({ ref: e.value.value, inExtension });
+        if (e.key === "$ref" && e.value.kind === "scalar" && typeof e.value.value === "string") refs.push({ ref: e.value.value, inExtension });
         else stack.push({ node: e.value, inExtension: inExtension || e.key.startsWith("x-") });
         if (e.key === "security" && e.value.kind === "array") {
           for (const r of e.value.items) if (r.kind === "object") refs.push(...r.entries.map((x) => x.key).filter((k) => k.includes("/")).map((ref) => ({ ref, inExtension })));

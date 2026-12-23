@@ -65,14 +65,16 @@ export function refOf(node: Node | undefined): string | undefined {
 }
 
 /** The `$ref` of `loc` if it leads nowhere, or to a remote file that wasn't loaded. What is behind it can't be compared. */
-export function lostRef(graph: ApiGraph, loc: Located): { loc: Located; detail: string } | undefined {
+export function lostRef(graph: ApiGraph, loc: Located): { loc: Located; detail: string; unread?: boolean } | undefined {
   const ref = refOf(loc.node);
   const key = ref !== undefined && graph.resolve(loc.doc, ref) === undefined ? "$ref" : dynamicOf(graph, loc)?.targets.length === 0 ? "$dynamicRef" : undefined;
   if (key === undefined) return undefined;
   const node = get(loc.node, key) as Node;
   const text = String(toValue(node));
   const remote = isUnchecked(graph, loc.doc, splitRef(text).uriPart);
-  return { loc: child(loc, [key], node), detail: `can't be compared: its ${key} "${text}" ${remote ? "is remote and wasn't loaded" : "doesn't lead anywhere"}` };
+  // Files that only a `$dynamicRef` names aren't read
+  const unread = key === "$dynamicRef" && isOpenApiGraph(graph) && graph.documentFor(loc.doc, splitRef(text).uriPart) === undefined;
+  return { loc: child(loc, [key], node), unread, detail: `can't be compared: its ${key} "${text}" ${remote ? "is remote and wasn't loaded" : "doesn't lead anywhere"}` };
 }
 
 interface Dynamic {
@@ -95,9 +97,10 @@ function dynamicOf(graph: ApiGraph, loc: Located): Dynamic | undefined {
   state.dynamic = true;
   const other = state.other !== undefined && isOpenApiGraph(state.other) ? state.other.dynamicAnchors(name) : undefined;
   const several = anchors.length > 1 || (other !== undefined && other.length > 1);
-  if (anchors.length > 0) return { key: name, targets: anchors, several };
-  // To a pointer or an `$anchor` it is the same as `$ref`
   const target = graph.resolve(loc.doc, ref.value);
+  // To a pointer or an `$anchor` it is the same as `$ref`
+  const dynamic = target === undefined ? splitRef(ref.value).uriPart === "" : toValue(get(target.node, "$dynamicAnchor") ?? target.node) === name;
+  if (dynamic && anchors.length > 0) return { key: name, targets: anchors, several };
   return { key: `${loc.doc.uri} ${ref.value}`, targets: target === undefined ? [] : [target], several };
 }
 
@@ -863,11 +866,12 @@ export class SchemaDiffer {
     const av = viewOf(this.after, a);
     if ((bv.lost === undefined) !== (av.lost === undefined)) {
       // Comparing would report everything behind the reference as removed, or as new once it is repaired
-      if (av.lost !== undefined) local.push({ kind: "reference-lost", path: [], detail: av.lost.detail, before: b, after: av.lost.loc });
+      if (av.lost?.unread === true) result.lost = { before: b, after: av.lost.loc };
+      else if (av.lost !== undefined) local.push({ kind: "reference-lost", path: [], detail: av.lost.detail, before: b, after: av.lost.loc });
       return;
     }
     if (bv.lost !== undefined && av.lost !== undefined) result.lost = { before: bv.lost.loc, after: av.lost.loc };
-    this.compareViews(bv, av, b, a, dir, local, children, inside);
+    this.compareViews(bv, av, b, a, dir, result);
   }
 
   /** Declared types; for an untyped oneOf/anyOf, the union of its variants' types. */
@@ -990,27 +994,54 @@ export class SchemaDiffer {
     return [...edges, ...rest.map((x, i) => ({ prefix, b: x, a: left[i] as Located }))];
   }
 
-  private readonly pairsOfPlaces = new Map<string, readonly Edge[]>();
+  private readonly pairsOfPlaces = new Map<string, { readonly pairs: readonly Edge[]; readonly other: boolean }>();
 
-  /** The places that two `$dynamicRef`s can lead to: by where they are. If all of them moved, in order. */
-  private placePairs(before: readonly Dynamic[], after: readonly Dynamic[]): readonly Edge[] {
-    const key = JSON.stringify([before, after].map((all) => all.map((d) => d.key)));
+  /** The places that two `$dynamicRef`s can lead to: by where they are. If all of them moved, in order.
+   * With `other`, some are gone and others are new, and nothing says whether one became the other. */
+  private placePairs(before: readonly Dynamic[], after: readonly Dynamic[], dir: Dir): { readonly pairs: readonly Edge[]; readonly other: boolean } {
+    const key = JSON.stringify([dir, ...[before, after].map((all) => all.map((d) => d.key))]);
     let known = this.pairsOfPlaces.get(key);
     if (known === undefined) {
-      const place = (l: Located) => `${l.doc.uri.split("/").pop()}#${encodePointer(l.pointer)}`;
-      const { matched, removed, added } = matchBy(before.flatMap((d) => d.targets), after.flatMap((d) => d.targets), place);
+      const place = (graph: ApiGraph) => {
+        const entry = graph.entry?.uri ?? "";
+        const folder = entry.slice(0, entry.lastIndexOf("/") + 1);
+        return (l: Located) => ({ l, at: `${l.doc.uri === entry ? "" : l.doc.uri.startsWith(folder) ? l.doc.uri.slice(folder.length) : l.doc.uri}#${encodePointer(l.pointer)}` });
+      };
+      const found = matchBy(before.flatMap((d) => d.targets).map(place(this.before)), after.flatMap((d) => d.targets).map(place(this.after)), (x) => x.at);
+      const matched = found.matched.map(([x, y]): [Located, Located] => [x.l, y.l]);
+      const [removed, added] = [found.removed.map((x) => x.l), found.added.map((x) => x.l)];
       const moved = (matched.length > 0 ? [] : removed.slice(0, added.length)).map((x, i): [Located, Located] => [x, added[i] as Located]);
-      this.pairsOfPlaces.set(key, (known = [...matched, ...moved].map(([b, a]) => ({ prefix: [], b, a }))));
+      this.pairsOfPlaces.set(key, (known = {
+        pairs: [...matched, ...moved].map(([b, a]) => ({ prefix: [], b, a })),
+        other: matched.length > 0 && removed.length > 0 && added.some((y) => !removed.some((x) => !this.hasChanges(x, y, dir))),
+      }));
     }
     return known;
   }
 
-  private compareViews(bv: View, av: View, b: Located, a: Located, dir: Dir, out: SchemaChange[], children: Edge[], inside: Edge[]): void {
+  private compareViews(bv: View, av: View, b: Located, a: Located, dir: Dir, result: PairResult): void {
+    const { local: out, children, inside } = result;
     /** `key` is the keyword that the change is in: the `allOf` member that sets it is the place to look. */
     const add = (kind: string, detail: string, key?: string) => {
       const at = (v: View, whole: Located, key: string | undefined) => (key === undefined ? undefined : changedLayer(v, v === bv ? av : bv, key)) ?? whole;
       out.push({ kind, path: [], detail, before: at(bv, b, key), after: at(av, a, key) });
     };
+
+    // A schema that became one of several places, or the other way round: each has to fit
+    const placed = (v: View, graph: ApiGraph) => {
+      const [only] = v.layers;
+      const plain = v.layers.length === 1 && only?.node.kind === "object" && only.node.entries.every((e) => e.key === "$dynamicRef" || ANNOTATION_KEYS.has(e.key));
+      const found = plain ? dynamicOf(graph, only as Located) : undefined;
+      return found?.several === true ? found.targets : undefined;
+    };
+    const [from, to] = [placed(bv, this.before), placed(av, this.after)];
+    if ((from === undefined) !== (to === undefined) && !(from === undefined ? bv : av).setting.has("$dynamicRef")) {
+      for (const x of from ?? to ?? []) {
+        this.step(DYNAMIC_STEP);
+        children.push(from !== undefined ? { prefix: [], b: x, a } : { prefix: [], b, a: x });
+      }
+      return;
+    }
 
     // Wrapping a schema in oneOf/anyOf (or unwrapping it) is a variant change, not a rewrite
     if (this.wrapping(bv, av, b, a, dir, out, children)) return;
@@ -1272,7 +1303,11 @@ export class SchemaDiffer {
     const places = (v: View, graph: ApiGraph) => (v.setting.has("$dynamicRef") ? v.layers.flatMap((l) => dynamicOf(graph, l) ?? []).filter((d) => d.several) : []);
     const [was, is] = [places(bv, this.before), places(av, this.after)];
     if (was.length > 0 && is.length > 0) {
-      const pairs = this.placePairs(was, is);
+      const { pairs, other } = this.placePairs(was, is, dir);
+      if (other) {
+        const at = (v: View, whole: Located) => { const x = first(v, "$dynamicRef"); return x?.loc ?? whole; };
+        result.lost ??= { before: at(bv, b), after: at(av, a) };
+      }
       this.step(pairs.length * DYNAMIC_STEP);
       for (const pair of pairs) children.push(pair); // there can be too many for one call
     }

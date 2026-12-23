@@ -84,7 +84,7 @@ export const OPENAPI_CHANGE_KINDS: readonly ChangeKind[] = [
 
   // Schemas (direction-dependent)
   k("reference-lost", "breaking", "A `$ref` no longer leads anywhere", "Nothing describes this part of the API any more, so changes in it can't be found."),
-  k("reference-unresolved", "risky", "A `$ref` can't be followed in either version", "What is behind it wasn't compared, so changes there would be missed."),
+  k("reference-unresolved", "risky", "A reference can't be followed", "What is behind it wasn't compared, so changes there would be missed."),
   k("type-changed", "breaking", "A schema's type changed", "Values of the old type are no longer valid, and clients receive a different type."),
   k("type-narrowed", IN_BREAKS, "A schema accepts fewer types", "Requests may send a type that's no longer accepted; responses only get stricter."),
   k("type-widened", OUT_BREAKS, "A schema allows more types", "Responses may now contain a type clients don't handle; requests only get more lenient."),
