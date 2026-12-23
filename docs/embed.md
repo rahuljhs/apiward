@@ -4,6 +4,8 @@ Apiward shows an API as documentation in three panels: the operations, what one 
 
 To see it with your API first, open a description in the [playground](https://rahuljhs.github.io/apiward/?sample=coffee&view=docs) and choose **Docs**, or play with the examples there. **Share link** gives a link to the operation that is open.
 
+For a finished page, see the [live example](https://rahuljhs.github.io/apiward-demo/). It is [one HTML file](https://github.com/rahuljhs/apiward-demo/blob/main/index.html), with two versions and a guide, and is published [when the checks pass](https://github.com/rahuljhs/apiward-demo/blob/main/.github/workflows/docs.yml).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/docs-dark.png">
   <img src="images/docs-light.png" alt="The documentation of an API: its operations on the left, the body and the responses of one in the middle, and on the right a form with the mock's answer">
