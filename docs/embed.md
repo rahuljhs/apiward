@@ -168,13 +168,22 @@ HTML in Markdown appears as text. List only pages that you trust, because their 
 Readers choose above the list how an operation is shown:
 
 - **Docs**: the documentation, with a form next to it.
-- **Client**: the request on top, its parameters, authorization, headers and body behind tabs, and the answer below, as many know it from API clients. The documentation is the first tab.
+- **Client**: the request on top, its parameters, authorization, headers and body behind tabs, and the answer below, as many know it from API clients. The documentation and the `curl` command for the real API are tabs too. The line between the request and the answer can be dragged; a double-click brings back the height that fits.
 
 What was typed stays when they switch, and their browser remembers the choice for your site. To start with the second one:
 
 ```html
 <apiward-docs src="openapi.yaml" layout="client"></apiward-docs>
 ```
+
+## A collection for Postman or Bruno
+
+Below the list, **Export for** saves all operations as a file that [Postman](https://www.postman.com/) or [Bruno](https://www.usebruno.com/) can import. It is made in the browser.
+
+- The groups are folders, and each request has the examples of the description filled in. Parameters that aren't required are there, but switched off.
+- The address is in the variable `baseUrl`. In Bruno, each server is an environment.
+- Credentials aren't in the file. Fill in the variables that it has for them, such as `token`, `username` and `password`.
+- Files that a request sends have to be chosen in the tool.
 
 ## Where the overview comes from
 
