@@ -32,6 +32,11 @@ for (const name of ["apiward-ready", "apiward-operation", "apiward-error"]) docu
 window.docs = renderDocs(document.getElementById("here"), { spec: ${JSON.stringify(HOSTILE).replaceAll("<", "\\u003c")}, tryIt: false });
 </script></body></html>`,
 };
+PAGES["/below"] = `<!doctype html><html><body><input id="mine"><p style="height: 3000px">Our introduction</p><apiward-docs id="docs"></apiward-docs><script>
+document.getElementById("mine").focus();
+document.getElementById("docs").spec = ${JSON.stringify(HOSTILE).replaceAll("<", "\\u003c")};
+document.getElementById("docs").operation = "GET /a";
+</script><script type="module" src="/apiward-docs.js"></script></body></html>`;
 const { origin, server } = await serve((path) => (PAGES[path] !== undefined ? { type: "text/html", text: PAGES[path] } : (inFolder(OUT, path) ?? inFolder(join(ROOT, "packages/web/samples"), path))));
 const { page, evaluate, errors, close } = await openChrome(process.argv.includes("--chrome") ? process.argv[process.argv.indexOf("--chrome") + 1] : undefined);
 
@@ -108,6 +113,16 @@ try {
   await evaluate("docs.theme = 'light'");
   expect((await evaluate<string>("getComputedStyle(docs).backgroundColor")) === "rgb(255, 255, 255)", "can be light in a dark page");
   expect(ours().length === 0, "no errors on the page", ours());
+
+  await page("Page.navigate", { url: `${origin}/below` });
+  await waitFor(`${heading} === '<b>A</b>' && ${root}.querySelector('.mock-line')`, "what was set before the script came");
+  expect(true, "takes what was set before the script came");
+  await evaluate(`(() => { const s = ${root}.querySelector('input[type=search]'); s.value = 'a'; s.dispatchEvent(new Event('input')); docs.operation = null; })()`);
+  await waitFor(`${heading} === ${JSON.stringify(HOSTILE.info.title)}`, "the first page");
+  await evaluate("docs.operation = 'GET /a'");
+  await waitFor(`${heading} === '<b>A</b>'`, "the operation again");
+  expect(await evaluate<boolean>("scrollY === 0 && document.activeElement.id === 'mine'"), "doesn't scroll the page around it or take the focus", await evaluate("[scrollY, document.activeElement.id]"));
+  expect(ours().length === 0, "no errors there", ours());
 } catch (err) {
   expect(false, "the test ran to the end", String(err));
 } finally {

@@ -20,6 +20,13 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
   private waiting = false;
 
   connectedCallback(): void {
+    // What was set before this script was there hides the setters
+    for (const name of ["src", "spec", "theme", "operation", "tryIt"] as const) {
+      if (!Object.hasOwn(this, name)) continue;
+      const value: unknown = this[name];
+      delete (this as Partial<ApiwardDocs>)[name];
+      Object.assign(this, { [name]: value });
+    }
     this.reload();
   }
 
