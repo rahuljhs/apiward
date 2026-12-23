@@ -42,7 +42,14 @@ export function setVersion(path: string, text: string, from: string, to: string)
   return out;
 }
 
+/** An option that isn't known, such as --help or a mistyped --dry-run, must not release anything. */
+export function checkOptions(args: readonly string[]): void {
+  const unknown = args.find((a) => a.startsWith("-") && !["--dry-run", "--no-checks"].includes(a) && !a.startsWith("--trailer="));
+  if (unknown !== undefined) throw new Error(`there is no option ${unknown}; there are --dry-run, --no-checks and --trailer=...`);
+}
+
 function main(args: readonly string[]): void {
+  checkOptions(args);
   const dryRun = args.includes("--dry-run");
   const [step] = args.filter((a) => !a.startsWith("--"));
   const trailer = args.find((a) => a.startsWith("--trailer=")); // added to the commit message, e.g. a co-author
