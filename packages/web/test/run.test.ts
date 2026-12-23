@@ -49,6 +49,13 @@ describe("playground samples", () => {
     }
   });
 
+  it("the well-made ones have no problem at all", async () => {
+    const group = /aria-labelledby="samples-ideal">([\s\S]*?)<\/div>/.exec(html)![1]!;
+    const names = [...group.matchAll(/data-sample="(\w+)"/g)].map((m) => m[1] as string);
+    assert.ok(names.length >= 2);
+    for (const name of names) assert.deepEqual((await check(files(sets.get(name)!))).issues.map((i) => `${i.ruleId} ${i.line}`), [], name);
+  });
+
   it("there is one for every supported format, version and rule pack, and each shows something", async () => {
     const shown = new Set<string>();
     for (const source of sets.values()) for (const r of rules(await check(files(source)))) shown.add(r.split("/")[0] as string);
@@ -396,7 +403,7 @@ describe("playground upgrade", () => {
 
   it("answers requests to every operation of every OpenAPI sample", async () => {
     let answered = 0;
-    for (const sample of ["petstore-3.0.yaml", "cinema-3.2.yaml", "parcels-2.0.yaml", "orders", "kong", "spectral"]) {
+    for (const sample of ["coffee-3.1.yaml", "trains-3.0.yaml", "petstore-3.0.yaml", "cinema-3.2.yaml", "parcels-2.0.yaml", "orders", "kong", "spectral"]) {
       const path = join(SAMPLES, sample);
       const files = statSync(path).isDirectory() ? folder(path) : { [sample]: readFileSync(path, "utf8") };
       const input: RunInput = { files, recommended: true, useConfig: true, today: "2026-12-22" };

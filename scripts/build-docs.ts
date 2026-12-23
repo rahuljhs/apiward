@@ -18,6 +18,10 @@ const ENTRIES: Record<string, string> = {
   "@apiward/format-openapi/reading": "format-openapi/src/reading.js",
 };
 
+const UNSAFE: Readonly<Record<string, string>> = { "<": "\\u003c", ">": "\\u003e", "\u2028": "\\u2028", "\u2029": "\\u2029" };
+/** Data as JavaScript. Some pages put scripts into their HTML, where `</script>` in a text would end it. */
+export const literal = (value: unknown): string => JSON.stringify(value).replace(/[<>\u2028\u2029]/g, (c) => UNSAFE[c] ?? c);
+
 export function buildDocs(out: string): { readonly files: number; readonly bytes: number; readonly packed: number } {
   mkdirSync(join(ROOT, "build"), { recursive: true });
   const made = mkdtempSync(join(ROOT, "build", "docs-js-"));
@@ -34,7 +38,7 @@ export function buildDocs(out: string): { readonly files: number; readonly bytes
       const name = relative(made, file).split(sep).join("/");
       if (!existsSync(file)) throw new Error(`${name} is missing`);
       const text = readFileSync(file, "utf8");
-      if (file.endsWith(".json")) modules[id] = `(module) => { module.exports = ${JSON.stringify(JSON.parse(text))}; }`;
+      if (file.endsWith(".json")) modules[id] = `(module) => { module.exports = ${literal(JSON.parse(text))}; }`;
       else {
         if (/\bimport\s*\(|\bimport\.meta\b/.test(text)) throw new Error(`${name}: this can't be put into one file`);
         const body = text.replace(/\brequire\("([^"]+)"\)/g, (_, spec: string) => {

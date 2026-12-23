@@ -1,8 +1,7 @@
-/** The request form and its answer, here and in the playground's Mock tab. */
-export const TRY_CSS = `
+/** The request form and its answer. */
+const TRY_CSS = `
 /* Positioned, so that the hidden label scrolls with it and not with the page */
 .mock { flex: 1; position: relative; }
-.mock-request > .select { width: 100%; font-family: var(--mono); font-size: 12px; }
 .mock-field { display: grid; grid-template-columns: minmax(0, 40%) minmax(0, 1fr); gap: 8px; align-items: center; margin-top: 6px; }
 .mock-field label { overflow-wrap: anywhere; }
 .mock .req { color: var(--err); }
@@ -101,6 +100,8 @@ h1:focus-visible { outline: none; }
 .nav-top { padding: 12px; display: grid; gap: 8px; }
 .nav-top strong { overflow-wrap: anywhere; }
 .nav input { width: 100%; font: inherit; font-size: 13px; padding: 5px 9px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); }
+.examples { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.examples [aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); }
 .nav-list { flex: 1; overflow: auto; padding: 0 6px 16px; overscroll-behavior: contain; }
 .nav summary { cursor: pointer; padding: 6px; font-weight: 600; font-size: 13px; overflow-wrap: anywhere; border-radius: var(--radius); }
 .op { display: grid; grid-template-columns: 50px minmax(0, 1fr); gap: 6px; align-items: baseline; width: 100%; font: inherit; font-size: 13px; line-height: 1.35; text-align: start; color: var(--text); background: none; border: 0; padding: 5px 6px; border-radius: var(--radius); cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 28px; }

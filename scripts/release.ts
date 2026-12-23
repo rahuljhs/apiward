@@ -36,7 +36,7 @@ export function setVersion(path: string, text: string, from: string, to: string)
   else {
     // Documents name the release line (0.2), which a patch doesn't change
     if (line(from) === line(to)) return text;
-    out = text.replaceAll(`action@v${line(from)}`, `action@v${line(to)}`).replaceAll(`apiward@${line(from)} `, `apiward@${line(to)} `).replaceAll(`apiward/v${line(from)}/`, `apiward/v${line(to)}/`).replaceAll(`APIWARD_VERSION: "${line(from)}`, `APIWARD_VERSION: "${line(to)}`).replaceAll(`ghcr.io/rahuljhs/apiward:${line(from)}`, `ghcr.io/rahuljhs/apiward:${line(to)}`).replace(`**Status: ${line(from)}.**`, `**Status: ${line(to)}.**`);
+    out = text.replaceAll(`action@v${line(from)}`, `action@v${line(to)}`).replaceAll(`apiward@${line(from)} `, `apiward@${line(to)} `).replaceAll(`apiward@${line(from)}/`, `apiward@${line(to)}/`).replaceAll(`apiward/v${line(from)}/`, `apiward/v${line(to)}/`).replaceAll(`APIWARD_VERSION: "${line(from)}`, `APIWARD_VERSION: "${line(to)}`).replaceAll(`ghcr.io/rahuljhs/apiward:${line(from)}`, `ghcr.io/rahuljhs/apiward:${line(to)}`).replace(`**Status: ${line(from)}.**`, `**Status: ${line(to)}.**`);
   }
   if (out === text) throw new Error(`${path}: found no ${from} to replace`);
   return out;
@@ -54,7 +54,7 @@ function main(args: readonly string[]): void {
 
   const current = (JSON.parse(read("packages/cli/package.json")) as { version: string }).version;
   const version = nextVersion(current, step);
-  const files = [...readdirSync(`${ROOT}packages`).map((p) => `packages/${p}/package.json`), "action/action.yml", "action/README.md", "README.md", "docs/getting-started.md", "docs/gateways.md", "docs/ci.md", "gitlab/apiward.yml"];
+  const files = [...readdirSync(`${ROOT}packages`).map((p) => `packages/${p}/package.json`), "action/action.yml", "action/README.md", "README.md", "docs/getting-started.md", "docs/gateways.md", "docs/ci.md", "docs/embed.md", "gitlab/apiward.yml"];
   const changed = files.map((path) => ({ path, before: read(path) })).map((f) => ({ ...f, after: setVersion(f.path, f.before, current, version) })).filter((f) => f.after !== f.before);
 
   console.log(`Release ${current} → ${version}\n${changed.map((f) => `  ${f.path}`).join("\n")}\n  package-lock.json`);

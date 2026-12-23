@@ -173,7 +173,7 @@ See [ADR 0007](adr/0007-format-packs.md).
 
 ### 4.10 Contract-aware mocking
 
-See [ADR 0008](adr/0008-contract-aware-mocking.md). `apiward mock` ([guide](mock.md)) has FR-MOCK-1 to FR-MOCK-8 and FR-MOCK-15. The playground answers requests that are made in its Mock tab, without a Service Worker, so other pages can't call it (FR-MOCK-12). The rest is planned.
+See [ADR 0008](adr/0008-contract-aware-mocking.md). `apiward mock` ([guide](mock.md)) has FR-MOCK-1 to FR-MOCK-8 and FR-MOCK-15. The playground answers requests that are made in its docs, without a Service Worker, so other pages can't call it (FR-MOCK-12). The rest is planned.
 
 | ID | Requirement | Pri |
 |---|---|---|

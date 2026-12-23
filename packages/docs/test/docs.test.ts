@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { curlOf, parseInline, parseMarkdown, safeLink } from "../src/index.ts";
+import { MemoryHost } from "@apiward/engine";
+import { openapiPack } from "@apiward/format-openapi";
+import { literal } from "../../../scripts/build-docs.ts";
+import { curlOf, openSession, parseInline, parseMarkdown, safeLink } from "../src/index.ts";
 
 describe("Markdown of descriptions", () => {
   it("reads what descriptions use", () => {
@@ -40,4 +43,35 @@ describe("curl", () => {
     assert.equal(curlOf("GET", "https://a.test/x?y=1&z=$(id)", {}, ""), "curl --url 'https://a.test/x?y=1&z=$(id)'");
     assert.equal(curlOf("X`id`", "https://a.test/'", { "x-a": "it's" }, '{"a":"\'; rm -rf"}'), `curl -X 'X\`id\`' --url 'https://a.test/'\\''' \\\n  -H 'x-a: it'\\''s' \\\n  --data-raw '{"a":"'\\''; rm -rf"}'`);
   });
+});
+
+it("finds the operation at a line", async () => {
+  const files = {
+    "mem:///a.yaml": `openapi: 3.1.0
+info: { title: A, version: "1" }
+paths:
+  /a:
+    summary: first
+    get:
+      responses: {}
+    post:
+      responses: {}
+    parameters: []
+  /b: { get: { responses: {} }, put: { responses: {} } }
+  /c: { $ref: c.yaml }
+components: {}
+`,
+    "mem:///c.yaml": "delete:\n  responses: {}\n",
+  };
+  const session = openSession([{ id: "a", pack: openapiPack, graph: await openapiPack.assemble("mem:///a.yaml", new MemoryHost(files)) }], (uri) => uri.slice(7));
+  const lines = (path: string, count: number) => Array.from({ length: count }, (_, i) => session.at(path, i + 1)?.operation);
+  assert.deepEqual(lines("a.yaml", 13), [undefined, undefined, undefined, "GET /a", "GET /a", "GET /a", "GET /a", "POST /a", "POST /a", "GET /a", "GET /b", "DELETE /c", undefined]);
+  assert.deepEqual(lines("c.yaml", 2), ["DELETE /c", "DELETE /c"]);
+  assert.equal(session.at("other.yaml", 1), undefined);
+});
+
+it("the file for other pages can be a part of HTML", () => {
+  const data = { "</script>": ["<!--", "\u2028\u2029", "\"'\\"] };
+  assert.doesNotMatch(literal(data), /[<>\u2028\u2029]/);
+  assert.deepEqual(JSON.parse(literal(data)), data);
 });

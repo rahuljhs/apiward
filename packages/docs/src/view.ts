@@ -7,13 +7,15 @@ import type { DocumentedApi, MockedApi } from "./session.ts";
 import type { DocsSource } from "./source.ts";
 import { DOCS_CSS } from "./styles.ts";
 
-export interface DocsPage extends Pick<Page, "show" | "fixes"> {
+export interface DocsPage extends Pick<Page, "show" | "fixes" | "command"> {
   /** Another operation was opened, such as "GET /pets", or the first page. */
   opened?(operation: string | undefined, api: string): void;
   /** An address for an operation, if the page has one. */
   href?(operation: string | undefined, api: string): string;
   /** Leave out the form. */
   readonly withoutTry?: boolean;
+  /** Something of the page, below the search. */
+  readonly extra?: Node;
   /** What to say when there is nothing to show. */
   readonly nothing?: string;
 }
@@ -64,12 +66,13 @@ export class DocsView {
     this.aside.append(h("h2", {}, "Try it"), h("p", { class: "small muted" }, "A mock answers, made from the description. Nothing leaves this page."), form);
     this.panel = new MockPanel(form, source.mock, {
       ...(page.show ? { show: page.show } : {}),
+      ...(page.command ? { command: page.command } : {}),
       ...(page.fixes ? { fixes: page.fixes } : {}),
       server: () => this.server,
     });
     this.frame.append(
       h("div", { class: "menu" }, this.menu, this.where, this.toForm),
-      h("nav", { class: "nav", id: "nav", "aria-label": "Operations" }, h("div", { class: "nav-top" }, this.which, this.title, this.search), this.list),
+      h("nav", { class: "nav", id: "nav", "aria-label": "Operations" }, h("div", { class: "nav-top" }, this.which, this.title, this.search, page.extra ?? false), this.list),
       this.sheet,
     );
     root.append(this.frame);
@@ -86,7 +89,7 @@ export class DocsView {
   }
 
   /** The description is another one, or was changed. What was open stays open. */
-  async refresh(): Promise<void> {
+  async refresh(moved = false): Promise<void> {
     const turn = ++this.listTurn;
     try {
       const [apis, mocks] = await Promise.all([this.source.list(), this.source.mock({ list: true })]);
@@ -100,7 +103,7 @@ export class DocsView {
     if (!this.apis.some((a) => a.id === this.api)) this.api = this.apis[0]?.id ?? "";
     this.which.hidden = this.apis.length < 2;
     this.which.replaceChildren(...this.apis.map((a) => h("option", { value: a.id }, a.id)));
-    await this.render(false);
+    await this.render(moved);
   }
 
   /** Something else was loaded. */
@@ -126,6 +129,16 @@ export class DocsView {
   async back(operation: string | undefined, api: string | undefined): Promise<void> {
     const to = this.apis.some((a) => a.id === api) ? api : this.apis[0]?.id;
     if (operation !== this.current || to !== this.api) await this.open(operation, to, false);
+  }
+
+  /** Opens it from what the description has now: it can be newer than the list here. */
+  async show(operation: string, api: string): Promise<void> {
+    this.current = operation;
+    this.api = api;
+    this.code = undefined;
+    this.search.value = "";
+    this.toggle(false);
+    await this.refresh(true);
   }
 
   /** Such as "GET /pets", or nothing for the first page. `tell` is for what a reader does here. */

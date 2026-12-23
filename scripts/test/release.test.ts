@@ -15,6 +15,7 @@ describe("release script", () => {
 
   it("updates manifests always, and the release line in documents only when it changes", () => {
     const manifest = '{ "version": "0.2.2", "dependencies": { "@apiward/engine": "0.2.2" } }';
+    assert.equal(setVersion("docs/embed.md", "npm/apiward@0.2/docs/a.js", "0.2.2", "0.3.0"), "npm/apiward@0.3/docs/a.js");
     assert.equal(setVersion("packages/cli/package.json", manifest, "0.2.2", "0.2.3"), manifest.replaceAll("0.2.2", "0.2.3"));
     assert.throws(() => setVersion("packages/cli/package.json", "{}", "0.2.2", "0.2.3"), /found no 0\.2\.2/);
     const readme = "**Status: 0.2.** uses: rahuljhs/apiward/action@v0.2";

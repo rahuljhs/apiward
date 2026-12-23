@@ -141,6 +141,14 @@ class Docs implements ApiDocs {
     return { name, in: where, required: flag(place, "required") || where === "path", deprecated: flag(place, "deprecated"), ...optional("about", about), schema: { ...shown, ...example } };
   }
 
+  writtenAt(index: number) {
+    const found = this.found[index];
+    if (found === undefined) return [];
+    const paths = this.places.at(this.places.root, found.entry.webhook ? "webhooks" : "paths");
+    const named = paths && step(paths, found.entry.path);
+    return [found.place, found.item, ...(named !== undefined ? [named] : [])].map(({ uri, pointer }) => ({ uri, pointer }));
+  }
+
   schema(key: string) {
     return this.schemas.byKey(key);
   }

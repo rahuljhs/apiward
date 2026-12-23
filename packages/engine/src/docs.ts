@@ -1,4 +1,7 @@
 /** An API as its readers see it (ADR 0010). A format pack makes it, and `@apiward/docs` shows it. Everything here is plain data, so that it can come from a worker. Texts named `about` are Markdown, and not to be trusted. */
+import type { PointerSegment } from "./model.ts";
+
+
 export interface DocsOverview {
   readonly title: string;
   readonly version?: string;
@@ -86,4 +89,6 @@ export interface ApiDocs {
   overview(): DocsOverview;
   operation(index: number): DocsOperation | undefined;
   schema(key: string): DocsSchema | undefined;
+  /** Where an operation is written, then what it belongs to, such as its path, and then where that is named: it can be in another file. */
+  writtenAt(index: number): readonly { readonly uri: string; readonly pointer: readonly PointerSegment[] }[];
 }

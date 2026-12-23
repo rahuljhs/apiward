@@ -1,5 +1,5 @@
 /** The documentation and the mocks of loaded descriptions. No server: each request is answered here. */
-import { decodePointer, markOf, type ApiDocs, type ApiGraph, type ApiMock, type DocsOverview, type FormatPack, type MockAnswer, type MockBody, type MockField, type MockForm, type MockPart } from "@apiward/engine";
+import { at, decodePointer, markOf, positionAt, type ApiDocs, type ApiGraph, type ApiMock, type DocsOverview, type FormatPack, type MockAnswer, type MockBody, type MockField, type MockForm, type MockPart } from "@apiward/engine";
 
 export interface MockedApi {
   readonly id: string;
@@ -65,6 +65,8 @@ export interface Session {
   /** Made when it is first asked for. */
   docs(): readonly DocumentedApi[];
   api(id: string): ApiDocs | undefined;
+  /** The operation that is written at a line, or the first one of the path there. */
+  at(path: string, line: number): { readonly api: string; readonly operation: string } | undefined;
   form(api: string, operation: number): MockForm | undefined;
   send(what: MockSend): MockSent | undefined;
 }
@@ -108,6 +110,26 @@ export function openSession(apis: readonly SessionApi[], pathOf: (uri: string) =
       return { id, ...(problem !== undefined ? { problem } : {}), ...(overview !== undefined ? { overview } : {}) };
     }),
     api: docsOf,
+    at(path, line) {
+      for (const level of [0, 1, 2]) {
+        let best: { api: string; operation: string; line: number } | undefined;
+        for (const [id, graph] of graphs) {
+          const docs = docsOf(id);
+          docs?.overview().operations.forEach(({ method, path: name }, i) => {
+            const place = docs.writtenAt(i)[level];
+            const doc = place && graph.documents.get(place.uri);
+            if (place === undefined || doc === undefined || pathOf(doc.uri) !== path) return;
+            const start = markOf(doc, place.pointer).start.line;
+            const node = at(doc.root, place.pointer);
+            // The last one that starts before the line: an end can be on the line where the next one starts
+            if (node === undefined || start > line || positionAt(doc, node.range.end).line < line || start <= (best?.line ?? 0)) return;
+            best = { api: id, operation: `${method} ${name}`, line: start };
+          });
+        }
+        if (best !== undefined) return { api: best.api, operation: best.operation };
+      }
+      return undefined;
+    },
     form: (api, operation) => mocks.get(api)?.operations[operation]?.form(),
     send({ api, operation, fields, body, prefer }) {
       const mock = mocks.get(api);

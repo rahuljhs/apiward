@@ -161,8 +161,6 @@ button.link:hover { text-decoration: underline; }
 .dot.info { background: var(--info); }
 .empty { padding: 24px 12px; color: var(--muted); text-align: center; }
 
-/* The request form of the Mock tab: packages/docs/src/styles.ts */
-
 .card { border-top: 1px solid var(--border); }
 .try summary { padding: 8px 12px; cursor: pointer; display: flex; gap: 8px; align-items: baseline; list-style: none; }
 .try summary::before { content: "▸"; color: var(--muted); }
