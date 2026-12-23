@@ -34,7 +34,7 @@ Direction matters. **Requests** may accept more than before, and **responses** m
 
 **Callbacks and webhooks** are requests that the API sends, so what clients receive is their body. Removing one, or its body, is breaking. If it was marked `deprecated: true` before, removing it is risky.
 
-**Servers:** when an address is removed or changed (`/v1` to `/v2`), that is risky and not breaking: the old one can still work, for example with a redirect, and a description can't say that. Variables count with their default and with each value in their `enum`.
+**Servers:** when an address is removed or changed (`/v1` to `/v2`), that is risky and not breaking: the old one can still work, for example with a redirect, and a description can't say that. Variables count with each value in their `enum`; without one, they can have any value.
 
 The [reference](reference.md#openapi-breaking-change-kinds-89) lists every kind of change, for OpenAPI and GraphQL.
 

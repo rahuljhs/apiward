@@ -742,6 +742,7 @@ describe("openapi diff: callbacks, webhooks and servers", () => {
   const at = (...urls: string[]) => small({}, { servers: urls.map((u) => ({ url: u })) });
   const own = (servers: string[] | undefined, root: string[]) => small(servers === undefined ? {} : { servers: servers.map((u) => ({ url: u })) }, { servers: root.map((u) => ({ url: u })) });
   const [a, b] = ["https://a.example/v1", "https://b.example/v1"];
+  const regions = (region: string) => small({}, { servers: [{ url: "https://{r}.{e}.example", variables: { r: { default: region, enum: ["eu", "us"] }, e: { default: "a", enum: ["a", "b"] } } }] });
   const variable = (url: string, v: Spec) => small({}, { servers: [{ url, variables: { v } }] });
   table([
     ["a callback is removed", callback(full), small({}), ["breaking callback-removed POST /p callback done"]],
@@ -762,6 +763,13 @@ describe("openapi diff: callbacks, webhooks and servers", () => {
     ["the servers move to the operation, and one is gone", own(undefined, [a, b]), small({ servers: [{ url: a }] }), [`risky server-removed POST /p server ${b}`]],
     ["another default for a variable", variable("https://a.example/{v}", { default: "v1" }), variable("https://a.example/{v}", { default: "v2" }), [`risky server-removed server ${a}`, "safe server-added server https://a.example/v2"]],
     ["a variable has one value less", variable("https://{v}.example/v1", { default: "a", enum: ["a", "b"] }), variable("https://{v}.example/v1", { default: "a", enum: ["a"] }), [`risky server-removed server ${b}`]],
+    ["another default, and every address is still there", regions("eu"), regions("us"), []],
+    ["all combinations are written out", regions("eu"), at("https://eu.a.example", "https://eu.b.example", "https://us.a.example", "https://us.b.example"), []],
+    ["they become variables", at("https://eu.a.example", "https://us.b.example"), regions("eu"), ["safe server-added server https://eu.b.example", "safe server-added server https://us.a.example"]],
+    ["a variable can have any value now", variable("https://{v}.example", { default: "a", enum: ["a", "b"] }), variable("https://{v}.example", { default: "a" }), ["safe server-added server https://{v}.example"]],
+    ["a variable can't have any value now", variable("https://{v}.example", { default: "a" }), variable("https://{v}.example", { default: "a", enum: ["a"] }), ["risky server-removed server https://{v}.example"]],
+    ["another name for a variable", variable("https://{v}.example", { default: "a", enum: ["a", "b"] }), small({}, { servers: [{ url: "https://{w}.example", variables: { w: { default: "a", enum: ["b", "a"] } } }] }), []],
+    ["a callback is removed, and one of its requests can't be followed", small({ callbacks: { done: { [url]: { post: { ...full, deprecated: true } }, "{$request.body#/b}": { $ref: "https://x.example/i.json" } } } }), small({}), ["breaking callback-removed POST /p callback done"]],
     ["a variable is written out", variable("https://a.example/{v}", { default: "v1" }), at(a), []],
     ["a deprecated callback is removed", callback({ ...full, deprecated: true }), small({}), ["risky deprecated-callback-removed POST /p callback done"]],
     ["a deprecated request of a callback is removed", small({ callbacks: { done: { [url]: { post: full, put: { ...full, deprecated: true } } } } }), callback(full), ["risky deprecated-callback-removed POST /p callback done"]],
@@ -787,6 +795,7 @@ describe("openapi diff: parameters with content", () => {
   const filter = object({ a: string });
   const changed = ["breaking request-parameter-style-changed POST /p query q"];
   const list = (items: unknown) => ({ type: "array", items });
+  const auth = { components: { parameters: { Auth: { name: "Authorization", in: "header", schema: string } } } };
   const remote = (...names: string[]) => small({ parameters: names.map((n) => ({ $ref: `https://x.example/${n}.json` })) });
   table([
     ["an object is sent as JSON", q({ schema: filter }), content("application/json", filter), changed],
@@ -800,6 +809,7 @@ describe("openapi diff: parameters with content", () => {
     ["reserved characters in an object have to be encoded", q({ schema: filter, allowReserved: true }), q({ schema: filter }), ["risky request-parameter-encoding-changed POST /p query q"]],
     ["a list of numbers has none", q({ schema: list(integer), allowReserved: true }), q({ schema: list(integer) }), []],
     ["one of two remote parameters is removed", remote("a", "b"), remote("b"), ["risky request-parameter-removed POST /p parameters"]],
+    ["a broken $ref to an Authorization header is repaired", small({ parameters: [{ $ref: "#/components/parameters/Auht" }] }, auth), small({ parameters: [{ $ref: "#/components/parameters/Auth" }] }, auth), []],
     ["remote parameters in another order", remote("a", "b"), remote("b", "a"), []],
     ["another remote parameter", remote("a", "b"), remote("a", "c"), ["risky reference-unresolved https://x.example/c.json"]],
     ["reserved characters have to be encoded", q({ schema: string, allowReserved: true }), q({ schema: string }), ["risky request-parameter-encoding-changed POST /p query q"]],
@@ -813,6 +823,7 @@ describe("openapi diff: anchors and references that can't be followed", () => {
   const node = (type: string) => with$({ $ref: "#n" }, { N: { $anchor: "n", type } });
   const items = (key: string, n: Spec) => with$({ type: "array", items: { [key]: "#n" } }, { N: { $dynamicAnchor: "n", ...n } });
   const several = (name: string, type: string) => with$({ type: "array", items: { $dynamicRef: "#n" } }, { [name]: { $dynamicAnchor: "n", type }, [`${name}2`]: { $dynamicAnchor: "n", type } });
+  const places = (all: Spec) => with$({ type: "array", items: { $dynamicRef: "#n" } }, Object.fromEntries(Object.entries(all).map(([k, s]) => [k, { ...(s as Spec), $dynamicAnchor: "n" }])));
   const far = (name: string) => object({ x: { $ref: `https://x.example/${name}.json` } });
   const tree = (type: string, more: Spec = {}) => with$({ $ref: "#/components/schemas/Tree" }, { ...more, Tree: { $dynamicAnchor: "node", type: "object", properties: { value: { type }, children: { type: "array", items: { $dynamicRef: "#node" } } } } });
   const generic = (type: string) => with$({ $ref: "#/components/schemas/Pets" }, { List: { type: "array", items: { $dynamicRef: "#item" }, $defs: { any: { $dynamicAnchor: "item" } } }, Pets: { $ref: "#/components/schemas/List", $defs: { pet: { $dynamicAnchor: "item", type } } } });
@@ -825,6 +836,7 @@ describe("openapi diff: anchors and references that can't be followed", () => {
     ["one more schema with the same $dynamicAnchor", tree("string"), tree("string", { Strict: { $dynamicAnchor: "node", $ref: "#/components/schemas/Tree", unevaluatedProperties: false } }), []],
     ["one schema less with the same $dynamicAnchor", tree("string", { Strict: { $dynamicAnchor: "node", $ref: "#/components/schemas/Tree" } }), tree("string"), []],
     ["several places that all have new names", several("A", "string"), several("B", "integer"), ["breaking type-changed response schema B", "breaking type-changed response schema B2"]],
+    ["one place is gone and another one is new", places({ Cats: string, Birds: string }), places({ Birds: string, Dogs: integer }), []],
     ["null behind a $dynamicRef", items("$dynamicRef", { type: "string" }), items("$dynamicRef", { type: ["string", "null"] }), ["breaking nullable-added POST /p response 200 application/json []"]],
     ["a $dynamicRef instead of the $ref", items("$ref", { type: ["string", "null"] }), items("$dynamicRef", { type: ["string", "null"] }), []],
     ["a $dynamicRef to an $anchor", with$({ $dynamicRef: "#n" }, { N: { $anchor: "n", type: "string" } }), with$({ $dynamicRef: "#n" }, { N: { $anchor: "n", type: "integer" } }), ["breaking type-changed POST /p response 200 application/json"]],
@@ -838,4 +850,24 @@ describe("openapi diff: anchors and references that can't be followed", () => {
     ["a remote file that is still the same", small(response({ $ref: "https://x.example/a.json" })), small(response({ $ref: "https://x.example/a.json" })), []],
     ["another remote file", small(response({ $ref: "https://x.example/a.json" })), small(response({ $ref: "https://x.example/b.json" })), ["risky reference-unresolved https://x.example/b.json"]],
   ]);
+});
+
+describe("openapi diff: $dynamicRef in several files", () => {
+  const run = async (before: Record<string, unknown>, after: Record<string, unknown>) => {
+    const load = (files: Record<string, unknown>) => openapiPack.assemble("mem:///o.json", new MemoryHost(Object.fromEntries(Object.entries(files).map(([k, v]) => [`mem:///${k}`, JSON.stringify(v)]))));
+    return diffApis(await load(before), await load(after), openapiPack).changes.map((c) => c.kind);
+  };
+  const entry = (...schemas: unknown[]) => ({ openapi: "3.1.0", info: { title: "T", version: "1" }, paths: { "/p": { get: { responses: Object.fromEntries(schemas.map((schema, i) => [200 + i, { description: "ok", content: { "application/json": { schema } } }])) } } } });
+
+  it("reads a file that only a $dynamicRef names", async () => {
+    const tree = { $dynamicAnchor: "node", type: "string" };
+    assert.deepEqual(await run({ "o.json": entry({ $ref: "./tree.json#node" }), "tree.json": tree }, { "o.json": entry({ $dynamicRef: "./tree.json#node" }), "tree.json": tree }), []);
+  });
+
+  it("compares each file with its own anchors", async () => {
+    const file = (anchor: string, type: string) => ({ L: { type: "array", items: { $dynamicRef: "#n" } }, N: { [anchor]: "n", type } });
+    const o = entry({ $ref: "a.json#/L" }, { $ref: "b.json#/L" });
+    const kinds = await run({ "o.json": o, "a.json": file("$anchor", "string"), "b.json": file("$anchor", "string") }, { "o.json": o, "a.json": file("$dynamicAnchor", "string"), "b.json": file("$dynamicAnchor", "integer") });
+    assert.ok(kinds.includes("type-changed"), kinds.join());
+  });
 });

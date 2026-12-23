@@ -451,3 +451,9 @@ it("says what other tools have to send for files", async () => {
   const form = { type: "object", required: ["f", "many", "note"], properties: { f: { type: "string", format: "binary" }, many: { type: "array", minItems: 1, items: { type: "string", format: "binary" } }, note: { enum: ["n"] } } };
   assert.deepEqual(await partsOf({ openapi: "3.0.3", info, paths: { "/a": body("multipart/form-data", form), "/b": body("image/png", { type: "string", format: "binary" }), "/c": body("application/json", { type: "object" }) } }), [[{ name: "f" }, { name: "many" }, { name: "note", value: "n" }], [{ name: "" }], undefined]);
 });
+
+it("mock: a schema behind an $anchor under components", async () => {
+  const { call } = await mockOf(api({ "/a": { get: answering({ "application/json": { schema: { type: "array", minItems: 1, items: { $ref: "#pet" } } } }) } }, { components: { schemas: { Pet: { $anchor: "pet", type: "object", required: ["a"], properties: { a: { type: "integer" } } } } } }));
+  const { status, json, issues } = call("GET", "/a");
+  assert.deepEqual([status, typeof json[0].a, issues ?? []], [200, "number", []]);
+});

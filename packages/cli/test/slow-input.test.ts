@@ -169,6 +169,8 @@ describe("text made to be slow", () => {
     const leads = (i: number) => ({ requestBody: { content: { "application/json": { schema: { $dynamicRef: "#n", title: String(i) } } } } });
     const variables = (n: number) => ({ servers: [{ url: "https://{v}.example", variables: { v: { default: "a", enum: each(n, (i) => `e${i}`) } } }] });
     const many = (type: string) => api(1, () => ({ requestBody: { content: { "application/json": { schema: { $ref: "#b1" } } } } }), { components: { schemas: { S: each(900, () => 0).reduce<object>((not) => ({ not }), { $defs: Object.fromEntries(each(30_000, (i) => [`d${i}`, { $anchor: `b${i}`, type }])) }) } } });
+    const long = { servers: [{ url: `https://a.example/${"a".repeat(9900)}{v}`, variables: { v: { default: "a", enum: each(300_000, String) } } }] };
+    const manyPlaces = (type: string) => api(1, () => ({ requestBody: { content: { "application/json": { schema: { $dynamicRef: "#n" } } } } }), { components: { schemas: { ...Object.fromEntries(each(150_000, (i) => [`S${i}`, { $dynamicAnchor: "n" }])), S0: { $dynamicAnchor: "n", type } } } });
     const cases: Record<string, [before: string, after: string, error?: RegExp]> = {
       "alternatives under security": [api(1, () => ({}), scopes("a")), api(1, () => ({}), scopes("b")), /too many alternatives under security/],
       "the same alternatives": [api(5000, () => ({}), scopes("a")), api(5000, () => ({}), scopes("a"))],
@@ -180,6 +182,8 @@ describe("text made to be slow", () => {
       "server variables": [api(1, () => ({}), variables(100_000)), api(1, () => ({}), variables(100_000))],
       "server variables that repeat a long text": [api(1, () => ({}), { servers: [{ url: "{v}".repeat(20_000), variables: { v: { default: "x".repeat(100_000) } } }] }), api(1, () => ({}))],
       "server variables with too many values": [api(1, () => ({}), { servers: [{ url: `https://{v}.example/${"{w}".repeat(5000)}`, variables: { v: { default: "a", enum: each(5000, String) } } }] }), api(1, () => ({})), /too many servers/],
+      "server variables in a long address": [api(1, () => ({}), long), api(1, () => ({})), /too many servers/],
+      "one dynamic anchor for very many": [manyPlaces("string"), manyPlaces("integer")],
       "many anchors deep inside": [many("string"), many("integer")],
       "an anchor deep inside": [api(1, () => ({ requestBody: { content: { "application/json": { schema: { $ref: "#n" } } } } }), { components: { schemas: { S: each(900, () => 0).reduce<object>((not) => ({ not }), { $anchor: "n" }) } } }), api(1, () => ({}))],
     };

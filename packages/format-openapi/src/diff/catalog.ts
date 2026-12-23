@@ -55,6 +55,29 @@ interface Requests {
 }
 /** An address with its variables filled in isn't longer. */
 const LONGEST_ADDRESS = 10_000;
+/** Combinations of the values of a server's variables. */
+const MOST_COMBINATIONS = 1000;
+
+interface Variable {
+  /** Its default. */
+  readonly fallback: string;
+  /** Without `enum`: it can have any value. */
+  readonly open: boolean;
+  readonly values: ReadonlySet<string>;
+}
+interface Server {
+  /** Its URL, with the names of variables at the odd places. */
+  readonly parts: readonly string[];
+  readonly variables: ReadonlyMap<string, Variable>;
+  /** The URL without the names of its variables. */
+  readonly pattern: string;
+  readonly size: number;
+  readonly loc: Located;
+}
+interface Servers {
+  readonly all: readonly Server[];
+  readonly alike: ReadonlyMap<string, readonly Server[]>;
+}
 /** Security requirements, servers and callbacks to look at for all operations together: each can have those that all others share. */
 const MOST_SHARED = 1_000_000;
 /** A callback's request counts as so many: its payload is compared too. */
@@ -194,55 +217,95 @@ class OpenApiDiff {
   // -------------------------------------------------------------------------
   // Servers
 
-  /** The addresses in a list of servers; undefined if there is none. */
-  private addresses(owner: Located): Map<string, Located> | undefined {
+  /** The servers in a list; undefined if there is none. */
+  private addresses(owner: Located): Servers | undefined {
     const list = get(owner.node, "servers");
     if (list?.kind !== "array" || list.items.length === 0) return undefined;
     let known = this.addressesOf.get(list);
     if (known === undefined) {
-      this.addressesOf.set(list, (known = new Map()));
-      for (const [i, item] of list.items.entries()) {
-        for (const url of this.filled(item)) {
-          // Host names are the same in capitals; a slash at the end makes no difference
-          const key = url.replace(/^(?:[a-z][a-z\d+.-]*:)?\/\/[^/{}]+/i, (host) => host.toLowerCase());
-          const address = key.endsWith("/") ? key.slice(0, -1) : key;
-          if (!known.has(address)) known.set(address, loc(owner, ["servers", i], item));
-        }
+      const all = list.items.flatMap((item, i) => {
+        const url = getString(item, "url");
+        return url === undefined ? [] : [serverOf(url, get(item, "variables"), loc(owner, ["servers", i], item))];
+      });
+      const alike = new Map<string, Server[]>();
+      for (const s of all) {
+        const others = alike.get(s.pattern);
+        if (others === undefined) alike.set(s.pattern, [s]);
+        else others.push(s);
       }
+      this.addressesOf.set(list, (known = { all, alike }));
     }
     return known;
   }
 
-  private readonly addressesOf = new WeakMap<Node, Map<string, Located>>();
+  private readonly addressesOf = new WeakMap<Node, Servers>();
 
-  /** The URL of a server with the defaults of its variables, and with each other value that one of them can have. */
-  private filled(server: Node): string[] {
-    const url = getString(server, "url");
-    if (url === undefined) return [];
-    const variables = get(server, "variables");
-    if (variables === undefined || !url.includes("{")) return [url];
-    const parts = url.split(/\{([^{}]*)\}/); // names at odd places
-    const text = (n: Node | undefined) => (n?.kind === "scalar" && n.value !== null ? String(n.value) : undefined);
-    const names = new Set(parts.filter((_, i) => i % 2 === 1));
-    const defaults = new Map([...names].map((name) => [name, text(get(get(variables, name), "default")) ?? `{${name}}`]));
-    const out: string[] = [];
-    const add = (name?: string, value?: string) => {
-      this.count(parts.length, "servers");
-      const all = parts.map((p, i) => (i % 2 === 0 ? p : p === name ? (value as string) : (defaults.get(p) as string)));
-      if (all.reduce((n, p) => n + p.length, 0) <= LONGEST_ADDRESS) out.push(all.join(""));
-    };
-    add();
-    for (const name of names) {
-      const values = get(get(variables, name), "enum");
-      for (const v of values?.kind === "array" ? values.items : []) {
-        const value = text(v);
-        if (value !== undefined && value !== defaults.get(name)) add(name, value);
-      }
-    }
-    return out.length > 0 ? out : [url];
+  /** The address of a server with these values, and the default for its other variables. */
+  private address({ parts, variables }: Server, values: ReadonlyMap<string, string> = new Map()): string | undefined {
+    const all = parts.map((p, i) => (i % 2 === 0 ? p : (values.get(p) ?? variables.get(p)?.fallback ?? `{${p}}`)));
+    const length = all.reduce((n, p) => n + p.length, 0);
+    this.count(parts.length + (length > LONGEST_ADDRESS ? 0 : Math.ceil(length / 20)), "servers"); // all of them are kept
+    return length > LONGEST_ADDRESS ? undefined : normalAddress(all.join(""));
   }
 
-  private ownAddresses({ loc: at, pathItem }: Operation): Map<string, Located> | undefined {
+  private readonly filledOf = new WeakMap<Server, readonly string[]>();
+
+  /** The addresses that a server can have, the one with the defaults first. With very many combinations, one variable at a time. */
+  private filled(server: Server): readonly string[] {
+    let known = this.filledOf.get(server);
+    if (known === undefined) {
+      const lists = [...server.variables].map(([name, v]) => [name, [...v.values]] as const);
+      let choices: ReadonlyMap<string, string>[] = [new Map()];
+      if (lists.reduce((n, [, values]) => n * values.length, 1) <= MOST_COMBINATIONS) {
+        for (const [name, values] of lists) choices = choices.flatMap((c) => values.map((v) => new Map([...c, [name, v]])));
+      } else for (const [name, values] of lists) for (const v of values) choices.push(new Map([[name, v]]));
+      const first = this.address(server) ?? server.pattern;
+      this.filledOf.set(server, (known = [...new Set([first, ...choices.flatMap((c) => this.address(server, c) ?? [])])]));
+    }
+    return known;
+  }
+
+  private readonly reachable = new WeakMap<Servers, ReadonlySet<string>>();
+
+  /** Addresses that `one` has and `other` doesn't. */
+  private lacking(one: Servers, other: Servers | undefined): [string, Located][] {
+    const there = (url: string) => {
+      if (other === undefined) return false;
+      let all = this.reachable.get(other);
+      if (all === undefined) this.reachable.set(other, (all = new Set(other.all.flatMap((s) => this.filled(s)))));
+      return listed(all, url);
+    };
+    const out = new Map<string, Located>();
+    for (const x of one.all) {
+      let missing: string[] | undefined;
+      for (const y of other?.alike.get(x.pattern) ?? []) {
+        this.count(x.size, "servers");
+        const less = this.narrower(x, y);
+        if (missing === undefined || less.length < missing.length) missing = less;
+        if (less.length === 0) break;
+      }
+      if (missing === undefined) {
+        const all = this.filled(x);
+        const gone = all.filter((url) => !there(url));
+        missing = gone.length === all.length ? gone.slice(0, 1) : gone; // the whole server
+      } else missing = missing.filter((url) => !there(url));
+      for (const url of missing) if (!out.has(url)) out.set(url, x.loc);
+    }
+    return [...out];
+  }
+
+  /** Addresses of `x` that `y`, which is written in the same way, doesn't allow. */
+  private narrower(x: Server, y: Server): string[] {
+    const theirs = [...y.variables.values()];
+    return [...x.variables].flatMap(([name, was], i) => {
+      const is = theirs[i];
+      if (is === undefined) return [];
+      if (was.open) return is.open && is.fallback === was.fallback ? [] : (this.address(x, is.open ? undefined : new Map([[name, `{${name}}`]])) ?? []);
+      return is.open ? [] : [...was.values].filter((v) => !is.values.has(v)).flatMap((v) => this.address(x, new Map([[name, v]])) ?? []);
+    });
+  }
+
+  private ownAddresses({ loc: at, pathItem }: Operation): Servers | undefined {
     return this.addresses(at) ?? this.addresses(pathItem);
   }
 
@@ -257,16 +320,16 @@ class OpenApiDiff {
       if (was !== undefined && is !== undefined && was === wasRoot && is === isRoot) return;
     }
     if (was === undefined) return; // nobody was told an address
-    this.count(was.size + (is?.size ?? 0), "servers");
+    this.count(was.all.length + (is?.all.length ?? 0), "servers");
     const group = op === undefined ? {} : { group: op.group };
     const where = op === undefined ? "" : ` from ${op.group}`;
     const prefix = op === undefined ? "" : `${op.subject} `;
-    for (const [url, at] of was) {
-      if ((is !== undefined && listed(is, url)) || (is === undefined && url === "")) continue;
+    for (const [url, at] of this.lacking(was, is)) {
+      if (is === undefined && url === "") continue;
       this.push({ kind: "server-removed", direction: "none", message: `Server ${url || "/"} was removed${where}`, subject: `${prefix}server ${url || "/"}`, ...group, before: at, after: op === undefined ? root(a) : op.is.loc });
     }
-    for (const [url, at] of is ?? []) {
-      if (!listed(was, url)) this.push({ kind: "server-added", direction: "none", message: `Server ${url || "/"} was added${op === undefined ? "" : ` to ${op.group}`}`, subject: `${prefix}server ${url || "/"}`, ...group, before: op === undefined ? root(b) : op.was.loc, after: at });
+    for (const [url, at] of is === undefined ? [] : this.lacking(is, was)) {
+      this.push({ kind: "server-added", direction: "none", message: `Server ${url || "/"} was added${op === undefined ? "" : ` to ${op.group}`}`, subject: `${prefix}server ${url || "/"}`, ...group, before: op === undefined ? root(b) : op.was.loc, after: at });
     }
   }
 
@@ -322,9 +385,9 @@ class OpenApiDiff {
     };
     const added = (name: string, detail: string, before: Located, after: Located) => push("callback-added", `Callback "${name}"${detail} was added to ${group}`, name, before, after);
     for (const c of m.removed) {
-      const { list } = this.requests(this.before, c.loc);
+      const { list, lost } = this.requests(this.before, c.loc);
       this.count(list.length, "callbacks");
-      removed(c.name, "", list, c.loc, ao.loc);
+      removed(c.name, "", lost.size > 0 ? [] : list, c.loc, ao.loc); // nobody knows about the lost ones
     }
     for (const c of m.added) added(c.name, "", bo.loc, c.loc);
     for (const [x, y] of m.matched) {
@@ -486,8 +549,10 @@ class OpenApiDiff {
     const [lostBefore, lostAfter] = [lost.removed, lost.added];
     const became = lostAfter.slice(0, lostBefore.length).map((at, i) => [lostBefore[i] as typeof at, at] as const);
     for (const [was, is] of [...lost.matched, ...became]) this.unresolved(was.loc, is.loc, group);
-    // Unless it is one of those that are new
-    for (const at of m.added.length > 0 ? [] : lostBefore.slice(lostAfter.length)) {
+    // Repaired ones are still in the list, even if that isn't a change to report
+    const entries = (op: Operation) => [op.pathItem, op.loc].reduce((n, { node }) => { const list = get(node, "parameters"); return n + (list?.kind === "array" ? list.items.length : 0); }, 0);
+    const fewer = m.added.length > 0 ? 0 : Math.max(0, entries(bo) - entries(ao) - m.removed.length);
+    for (const at of lostBefore.slice(lostAfter.length).slice(0, fewer)) {
       this.push({ kind: "request-parameter-removed", direction: "input", message: `The parameter behind the $ref "${String(toValue(at.loc.node))}" was removed from ${group}`, subject: `${opSubject} parameters`, group, before: at.loc, after: ao.loc });
     }
     if (lostBefore.length === 0) {
@@ -961,8 +1026,34 @@ class OpenApiDiff {
   }
 }
 
+/** Host names are the same in capitals; a slash at the end makes no difference. */
+function normalAddress(url: string): string {
+  const key = url.replace(/^(?:[a-z][a-z\d+.-]*:)?\/\/[^/]+/i, (host) => host.toLowerCase());
+  return key.endsWith("/") ? key.slice(0, -1) : key;
+}
+
+function serverOf(url: string, described: Node | undefined, at: Located): Server {
+  const parts = url.split(/\{([^{}]*)\}/); // names at odd places
+  const text = (n: Node | undefined) => (n?.kind === "scalar" && n.value !== null ? String(n.value) : undefined);
+  const variables = new Map<string, Variable>();
+  const places = new Map<string, number>();
+  let size = parts.length;
+  for (const [i, name] of parts.entries()) {
+    if (i % 2 === 0 || places.has(name)) continue;
+    places.set(name, places.size);
+    const v = get(described, name);
+    const list = get(v, "enum");
+    const values = list?.kind === "array" ? list.items.flatMap((x) => text(x) ?? []) : [];
+    const fallback = text(get(v, "default")) ?? values[0] ?? `{${name}}`;
+    variables.set(name, { fallback, open: values.length === 0, values: new Set([fallback, ...values]) });
+    size += values.length;
+  }
+  // The names of the variables make no difference
+  return { parts, variables, size, loc: at, pattern: normalAddress(parts.map((p, i) => (i % 2 === 0 ? p : `{${places.get(p)}}`)).join("")) };
+}
+
 /** Without a scheme, as in Swagger 2.0 that has no `schemes`, an address can be either one. */
-function listed(addresses: ReadonlyMap<string, unknown>, url: string): boolean {
+function listed(addresses: ReadonlySet<string>, url: string): boolean {
   return addresses.has(url) || (url.startsWith("//") ? addresses.has(`https:${url}`) || addresses.has(`http:${url}`) : addresses.has(url.replace(/^https?:(?=\/\/)/, "")));
 }
 

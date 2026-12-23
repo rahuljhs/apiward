@@ -76,7 +76,8 @@ export function lostRef(graph: ApiGraph, loc: Located): { loc: Located; detail: 
 }
 
 interface Dynamic {
-  readonly name: string;
+  /** The same for references that lead to the same places. */
+  readonly key: string;
   /** Which of them it is depends on how a validator got there. */
   readonly targets: readonly Located[];
   /** One of the two versions has several, so that none of them is a part of the schema: they are compared one by one. */
@@ -94,10 +95,10 @@ function dynamicOf(graph: ApiGraph, loc: Located): Dynamic | undefined {
   state.dynamic = true;
   const other = state.other !== undefined && isOpenApiGraph(state.other) ? state.other.dynamicAnchors(name) : undefined;
   const several = anchors.length > 1 || (other !== undefined && other.length > 1);
-  if (anchors.length > 0) return { name, targets: anchors, several };
+  if (anchors.length > 0) return { key: name, targets: anchors, several };
   // To a pointer or an `$anchor` it is the same as `$ref`
   const target = graph.resolve(loc.doc, ref.value);
-  return { name, targets: target === undefined ? [] : [target], several };
+  return { key: `${loc.doc.uri} ${ref.value}`, targets: target === undefined ? [] : [target], several };
 }
 
 const followed = new WeakMap<ApiGraph, WeakMap<Node, Located>>();
@@ -991,14 +992,14 @@ export class SchemaDiffer {
 
   private readonly pairsOfPlaces = new Map<string, readonly Edge[]>();
 
-  /** The places that two `$dynamicRef`s can lead to: by where they are, and those that moved in order. */
+  /** The places that two `$dynamicRef`s can lead to: by where they are. If all of them moved, in order. */
   private placePairs(before: readonly Dynamic[], after: readonly Dynamic[]): readonly Edge[] {
-    const key = JSON.stringify([before, after].map((all) => all.map((d) => d.name)));
+    const key = JSON.stringify([before, after].map((all) => all.map((d) => d.key)));
     let known = this.pairsOfPlaces.get(key);
     if (known === undefined) {
       const place = (l: Located) => `${l.doc.uri.split("/").pop()}#${encodePointer(l.pointer)}`;
       const { matched, removed, added } = matchBy(before.flatMap((d) => d.targets), after.flatMap((d) => d.targets), place);
-      const moved = removed.slice(0, added.length).map((x, i): [Located, Located] => [x, added[i] as Located]);
+      const moved = (matched.length > 0 ? [] : removed.slice(0, added.length)).map((x, i): [Located, Located] => [x, added[i] as Located]);
       this.pairsOfPlaces.set(key, (known = [...matched, ...moved].map(([b, a]) => ({ prefix: [], b, a }))));
     }
     return known;
@@ -1273,7 +1274,7 @@ export class SchemaDiffer {
     if (was.length > 0 && is.length > 0) {
       const pairs = this.placePairs(was, is);
       this.step(pairs.length * DYNAMIC_STEP);
-      children.push(...pairs);
+      for (const pair of pairs) children.push(pair); // there can be too many for one call
     }
 
     // oneOf / anyOf variants, matched by $ref or by position
