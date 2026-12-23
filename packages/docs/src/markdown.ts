@@ -132,6 +132,27 @@ function nexts(text: string, is: (i: number) => boolean): Int32Array {
   return out;
 }
 
+/** Where each `[` ends, for each place. Brackets in code and after a backslash don't count. */
+function pairs(text: string): Int32Array {
+  const out = new Int32Array(text.length).fill(-1);
+  const tick = nexts(text, (i) => text[i] === "`");
+  const open: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i++;
+    else if (c === "`") i = Math.max(i, tick[i + 1] as number);
+    else if (c === "[") open.push(i);
+    else if (c === "]") {
+      const from = open.pop();
+      if (from !== undefined) out[from] = i;
+    }
+  }
+  return out;
+}
+
+/** What is in a link has no links of its own. */
+const unlinked = (list: readonly Inline[]): Inline[] => list.flatMap((n) => (typeof n === "string" || !("list" in n) ? [n] : n.kind === "link" ? unlinked(n.list) : [{ ...n, list: unlinked(n.list) }]));
+
 const isWord = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 const isSpace = (c: string | undefined) => c === undefined || /\s/.test(c);
 
@@ -143,6 +164,7 @@ export function parseInline(text: string, depth = 0, base?: string): Inline[] {
     plain = "";
     out.push(node);
   };
+  let ends: Int32Array | undefined;
   const made = new Map<string, Int32Array>();
   const next = (what: string, from: number, is: (i: number) => boolean): number => {
     let list = made.get(what);
@@ -190,13 +212,14 @@ export function parseInline(text: string, depth = 0, base?: string): Inline[] {
     const image = c === "!" && text[i + 1] === "[";
     if ((c === "[" || image) && depth < MOST_DEPTH) {
       const from = i + (image ? 2 : 1);
-      const middle = next("](", from, (j) => text[j] === "]" && text[j + 1] === "(");
+      const close = (ends ??= pairs(text))[from - 1] as number;
+      const middle = text[close + 1] === "(" ? close : -1;
       const end = middle === -1 ? -1 : next(")", middle + 2, (j) => text[j] === ")");
       const href = end === -1 ? undefined : safeLink(text.slice(middle + 2, end).trim().split(/\s/, 1)[0] ?? "", base);
       if (end !== -1) {
         const inner = parseInline(text.slice(from, middle), depth + 1, base);
         if (href !== undefined && image && base !== undefined && !href.startsWith("mailto:")) add({ kind: "image", src: href, text: text.slice(from, middle) });
-        else if (href !== undefined) add({ kind: "link", href, list: inner.length > 0 ? inner : [href] });
+        else if (href !== undefined) add({ kind: "link", href, list: inner.length > 0 ? unlinked(inner) : [href] });
         else for (const node of inner) add(node);
         i = end + 1;
         continue;
@@ -230,6 +253,8 @@ export function parseInline(text: string, depth = 0, base?: string): Inline[] {
 /** Only addresses that can't run anything. With a `base`, they can start from there. */
 export function safeLink(url: string, base?: string): string | undefined {
   const href = url.replace(/^<|>$/g, "");
+  // A place in the same page, which can also be one that isn't on the web
+  if (base !== undefined && href.startsWith("#")) return `${base.split("#", 1)[0]}${href}`;
   if (base !== undefined && href !== "" && URL.canParse(href, base)) {
     const to = new URL(href, base);
     return ["http:", "https:", "mailto:"].includes(to.protocol) ? to.href : undefined;

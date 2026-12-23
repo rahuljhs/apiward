@@ -267,7 +267,11 @@ describe("text made to be slow", () => {
 
   it("Markdown for the documentation", () => {
     for (const part of ["*a ", "**a ", "_a ", "`a ``", "[a](", "[", "![", "](", "<br", "http://", "- ", "> ", "|a", "\\", "a|b\n|-|\n", "- a\n\n", "1. a\n  ", "```\n", "* * ", "___ x", "[*_`", " ", "\n", "#"]) quick(`Markdown ${JSON.stringify(part)}`, () => parseMarkdown(part.repeat(MB / 4 / part.length)));
-    for (const part of ["![a](b ", "![](", "[a](#b)", "---\n", "title: \"", "# "]) quick(`a page ${JSON.stringify(part)}`, () => readPage("a.md", `---\n${part.repeat(MB / 4 / part.length)}`, "https://a.test/a.md"));
+    for (const part of ["![a](b ", "![](", "[a](#b)", "---\n", "title: \"", "# "]) quick(`a page ${JSON.stringify(part)}`, () => {
+      const long = part.repeat(MB / 4 / part.length);
+      readPage("a.md", `---\n${long}`, "https://a.test/a.md");
+      readPage("a.md", `---\ntitle: "${long}\n---\n${long}`, "https://a.test/a.md");
+    });
   });
 
   it("servers whose variables stand for each other", async () => {

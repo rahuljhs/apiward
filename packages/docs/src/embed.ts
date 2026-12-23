@@ -42,12 +42,13 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
   }
 
   attributeChangedCallback(name: string, before: string | null, now: string | null): void {
-    if (before === now || !this.isConnected) return;
-    if (this.telling) return;
+    if (before === now || this.telling) return;
     if (name === "pages") this.own = undefined;
-    if (name !== "operation" && name !== "page") return this.reload();
+    const opens = name === "operation" || name === "page";
     // Only one of them is open: the last one that was set
-    if (now !== null) this.tellWhat(name === "page" ? `${PAGE}${now}` : now);
+    if (opens && now !== null) this.tellWhat(name === "page" ? `${PAGE}${now}` : now);
+    if (!this.isConnected) return;
+    if (!opens) return this.reload();
     if (this.wanted !== this.view?.operation) void this.view?.open(this.wanted, undefined, false);
   }
 
@@ -58,8 +59,9 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
   private tellWhat(open: string | undefined): void {
     this.telling = true;
     const page = open?.startsWith(PAGE) === true ? open.slice(PAGE.length) : null;
-    this.page = page;
-    this.operation = page === null ? (open ?? null) : null;
+    // Not with the setters: before the script came, the page can have set properties that are still to be read
+    this.put("page", page);
+    this.put("operation", page === null ? open : null);
     this.telling = false;
   }
 
@@ -92,8 +94,12 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     // Between spaces or lines, also with commas
     return this.own ?? (this.getAttribute("pages") ?? "").split(/\s+/).map((p) => (p.endsWith(",") ? p.slice(0, -1) : p)).filter((p) => p !== "");
   }
-  set pages(value: readonly DocsOwnPage[] | undefined) {
-    this.own = value;
+  set pages(value: readonly DocsOwnPage[] | string | null | undefined) {
+    // React and Vue set the property also for what is written like an attribute
+    if (typeof value === "string") {
+      this.own = undefined;
+      this.put("pages", value);
+    } else this.own = value ?? undefined;
     if (this.isConnected) this.reload();
   }
   get page(): string | null {
@@ -128,7 +134,9 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     const turn = ++this.turn;
     const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
     try {
-      const pages = this.ownPages();
+      let view: DocsView | undefined;
+      // The description doesn't wait for them
+      const pages = this.ownPages((i, page) => (view === undefined || turn !== this.turn ? undefined : view.arrived(i, page)));
       const { host, entry } = this.files();
       // First on its own: the reason why it can't be loaded would be lost otherwise
       const text = await host.readText(entry);
@@ -139,10 +147,8 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
       const session = openSession([{ id: "api", pack: reading, graph }], (uri) => uri);
       const problem = session.apis[0]?.problem;
       if (problem !== undefined) throw new Error(problem);
-      const own = await pages;
-      if (turn !== this.turn) return;
       const open = this.wanted;
-      const view = this.fresh(root, session, own);
+      view = this.fresh(root, session, pages);
       await view.refresh();
       if (open !== undefined) await view.open(open, undefined, false);
       if (turn !== this.turn) return;
@@ -156,7 +162,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     }
   }
 
-  private fresh(root: ShadowRoot, session: ReturnType<typeof openSession>, pages: readonly OwnPage[] = []): DocsView {
+  private fresh(root: ShadowRoot, session: ReturnType<typeof openSession>, pages: OwnPage[] = []): DocsView {
     root.replaceChildren();
     return (this.view = new DocsView(root, sourceOf(session), {
       withoutTry: !this.tryIt,
@@ -168,20 +174,32 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     }));
   }
 
-  /** One that can't be loaded says so when it is opened; the others are there. */
-  private ownPages(): Promise<OwnPage[]> {
-    return Promise.all(
-      this.pages.map(async (page): Promise<OwnPage> => {
-        if (typeof page === "object" && "text" in page) return readPage(page.title, page.text, document.baseURI, page.title, false);
-        const { src, title } = typeof page === "string" ? { src: page, title: undefined } : page;
-        try {
-          const address = new URL(src, document.baseURI).href;
-          return readPage(src, await load(address), address, title);
-        } catch (err) {
-          return { name: src, title: title ?? titleOf(src), blocks: [], problem: err instanceof Error ? err.message : String(err) };
-        }
-      }),
-    );
+  /** The ones that are here, and later the others. One that can't be loaded says so when it is opened. */
+  private ownPages(arrived: (index: number, page: OwnPage) => void): OwnPage[] {
+    const names = new Set<string>();
+    const pages = this.pages.map((given): OwnPage => {
+      const [title, about] = typeof given === "string" ? [undefined, given] : [given.title, "src" in given ? given.src : given.title];
+      let name = about;
+      for (let i = 2; names.has(name); i++) name = `${about} (${i})`;
+      names.add(name);
+      return typeof given === "object" && "text" in given ? readPage(name, given.text, document.baseURI, title, false) : { name, title: title ?? titleOf(about), blocks: [], loading: true };
+    });
+    for (const [i, given] of this.pages.entries()) {
+      if (typeof given === "object" && "text" in given) continue;
+      const { name, title } = pages[i] as OwnPage;
+      const { src, title: own } = typeof given === "string" ? { src: given, title: undefined } : given;
+      const read = async (): Promise<OwnPage> => {
+        const address = new URL(src, document.baseURI).href;
+        return readPage(name, await load(address), address, own);
+      };
+      void read()
+        .catch((err: unknown): OwnPage => ({ name, title, blocks: [], problem: err instanceof Error ? err.message : String(err) }))
+        .then((page) => {
+          pages[i] = page;
+          arrived(i, page);
+        });
+    }
+    return pages;
   }
 
   private files(): { readonly host: Host; readonly entry: string } {

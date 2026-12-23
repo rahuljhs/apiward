@@ -9,6 +9,10 @@ export interface OwnPage {
   readonly address?: string;
   readonly base?: string;
   readonly blocks: readonly Block[];
+  /** The title was the first heading, which isn't in `blocks`. */
+  readonly headed?: boolean;
+  /** It is still on its way. */
+  readonly loading?: boolean;
   /** Why it can't be shown. */
   readonly problem?: string;
 }
@@ -22,8 +26,8 @@ export const plain = (list: readonly Inline[]): string => list.map((n) => (typeo
 export const slugOf = (list: readonly Inline[]): string =>
   plain(list)
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
     .trim()
+    .replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, "")
     .replaceAll(" ", "-");
 
 /** "guides/getting-started.md" is "Getting started" until its text says more. */
@@ -46,7 +50,8 @@ export function readPage(name: string, text: string, base: string, given?: strin
   }
   const blocks = parseMarkdown(body, base);
   const [first] = blocks;
-  // The first heading is the title of the page, and isn't there twice
   const heading = first?.kind === "h" && first.level === 1 ? plain(first.list) : undefined;
-  return { name, title: title ?? heading ?? titleOf(name), base, ...(file ? { address: base.split("#", 1)[0] as string } : {}), blocks: heading === undefined ? blocks : blocks.slice(1) };
+  // The same text isn't there twice
+  const headed = heading !== undefined && (title ?? heading).trim() === heading.trim();
+  return { name, title: title ?? heading ?? titleOf(name), base, ...(file ? { address: base.split("#", 1)[0] as string } : {}), headed, blocks: headed ? blocks.slice(1) : blocks };
 }

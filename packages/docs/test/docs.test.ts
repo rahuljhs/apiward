@@ -4,7 +4,7 @@ import { MemoryHost } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 import { literal } from "../../../scripts/build-docs.ts";
 import { answerWith, type Turn } from "../src/data.ts";
-import { readPage } from "../src/pages.ts";
+import { readPage, slugOf } from "../src/pages.ts";
 import { curlOf, openSession, parseInline, parseMarkdown, safeLink } from "../src/index.ts";
 
 describe("Markdown of descriptions", () => {
@@ -43,6 +43,29 @@ describe("pages of the team (packages/docs/src/pages.ts)", () => {
     // The heading isn't there twice, and other rules and headings stay
     assert.deepEqual(readPage("a.md", "# A\n\n## B", base).blocks, [{ kind: "h", level: 2, list: ["B"] }]);
     assert.deepEqual(readPage("a.md", "---\nno end", base).blocks.map((b) => b.kind), ["rule", "p"]);
+  });
+
+  it("keeps a first heading that isn't the title", () => {
+    const { headed, blocks } = readPage("a.md", "# Errors", base, "When it fails");
+    assert.deepEqual([headed, blocks.length], [false, 1]);
+    assert.equal(readPage("a.md", "# Errors", base, "Errors").headed, true);
+  });
+
+  it("has the addresses of headings that GitHub makes", () => {
+    for (const [text, slug] of [["Retry *later*, `now`", "retry-later-now"], ["🚀 Go", "-go"], ["हिन्दी गाइड", "हिन्दी-गाइड"], ["A_b-c  d", "a_b-c--d"]] as const) assert.equal(slugOf(parseInline(text)), slug);
+  });
+
+  it("has links within a page that isn't on the web", () => {
+    const [p] = readPage("A", "[Place](#POST%20/orders) [b](b.md)", "file:///a/index.html", "A", false).blocks;
+    assert.deepEqual(p, { kind: "p", list: [{ kind: "link", href: "file:///a/index.html#POST%20/orders", list: ["Place"] }, " ", "b"] });
+  });
+
+  it("reads a picture in a link, and brackets that aren't one", () => {
+    const link = (href: string, list: unknown[]) => ({ kind: "link", href, list });
+    assert.deepEqual(parseInline("[![How](flow.png)](https://x.test)", 0, base), [link("https://x.test/", [{ kind: "image", src: "https://a.test/docs/guides/flow.png", text: "How" }])]);
+    assert.deepEqual(parseInline("[![How](https://a.test/f.png)](https://x.test)"), [link("https://x.test", ["How"])]);
+    assert.deepEqual(parseInline("[a] and [b](https://x.test)"), ["[a] and ", link("https://x.test", ["b"])]);
+    assert.deepEqual(parseInline("[`x]` \\] y](https://x.test)"), [link("https://x.test", [{ kind: "code", text: "x]" }, " ] y"])]);
   });
 
   it("has links and pictures that start from its file, and none that run something", () => {

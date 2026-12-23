@@ -44,6 +44,7 @@ PAGES["/own/"] = `<!doctype html><html><body><apiward-docs src="/coffee-3.1.yaml
   gone.md" page="errors.md"></apiward-docs><script type="module" src="/apiward-docs.js"></script></body></html>`;
 PAGES["/own/start.md"] = `# Getting started\n\nSee [what fails](errors.md#retry-later) or [order](#POST%20/orders), <img src=x onerror=alert(1)>.\n\n![A cup](cup.svg)\n`;
 PAGES["/own/errors.md"] = `---\ntitle: When it fails\n---\n${"Text\n\n".repeat(80)}## Retry later\n\nWait.\n`;
+PAGES["/early/"] = `<!doctype html><html><body><apiward-docs src="/coffee-3.1.yaml" operation="GET /drinks"></apiward-docs><script>document.querySelector("apiward-docs").operation = "GET /loyalty"</script><script type="module" src="/apiward-docs.js"></script></body></html>`;
 PAGES["/own/cup.svg"] = `<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>`;
 PAGES["/guide/"] = guide.replace('src="openapi.yaml"', 'src="/cinema-3.2.yaml"');
 const { origin, server } = await serve((path) => (PAGES[path] !== undefined ? { type: path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".md") ? "text/markdown" : "text/html", text: PAGES[path] } : (inFolder(OUT, path) ?? inFolder(join(ROOT, "packages/web/samples"), path))));
@@ -158,9 +159,26 @@ try {
   await waitFor(`${root}.querySelector('[role=alert]')?.textContent.includes('404')`, "why a page isn't there");
   await evaluate(`(() => { const s = ${root}.querySelector('input[type=search]'); s.value = 'retry'; s.dispatchEvent(new Event('input')); })()`);
   expect((await evaluate(names)) === "When it fails", "the search finds headings of pages", await evaluate(names));
+  // As React and Vue do it, with a page that never comes
+  await evaluate("window.fetched = fetch; window.fetch = (u, ...o) => (String(u).endsWith('/slow.md') ? new Promise((r) => (window.come = () => r(new Response('# At last\\n\\n## Example\\n\\n## Example\\n\\n[Second](#example-1)')))) : fetched(u, ...o)); (d => { d.page = null; d.pages = 'slow.md start.md'; })(document.querySelector('apiward-docs'))");
+  await waitFor(`${heading} === 'Coffee shop' && (${names}) === 'Overview,Slow,Getting started'`, "the description, without waiting for a page");
+  await link("Slow");
+  await waitFor(`${root}.querySelector('[role=status].empty')`, "that the page is on its way");
+  await evaluate("come()");
+  await waitFor(`${heading} === 'At last' && (${names}) === 'Overview,At last,Getting started' && ${root}.querySelectorAll('[data-slug=example-1]').length === 1`, "the page that came late");
+  expect(true, "takes a list as text, and doesn't wait for a slow page");
+  // Set while it isn't in the document
+  await evaluate("(d => { const p = d.parentNode; d.page = 'start.md'; d.remove(); d.operation = 'GET /loyalty'; p.append(d); })(document.querySelector('apiward-docs'))");
+  await waitFor(`${heading} === 'Get your stamps'`, "what was set last");
+  await evaluate("(d => { d.pages = [{ title: 'Notes', text: 'A' }, { title: 'Notes', text: 'B' }]; d.page = 'Notes (2)'; })(document.querySelector('apiward-docs'))");
+  await waitFor(`${root}.querySelector('.own')?.textContent === 'B'`, "the second page with the same title");
   await evaluate("document.querySelector('apiward-docs').pages = [{ title: 'Limits', text: 'At most **100**.' }]; document.querySelector('apiward-docs').page = 'Limits'");
   await waitFor(`${heading} === 'Limits' && ${root}.querySelector('.own strong')?.textContent === '100'`, "a page that is given as text");
   expect(ours().length === 0, "pages of the team work, also as text", ours());
+
+  await page("Page.navigate", { url: `${origin}/early/` });
+  await waitFor(`${heading} === 'Get your stamps'`, "the operation that was set before the script came");
+  expect(true, "an early property counts more than the attribute");
 
   await page("Page.navigate", { url: `${origin}/guide/#${encodeURIComponent("QUERY /films")}` });
   await waitFor(`${heading} === 'Search films'`, "the operation from the address of the guide's page");

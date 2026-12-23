@@ -127,6 +127,17 @@ export class DocsView {
     return this.page.pages ?? [];
   }
 
+  /** A page that was on its way. The list stays as the reader has it. */
+  arrived(index: number, page: OwnPage): void {
+    if (this.own[index] !== page || this.overview === undefined) return;
+    const name = `${PAGE}${page.name}`;
+    if (this.search.value.trim() !== "") this.renderList();
+    else for (const link of this.list.querySelectorAll<HTMLElement>(":scope > .op")) if (link.dataset["operation"] === name) link.textContent = page.title;
+    if (this.current !== name) return;
+    this.where.textContent = page.title;
+    this.article.replaceChildren(...this.ownPage(page));
+  }
+
   get operation(): string | undefined {
     return this.current;
   }
@@ -316,6 +327,7 @@ export class DocsView {
   }
 
   private ownPage(p: OwnPage): Node[] {
+    if (p.loading === true) return [h("h1", { tabindex: "-1" }, p.title), h("p", { class: "empty", role: "status" }, "Loading…")];
     if (p.problem !== undefined) return [h("h1", { tabindex: "-1" }, p.title), h("p", { class: "empty", role: "alert" }, `This page can't be shown: ${p.problem}`)];
     const link = (href: string, content: (Node | string)[]): Node => {
       const [address = "", part = ""] = href.split("#", 2);
@@ -336,7 +348,16 @@ export class DocsView {
       });
       return to;
     };
-    return [h("h1", { tabindex: "-1" }, p.title), h("div", { class: "md own" }, ...p.blocks.map((b) => blockNode(b, link)))];
+    // The second one with the same text is "example-1", as on GitHub
+    const slugs = new Map<string, number>();
+    const slug = (list: readonly Inline[]): string => {
+      const text = slugOf(list);
+      let name = text;
+      for (let i = slugs.get(text) ?? 0; slugs.has(name); ) (name = `${text}-${++i}`), slugs.set(text, i);
+      slugs.set(name, slugs.get(name) ?? 0);
+      return name;
+    };
+    return [h("h1", { tabindex: "-1", ...(p.headed === true ? { "data-slug": slug([p.title]) } : {}) }, p.title), h("div", { class: "md own" }, ...p.blocks.map((b) => blockNode(b, { link, slug })))];
   }
 
   private operationPage(o: DocsOperation): Node[] {
@@ -459,17 +480,20 @@ export function markdown(text: string): HTMLElement {
   return h("div", { class: "md" }, ...parseMarkdown(text).map((b) => blockNode(b)));
 }
 
-/** Makes the links of a page of the team. In descriptions they all lead out. */
-type Link = (href: string, content: (Node | string)[]) => Node;
+/** For a page of the team. In descriptions all links lead out, and headings have no address. */
+interface Own {
+  link(href: string, content: (Node | string)[]): Node;
+  slug(list: readonly Inline[]): string;
+}
 
-function blockNode(b: Block, link?: Link): Node {
-  const inline = (n: Inline) => inlineNode(n, link);
-  const block = (inner: Block) => blockNode(inner, link);
+function blockNode(b: Block, own?: Own): Node {
+  const inline = (n: Inline) => inlineNode(n, own);
+  const block = (inner: Block) => blockNode(inner, own);
   switch (b.kind) {
     case "p":
       return h("p", {}, ...b.list.map(inline));
     case "h":
-      return link === undefined ? h("h4", {}, ...b.list.map(inline)) : h(b.level <= 2 ? "h2" : b.level === 3 ? "h3" : "h4", { "data-slug": slugOf(b.list) }, ...b.list.map(inline));
+      return own === undefined ? h("h4", {}, ...b.list.map(inline)) : h(b.level <= 2 ? "h2" : b.level === 3 ? "h3" : "h4", { "data-slug": own.slug(b.list) }, ...b.list.map(inline));
     case "code":
       return h("pre", {}, h("code", {}, b.text));
     case "quote":
@@ -483,7 +507,7 @@ function blockNode(b: Block, link?: Link): Node {
   }
 }
 
-function inlineNode(n: Inline, link?: Link): Node | string {
+function inlineNode(n: Inline, own?: Own): Node | string {
   if (typeof n === "string") return n;
   switch (n.kind) {
     case "code":
@@ -491,10 +515,13 @@ function inlineNode(n: Inline, link?: Link): Node | string {
     case "break":
       return h("br");
     case "link":
-      return (link ?? ((href, content) => outside(href, ...content)))(n.href, n.list.map((i) => inlineNode(i, link)));
+      {
+      const content = n.list.map((i) => inlineNode(i, own));
+      return own === undefined ? outside(n.href, ...content) : own.link(n.href, content);
+    }
     case "image":
       return h("img", { src: n.src, alt: n.text, loading: "lazy" });
     default:
-      return h(n.kind, {}, ...n.list.map((i) => inlineNode(i, link)));
+      return h(n.kind, {}, ...n.list.map((i) => inlineNode(i, own)));
   }
 }
