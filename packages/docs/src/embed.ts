@@ -1,7 +1,7 @@
 /** `<apiward-docs>`: the documentation as a part of any page. Importing this defines the element. */
 import { HostError, type Host } from "@apiward/engine";
 import { reading } from "@apiward/format-openapi/reading";
-import { namesOf, unique } from "./apis.ts";
+import { namesFor } from "./apis.ts";
 import { COLLECTIONS } from "./collection.ts";
 import { h } from "./dom.ts";
 import { PAGE, readPage, titleOf, type OwnPage } from "./pages.ts";
@@ -27,6 +27,9 @@ async function load(uri: string): Promise<string> {
 /** Between spaces or lines, also with commas. */
 const listed = (text: string | null): string[] => (text ?? "").split(/\s+/).map((p) => (p.endsWith(",") ? p.slice(0, -1) : p)).filter((p) => p !== "");
 
+/** The same, but a comma alone is enough. */
+const words = (text: string | null): string[] => (text ?? "").split(/[\s,]+/).filter((p) => p !== "");
+
 /** A description to load. */
 interface Description {
   readonly name?: string;
@@ -42,6 +45,8 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
   private several: readonly DocsApi[] | undefined;
   /** The one that is shown, or on its way. */
   private shown: string | undefined;
+  /** The one that the view was made for. */
+  private viewed: string | undefined;
   /** A reader chose another one, which is on its way. */
   private choosing = false;
   /** While both attributes for what is open change. */
@@ -77,7 +82,15 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     if (!this.isConnected) return;
     if (name === "theme-toggle") this.recallTheme();
     if (!opens) return this.reload();
-    if (this.wanted !== this.view?.operation) void this.view?.open(this.wanted, undefined, false);
+    const { view, chosen } = this;
+    let open = this.wanted;
+    if (view !== undefined && chosen !== undefined) {
+      // Another one is on its way, and opens it then
+      if (this.waiting || chosen.name !== this.viewed) return;
+      open = view.same(open);
+      this.tellWhat(open);
+    }
+    if (open !== view?.operation) void view?.open(open, undefined, false);
   }
 
   private get wanted(): string | undefined {
@@ -130,7 +143,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     if (this.isConnected) this.reload();
   }
   get apis(): readonly DocsApi[] {
-    return this.several ?? listed(this.getAttribute("apis"));
+    return this.several ?? words(this.getAttribute("apis"));
   }
   set apis(value: readonly DocsApi[] | string | null | undefined) {
     if (typeof value === "string") {
@@ -148,9 +161,8 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
   /** Each with a name of its own. */
   private get named(): (Description & { readonly name: string })[] {
     const all = this.apis.map((a): Description => (typeof a === "string" ? { src: a } : a));
-    const names = namesOf(all.map((a) => a.src ?? ""));
-    const own = unique(all.map((a, i) => a.name ?? names[i] ?? ""));
-    return all.map((a, i) => ({ ...a, name: own[i] ?? "" }));
+    const names = namesFor(all);
+    return all.map((a, i) => ({ ...a, name: names[i] ?? "" }));
   }
   /** Without `apis`, there is nothing to choose. A name that isn't there any more is the first one. */
   private get chosen(): (Description & { readonly name: string }) | undefined {
@@ -174,7 +186,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     const all = Object.keys(COLLECTIONS) as DocsExport[];
     const text = this.getAttribute("export")?.trim().toLowerCase();
     if (text === undefined || text === "" || text === "true") return all;
-    const wanted = listed(text);
+    const wanted = words(text);
     return all.filter((kind) => wanted.includes(kind));
   }
   set export(value: readonly DocsExport[] | boolean | string | null | undefined) {
@@ -234,18 +246,20 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
       const open = chosen === undefined ? wanted : view.same(wanted);
       if (open !== undefined) await view.open(open, undefined, false);
       if (turn !== this.turn) return;
-      if (this.choosing) {
+      // What was open isn't always there, or has another name
+      if (this.choosing || (chosen !== undefined && this.wanted !== view.operation)) {
         this.choosing = false;
         this.tellWhat(view.operation);
-        this.tellOpened();
+        this.tellOpened(chosen?.name);
       }
       const overview = session.docs()[0]?.overview;
       this.tell("apiward-ready", { title: overview?.title ?? "", operations: overview?.operations.map((o) => `${o.method} ${o.path}`) ?? [], api: chosen?.name ?? null });
     } catch (err) {
       if (turn !== this.turn) return;
-      this.choosing = false;
       const message = err instanceof Error ? err.message : String(err);
       this.fresh(root, openSession([], (uri) => uri)).fail(`The API description can't be shown: ${message}`);
+      if (this.choosing) this.tellOpened(chosen?.name);
+      this.choosing = false;
       this.tell("apiward-error", { message });
     }
   }
@@ -296,6 +310,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
   private fresh(root: ShadowRoot, session: ReturnType<typeof openSession>, pages: OwnPage[] = []): DocsView {
     const { named, chosen } = this;
     const choosing = root.activeElement?.matches(".apis") === true;
+    this.viewed = chosen?.name;
     root.replaceChildren();
     this.view = new DocsView(root, sourceOf(session), {
       withoutTry: !this.tryIt,
@@ -315,7 +330,8 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
       } : {}),
       opened: (open) => {
         this.tellWhat(open);
-        this.tellOpened();
+        // Not the one that can be on its way
+        this.tellOpened(chosen?.name);
       },
     });
     // It is a new list, and people can be going through it with the keyboard
@@ -325,8 +341,8 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     return this.view;
   }
 
-  private tellOpened(): void {
-    this.tell("apiward-operation", { operation: this.operation, page: this.page, api: this.shown ?? null });
+  private tellOpened(api: string | undefined): void {
+    this.tell("apiward-operation", { operation: this.operation, page: this.page, api: api ?? null });
   }
 
   /** The ones that are here, and later the others. One that can't be loaded says so when it is opened. */

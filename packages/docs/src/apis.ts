@@ -23,6 +23,13 @@ export function namesOf(addresses: readonly string[]): string[] {
   return unique(new Set(names).size === names.length && !names.includes("") ? names : addresses);
 }
 
+/** The name of each entry: its own, or what tells its address from the others that have none. */
+export function namesFor(entries: readonly { readonly name?: string; readonly src?: string | null }[]): string[] {
+  const named = namesOf(entries.flatMap((e) => (e.name === undefined ? [e.src ?? ""] : [])));
+  let next = 0;
+  return unique(entries.map((e) => e.name ?? named[next++] ?? ""));
+}
+
 /** "v1" and "v1 (2)" when both have the same name. */
 export function unique(names: readonly string[]): string[] {
   const taken = new Set<string>();
@@ -37,7 +44,7 @@ export function unique(names: readonly string[]): string[] {
   });
 }
 
-const VERSION = /^v\d+(?:[.-]?\w+)?$/i;
+const VERSION = /^v\d+(?:[.-]\w+|[a-z_]\w*)?$/i;
 
 /** The same operation in another version: "GET /v2/pets/{petId}" for "GET /v1/pets/{id}". */
 export function sameOperation(operations: readonly Pick<DocsEntry, "method" | "path">[], name: string): string | undefined {

@@ -44,7 +44,7 @@ PAGES["/own/"] = `<!doctype html><html><body><apiward-docs src="/coffee-3.1.yaml
   gone.md" page="errors.md"></apiward-docs><script type="module" src="/apiward-docs.js"></script></body></html>`;
 PAGES["/own/start.md"] = `# Getting started\n\nSee [what fails](errors.md#retry-later) or [order](#POST%20/orders), <img src=x onerror=alert(1)>.\n\n![A cup](cup.svg)\n`;
 PAGES["/own/errors.md"] = `---\ntitle: When it fails\n---\n${"Text\n\n".repeat(80)}## Retry later\n\nWait.\n`;
-PAGES["/versions/"] = `<!doctype html><html><body><apiward-docs apis="/versions/coffee-shop/v2/openapi.yaml, /versions/coffee-shop/v1/openapi.yaml /gone.yaml" pages="/own/start.md"></apiward-docs><script type="module" src="/apiward-docs.js"></script></body></html>`;
+PAGES["/versions/"] = `<!doctype html><html><body><apiward-docs apis="/versions/coffee-shop/v2/openapi.yaml,/versions/coffee-shop/v1/openapi.yaml /gone.yaml" pages="/own/start.md"></apiward-docs><script type="module" src="/apiward-docs.js"></script></body></html>`;
 PAGES["/early/"] = `<!doctype html><html><body><apiward-docs src="/coffee-3.1.yaml" operation="GET /drinks"></apiward-docs><script>document.querySelector("apiward-docs").operation = "GET /loyalty"</script><script type="module" src="/apiward-docs.js"></script></body></html>`;
 PAGES["/own/cup.svg"] = `<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>`;
 PAGES["/guide/"] = guide.replace('src="openapi.yaml"', 'src="/cinema-3.2.yaml"');
@@ -167,6 +167,20 @@ try {
   await waitFor(`${heading} === 'Getting started'`, "a page of the team");
   await evaluate("(d => { d.api = 'v1'; })(document.querySelector('apiward-docs'))");
   await waitFor(`${picker}.value === 'v1' && ${heading} === 'Getting started'`, "the same page in another version");
+  // What the page is told is always true, also while another version is on its way or can't be loaded
+  await choose("v0");
+  await waitFor(`${root}.querySelector('[role=alert]') && opened.at(-1).startsWith('v0|')`, "the version that can't be loaded, by its name");
+  await evaluate(`(d => { d.page = null; d.api = 'v2'; d.operation = 'DELETE /v9/orders/{id}'; })(document.querySelector('apiward-docs'))`);
+  await waitFor(`${picker}.value === 'v2' && ${heading} === 'Cancel an order' && document.querySelector('apiward-docs').operation === 'DELETE /orders/{orderId}'`, "an operation by the name it has elsewhere");
+  await evaluate("document.querySelector('apiward-docs').operation = 'GET /v9/orders/{id}'");
+  await waitFor(`${heading} === 'Follow an order'`, "the same without loading");
+  await evaluate(`window.before = fetch; window.fetch = (u, ...o) => (/v1/.test(u) ? new Promise((r) => (window.come = () => r(before(u, ...o)))) : before(u, ...o)); document.querySelector('apiward-docs').api = 'v1'`);
+  await waitFor("window.come", "a slow version");
+  await evaluate(`${root}.querySelector('[data-operation="DELETE /orders/{orderId}"]').click()`);
+  await waitFor(`${heading} === 'Cancel an order'`, "an operation of the version before");
+  expect((await evaluate("opened.at(-1)")) === "v2|DELETE /orders/{orderId}|", "names the version that an operation is of", await evaluate("opened.at(-1)"));
+  await evaluate("come()");
+  await waitFor(`${picker}.value === 'v1' && ${heading} === 'Coffee shop' && opened.at(-1) === 'v1||' && document.querySelector('apiward-docs').operation === null`, "the overview of the slow version");
   expect(true, "a version that fails doesn't take the others away, and pages stay open");
 
   await page("Page.navigate", { url: `${origin}/own/` });
@@ -281,7 +295,9 @@ try {
   await evaluate(`${root}.querySelector('[data-export=postman]').click()`);
   await waitFor(`${root}.querySelector('.nav-foot [role=status]').textContent === "Without 1 operation that can't be written, or that no longer fits: POST /f"`, "what isn't in the collection");
   // Which tools there are to export for
-  for (const [set, shown] of [["d.setAttribute('export', 'bruno')", "Bruno"], ["d.setAttribute('export', 'none')", ""], ["d.setAttribute('export', 'Postman, bruno')", "Postman,Bruno"], ["d.export = ['postman']", "Postman"], ["d.export = []", ""], ["d.export = true", "Postman,Bruno"], ["d.export = false", ""], ["d.removeAttribute('export')", "Postman,Bruno"]] as const) {
+  // The window can still be growing back
+  await waitFor(`innerWidth > 1000 && ${seen(".nav-foot")}`, "the wide window");
+  for (const [set, shown] of [["d.setAttribute('export', 'bruno')", "Bruno"], ["d.setAttribute('export', 'none')", ""], ["d.setAttribute('export', 'Postman, bruno')", "Postman,Bruno"], ["d.setAttribute('export', 'none')", ""], ["d.setAttribute('export', 'postman,bruno')", "Postman,Bruno"], ["d.export = ['postman']", "Postman"], ["d.export = []", ""], ["d.export = true", "Postman,Bruno"], ["d.export = false", ""], ["d.removeAttribute('export')", "Postman,Bruno"]] as const) {
     const now = await evaluate<string>(`(d => { ${set}; return [...${root}.querySelectorAll('.nav-foot button')].filter((b) => b.getClientRects().length > 0).map((b) => b.textContent).join(); })(document.querySelector('apiward-docs'))`);
     expect(now === shown && (await evaluate<boolean>(`${root}.querySelector('.nav-foot').getClientRects().length > 0`)) === (shown !== ""), `exports for ${shown || "nothing"} after ${set}`, now);
   }

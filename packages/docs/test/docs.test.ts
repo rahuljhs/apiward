@@ -6,7 +6,7 @@ import { literal } from "../../../scripts/build-docs.ts";
 import { answerWith, type Turn } from "../src/data.ts";
 import { readPage, slugOf } from "../src/pages.ts";
 import { curlOf, openSession, parseInline, parseMarkdown, safeLink } from "../src/index.ts";
-import { namesOf, sameOperation } from "../src/apis.ts";
+import { namesFor, namesOf, sameOperation } from "../src/apis.ts";
 
 describe("Markdown of descriptions", () => {
   it("reads what descriptions use", () => {
@@ -312,6 +312,10 @@ describe("several descriptions (packages/docs/src/apis.ts)", () => {
       [["", ""], ["", " (2)"]],
       [[], []],
     ] as const) assert.deepEqual(namesOf(addresses), names);
+  });
+
+  it("leaves the names of others alone", () => {
+    assert.deepEqual(namesFor([{ src: "v2/openapi.yaml" }, { src: "v1/openapi.yaml" }, { name: "v3" }, { src: "x.yaml", name: "v1" }]), ["v2", "v1", "v3", "v1 (2)"]);
   });
 
   it("finds an operation in another version", () => {
