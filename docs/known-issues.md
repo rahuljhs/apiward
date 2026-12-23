@@ -9,7 +9,9 @@ the fix probably goes.
 
 ## Open
 
-None at the moment.
+- **References that are relative to an `$id` aren't followed (OpenAPI 3.1).** Only addresses of files are. For a
+  `$dynamicRef`, `apiward check` says that it wasn't checked and `apiward diff` that it wasn't compared (risky). Found by the
+  review of 0.42.0. Rare. Fix: `dynamicRefById` in `assemble.ts` knows the address; the loader and `resolve` have to use it
 
 ## Fixed
 

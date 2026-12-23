@@ -11,7 +11,6 @@ import {
   type Host,
   type Node,
   type ParseResult,
-  type PointerSegment,
   type Target,
 } from "@apiward/engine";
 
@@ -154,47 +153,46 @@ function anchorsOf(doc: Document): Anchors {
   return { named, dynamic };
 }
 
-/** What a schema's `$id` makes of the address around it. */
-function addressOf(node: Node, around: string | undefined, doc: Document): string | undefined {
-  const $id = get(node, "$id");
-  return isString($id) ? (refDocumentUri(around ?? doc.uri, splitRef($id.value).uriPart) ?? around) : around;
-}
+/** Longer than any real address: below thousands of `$id`s, each could be longer than the one around it. */
+const LONGEST_ADDRESS = 2000;
+type ById = "schema" | "elsewhere";
+const byIds = new WeakMap<ApiGraph, ReadonlyMap<Node, ById>>();
 
-const addresses = new WeakMap<ApiGraph, ReadonlySet<string>>();
-
-/** The addresses that schemas give themselves with `$id`. */
-function schemaAddresses(graph: ApiGraph): ReadonlySet<string> {
-  let out = addresses.get(graph) as Set<string> | undefined;
-  if (out !== undefined) return out;
-  addresses.set(graph, (out = new Set()));
-  for (const doc of graph.documents.values()) {
-    const stack: { readonly node: Node; readonly around: string | undefined; readonly names: boolean }[] = [{ node: doc.root, around: undefined, names: false }];
-    for (let step = stack.pop(); step !== undefined; step = stack.pop()) {
-      const { node, names } = step;
-      const address = names ? step.around : addressOf(node, step.around, doc);
-      if (address !== undefined) out.add(address);
-      if (node.kind === "array") for (const item of node.items) stack.push({ node: item, around: address, names: false });
-      else if (node.kind === "object") for (const e of node.entries) if (names || (!DATA.has(e.key) && !e.key.startsWith("x-"))) stack.push({ node: e.value, around: address, names: !names && NAMES.has(e.key) });
+/**
+ * Whether the `$dynamicRef` of a schema depends on an `$id`: it leads to the schema with that address, or it is below one
+ * and leads elsewhere. Such files aren't looked for. Undefined for all others, which are relative to the file.
+ */
+export function dynamicRefById(graph: ApiGraph, schema: Node): ById | undefined {
+  let out = byIds.get(graph) as Map<Node, ById> | undefined;
+  if (out === undefined) {
+    byIds.set(graph, (out = new Map()));
+    const ids = new Set<string>();
+    const refs: { readonly node: Node; readonly uri: string | undefined; readonly below: boolean }[] = [];
+    const resolve = (base: string, uri: string) => (base.length + uri.length > LONGEST_ADDRESS ? undefined : refDocumentUri(base, uri));
+    for (const doc of graph.documents.values()) {
+      const stack: { readonly node: Node; readonly base: string; readonly below: boolean; readonly names: boolean }[] = [{ node: doc.root, base: doc.uri, below: false, names: false }];
+      for (let step = stack.pop(); step !== undefined; step = stack.pop()) {
+        const { node, names } = step;
+        let { base, below } = step;
+        if (node.kind === "array") for (const item of node.items) stack.push({ node: item, base, below, names: false });
+        if (node.kind !== "object") continue;
+        const $id = names ? undefined : get(node, "$id");
+        if (isString($id) && !$id.value.startsWith("#")) {
+          below = true;
+          base = resolve(base, splitRef($id.value).uriPart) ?? base;
+          ids.add(base);
+        }
+        const ref = names ? undefined : get(node, "$dynamicRef");
+        if (isString(ref) && splitRef(ref.value).uriPart !== "") refs.push({ node, uri: resolve(base, splitRef(ref.value).uriPart), below });
+        for (const e of node.entries) if (names || (!DATA.has(e.key) && !e.key.startsWith("x-"))) stack.push({ node: e.value, base, below, names: !names && NAMES.has(e.key) });
+      }
+    }
+    for (const { node, uri, below } of refs) {
+      if (uri !== undefined && ids.has(uri)) out.set(node, "schema");
+      else if (below) out.set(node, "elsewhere");
     }
   }
-  return out;
-}
-
-/** Where a reference below an `$id` leads: to a schema with that address, or to one that isn't here. Undefined if no `$id` is around it, or it is a file. */
-export function byAddress(graph: ApiGraph, doc: Document, pointer: readonly PointerSegment[], uriPart: string): "schema" | "remote" | undefined {
-  let node: Node | undefined = doc.root;
-  let names = false;
-  let around: string | undefined;
-  for (const key of [...pointer, undefined]) {
-    if (node === undefined) return undefined;
-    if (!names) around = addressOf(node, around, doc);
-    if (key === undefined) break;
-    names = node.kind === "object" && !names && NAMES.has(String(key));
-    node = node.kind === "array" ? node.items[Number(key)] : get(node, String(key));
-  }
-  const uri = around === undefined ? undefined : refDocumentUri(around, uriPart);
-  if (uri === undefined) return undefined;
-  return schemaAddresses(graph).has(uri) ? "schema" : isRemote(uri, graph.entry?.uri) ? "remote" : undefined;
+  return out.get(schema);
 }
 
 /** The address a document gives itself with `$self`, resolved. */

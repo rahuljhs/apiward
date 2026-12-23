@@ -1,6 +1,6 @@
 import { HOW_TO_FIX } from "./advice.ts";
 import { at, closest, encodePointer, decodePointer, get, isObject, type Document, type Fix, type PointerSegment, type Rule } from "@apiward/engine";
-import { byAddress, isOpenApiGraph, isUnchecked, refDocumentUri, splitRef } from "../assemble.ts";
+import { dynamicRefById, isOpenApiGraph, isUnchecked, refDocumentUri, splitRef } from "../assemble.ts";
 import type { Family } from "../types.ts";
 import { complianceMeta } from "./meta.ts";
 
@@ -18,7 +18,7 @@ export function refResolvable(family: Family): Rule {
         if (target !== undefined) return;
         const { uriPart, fragment } = splitRef(ref);
         // Its `$id` says where the reference starts, and it can be the name of a schema instead of a file
-        if (key === "$dynamicRef" && uriPart !== "" && byAddress(ctx.graph, visit.doc, visit.pointer, uriPart) !== undefined) return;
+        if (key === "$dynamicRef" && dynamicRefById(ctx.graph, node) !== undefined) return;
         const docUri = refDocumentUri(visit.doc.uri, uriPart);
         const graph = ctx.graph;
         let reason: string;
@@ -69,11 +69,10 @@ export const remoteRefUnchecked: Rule = {
     visit: {},
     reference: (node, ref, visit, target, key = "$ref") => {
       if (target !== undefined) return;
-      const { uriPart } = splitRef(ref);
-      const own = key === "$dynamicRef" && uriPart !== "" ? byAddress(ctx.graph, visit.doc, visit.pointer, uriPart) : undefined;
-      if (own === "schema" || (own === undefined && !isUnchecked(ctx.graph, visit.doc, uriPart))) return;
+      const byId = key === "$dynamicRef" ? dynamicRefById(ctx.graph, node) : undefined;
+      if (byId === "schema" || (byId === undefined && !isUnchecked(ctx.graph, visit.doc, splitRef(ref).uriPart))) return;
       const value = get(node, key);
-      ctx.report(visit, { message: `Remote ${key} "${ref}" was not checked (remote references are disabled)`, ...(value && { node: value, path: [key] }) });
+      ctx.report(visit, { message: byId === undefined ? `Remote ${key} "${ref}" was not checked (remote references are disabled)` : `${key} "${ref}" was not checked: it is relative to an $id, and no schema here has that address`, ...(value && { node: value, path: [key] }) });
     },
   }),
 };
