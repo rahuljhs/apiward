@@ -96,6 +96,8 @@ try {
   })`);
   expect(columns.starts.length === 1 && columns.tight.length === 0, "the samples' descriptions are in one column", JSON.stringify(columns));
   await shot("1-petstore");
+  const lines = await evaluate<string[]>("['#gutter-lines .ln', '#text'].map((e) => getComputedStyle(document.querySelector(e)).lineHeight)");
+  expect(lines[0] === lines[1] && lines[0] !== "normal", "line numbers are as high as their lines", lines.join());
   for (const value of ["dark", "light"]) {
     await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
     const look = await evaluate<{ background: string; columns: number; editor: number }>("({ background: getComputedStyle(document.body).backgroundColor, columns: getComputedStyle(document.querySelector('.main')).gridTemplateColumns.split(' ').length, editor: document.getElementById('text').clientHeight })");

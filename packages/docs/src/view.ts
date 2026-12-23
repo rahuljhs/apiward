@@ -667,14 +667,22 @@ const serverList = (servers: DocsOverview["servers"]): Node[] =>
 function aboutList({ contact, license, terms, more }: DocsOverview): Node[] {
   const link = (url: string | undefined, name: string): Node | string => {
     const href = url === undefined ? undefined : safeLink(url);
-    return href === undefined ? name : outside(href, name);
+    // Such as one that starts from the description, whose place isn't known here
+    return href !== undefined ? outside(href, name) : url === undefined || url === name ? name : `${name} (${url})`;
+  };
+  const mailTo = (mail: string): Node | string => {
+    try {
+      // Only the address: what comes after it could fill in the mail
+      return outside(`mailto:${encodeURIComponent(mail).replace("%40", "@")}`, mail);
+    } catch {
+      return mail;
+    }
   };
   const row = (what: string, ...content: (Node | string)[]) => h("li", {}, h("span", { class: "muted" }, `${what}: `), ...content);
   const mail = contact?.email;
   const who = contact === undefined ? [] : [
     ...(contact.name !== undefined || contact.url !== undefined ? [link(contact.url, contact.name ?? contact.url ?? "")] : []),
-    // Only the address: what comes after it could fill in the mail
-    ...(mail !== undefined ? [link(`mailto:${encodeURIComponent(mail).replace("%40", "@")}`, mail)] : []),
+    ...(mail !== undefined ? [mailTo(mail)] : []),
   ];
   const rows = [
     ...(who.length > 0 ? [row("Contact", ...who.flatMap((w, i) => (i === 0 ? [w] : [", ", w])))] : []),
