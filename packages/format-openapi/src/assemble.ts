@@ -24,6 +24,8 @@ export interface OpenApiGraph extends ApiGraph {
   readonly bySelf: ReadonlyMap<string, Document>;
   /** The loaded document that a reference's URI part names, if any. */
   documentFor(from: Document, uriPart: string): Document | undefined;
+  /** Every schema with this `$dynamicAnchor`: a `$dynamicRef` can lead to each of them (OAS 3.1). */
+  dynamicAnchors(name: string): readonly Target[];
 }
 
 export function isOpenApiGraph(graph: ApiGraph): graph is OpenApiGraph {
@@ -100,6 +102,53 @@ export function fragmentToPointer(fragment: string): string[] | undefined {
     return undefined;
   }
   return decodePointer(decoded);
+}
+
+interface Anchors {
+  /** By `$anchor` or `$dynamicAnchor`, which a `$ref` treats alike. */
+  readonly named: ReadonlyMap<string, Target>;
+  readonly dynamic: ReadonlyMap<string, readonly Target[]>;
+}
+
+/** Keys whose value is data, unless it is the name of a property or a component. */
+const DATA = new Set(["enum", "const", "default", "example", "examples"]);
+const NAMES = new Set(["properties", "patternProperties", "dependentSchemas", "$defs", "definitions", "schemas"]);
+
+/** The names that schemas of a document give themselves. The first one counts. */
+function anchorsOf(doc: Document): Anchors {
+  const named = new Map<string, Target>();
+  const dynamic = new Map<string, Target[]>();
+  /** `up` is the way back, so that deep documents don't need a pointer for each node. */
+  interface Step { readonly node: Node; readonly key: string | number; readonly up: Step | undefined; readonly names: boolean }
+  const pointerOf = (step: Step) => {
+    const out: (string | number)[] = [];
+    for (let s: Step | undefined = step; s?.up !== undefined; s = s.up) out.push(s.key);
+    return out.reverse();
+  };
+  const stack: Step[] = [{ node: doc.root, key: "", up: undefined, names: false }];
+  for (let step = stack.pop(); step !== undefined; step = stack.pop()) {
+    const { node, names } = step;
+    if (node.kind === "array") {
+      for (let i = node.items.length - 1; i >= 0; i--) stack.push({ node: node.items[i] as Node, key: i, up: step, names: false });
+    } else if (node.kind === "object") {
+      for (const key of names ? [] : ["$anchor", "$dynamicAnchor"]) {
+        const name = get(node, key);
+        if (!isString(name)) continue;
+        const target = { doc, node, pointer: pointerOf(step) };
+        if (!named.has(name.value)) named.set(name.value, target);
+        if (key === "$anchor") continue;
+        const others = dynamic.get(name.value);
+        if (others === undefined) dynamic.set(name.value, [target]);
+        else others.push(target);
+      }
+      for (let i = node.entries.length - 1; i >= 0; i--) {
+        const e = node.entries[i] as (typeof node.entries)[number];
+        if (!names && (DATA.has(e.key) || e.key.startsWith("x-"))) continue;
+        stack.push({ node: e.value, key: e.key, up: step, names: !names && NAMES.has(e.key) });
+      }
+    }
+  }
+  return { named, dynamic };
 }
 
 /** The address a document gives itself with `$self`, resolved. */
@@ -239,6 +288,16 @@ export async function assemble(
   }
 
   const entry = documents.get(entryUri);
+  // OpenAPI 3.0 has no anchors
+  const version = get(entry?.root, "openapi");
+  const withAnchors = isString(version) && /^3\.[1-9]/.test(version.value);
+  const anchors = new Map<Document, Anchors>();
+  const dynamic = new Map<string, readonly Target[]>();
+  const anchorsIn = (doc: Document): Anchors => {
+    let known = anchors.get(doc);
+    if (known === undefined) anchors.set(doc, (known = anchorsOf(doc)));
+    return known;
+  };
   return {
     ...(entry && { entry }),
     documents,
@@ -252,9 +311,14 @@ export async function assemble(
       const doc = documentFor(from, uriPart);
       if (doc === undefined) return undefined;
       const pointer = fragmentToPointer(fragment);
-      if (pointer === undefined) return undefined;
+      if (pointer === undefined) return withAnchors && /^[A-Za-z_][\w.-]*$/.test(fragment) ? anchorsIn(doc).named.get(fragment) : undefined;
       const node = at(doc.root, pointer);
       return node === undefined ? undefined : { doc, node, pointer };
+    },
+    dynamicAnchors(name) {
+      let known = dynamic.get(name);
+      if (known === undefined) dynamic.set(name, (known = withAnchors ? [...documents.values()].flatMap((doc) => anchorsIn(doc).dynamic.get(name) ?? []) : []));
+      return known;
     },
   };
 }

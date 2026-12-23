@@ -54,6 +54,24 @@ describe("openapi pack: compliance rules", () => {
     assert.deepEqual(issues, [["oas3.1/required-fields", "required-fields-3.1.json", ""]]);
   });
 
+  it("a $ref can lead to an $anchor from OpenAPI 3.1", async () => {
+    const api = (openapi: string, schemas: object, ref = "#pet") =>
+      JSON.stringify({ openapi, info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: { $ref: ref } } } } } } } }, components: { schemas } });
+    const refs = async (text: string) => {
+      const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": text, "mem:///b.json": JSON.stringify({ Dog: { $anchor: "dog", type: "object" } }) }), packs: [openapiPack], root: "mem:///" });
+      return issues.filter((i) => i.ruleId.endsWith("/ref-resolvable")).length;
+    };
+    const Pet = { $anchor: "pet", type: "object" };
+    assert.equal(await refs(api("3.1.0", { Pet })), 0);
+    assert.equal(await refs(api("3.2.0", { Pet: { $dynamicAnchor: "pet", type: "object" } })), 0);
+    assert.equal(await refs(api("3.1.0", {}, "b.json#dog")), 0);
+    assert.equal(await refs(api("3.1.0", { Pet: { type: "object", properties: { example: Pet } } })), 0, "a property called example");
+    assert.equal(await refs(api("3.0.3", { Pet })), 1, "3.0 has no anchors");
+    assert.equal(await refs(api("3.1.0", { Pet }, "#pets")), 1, "another name");
+    assert.equal(await refs(api("3.1.0", { Pet: { type: "object", examples: [Pet] } })), 1, "data isn't a schema");
+    assert.equal(await refs(api("3.1.0", { Pet: { type: "object", properties: { $anchor: { type: "string" } } } })), 1, "a property called $anchor");
+  });
+
   it("path-params-declared", async () => {
     const { issues, messages } = await run("path-params.json");
     assert.deepEqual(issues.toSorted(), [
