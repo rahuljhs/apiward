@@ -89,6 +89,9 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] Request and response validation, `422` problem+json, security schemes (FR-MOCK-4/5/7)
 - [x] Multiple API versions, `Deprecation`/`Sunset` headers, reload on change (FR-MOCK-6/8)
 - [x] Mocks in the playground, for requests made on its page
+- [x] Documentation in three panels with a mock to try each operation, in the playground and [for other pages](docs/embed.md) ([ADR 0010](docs/adr/0010-documentation-view.md))
+- [ ] Problems, fixes and breaking changes inside the documentation
+- [ ] Documentation for GraphQL
 - [x] A mock service that takes descriptions over HTTP: `apiward mock --uploads` (FR-MOCK-15)
 - [ ] Validation proxy mode with JSON/SARIF report (FR-MOCK-9)
 

@@ -19,7 +19,7 @@ npx apiward check openapi.yaml    # what is wrong, and what is missing
 
 **New here? Follow [Getting started](docs/getting-started.md).**
 
-> **Status: 0.34.** Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2 compliance, `apiward:recommended`, custom rules, rule packs, baselines, waivers and breaking-change detection work today, for OpenAPI and GraphQL SDL. Mocks are for Swagger 2.0 and OpenAPI. Node 24 or later; TypeScript custom rules need Node 26. See [ROADMAP.md](ROADMAP.md).
+> **Status: 0.34.** Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2 compliance, `apiward:recommended`, custom rules, rule packs, baselines, waivers and breaking-change detection work today, for OpenAPI and GraphQL SDL. Mocks and documentation are for Swagger 2.0 and OpenAPI. Node 24 or later; TypeScript custom rules need Node 26. See [ROADMAP.md](ROADMAP.md).
 
 ## Why another validator?
 
@@ -35,6 +35,7 @@ Every feature below exists *somewhere*, but spread across separate tools: Spectr
 | `# disable` comments live forever | **Waivers** with reason, owner and expiry |
 | Local and CI results drift | **One config, pinned engine and rule versions**, so dev and CI give identical results |
 | Mocks have their own idea of what is valid | **The same engine**: the mock refuses what the contract does, and says why |
+| Documentation, mocks and checks read a contract differently | **The same engine**: [documentation for your own pages](docs/embed.md), with a mock to try each operation |
 | Breaking changes found in production | **Version-aware breaking-change diff** (`v1 → v2` may break; `v2 → v2` may not) |
 | Slow on large specs | **Performance budget**: GitHub's 380k-line spec in < 3 s, < 1 GB |
 | Deep dependency trees | **Zero runtime dependencies** |
@@ -78,7 +79,7 @@ Exit codes: `0` clean, `1` rule violations, `2` breaking changes, `3` tool or co
 
 - **[Getting started](docs/getting-started.md)**: your first check, existing APIs, CI
 - **[Flows](docs/flows.md)**: which command, when, from the first draft to the gateway
-- [Breaking changes](docs/breaking-changes.md) · [Upgrading OpenAPI](docs/upgrading.md) · [Writing rules](docs/rules.md) · [CI](docs/ci.md) · [Mocks](docs/mock.md) · [Editors](docs/editors.md) · [Service](docs/service.md) · [Gateways](docs/gateways.md) · [Spectral rulesets](docs/from-spectral.md)
+- [Breaking changes](docs/breaking-changes.md) · [Upgrading OpenAPI](docs/upgrading.md) · [Writing rules](docs/rules.md) · [CI](docs/ci.md) · [Mocks](docs/mock.md) · [Documentation in your pages](docs/embed.md) · [Editors](docs/editors.md) · [Service](docs/service.md) · [Gateways](docs/gateways.md) · [Spectral rulesets](docs/from-spectral.md)
 - Reference: [configuration](docs/configuration.md), [built-in rules and change kinds](docs/reference.md), [GitHub Action](action/README.md)
 
 [All documentation](docs/README.md), including the design and decision records.
