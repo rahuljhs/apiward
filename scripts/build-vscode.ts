@@ -17,7 +17,7 @@ const VSCE = "@vscode/vsce@4.1.1";
 
 execFileSync(process.execPath, [join(ROOT, "scripts", "build.ts")], { stdio: "inherit" });
 rmSync(OUT, { recursive: true, force: true });
-cpSync(join(ROOT, "build", "apiward"), OUT, { recursive: true, filter: (p) => !/apiward\/(package\.json|README\.md|schema)$/.test(p.replaceAll("\\", "/").replace(/^.*\/build\//, "")) });
+cpSync(join(ROOT, "build", "apiward"), OUT, { recursive: true, filter: (p) => !/apiward\/(package\.json|README\.md|schema|docs)$/.test(p.replaceAll("\\", "/").replace(/^.*\/build\//, "")) });
 execFileSync(process.execPath, [join(ROOT, "node_modules", "typescript", "bin", "tsc"), "-p", join(ROOT, "tsconfig.vscode.json"), "--noEmit", "false", "--rewriteRelativeImportExtensions", "--rootDir", join(ROOT, "packages"), "--outDir", OUT], { stdio: "inherit" });
 const { private: _, ...manifest } = JSON.parse(readFileSync(join(ROOT, "packages/vscode/package.json"), "utf8")) as Record<string, unknown>;
 writeFileSync(join(OUT, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
