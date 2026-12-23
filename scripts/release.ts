@@ -36,7 +36,7 @@ export function setVersion(path: string, text: string, from: string, to: string)
   else {
     // Documents name the release line (0.2), which a patch doesn't change
     if (line(from) === line(to)) return text;
-    out = text.replaceAll(`action@v${line(from)}`, `action@v${line(to)}`).replaceAll(`apiward@${line(from)} `, `apiward@${line(to)} `).replaceAll(`apiward@${line(from)}/`, `apiward@${line(to)}/`).replaceAll(`apiward/v${line(from)}/`, `apiward/v${line(to)}/`).replaceAll(`APIWARD_VERSION: "${line(from)}`, `APIWARD_VERSION: "${line(to)}`).replaceAll(`ghcr.io/rahuljhs/apiward:${line(from)}`, `ghcr.io/rahuljhs/apiward:${line(to)}`).replace(`**Status: ${line(from)}.**`, `**Status: ${line(to)}.**`);
+    out = text.replaceAll(`action@v${line(from)}`, `action@v${line(to)}`).replaceAll(`apiward@${line(from)} `, `apiward@${line(to)} `).replaceAll(`apiward@${line(from)}/`, `apiward@${line(to)}/`).replaceAll(`\`@${line(from)}\``, `\`@${line(to)}\``).replaceAll(`\`@${line(from)}.0\``, `\`@${line(to)}.0\``).replaceAll(`apiward/v${line(from)}/`, `apiward/v${line(to)}/`).replaceAll(`APIWARD_VERSION: "${line(from)}`, `APIWARD_VERSION: "${line(to)}`).replaceAll(`ghcr.io/rahuljhs/apiward:${line(from)}`, `ghcr.io/rahuljhs/apiward:${line(to)}`).replace(`**Status: ${line(from)}.**`, `**Status: ${line(to)}.**`);
   }
   if (out === text) throw new Error(`${path}: found no ${from} to replace`);
   return out;
