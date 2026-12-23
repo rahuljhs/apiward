@@ -106,6 +106,8 @@ h1:focus-visible { outline: none; }
 .nav input { width: 100%; font: inherit; font-size: 13px; padding: 5px 9px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); }
 .examples { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
 .examples [aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); }
+.section { padding: 6px 6px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.section:not(:first-child) { margin-top: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
 .nav-list { flex: 1; overflow: auto; padding: 0 6px 16px; overscroll-behavior: contain; }
 .nav summary { cursor: pointer; padding: 6px; font-weight: 600; font-size: 13px; overflow-wrap: anywhere; border-radius: var(--radius); }
 .op { display: grid; grid-template-columns: 50px minmax(0, 1fr); gap: 6px; align-items: baseline; width: 100%; font: inherit; font-size: 13px; line-height: 1.35; text-align: start; color: var(--text); background: none; border: 0; padding: 5px 6px; border-radius: var(--radius); cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 28px; }

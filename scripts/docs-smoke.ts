@@ -144,6 +144,8 @@ try {
   await waitFor(`${heading} === 'When it fails'`, "the page of the team that is asked for");
   const names = `[...${root}.querySelectorAll('.nav-list > .op')].map(e => e.textContent).join()`;
   expect((await evaluate(names)) === "Overview,Getting started,When it fails,Gone", "lists the pages of the team, with their titles", await evaluate(names));
+  const sections = `[...${root}.querySelectorAll('.section')].map(e => e.textContent + " " + e.nextElementSibling.tagName).join()`;
+  expect((await evaluate(sections)) === "Guides BUTTON,API reference DETAILS", "tells them from the operations", await evaluate(sections));
   const link = (text: string) => evaluate(`[...${root}.querySelectorAll('.own .to, .nav-list > .op')].find(e => e.textContent === ${JSON.stringify(text)}).click()`);
   await link("Getting started");
   await waitFor(`${heading} === 'Getting started' && ${root}.querySelector('.own img')?.naturalWidth === 9`, "a page with a picture");

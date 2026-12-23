@@ -250,7 +250,9 @@ export class DocsView {
         return words.every((w) => text.includes(w));
       });
       this.list.replaceChildren(
+        ...this.section("Guides", pages.length > 0),
         ...pages.map((p) => this.pageLink(p)),
+        ...this.section("API reference", found.length > 0),
         ...found.slice(0, MOST_HITS).map((hit) => this.link(overview, hit.index)),
         ...(found.length === 0 ? (pages.length > 0 ? [] : [h("p", { class: "empty small" }, "No operation has that in its path or title.")]) : found.length > MOST_HITS ? [h("p", { class: "empty small" }, `${found.length - MOST_HITS} more. Type more to find them.`)] : []),
       );
@@ -258,8 +260,10 @@ export class DocsView {
       const all = overview.operations.length <= MOST_OPEN;
       const first = this.entry("Overview", undefined, "op first");
       this.list.replaceChildren(
+        ...this.section("Guides"),
         first,
         ...this.own.map((p) => this.pageLink(p)),
+        ...this.section("API reference", overview.groups.length > 0),
         ...overview.groups.map((group) => {
           // Filled when it is opened: an API can have thousands of operations
           const box = h("details", {}, h("summary", {}, group.name === "" ? (overview.groups.length > 1 ? "Other operations" : "Operations") : group.name));
@@ -273,6 +277,11 @@ export class DocsView {
       );
     }
     this.mark();
+  }
+
+  /** Tells what the team wrote from what the description says. Without pages of the team, there is nothing to tell apart. */
+  private section(name: string, any = true): Node[] {
+    return any && this.own.length > 0 ? [h("h2", { class: "section" }, name)] : [];
   }
 
   private pageLink(p: OwnPage): HTMLElement {

@@ -141,7 +141,7 @@ Guides that aren't part of the description can be next to it. List their Markdow
 <apiward-docs src="openapi.yaml" pages="guides/getting-started.md guides/errors.md"></apiward-docs>
 ```
 
-They are in the list on the left, between **Overview** and the operations, in this order, and the search finds them by their headings. The title of a page is the `title` in its front matter, or else its first heading, or else the name of the file.
+They are in the list on the left under **Guides**, after the overview and in this order. The operations are below them, under **API reference**. The search finds them by their headings. The title of a page is the `title` in its front matter, or else its first heading, or else the name of the file.
 
 From JavaScript, a page can also have a title of its own, or be a text:
 
