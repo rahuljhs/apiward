@@ -473,6 +473,8 @@ paths:
   })()`));
   await evaluate("[...document.querySelectorAll('.issue')].find(e => e.textContent.includes('type-changed')).click()");
   expect((await evaluate<string>("(() => { const t = document.getElementById('text'); return t.value.slice(t.selectionStart).split('\\n')[0]; })()")).startsWith("price:"), "clicking one goes to it");
+  const heading = await evaluate<number[]>("(() => { const h = document.querySelector('.results .pane-h'); const box = h.getBoundingClientRect(); const inside = [...h.children].map(e => e.getBoundingClientRect()); return [box.top, Math.min(...inside.map(r => r.top)), Math.max(...inside.map(r => r.bottom)), box.bottom].map(Math.round); })()");
+  expect(heading[1]! - heading[0]! >= 6 && heading[3]! - heading[2]! >= 6, "a heading with two lines keeps its space", JSON.stringify(heading));
   await shot("6-changes");
   await docsImage("playground");
   await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
