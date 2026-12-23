@@ -214,15 +214,17 @@ class OpenApiDiff {
 
   /** A `$ref` that leads nowhere in either version: nothing behind it was compared, which has to be said, once. */
   private unresolved(b: Located, a: Located, group?: string): void {
-    const [was, is] = [toValue(b.node), toValue(a.node)].map(String) as [string, string];
+    // With a reference in one version only, the other side is the whole schema
+    const at = a.node.kind === "scalar" ? a : b;
+    const [was, is] = [toValue(b.node), toValue(at.node)].map(String) as [string, string];
     // A remote file that is still the same one: `apiward check` says that it isn't read
     const { uriPart } = splitRef(is);
-    if (was === is && isUnchecked(this.after, a.doc, uriPart)) return;
+    if (was === is && isUnchecked(at === a ? this.after : this.before, at.doc, uriPart)) return;
     if (this.sameFiles()) return;
-    const key = `${a.doc.uri} ${is}`;
+    const key = `${at.doc.uri} ${is}`;
     if (this.told.has(key)) return;
     this.told.add(key);
-    this.push({ kind: "reference-unresolved", direction: "none", message: `What is behind the ${String(a.pointer.at(-1))} "${is}" wasn't compared: it can't be followed`, subject: is, ...(group !== undefined ? { group } : {}), before: b, after: a });
+    this.push({ kind: "reference-unresolved", direction: "none", message: `What is behind the ${String(at.pointer.at(-1))} "${is}" wasn't compared: it can't be followed`, subject: is, ...(group !== undefined ? { group } : {}), before: b, after: a });
   }
 
   // -------------------------------------------------------------------------

@@ -82,7 +82,7 @@ export function lostRef(graph: ApiGraph, loc: Located): { loc: Located; detail: 
   const text = String(toValue(node));
   const remote = isUnchecked(graph, loc.doc, splitRef(text).uriPart);
   // It can lead somewhere: only references to files are followed
-  const unread = key === "$dynamicRef" && dynamicRefById(graph, loc.node) !== undefined;
+  const unread = key === "$dynamicRef" && dynamicRefById(graph, node) !== undefined;
   return { loc: child(loc, [key], node), unread, detail: `can't be compared: its ${key} "${text}" ${remote ? "is remote and wasn't loaded" : "doesn't lead anywhere"}` };
 }
 
@@ -700,6 +700,8 @@ interface PairResult {
   readonly children: Edge[];
   /** Pairs that only count together, such as those in `not`: what can't be followed there has to be said too. */
   readonly inside: Edge[];
+  /** After a walk through all of them: the children with a change in any part. */
+  changed?: readonly Edge[];
   /** Neither of its references can be followed. */
   lost?: { readonly before: Located; readonly after: Located };
   /** False while the pair is being compared: a recursive schema can get back to it. */
@@ -861,14 +863,20 @@ export class SchemaDiffer {
   ): void {
     const seen = new PairGuard();
     const visited: PairResult[] = [];
-    let changed = false;
-    type Item = { b: Located; a: Located; prefix: readonly string[]; anchor: string | undefined; depth: number; ignore?: ReadonlySet<string> };
+    /** Which pairs lead to one, also when it was seen before. */
+    const from = new Map<PairResult, PairResult[]>();
+    type Item = { parent?: PairResult; b: Located; a: Located; prefix: readonly string[]; anchor: string | undefined; depth: number; ignore?: ReadonlySet<string> };
     let queue: Item[] = [{ b: b0, a: a0, prefix: [], anchor: undefined, depth: 0 }];
     while (queue.length > 0) {
       const next: Item[] = [];
       for (const item of queue) {
         this.step(CHEAP_STEP);
         const r = this.pair(item.b, item.a, dir);
+        if (anchoring && item.parent !== undefined) {
+          const others = from.get(r);
+          if (others === undefined) from.set(r, [item.parent]);
+          else others.push(item.parent);
+        }
         if (!seen.enter(r.b.node, r.a.node)) continue;
         if (anchoring) {
           if (this.unchanged.get(r.b.node, r.a.node, dir) === true) continue;
@@ -886,15 +894,20 @@ export class SchemaDiffer {
         const ignore = item.ignore;
         const local = ignore === undefined ? r.local : r.local.filter((c) => !ignore.has(c.kind));
         if (anchoring) visited.push(r);
-        changed ||= r.local.length > 0;
         if (!visit(local, prefix, anchor)) return;
-        for (const e of r.children) {
-          next.push({ b: e.b, a: e.a, prefix: [...prefix, ...e.prefix], anchor, depth: item.depth + 1, ...(e.ignore ? { ignore: e.ignore } : {}) });
+        for (const e of anchoring ? (r.changed ?? r.children) : r.children) {
+          next.push({ ...(anchoring ? { parent: r } : {}), b: e.b, a: e.a, prefix: [...prefix, ...e.prefix], anchor, depth: item.depth + 1, ...(e.ignore ? { ignore: e.ignore } : {}) });
         }
       }
       queue = next;
     }
-    if (!changed) for (const { b, a } of visited) this.unchanged.set(b.node, a.node, dir, true);
+    // The next schema that shares these only has to follow the ways to a change
+    const changed = new Set(visited.filter((r) => r.local.length > 0));
+    for (const r of changed) for (const parent of from.get(r) ?? []) changed.add(parent); // a set goes on with what is added
+    for (const r of visited) {
+      if (!changed.has(r)) this.unchanged.set(r.b.node, r.a.node, dir, true);
+      else r.changed ??= r.children.filter((e) => changed.has(this.pair(e.b, e.a, dir)));
+    }
   }
 
   /** Pairs without a change in any part, or only in named schemas that were reported: thousands of schemas can share them. */

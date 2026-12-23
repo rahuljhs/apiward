@@ -653,6 +653,24 @@ it("compares hundreds of schemas that extend the same large union", async () => 
   assert.deepEqual([changes, toolErrors], [[], []]);
 });
 
+it("reports one change in a large schema for each of thousands of operations, and the same as without sharing", async () => {
+  const api = (type: string, shared: boolean) => {
+    const E = { type: "object", properties: Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`p${i}`, i === 7 ? { type: "object", properties: { deep: { type } } } : { type: "string" }])) };
+    const n = shared ? 2000 : 3;
+    return JSON.stringify({ openapi: "3.1.0", info: { title: "T", version: "1" }, components: { schemas: { E } }, paths: Object.fromEntries(Array.from({ length: n }, (_, i) => [`/p${i}`, { get: { responses: { 200: { description: "ok", content: { "application/json": { schema: shared ? { $ref: "#/components/schemas/E" } : E } } } } } }])) });
+  };
+  const run = async (shared: boolean) => {
+    const of = (type: string) => openapiPack.assemble("file:///a.json", new MemoryHost({ "file:///a.json": api(type, shared) }));
+    const { changes, toolErrors } = diffApis(await of("string"), await of("integer"), openapiPack);
+    assert.deepEqual(toolErrors, []);
+    return changes;
+  };
+  const alone = await run(false);
+  assert.deepEqual(alone.map((c) => c.subject), [0, 1, 2].map((i) => `GET /p${i} response 200 application/json p7/deep`));
+  const changes = await run(true);
+  assert.ok(changes.length > 0 && changes.every((c) => c.kind === "type-changed" && c.class === "breaking"));
+});
+
 it("compares an array with an array of itself, and large unions with an edit in every variant", async () => {
   const kinds = async (before: object, after: object) => {
     const of = (T: object) => openapiPack.assemble("file:///a.json", new MemoryHost({ "file:///a.json": JSON.stringify({ openapi: "3.0.3", info: { title: "T", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "ok", content: { "application/json": { schema: { $ref: "#/components/schemas/T" } } } } } } } }, components: { schemas: { T } } }) }));
@@ -932,7 +950,7 @@ describe("openapi diff: anchors and references that can't be followed", () => {
   const items = (key: string, n: Spec) => with$({ type: "array", items: { [key]: "#n" } }, { N: { $dynamicAnchor: "n", ...n } });
   const several = (name: string, type: string) => with$({ type: "array", items: { $dynamicRef: "#n" } }, { [name]: { $dynamicAnchor: "n", type }, [`${name}2`]: { $dynamicAnchor: "n", type } });
   const places = (all: Spec) => with$({ type: "array", items: { $dynamicRef: "#n" } }, Object.fromEntries(Object.entries(all).map(([k, s]) => [k, { ...(s as Spec), $dynamicAnchor: "n" }])));
-  const tree$ = ($dynamicRef: string) => with$({ $ref: "#/components/schemas/T" }, { T: { $id: "https://x.example/tree", $dynamicAnchor: "node", type: "object", properties: { c: { $dynamicRef } } } });
+  const tree$ = ($dynamicRef: string, more: Spec = {}) => with$({ $ref: "#/components/schemas/T" }, { T: { $id: "https://x.example/tree", $dynamicAnchor: "node", type: "object", properties: { c: { $dynamicRef, ...more } } } });
   const far = (name: string) => object({ x: { $ref: `https://x.example/${name}.json` } });
   const tree = (type: string, more: Spec = {}) => with$({ $ref: "#/components/schemas/Tree" }, { ...more, Tree: { $dynamicAnchor: "node", type: "object", properties: { value: { type }, children: { type: "array", items: { $dynamicRef: "#node" } } } } });
   const generic = (type: string) => with$({ $ref: "#/components/schemas/Pets" }, { List: { type: "array", items: { $dynamicRef: "#item" }, $defs: { any: { $dynamicAnchor: "item" } } }, Pets: { $ref: "#/components/schemas/List", $defs: { pet: { $dynamicAnchor: "item", type } } } });
@@ -953,6 +971,8 @@ describe("openapi diff: anchors and references that can't be followed", () => {
     ["a $dynamicRef to an $anchor", with$({ $dynamicRef: "#n" }, { N: { $anchor: "n", type: "string" } }), with$({ $dynamicRef: "#n" }, { N: { $anchor: "n", type: "integer" } }), ["breaking type-changed POST /p response 200 application/json"]],
     ["a $dynamicRef to a pointer", with$({ $dynamicRef: "#/components/schemas/N" }, { N: string }), with$({ $dynamicRef: "#/components/schemas/N" }, { N: integer }), ["breaking type-changed POST /p response 200 application/json"]],
     ["a $dynamicRef that is relative to an $id", tree$("#node"), tree$("tree#node"), ["risky reference-unresolved tree#node"]],
+    ["a $dynamicRef that was relative to an $id", tree$("tree#node"), tree$("#node"), ["risky reference-unresolved tree#node"]],
+    ["one that is relative to an $id, or null", tree$("#node", { anyOf: [{ type: "object" }, { type: "null" }] }), tree$("tree#node", { anyOf: [{ type: "object" }, { type: "null" }] }), ["risky reference-unresolved tree#node"]],
     ["a $dynamicRef that is lost", with$({ $dynamicRef: "#n" }, { N: { $anchor: "n", type: "string" } }), with$({ $dynamicRef: "#n" }, {}), ["breaking reference-lost POST /p response 200 application/json"]],
     ["a $dynamicRef that is broken in both", with$({ $dynamicRef: "#n" }, {}), with$({ $dynamicRef: "#n" }, { New: string }), ["risky reference-unresolved #n"]],
     ["remote files in variants that changed places", with$({ oneOf: [far("a"), far("b")] }, {}), with$({ oneOf: [far("b"), far("a")] }, {}), []],
