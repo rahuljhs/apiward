@@ -195,11 +195,37 @@ try {
   await evaluate(`${root}.querySelector('[data-operation="POST /orders"]').click()`);
   await waitFor(`${seen("#mock-body")} && ${root}.querySelector('.mock-line .badge')?.textContent === '201'`, "the body and the answer");
   const tabs = `[...${root}.querySelectorAll('.tabs button')].map(b => b.textContent).join()`;
-  expect((await evaluate(tabs)) === "Docs,Authorization 1,Headers 1,Body", "has a tab for each part", await evaluate(tabs));
+  expect((await evaluate(tabs)) === "Docs,curl,Authorization 1,Headers 1,Body", "has a tab for each part", await evaluate(tabs));
   await evaluate(`${root}.querySelector('.tabs [data-part=auth]').click()`);
   expect(await evaluate<boolean>(`${seen('.mock-field[data-part="auth"] input')} && !${seen('.mock-field[data-part="headers"] input')} && !${seen("#mock-body")} && !${seen(".article")}`), "shows one part at a time");
   await evaluate(`${root}.querySelector('.tabs [data-part=docs]').click()`);
   expect(await evaluate<boolean>(`${seen(".article h1")} && !${seen(".mock-fields")} && ${seen("#mock-result")}`), "the documentation is one of them");
+  await evaluate(`${root}.querySelector('.tabs [data-part=headers]').click(); (i => { i.value = 'mine'; i.dispatchEvent(new Event('input', { bubbles: true })); })(${root}.querySelector('[data-key="header Idempotency-Key"]')); ${root}.querySelector('.tabs [data-part=curl]').click()`);
+  await waitFor(`${seen(".mock-command pre")} && /https:\\/\\/api\\.coffee\\.example\\.com\\/v1\\/orders[^]*idempotency-key: mine/.test(${root}.querySelector('.mock-command pre').textContent)`, "the command for what is filled in");
+  expect(await evaluate<boolean>(`!${seen(".mock-curl")} && !${seen(".mock-fields")}`), "the command for the real API is a tab");
+  // The height of the request: what fits, or where somebody drags it
+  await evaluate(`${root}.querySelector('[data-operation="GET /drinks"]').click()`);
+  await waitFor(`${root}.querySelector('.mock-fields').dataset.of === 'GET /drinks'`, "the drinks");
+  const box = (selector: string) => evaluate<{ top: number; bottom: number; height: number; left: number; width: number }>(`(b => ({ top: b.top, bottom: b.bottom, height: b.height, left: b.left, width: b.width }))(${root}.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`);
+  const [last, fits] = [await box(".mock-field:last-child"), await box(".split")];
+  expect(fits.top - last.bottom < 30, "the request has the height that it needs", [last, fits]);
+  const mouse = (type: string, y: number) => page("Input.dispatchMouseEvent", { type, x: fits.left + fits.width / 2, y, button: "left", buttons: 1, clickCount: 1 });
+  await mouse("mousePressed", fits.top + 4);
+  await mouse("mouseMoved", fits.top + 104);
+  await mouse("mouseReleased", fits.top + 104);
+  const dragged = await box(".split");
+  expect(Math.abs(dragged.top - fits.top - 100) <= 2, "can be dragged", [fits, dragged]);
+  await evaluate(`${root}.querySelector('.split').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }))`);
+  expect((await box(".split")).top < dragged.top - 5 && (await evaluate<string>("localStorage.getItem('apiward-docs-split')")) !== null, "moves with the keyboard, and is remembered");
+  await evaluate(`${root}.querySelector('.split').dispatchEvent(new MouseEvent('dblclick'))`);
+  expect((await box(".split")).top === fits.top, "a double-click brings back the height that fits");
+  // Collections
+  await evaluate("window.saved = []; URL.createObjectURL = (blob) => (saved.push(blob), 'data:,'); HTMLAnchorElement.prototype.click = function () { saved.push(this.download); }");
+  for (const kind of ["postman", "bruno"]) await evaluate(`${root}.querySelector('[data-export=${kind}]').click()`);
+  await waitFor("saved.length === 4", "two files");
+  const files = await evaluate<string>("Promise.all(saved.map(async (s) => (typeof s === 'string' ? s : JSON.parse(await s.text()).items?.length ?? JSON.parse(await s.text()).item.length))).then((l) => l.join())");
+  expect(files === "3,coffee-shop.postman_collection.json,3,coffee-shop.bruno.json", "exports collections for Postman and Bruno", files);
+  await evaluate(`${root}.querySelector('.tabs [data-part=docs]').click()`);
   for (const [width, height] of [[1300, 700], [900, 700], [360, 640]]) {
     await page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width === 360 });
     const cut = await evaluate<string>(`(() => { const r = ${root}; const out = [...r.querySelectorAll('.bar, .tabs, #mock-send, .mock-data, .mock-wants, #mock-result, .article')].filter(e => { const b = e.getBoundingClientRect(); return b.height < 20 || b.left < 0 || b.right > innerWidth + 1; }).map(e => e.id || e.className); const p = r.querySelector('.page'); if (p.scrollWidth > p.clientWidth) out.push('page'); return out.join(); })()`);

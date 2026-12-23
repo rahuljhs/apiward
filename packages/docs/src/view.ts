@@ -1,5 +1,6 @@
 /** Three panels: the operations, what one of them does, and a form to try it (ADR 0010). */
 import type { DocsEntry, DocsMedia, DocsOperation, DocsOverview, DocsParameter, DocsSchema } from "@apiward/engine";
+import type { CollectionKind } from "./collection.ts";
 import { h } from "./dom.ts";
 import { parseMarkdown, safeLink, type Block, type Inline } from "./markdown.ts";
 import { PAGE, plain, slugOf, type OwnPage } from "./pages.ts";
@@ -29,6 +30,7 @@ export interface DocsPage extends Pick<Page, "show" | "fixes" | "command"> {
 export type Layout = "docs" | "client";
 const LAYOUTS: Readonly<Record<Layout, readonly [string, string]>> = { docs: ["Docs", "The documentation, with a form next to it"], client: ["Client", "The request on top and its answer below, as in an API client"] };
 const REMEMBERED = "apiward-docs-layout";
+const SPLIT = "apiward-docs-split";
 
 /** More of them are in the list when something more exact is typed. */
 const MOST_HITS = 200;
@@ -87,6 +89,9 @@ export class DocsView {
   private readonly target = h("code", {});
   private readonly bar = h("div", { class: "bar" }, this.verb, this.target);
   private readonly tabs = h("div", { class: "tabs", role: "group", "aria-label": "Parts of the request" });
+  /** Between the request and its answer. Without a place of its own, the request has the height that it needs. */
+  private readonly split = h("div", { class: "split", role: "separator", tabindex: "0", "aria-orientation": "horizontal", "aria-label": "Height of the request", title: "Drag it, or use the arrow keys. Double-click for the height that fits" });
+  private readonly foot = h("div", { class: "nav-foot small" });
   /** The operation that the parts belong to. */
   private parted: string | undefined;
 
@@ -108,10 +113,19 @@ export class DocsView {
         this.target.textContent = `${this.server ?? ""}${target}`;
       },
     });
-    this.sheet.prepend(this.bar, this.tabs);
+    this.sheet.prepend(this.bar, this.tabs, this.split);
+    this.splitting();
+    this.foot.append(
+      h("span", { class: "muted" }, "Export for"),
+      ...([["postman", "Postman"], ["bruno", "Bruno"]] as const).map(([kind, name]) => {
+        const button = h("button", { class: "btn small", type: "button", title: `All operations as a collection that ${name} can import`, "data-export": kind }, name);
+        button.addEventListener("click", () => void this.save(kind));
+        return button;
+      }),
+    );
     this.frame.append(
       h("div", { class: "menu" }, this.menu, this.where, this.toForm),
-      h("nav", { class: "nav", id: "nav", "aria-label": "Operations" }, h("div", { class: "nav-top" }, h("div", { class: "nav-title" }, this.which, this.title, page.withoutTry !== true && h("div", { class: "codes layouts", role: "group", "aria-label": "Layout" }, ...this.layouts)), this.search, page.extra ?? false), this.list),
+      h("nav", { class: "nav", id: "nav", "aria-label": "Operations" }, h("div", { class: "nav-top" }, h("div", { class: "nav-title" }, this.which, this.title, page.withoutTry !== true && h("div", { class: "codes layouts", role: "group", "aria-label": "Layout" }, ...this.layouts)), this.search, page.extra ?? false), this.list, this.foot),
       this.sheet,
     );
     root.append(this.frame);
@@ -171,6 +185,59 @@ export class DocsView {
     return this.page.pages ?? [];
   }
 
+  private async save(kind: CollectionKind): Promise<void> {
+    const file = await this.source.collection(this.api, kind);
+    if (file === undefined) return;
+    const url = URL.createObjectURL(new Blob([file.text], { type: "application/json" }));
+    const link = h("a", { href: url, download: file.name });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  /** How much of the height the request has, in percent. */
+  private divideAt(share: number | undefined): void {
+    const at = share === undefined || !Number.isFinite(share) ? undefined : Math.min(80, Math.max(12, share));
+    if (at === undefined) this.sheet.style.removeProperty("--request");
+    else this.sheet.style.setProperty("--request", `${at.toFixed(1)}%`);
+    if (at === undefined) this.split.removeAttribute("aria-valuenow");
+    else this.split.setAttribute("aria-valuenow", String(Math.round(at)));
+    try {
+      if (at === undefined) localStorage.removeItem(SPLIT);
+      else localStorage.setItem(SPLIT, at.toFixed(1));
+    } catch {
+      // Then it is for this page only
+    }
+  }
+
+  private splitting(): void {
+    try {
+      const known = Number.parseFloat(localStorage.getItem(SPLIT) ?? "");
+      if (Number.isFinite(known)) this.divideAt(known);
+    } catch {
+      // Some pages can't remember anything
+    }
+    /** The top of what is being divided doesn't move. */
+    const share = (y: number) => ((y - this.tabs.getBoundingClientRect().bottom) / this.sheet.clientHeight) * 100;
+    let from: number | undefined;
+    this.split.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      from = e.clientY - this.split.getBoundingClientRect().top;
+      this.split.setPointerCapture(e.pointerId);
+    });
+    this.split.addEventListener("pointermove", (e) => {
+      if (from !== undefined) this.divideAt(share(e.clientY - from));
+    });
+    for (const end of ["pointerup", "pointercancel"] as const) this.split.addEventListener(end, () => (from = undefined));
+    this.split.addEventListener("dblclick", () => this.divideAt(undefined));
+    this.split.addEventListener("keydown", (e) => {
+      const step = { ArrowUp: -4, ArrowDown: 4 }[e.key];
+      if (step === undefined) return;
+      e.preventDefault();
+      this.divideAt(share(this.split.getBoundingClientRect().top) + step);
+    });
+  }
+
   arrange(layout: Layout): void {
     this.layout = this.page.withoutTry === true ? "docs" : layout;
     this.frame.classList.toggle("client", this.layout === "client");
@@ -185,18 +252,19 @@ export class DocsView {
     this.verb.textContent = method;
     this.verb.className = `verb ${/^[A-Z]+$/.test(method) ? method : ""}`;
     const choose = (part: string) => {
+      if (part === "curl") void this.panel.showCommand();
       this.sheet.dataset["part"] = part;
       for (const b of this.tabs.children) b.setAttribute("aria-pressed", String((b as HTMLElement).dataset["part"] === part));
     };
     this.tabs.replaceChildren(
-      ...(["docs", ...names] as const).map((part) => {
-        const button = h("button", { type: "button", "data-part": part }, part === "docs" ? "Docs" : PARTS[part], part !== "docs" && part !== "body" && h("span", { class: "muted" }, ` ${parts[part]}`));
+      ...(["docs", ...(this.server === undefined ? [] : (["curl"] as const)), ...names] as const).map((part) => {
+        const button = h("button", { type: "button", "data-part": part }, part === "docs" ? "Docs" : part === "curl" ? "curl" : PARTS[part], part !== "docs" && part !== "curl" && part !== "body" && h("span", { class: "muted" }, ` ${parts[part]}`));
         button.addEventListener("click", () => choose(part));
         return button;
       }),
     );
     // First what has to be filled in most often
-    choose(before === "docs" || names.some((p) => p === before) ? (before as string) : (["body", "params", "auth", "headers"] as const).find((p) => parts[p] > 0) ?? "docs");
+    choose(before === "docs" || (before === "curl" && this.server !== undefined) || names.some((p) => p === before) ? (before as string) : (["body", "params", "auth", "headers"] as const).find((p) => parts[p] > 0) ?? "docs");
   }
 
   /** A page that was on its way. The list stays as the reader has it. */
@@ -257,6 +325,7 @@ export class DocsView {
     this.turn++;
     this.title.textContent = "";
     this.list.replaceChildren();
+    this.foot.hidden = true;
     this.sheet.classList.add("wide");
     this.aside.hidden = true;
     this.toForm.hidden = true;
@@ -277,6 +346,7 @@ export class DocsView {
     const { overview } = this;
     if (overview === undefined) return this.fail(this.apis.find((a) => a.id === this.api)?.problem ?? this.page.nothing ?? "There is no OpenAPI description to show.");
     this.which.value = this.api;
+    this.foot.hidden = !overview.operations.some((o) => !o.webhook);
     this.title.textContent = overview.title;
     this.title.hidden = this.apis.length > 1;
     const index = this.current === undefined ? -1 : overview.operations.findIndex((o) => nameOf(o) === this.current);

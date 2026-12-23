@@ -1,4 +1,5 @@
 /** The documentation and the mocks of loaded descriptions. No server: each request is answered here. */
+import { collectionOf, type CollectionFile, type CollectionKind } from "./collection.ts";
 import { at, decodePointer, markOf, positionAt, type ApiDocs, type ApiGraph, type ApiMock, type DocsOverview, type FormatPack, type MockAnswer, type MockBody, type MockField, type MockForm, type MockPart } from "@apiward/engine";
 
 export interface MockedApi {
@@ -68,6 +69,8 @@ export interface Session {
   /** The operation that is written at a line, or the first one of the path there. */
   at(path: string, line: number): { readonly api: string; readonly operation: string } | undefined;
   form(api: string, operation: number): MockForm | undefined;
+  /** The operations as a file for another tool. */
+  collection(api: string, kind: CollectionKind): CollectionFile | undefined;
   send(what: MockSend): MockSent | undefined;
 }
 
@@ -129,6 +132,10 @@ export function openSession(apis: readonly SessionApi[], pathOf: (uri: string) =
         if (best !== undefined) return { api: best.api, operation: best.operation };
       }
       return undefined;
+    },
+    collection(api, kind) {
+      const [docs, mock] = [docsOf(api), mocks.get(api)];
+      return docs === undefined || mock === undefined ? undefined : collectionOf(kind, docs, mock);
     },
     form: (api, operation) => mocks.get(api)?.operations[operation]?.form(),
     send({ api, operation, fields, body, prefer }) {
