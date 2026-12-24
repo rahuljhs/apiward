@@ -40,6 +40,10 @@ If the project has a [`gate`](service.md#decide-what-is-mandatory), `mandatoryRu
 
 For example, ask: *"Add a `status` filter to `GET /orders` in our API description. Check it, and make sure that nothing breaks compared with origin/main."*
 
+## Does it help?
+
+In [a test with 52 runs](benchmarks/2026-12-agents.md), an agent with these tools reviewed new versions of an API in about a quarter less time. It got the same results without them: with a shell, it found every breaking change by itself.
+
 ## What it can't do
 
 - The tools don't write files, also not `apiward.lock`. The agent edits the description itself, with your client's own rules for that.
