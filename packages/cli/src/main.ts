@@ -393,7 +393,8 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
   const result = await checkViews(views, { host: from, context, recommended: opts.recommended === true, order: config.apis.map((a) => a.id) }, (view, rules) =>
     verifyGates(view.config, view.run, rules, { context, recommended: view.run.recommended || opts.recommended === true }),
   );
-  return { result, root: config.root, notes, config };
+  // Those about rules in TypeScript are known now
+  return { result, root: config.root, notes: [...new Set([...notes, ...notesOf(views)])], config };
 }
 
 async function runCheck(files: string[], opts: CheckFlags): Promise<number> {

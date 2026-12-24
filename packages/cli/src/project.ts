@@ -123,6 +123,7 @@ export async function prepareProject(
     }
     const result = compileRules(plain, { baseUri: layer.baseUri, formats: packIds, pointer: [...layer.pointer] });
     for (const e of result.errors) errors.push(errorIn(layer.doc, layer.uri, e.pointer, e.message));
+    for (const w of result.warnings) if (!notes.includes(w.message)) notes.push(w.message);
     return result;
   };
 

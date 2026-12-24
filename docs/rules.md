@@ -66,6 +66,8 @@ rules:
 | `$.paths[*][*].responses[?key(@) >= '400']` | Error responses. `key(@)` is the name a value sits under |
 | `$..[?type(@.enum) == 'array']` | Everything with a list of enum values |
 
+`match(key(@), 'am.*')` in a filter compares the whole name, and `search(key(@), 'am')` finds a part of it. Their patterns are [I-Regexp](https://www.rfc-editor.org/rfc/rfc9485), a small dialect: `^` and `$` are ordinary characters, and there is no `\d` or `\w`. Apiward tells you about a pattern that can't work.
+
 Paths see through `$ref`, also into other files, and return each place once. To look at the file as written, set `resolved: false`.
 
 ## Checking: `then`
@@ -156,7 +158,7 @@ rules:
 | | |
 |---|---|
 | `ctx.report({ message, at })` | Report a problem. `at` is optional: `ctx.pointer("parameters", 0)` points inside the selected value |
-| `ctx.resolve(ref)` | What a `$ref` in the same file points to |
+| `ctx.resolve(ref)` | What a `$ref` points to, also in another file of the API; `undefined` if there is nothing. It starts at the file of the selected value, so it can't follow a `$ref` that is inside a value from another file |
 | `ctx.options` | `options:` from the configuration |
 | `ctx.api`, `ctx.version`, `ctx.format`, `ctx.context` | The API's ID, its specification version, `openapi` or `graphql`, and `dev` or `ci` |
 

@@ -81,8 +81,12 @@ class Translator {
     return this.cps[this.pos + o] ?? -1;
   }
 
+  private depth = 0;
+
   /** i-regexp = branch *( "|" branch ) */
   regexp(): string | undefined {
+    // No pattern that people write has so many groups in each other, and more could be too many for the stack
+    if (++this.depth > 200) return undefined;
     const branches: string[] = [];
     for (;;) {
       const b = this.branch();
@@ -91,6 +95,7 @@ class Translator {
       if (this.peek() !== 0x7c) break;
       this.pos++;
     }
+    this.depth--;
     return branches.join("|");
   }
 

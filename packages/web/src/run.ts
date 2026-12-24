@@ -303,6 +303,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
     const { defs, doc, recommended: needed, notes: about } = useRuleset(uri, from, { namespace: namespaceOf(uri), recommended, recommendedRules });
     for (const n of about) if (!notes.includes(n)) notes.push(n);
     const r = compileRules(defs, { baseUri: uri, formats: packIds, pointer: ["rules"] });
+    for (const w of r.warnings) if (!notes.includes(w.message)) notes.push(w.message);
     return { ...r, needed, problems: (path: string) => r.errors.map((e) => problemAt(doc, path, e.pointer, e.message)) };
   };
   const isSpectral = (ref: string) => /^\.{1,2}\//.test(ref) && /\.(?:ya?ml|json)$/i.test(ref) && !/(?:^|\/)apiward-pack\.yaml$/.test(ref);
@@ -332,6 +333,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
         }
         const r = compileRules(plain, { baseUri: uri, formats: packIds, pointer });
         for (const e of r.errors) configErrors.push(problemAt(config.doc, configPath, e.pointer, e.message));
+        for (const w of r.warnings) if (!notes.includes(w.message)) notes.push(w.message);
         return r;
       };
       groups = views.map((v) => {
@@ -446,6 +448,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
       } else {
         const own = compileRules(node, { baseUri: "mem:///rules.yaml", formats: packIds, pointer: hasRulesKey ? ["rules"] : [] });
         for (const e of own.errors) ruleErrors.push(problemAt(parsed.doc, "rules", e.pointer, e.message));
+        for (const w of own.warnings) if (!notes.includes(w.message)) notes.push(w.message);
         r = own;
       }
       const ids = new Set(r.rules.map((x) => x.meta.id));

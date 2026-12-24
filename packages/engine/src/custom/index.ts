@@ -4,6 +4,7 @@ export { RULE_FUNCTIONS, type RuleFunction } from "./functions.ts";
 export { runRuleTests, type RuleTestCase, type RuleTestOptions, type RuleTestResult } from "./tests.ts";
 export {
   tier3Rules,
+  tier3Warnings,
   validateTier3Definition,
   type Tier3Definition,
   type Tier3Finding,

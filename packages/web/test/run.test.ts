@@ -87,6 +87,15 @@ describe("playground check (packages/web/src/run.ts)", () => {
     assert.ok(out.issues.some((i) => i.path === "specs/orders/v2/paths/orders.yaml"), "issues in referenced files");
   });
 
+  it("tells you about a pattern in a rule that can't work", async () => {
+    const rule = (pattern: string) => `rules:\n  acme/a: { message: M, given: "$..properties[?search(key(@), '${pattern}')]", then: { function: truthy } }\n`;
+    const typed = await check({ "p.yaml": pets }, { rules: rule("^am") });
+    assert.deepEqual([typed.ruleErrors, typed.notes.filter((n) => /ordinary character/.test(n)).length], [[], 1]);
+    const config = await check({ "p.yaml": pets, ".apiward.yaml": `apis: { p: { entry: p.yaml } }\n${rule("^am")}` });
+    assert.deepEqual([config.configErrors, config.notes.filter((n) => /ordinary character/.test(n)).length], [[], 1]);
+    assert.match((await check({ "p.yaml": pets }, { rules: rule("\\\\\\\\w") })).ruleErrors[0]!.message, /can never match/);
+  });
+
   it("gives an API the rules of its rule set", async () => {
     const config = `extends: []
 rules: { acme/all: { severity: warn, message: M, given: $, then: { field: x-a, function: truthy } } }

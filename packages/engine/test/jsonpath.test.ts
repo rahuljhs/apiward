@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { encodePointer, positionAt, toValue, type Document } from "../src/model.ts";
 import { parseJson } from "../src/syntax/json.ts";
-import { JsonPathError, normalizedPath, parseJsonPath, queryJsonPath } from "../src/jsonpath/index.ts";
+import { JsonPathError, normalizedPath, parseJsonPath, patternProblems, queryJsonPath } from "../src/jsonpath/index.ts";
 import { translate } from "../src/jsonpath/iregexp.ts";
 
 const spec = {
@@ -123,5 +123,30 @@ describe("I-Regexp translation", () => {
     assert.equal(translate("(?:a)"), undefined);
     assert.equal(translate("[z-a]"), undefined);
     assert.equal(translate("a*?"), undefined); // no lazy quantifiers
+  });
+});
+
+describe("patterns that can't do what was meant", () => {
+  const problems = (query: string) => {
+    const parsed = parseJsonPath(query);
+    assert.ok("ast" in parsed, query);
+    return patternProblems(parsed.ast).map((p) => `${p.invalid ? "invalid" : "anchor"} ${/'(.*?)'(?::| (?:is|are) )/.exec(p.message)?.[1]}`);
+  };
+  it("finds the ones that aren't valid I-Regexp, wherever they are in the query", () => {
+    assert.deepEqual(problems("$..properties[?search(key(@), '\\\\w+')]"), ["invalid \\w+"]);
+    for (const p of ["\\\\d", "a\\\\b", "(?i)a", "a*?", "[", "(a", "a{2,1}"]) assert.equal(problems(`$[?match(@.a, '${p}')]`).length, 1, p);
+    assert.deepEqual(problems("$[?@.a == 1 && (!match(@.b, '[') || count(@.c[?search(@, '(')]) > 1)]"), ["invalid [", "invalid ("]);
+  });
+  it("finds anchors, but not where they are characters", () => {
+    for (const p of ["^am", "am$", "^am$", "a|^b", "(^a)", "(a$)b", "a$|b"]) assert.deepEqual(problems(`$[?search(@.a, '${p}')]`), [`anchor ${p}`], p);
+    for (const p of ["am.*", "[^a]b", "[$]", "a[$]", "\\\\^a", "a^b", "$a", "[|^]", ""]) assert.deepEqual(problems(`$[?search(@.a, '${p}')]`), [], p);
+  });
+  it("takes a pattern with very many groups", () => {
+    assert.equal(problems(`$[?match(@.a, '${"(".repeat(100_000)}a${")".repeat(100_000)}')]`).length, 1);
+    assert.deepEqual(problems(`$[?match(@.a, '${"(a)".repeat(10_000)}')]`), [], "beside each other");
+    assert.deepEqual(problems(`$[?match(@.a, '${"(".repeat(100)}a${")".repeat(100)}')]`), []);
+  });
+  it("leaves patterns alone that aren't known yet, and other functions", () => {
+    for (const q of ["$[?match(@.a, @.b)]", "$[?@.a == '^b']", "$['^a']", "$[?length(@.a) > 1]"]) assert.deepEqual(problems(q), [], q);
   });
 });

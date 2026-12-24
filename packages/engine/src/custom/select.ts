@@ -1,5 +1,5 @@
 import { CONCEPTS, conceptKey, type Concept } from "../format.ts";
-import { evaluateAcross, parseJsonPath, queryJsonPath, type JsonPathQuery } from "../jsonpath/index.ts";
+import { evaluateAcross, parseJsonPath, patternProblems, queryJsonPath, type JsonPathQuery } from "../jsonpath/index.ts";
 import { at, getEntry, type Document, type Node, type PointerSegment } from "../model.ts";
 import type { RuleContext, Visit } from "../rules.ts";
 import type { Located } from "./types.ts";
@@ -49,6 +49,8 @@ export function parseGiven(raw: unknown): Given | string {
       }
       const parsed = parseJsonPath(text);
       if ("error" in parsed) return `"${source}" is not valid JSONPath (RFC 9535): ${parsed.error.message} at character ${parsed.error.offset + 1}`;
+      const invalid = patternProblems(parsed.ast).find((p) => p.invalid);
+      if (invalid !== undefined) return `"${source}": ${invalid.message}`;
       queries.push({ ast: parsed.ast, keys, source });
     }
     return { kind: "path", queries };
@@ -94,6 +96,11 @@ export function parseGiven(raw: unknown): Given | string {
     return { kind: "type", type, filters };
   }
   return '"given" must be a JSONPath string, a list of them, or a semantic selector such as { type: Operation }';
+}
+
+/** What probably isn't meant in a `given` that works. */
+export function givenWarnings(given: Given): string[] {
+  return given.kind === "path" ? given.queries.flatMap((q) => patternProblems(q.ast).map((p) => `"${q.source}": ${p.message}`)) : [];
 }
 
 /** Whether a semantic-selector visit passes the selector's filters. */
@@ -243,6 +250,8 @@ export function parseField(raw: unknown): Field | string {
   if (raw === "$" || raw.startsWith("$.") || raw.startsWith("$[")) {
     const parsed = parseJsonPath(raw);
     if ("error" in parsed) return `"field" is not valid JSONPath: ${parsed.error.message}`;
+    const invalid = patternProblems(parsed.ast).find((p) => p.invalid);
+    if (invalid !== undefined) return `"field": ${invalid.message}`;
     return { kind: "path", ast: parsed.ast };
   }
   return { kind: "steps", steps: raw.split(".") };

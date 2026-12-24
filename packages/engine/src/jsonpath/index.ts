@@ -14,6 +14,7 @@ import { parseJsonPath, type JsonPathSyntaxError } from "./parser.ts";
 export * from "./ast.ts";
 export { parseJsonPath, type JsonPathSyntaxError, type ParseJsonPathResult } from "./parser.ts";
 export { evaluateAcross, type FollowRef, type Match, type PlacedMatch } from "./evaluate.ts";
+export { patternProblems, type PatternProblem } from "./patterns.ts";
 export { translate as translateIRegexp } from "./iregexp.ts";
 
 export class JsonPathError extends Error {

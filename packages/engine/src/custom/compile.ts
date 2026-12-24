@@ -1,8 +1,9 @@
 import type { Category } from "../issue.ts";
 import { at, toValue, type Document, type Node, type PointerSegment } from "../model.ts";
 import type { RuleContext, RuleMeta, RuleVisitors, SeveritySetting } from "../rules.ts";
+import { patternProblems } from "../jsonpath/index.ts";
 import { RULE_FUNCTIONS, type Aggregate, type RuleFunction } from "./functions.ts";
-import { applyField, followedView, parseField, parseGiven, passesFilters, resolveLocated, rootsOf, selectPath, type Field, type Given } from "./select.ts";
+import { applyField, followedView, givenWarnings, parseField, parseGiven, passesFilters, resolveLocated, rootsOf, selectPath, type Field, type Given } from "./select.ts";
 import type { RuleCompileOptions, RuleCompileResult, RuleDefinitionError, CustomRule, FunctionResult, Located, RuleTests } from "./types.ts";
 
 const CATEGORIES: readonly Category[] = ["compliance", "security", "design", "naming", "docs", "governance", "lifecycle"];
@@ -66,21 +67,23 @@ export function compileRules(defs: Readonly<Record<string, unknown>> | Node, opt
   const rules: CustomRule[] = [];
   const overrides = new Map<string, SeveritySetting>();
   const errors: RuleDefinitionError[] = [];
+  const warnings: RuleDefinitionError[] = [];
 
   if (!isRecord(plain)) {
     errors.push({ ruleId: "", pointer: base, message: '"rules" must be a map of rule IDs to definitions', ...(rootNode ? { node: rootNode } : {}) });
-    return { rules, overrides, errors };
+    return { rules, overrides, errors, warnings };
   }
 
   for (const [id, value] of Object.entries(plain)) {
-    const err = (path: readonly PointerSegment[], message: string): void => {
+    const add = (to: RuleDefinitionError[]) => (path: readonly PointerSegment[], message: string): void => {
       const rel = [id, ...path];
       let node: Node | undefined;
       if (rootNode) {
         for (let n = rel.length; n >= 0 && node === undefined; n--) node = at(rootNode, rel.slice(0, n));
       }
-      errors.push({ ruleId: id, pointer: [...base, ...rel], message: `${id}: ${message}`, ...(node ? { node } : {}) });
+      to.push({ ruleId: id, pointer: [...base, ...rel], message: `${id}: ${message}`, ...(node ? { node } : {}) });
     };
+    const err = add(errors);
 
     if (isOverride(value)) {
       const sev = typeof value === "string" ? value : (value as Record<string, unknown>)["severity"];
@@ -97,10 +100,10 @@ export function compileRules(defs: Readonly<Record<string, unknown>> | Node, opt
       continue;
     }
 
-    const rule = compileOne(id, value, options, err);
+    const rule = compileOne(id, value, options, err, add(warnings));
     if (rule !== undefined) rules.push(rule);
   }
-  return { rules, overrides, errors };
+  return { rules, overrides, errors, warnings };
 }
 
 function compileOne(
@@ -108,6 +111,7 @@ function compileOne(
   value: unknown,
   options: RuleCompileOptions,
   err: (path: readonly PointerSegment[], message: string) => void,
+  warn: (path: readonly PointerSegment[], message: string) => void,
 ): CustomRule | undefined {
   const before = { failed: false };
   const fail = (path: readonly PointerSegment[], message: string) => {
@@ -139,7 +143,10 @@ function compileOne(
   else {
     const g = parseGiven(d["given"]);
     if (typeof g === "string") fail(["given"], g);
-    else given = g;
+    else {
+      given = g;
+      for (const w of givenWarnings(g)) warn(["given"], w);
+    }
   }
 
   // then
@@ -173,6 +180,7 @@ function compileOne(
         const f = parseField(t["field"]);
         if (typeof f === "string") return fail([...path, "field"], f);
         field = f;
+        if (f.kind === "path") for (const p of patternProblems(f.ast)) warn([...path, "field"], `"field": ${p.message}`);
       }
       thens.push({ fn, state: prepared.state, ...(field ? { field } : {}) });
     });

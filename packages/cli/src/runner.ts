@@ -1,6 +1,6 @@
 /** Running a project's rules, shared by the commands and the language server. */
 import { readFileSync } from "node:fs";
-import { check, mergeResults, satisfies, tier3Rules, viewsOf, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
+import { check, mergeResults, satisfies, tier3Rules, tier3Warnings, viewsOf, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
@@ -139,6 +139,7 @@ export async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly 
         problems.push({ uri: m.module, pointer: "", message: `the module defines rule "${loaded.definition.id}", but the config names it "${m.id}"` });
         continue;
       }
+      for (const w of tier3Warnings(loaded.definition)) if (!run.notes.includes(w)) run.notes.push(w);
       modules.push({ ...loaded, ...(m.options ? { options: m.options } : {}) });
     }
     if (problems.length > 0) throw new ConfigProblem(problems);
