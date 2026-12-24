@@ -4,7 +4,7 @@ import { relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createMockServer, isLocal, problem, type MockHead, type Mount } from "@apiward/mock";
 import type { MockAnswer } from "@apiward/engine";
-import { decoded, DocsPage, filesOf } from "../docs-page.ts";
+import { decoded, DocsPage, filesOf, type DescribedFiles } from "../docs-page.ts";
 import { ConfigProblem, displayPath, readConfig } from "../project.ts";
 import { host as disk } from "../runner.ts";
 import { Inputs, nextChange } from "../watch.ts";
@@ -17,7 +17,7 @@ export { MockProblem };
 export async function mock(command: MockCommand): Promise<number> {
   const cwd = process.cwd();
   const stop = new AbortController();
-  let described = new Map<string, ReturnType<typeof filesOf>>();
+  let described = new Map<string, DescribedFiles>();
   const page = command.docs === true ? openPage() : undefined;
   const own = page && ((head: MockHead, mounts: readonly Mount[]) => (DocsPage.has(head.path) ? pageFile(page, head, mounts, described) : undefined));
   const { server, use } = createMockServer({ ...(own !== undefined ? { own } : {}), localOnly: isLocal(command.host.includes(":") ? `[${command.host}]` : command.host), maxBody: command.maxBody, log: say, error: (text) => warn(`internal error: ${text}`) });
@@ -81,7 +81,7 @@ export function openPage(): DocsPage {
 /** Methods other than GET don't get this far in a browser, except by mistake. */
 export const onlyGet = ({ method, path }: MockHead): MockAnswer | undefined => (method === "GET" || method === "HEAD" ? undefined : problem(405, "Method not allowed", `${path} takes GET, HEAD`, { allow: "GET, HEAD" }));
 
-function pageFile(page: DocsPage, head: MockHead, mounts: readonly Mount[], described: ReadonlyMap<string, ReturnType<typeof filesOf>>): MockAnswer {
+function pageFile(page: DocsPage, head: MockHead, mounts: readonly Mount[], described: ReadonlyMap<string, DescribedFiles>): MockAnswer {
   const refused = onlyGet(head) ?? page.file(head.path);
   if (refused !== undefined) return refused;
   if (head.path === "/docs/apis.json") {
@@ -90,7 +90,7 @@ function pageFile(page: DocsPage, head: MockHead, mounts: readonly Mount[], desc
   }
   const [, id = "", file = ""] = /^\/docs\/api\/([^/]+)\/(.+)$/s.exec(head.path) ?? [];
   // Only what the descriptions were made of
-  const text = described.get(decoded(id))?.files.get(decoded(file));
+  const text = described.get(decoded(id))?.read(file);
   return text === undefined ? problem(404, "Not found", "the documentation has no such file") : page.description(text);
 }
 

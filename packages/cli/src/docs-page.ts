@@ -119,26 +119,36 @@ export class DocsPage {
   }
 }
 
+export interface DescribedFiles {
+  /** The path of the first one. */
+  readonly entry: string;
+  /** The file at a path that a browser made of a reference. */
+  read(path: string): string | undefined;
+}
+
 /**
- * The files of one description, by their paths from the folder that has all of them. A browser resolves
- * "../specs/a.yaml" from there, so as many folders above it are kept as the references climb.
+ * The files of one description. References such as "../specs/a.yaml" work as on the disk, because all folders
+ * above the files are there. They are called "_": who reads the page has no need to know their names.
  */
-export function filesOf(entry: string, texts: ReadonlyMap<string, string>): { readonly entry: string; readonly files: ReadonlyMap<string, string> } {
-  const folders = [...texts.keys()].map((uri) => uri.split("/").slice(0, -1));
-  let shared = folders[0] ?? [];
-  for (const f of folders) {
+export function filesOf(entry: string, texts: ReadonlyMap<string, string>): DescribedFiles {
+  // "file:///specs/a.yaml" has three parts before the folders
+  const partsOf = (uri: string) => uri.split("/").slice(3);
+  const all = [...texts.keys()].map(partsOf);
+  let shared = all[0]?.slice(0, -1) ?? [];
+  for (const parts of all) {
     let n = 0;
-    while (n < shared.length && n < f.length && shared[n] === f[n]) n++;
+    while (n < shared.length && n < parts.length - 1 && shared[n] === parts[n]) n++;
     shared = shared.slice(0, n);
   }
-  let climb = 0;
-  for (const [uri, text] of texts) {
-    const depth = uri.split("/").length - 1 - shared.length;
-    for (const [up] of text.matchAll(/(?:\.\.\/)+/g)) climb = Math.max(climb, up.length / 3 - depth);
-  }
-  // Not above the root: "file:///" has three parts
-  const root = `${shared.slice(0, Math.max(Math.min(3, shared.length), shared.length - climb)).join("/")}/`;
-  return { entry: entry.slice(root.length), files: new Map([...texts].map(([uri, text]) => [decoded(uri.slice(root.length)), text])) };
+  const files = new Map([...texts].map(([uri, text]) => [partsOf(uri).map(decoded).join("/"), text]));
+  return {
+    entry: partsOf(entry).map((part, i) => (i < shared.length ? "_" : part)).join("/"),
+    read(path) {
+      const parts = path.split("/");
+      for (let i = 0; i < shared.length && parts[i] === "_"; i++) parts[i] = shared[i] as string;
+      return files.get(parts.map(decoded).join("/"));
+    },
+  };
 }
 
 export function decoded(path: string): string {
