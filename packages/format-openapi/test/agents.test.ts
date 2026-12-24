@@ -41,6 +41,11 @@ describe("agents/create-is-repeatable", () => {
     assert.deepEqual(await found(RULE, old), []);
     assert.deepEqual(await found(RULE, post({ parameters: [key({})], requestBody: json({ required: ["clientToken"], properties: { clientToken: {} } }) })), []);
   });
+  it("takes the key of the path, also when the operation has another one", async () => {
+    const own = [{ name: "clientToken", in: "query", schema: { type: "string" } }];
+    assert.deepEqual(await found(RULE, { paths: { "/a": { ...post({ parameters: own }).paths["/a"], parameters: [key()] } } }), []);
+    assert.equal((await found(RULE, { paths: { "/a": { ...post({ parameters: [key({})] }).paths["/a"], parameters: [key()] } } })).length, 1, "the same one is replaced");
+  });
   it("says nothing when a part can't be read", async () => {
     assert.deepEqual(await found(RULE, post({ parameters: [{ $ref: "https://example.com/common.json#/Key" }] })), []);
     assert.deepEqual(await found(RULE, post({ requestBody: { $ref: "https://example.com/common.json#/Body" } })), []);
@@ -72,6 +77,14 @@ describe("agents/error-has-code", () => {
     for (const schema of [props({ errors: { anyOf: [list, { type: "null" }] } }), props({ errors: { allOf: [list] } }), props({ error: { type: "string", enum: ["invalid_request", "invalid_grant"] } }), props({ error: { type: "string" }, error_description: { type: "string" } })])
       assert.deepEqual(await found(RULE, error(schema)), [], JSON.stringify(schema));
     assert.equal((await found(RULE, error(props({ error: { type: "string" } })))).length, 1);
+  });
+  it("follows references to the values", async () => {
+    const ref = { $ref: "#/components/schemas/V" };
+    const report = async (properties: object, V: object) => (await found(RULE, { ...error(props(properties)), components: { schemas: { V } } })).length;
+    const codes = { type: "string", enum: ["not_found", "conflict"] };
+    assert.equal(await report({ error: ref }, codes), 0);
+    assert.equal(await report({ error: { allOf: [ref] } }, codes), 0);
+    assert.equal(await report({ type: ref }, { const: "about:blank" }), 1);
   });
   it("knows the media types of Swagger 2.0", async () => {
     const api = (more: object, own: object = {}) => ({ openapi: undefined, swagger: "2.0", ...more, paths: { "/a": { get: { ...own, responses: { 404: { description: "", schema: { type: "string" } } } } } } });
@@ -112,6 +125,10 @@ describe("agents/list-has-limit", () => {
     assert.deepEqual(await found(RULE, get(LIST, [count, limit({ maximum: 100 }, "$top")])), []);
     assert.deepEqual(await found(RULE, get(LIST, [limit({}, "size"), limit({ maximum: 100 })])), []);
     assert.match((await found(RULE, get(LIST, [count]))).join(), /has no `limit` parameter/);
+    const api = get(LIST, [count]);
+    assert.deepEqual(await found(RULE, { paths: { "/a": { ...api.paths["/a"], parameters: [limit({ maximum: 100 })] } } }), []);
+    assert.match((await found(RULE, get(LIST, [{ name: "size", in: "query", schema: { type: "string", enum: ["S", "M"] } }]))).join(), /has no `limit` parameter/);
+    assert.deepEqual(await found(RULE, get(LIST, [limit({ enum: [10, 50] })])), []);
     assert.deepEqual(await found(RULE, get(LIST, [{ $ref: "https://example.com/common.json#/Limit" }])), []);
   });
   it("leaves out short lists and answers that only have a list among other things", async () => {
@@ -145,6 +162,11 @@ describe("agents/body-refuses-unknown", () => {
   it("sees what a schema on the way says", async () => {
     const schemas = { New: { $ref: "#/components/schemas/Task", unevaluatedProperties: false }, Task: FIELDS };
     assert.deepEqual(await found(RULE, post({ $ref: "#/components/schemas/New" }, { components: { schemas } })), []);
+  });
+  it("leaves out allOf where nothing could close it", async () => {
+    const all = { allOf: [{ $ref: "#/components/schemas/New" }, { properties: { b: {} } }] };
+    assert.deepEqual(await found(RULE, { ...post(all, New), openapi: "3.0.3" }), []);
+    assert.equal((await found(RULE, post(all, New))).length, 2);
   });
   it("leaves out maps, bodies without described fields, and what it can't read", async () => {
     for (const schema of [{ ...FIELDS, additionalProperties: { type: "string" } }, { type: "object" }, { type: "array", items: FIELDS }, { allOf: [FIELDS, { $ref: "https://example.com/a.json" }] }]) assert.deepEqual(await found(RULE, post(schema)), [], JSON.stringify(schema));

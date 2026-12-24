@@ -163,7 +163,9 @@ function parameterFinder(api: Api, is: (p: Node) => boolean): (o: Operation) => 
   });
   return (o) => {
     const [own, shared] = [inList(o), inList(o.item)];
-    return own.places.length > 0 ? own : { places: shared.places, unknown: own.unknown || shared.unknown };
+    const key = ({ node }: Place) => JSON.stringify([text(get(node, "in")), text(get(node, "name"))]);
+    const mine = new Set(own.places.map(key)); // these count instead of those of the path
+    return { places: [...own.places, ...shared.places.filter((p) => !mine.has(key(p)))], unknown: own.unknown || shared.unknown };
   };
 }
 
@@ -244,6 +246,8 @@ const errorHasCode = rule(
   "An agent decides by the error what to do next: correct the request, wait, or ask. A text for people can change at any time, and a status such as 409 has several reasons.",
   "Describe a property `code` with a fixed value for each reason, or a `type` as in RFC 9457 that isn't always `about:blank`.",
   (api) => {
+    const isFixed = asker(api, ({ node }) => fixed(node).some(isString));
+    const isBlank = asker(api, ({ node }) => fixed(node).length === 1 && text(fixed(node)[0]) === "about:blank");
     // Inside `error` or `errors`, and in an `error` in there
     const levels: ((p: Place) => Answer)[] = [];
     for (const deep of [0, 1, 2]) {
@@ -253,9 +257,9 @@ const errorHasCode = rule(
         let answer: Answer = false;
         for (const e of entries(get(p.node, "properties"))) {
           const name = simple(e.key);
-          if (CODES.has(name) && !alwaysBlank(e.value)) return true;
-          if (!ERRORS.has(name)) continue;
           const at: Place = { doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value };
+          if (CODES.has(name) && isBlank(at) !== true) return true;
+          if (!ERRORS.has(name)) continue;
           // As in OAuth 2.0: `error` is the code, and the text for people is next to it
           const found = [isFixed(at) || (name === "error" && get(get(p.node, "properties"), "error_description") !== undefined), inner?.(at), inItems?.(at)];
           if (found.includes(true)) return true;
@@ -274,16 +278,10 @@ const errorHasCode = rule(
   },
 );
 
-/** One of some fixed words, and not a text for people. */
-const isFixed = ({ node }: Place) => {
-  const values = get(node, "enum");
-  return isString(get(node, "const")) || (isArray(values) && values.items.some(isString));
-};
-
-function alwaysBlank(schema: Node): boolean {
-  const only = get(schema, "enum");
-  const value = get(schema, "const") ?? (isArray(only) && only.items.length === 1 ? only.items[0] : undefined);
-  return text(value) === "about:blank";
+/** The only values that a schema allows, if it lists them. */
+function fixed(node: Node): readonly Node[] {
+  const [one, some] = [get(node, "const"), get(node, "enum")];
+  return one !== undefined ? [one] : isArray(some) ? some.items : [];
 }
 
 /** Names of the property with the list, in an answer that has more than the list. */
@@ -298,7 +296,8 @@ const listHasLimit = rule(
   "Add a query parameter `limit` with a `maximum`, and a `default` for requests without it. If the list is always short, say so with `maxItems`.",
   (api) => {
     const find = parameterFinder(api, (p) => text(get(p, "in")) === "query" && LIMITS.has(simple(text(get(p, "name")) ?? "")));
-    const hasMaximum = asker(api, ({ node }) => ["maximum", "exclusiveMaximum", "enum", "const"].some((k) => get(node, k) !== undefined && !isFalse(get(node, k))));
+    const isNumber = (n: Node) => n.kind === "scalar" && n.value !== null && typeof n.value !== "boolean" && String(n.value).trim() !== "" && Number.isFinite(Number(n.value));
+    const hasMaximum = asker(api, ({ node }) => ["maximum", "exclusiveMaximum"].some((k) => get(node, k) !== undefined && !isFalse(get(node, k))) || (fixed(node).length > 0 && fixed(node).every(isNumber)));
     // `$count` of OData asks for the total
     const isOther = asker(api, ({ node }) => /^(?:boolean|string|array|object)$/.test(text(get(node, "type")) ?? ""));
     const isList = asker(api, ({ node }) => {
@@ -338,7 +337,10 @@ const bodyRefusesUnknown = rule(
     for (const o of api.operations) for (const body of bodiesOf(o) ?? []) {
       // The schema itself is the place to change, and several operations can use it
       if (hasFields(body) !== true || isClosed(body) !== false) continue;
-      const schema = isLost(follow(api.ctx, body)) ? body : follow(api.ctx, body);
+      const end = follow(api.ctx, body);
+      const schema = isLost(end) ? body : end;
+      // `additionalProperties: false` would refuse the fields in `allOf`, and there is nothing else before OpenAPI 3.1
+      if (keys.length === 1 && get(schema.node, "allOf") !== undefined) continue;
       if (isNew(schema)) report(api, schema, "This request body doesn't refuse unknown fields");
     }
   },
