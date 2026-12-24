@@ -213,7 +213,7 @@ Found by comparing the project's config with the base revision's. Allowed when t
 |---|---|---|---|---|
 | `api-removed` | breaking | An API was removed from the project | Nothing checks or publishes this contract any more, so its clients can lose every operation at once. | Set `status: retired` on the API and merge that first. Remove it later, when nobody uses it any more. |
 
-## OpenAPI breaking-change kinds (98)
+## OpenAPI breaking-change kinds (99)
 
 Directions: `input` is data clients send (requests), `output` is data clients receive (responses). Inputs may widen but not narrow; outputs may grow but not shrink.
 
@@ -230,6 +230,7 @@ Directions: `input` is data clients send (requests), `output` is data clients re
 | `deprecated-callback-removed` | risky | A deprecated callback was removed from an operation | Clients were warned, but any that still wait for its requests won't get them. | Check that no client needs it any more. Until then, keep sending it and announce the date. |
 | `deprecated-operation-removed` | risky | A deprecated operation was removed | Clients were warned, but any that still call it will fail. | Check that nobody calls it any more. Until then, keep it and announce the date. |
 | `deprecated-property-removed` | risky | A deprecated property was removed | Clients were warned, but any that still use it will break. | Check that clients no longer use it. Until then, keep it and announce the date. |
+| `description-changed` | risky | A summary or description changed (only with `--descriptions` or `apiward:agents`) | AI agents choose an operation and fill in its fields by these texts, so they may call another one, or call it in another way. | Read the old and the new text, and run the tests of agents that use the API again. |
 | `discriminator-changed` | risky | A discriminator changed | Clients choose variants by the discriminator property and mapping. | Keep the old property and its values, and add the new ones next to them. |
 | `enum-added` | input: breaking, output: safe, both: breaking | A value is now restricted to an enum | Requests sending other values will be rejected. | Keep accepting other values, and list the ones you recommend in the description. |
 | `enum-removed` | input: safe, output: breaking, both: breaking | A value is no longer restricted to an enum | Clients may receive values outside the old list. | Keep the enum and add the new values to it, so that clients still know what to expect. |

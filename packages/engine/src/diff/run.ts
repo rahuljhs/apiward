@@ -1,7 +1,7 @@
 import type { ApiGraph, Diagnostic, FormatPack } from "../format.ts";
 import { encodePointer, positionAt, type Position } from "../model.ts";
 import { markOf } from "./place.ts";
-import { classify, type ChangeClass, type ChangeDirection, type ChangeKind, type ChangeSide, type RawChange } from "./types.ts";
+import { classify, type ChangeClass, type ChangeDirection, type ChangedText, type ChangeKind, type ChangeSide, type RawChange } from "./types.ts";
 
 /**
  * How the two revisions relate (FR-BC-3):
@@ -30,6 +30,8 @@ export interface DiffOptions {
   readonly today?: string;
   /** Project root URI: locations are reported relative to it. */
   readonly root?: string;
+  /** Also report changed summaries and descriptions, which matter to AI agents. */
+  readonly descriptions?: boolean;
 }
 
 export interface ChangeLocation {
@@ -54,6 +56,8 @@ export interface Change {
   readonly acknowledged?: { readonly reason: string; readonly owner?: string; readonly expires?: string };
   /** For an edit to a shared element that was found in several places: those places. */
   readonly usedBy?: readonly string[];
+  /** The whole texts, when a text changed. The message has a part of them. */
+  readonly text?: ChangedText;
   /** True when this change fails the run: breaking, same-version lineage, not acknowledged. */
   readonly fails: boolean;
 }
@@ -124,7 +128,7 @@ export function diffApis(before: ApiGraph, after: ApiGraph, pack: FormatPack, op
   const kinds = new Map(pack.diff.kinds.map((k) => [k.id, k]));
   let raw: readonly RawChange[];
   try {
-    raw = pack.diff.diff({ before, after, beforeVersion, afterVersion });
+    raw = pack.diff.diff({ before, after, beforeVersion, afterVersion, ...(options.descriptions === true ? { descriptions: true } : {}) });
   } catch (err) {
     if (!(err instanceof DiffProblem)) throw err;
     return { ...base, beforeVersion, afterVersion, changes: [], summary: empty, toolErrors: [err.message] };
@@ -240,6 +244,7 @@ function toChange(r: RawChange, kind: ChangeKind, lineage: Lineage, options: Dif
     ...(cls !== "safe" && kind.instead !== undefined ? { instead: kind.instead } : {}),
     ...(r.before ? { before: locate(r.before, options.root) } : {}),
     ...(r.after ? { after: locate(r.after, options.root) } : {}),
+    ...(r.text ? { text: r.text } : {}),
     ...(ack ? { acknowledged: acknowledged(ack) } : {}),
     fails: cls === "breaking" && lineage === "same-version" && ack === undefined,
   };

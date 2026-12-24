@@ -460,6 +460,22 @@ describe("text made to be slow", () => {
     assert.ok(ms - without.ms < 1000, `${(ms - without.ms).toFixed(0)} ms more than without the pack`);
   });
 
+  it("changed descriptions: a long one that became thousands, and schemas that all meet each other", async () => {
+    const load = (api: object) => openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, ...api }) }));
+    const paths = (response: (i: number) => object) => Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [`/a${i}`, { get: { responses: { 200: response(i) } } }]));
+    const [was, is] = [await load({ paths: paths(() => ({ $ref: "#/components/responses/r" })), components: { responses: { r: { description: "x ".repeat(MB / 2) } } } }), await load({ paths: paths((i) => ({ description: `${i}` })) })];
+    const { changes } = quick("long", () => diffApis(was, is, openapiPack, { descriptions: true }));
+    const texts = changes.filter((c) => c.text !== undefined);
+    assert.equal(texts.length, 3000);
+    assert.ok(texts.every((c) => (c.text?.before?.length ?? 0) <= 10_001 && c.message.length < 500));
+
+    // Each level refers twice to the next one, by other names in the two versions
+    const levels = (n: number, text: string) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`s${i}`, { description: text, properties: { a: { $ref: `#/components/schemas/s${(i + 1) % n}` }, b: { $ref: `#/components/schemas/s${(i + 2) % n}` } } }]));
+    const api = (n: number, text: string) => load({ paths: { "/a": { get: { responses: { 200: { description: "", content: { "application/json": { schema: { $ref: "#/components/schemas/s0" } } } } } } } }, components: { schemas: levels(n, text) } });
+    const [b, a] = [await api(301, "x"), await api(300, "x")];
+    quick("pairs", () => diffApis(b, a, openapiPack, { descriptions: true }));
+  });
+
   it("conditions inside each other, with a pattern that can't be read", () => {
     let schema: object = { required: ["b"] };
     for (let i = 0; i < 200; i++) schema = { if: { properties: { a: { pattern: "(" } } }, then: schema, else: false };

@@ -39,6 +39,11 @@ export interface ChangeSide {
   readonly node: Node;
 }
 
+export interface ChangedText {
+  readonly before?: string;
+  readonly after?: string;
+}
+
 /** A change as found by a format pack, before classification and policy. */
 export interface RawChange {
   readonly kind: string;
@@ -66,6 +71,8 @@ export interface RawChange {
    * one edit seen in several places, and are reported as one.
    */
   readonly shared?: { readonly message: string; readonly subject: string; readonly group: string };
+  /** The whole texts, when a text changed. */
+  readonly text?: ChangedText;
 }
 
 export interface DiffInput {
@@ -73,6 +80,8 @@ export interface DiffInput {
   readonly after: ApiGraph;
   readonly beforeVersion: string;
   readonly afterVersion: string;
+  /** Also find changed summaries and descriptions. */
+  readonly descriptions?: boolean;
 }
 
 export interface ChangeCatalog {

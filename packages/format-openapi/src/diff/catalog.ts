@@ -16,6 +16,7 @@ import {
 } from "@apiward/engine";
 import { isOpenApiGraph, isUnchecked, refDocumentUri, splitRef } from "../assemble.ts";
 import { operationsOf } from "../types.ts";
+import { descriptionChanges, type OperationPair } from "./descriptions.ts";
 import { OPENAPI_CHANGE_KINDS } from "./kinds.ts";
 import { canHaveText, derefPure, json, lostRef, plainProperties, propertiesOf, SchemaDiffer, shapeOf, typesAt, type Dir as Side, type SchemaChange } from "./schema.ts";
 import { asOpenApi3, UNKNOWN_MEDIA_TYPE } from "./swagger.ts";
@@ -34,7 +35,7 @@ function catalog(sends: boolean): ChangeCatalog {
   const diff: ChangeCatalog["diff"] = (input) => {
     const before = input.beforeVersion === "2.0" ? asOpenApi3(input.before) : undefined;
     const after = input.afterVersion === "2.0" ? asOpenApi3(input.after) : undefined;
-    const changes = new OpenApiDiff({ ...input, before: before?.graph ?? input.before, after: after?.graph ?? input.after }, sends).run();
+    const changes = new OpenApiDiff({ ...input, before: before?.graph ?? input.before, after: after?.graph ?? input.after }, sends).run(input.descriptions === true ? [input.beforeVersion, input.afterVersion] : undefined);
     if (before === undefined && after === undefined) return changes;
     return changes.map((c) => ({
       ...c,
@@ -152,7 +153,8 @@ class OpenApiDiff {
     this.schemas = new SchemaDiffer(input.before, input.after);
   }
 
-  run(): RawChange[] {
+  /** With versions, also finds changed descriptions. */
+  run(versions?: readonly [string, string]): RawChange[] {
     const b = this.before.entry;
     const a = this.after.entry;
     if (b === undefined || a === undefined) return [];
@@ -191,6 +193,10 @@ class OpenApiDiff {
     }
     for (const [bo, ao] of m.matched) this.operation(bo, ao);
     for (const { dir, changes } of this.schemas.extensions()) this.schemaChanges(changes, dir, "", "", "", ""); // all about a named schema
+    if (versions !== undefined) {
+      const [was, is] = versions.map((v) => /^3\.[1-9]/.test(v)) as [boolean, boolean];
+      for (const c of descriptionChanges({ graph: this.before, besideRef: was }, { graph: this.after, besideRef: is }, called.map(([bo, ao]) => this.described(bo, ao)))) this.push(c);
+    }
     this.securitySchemes();
     for (const { before, after } of this.schemas.unresolved) this.unresolved(before, after);
     return this.out;
@@ -669,6 +675,18 @@ class OpenApiDiff {
       const list = get(owner.node, "parameters");
       return list?.kind === "array" ? list.items.flatMap((item, i) => lostRef(graph, derefPure(graph, loc(owner, ["parameters", i], item))) ?? []) : [];
     });
+  }
+
+  private described(bo: Operation, ao: Operation): OperationPair {
+    const { matched } = matchBy(this.params(this.before, bo), this.params(this.after, ao), (p) => p.key);
+    const subject = subjectOf(ao);
+    return {
+      group: label(ao),
+      subject,
+      before: bo.loc,
+      after: ao.loc,
+      parameters: matched.map(([b, a]) => ({ what: `${a.in} parameter "${a.name}"`, subject: `${subject} ${a.in} ${a.in === "path" ? a.key.slice(5) : a.name}`, before: b.use, after: a.use })),
+    };
   }
 
   private parameters(bo: Operation, ao: Operation, group: string, opSubject: string): void {
