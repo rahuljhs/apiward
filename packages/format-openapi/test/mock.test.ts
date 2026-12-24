@@ -26,6 +26,18 @@ const api = (paths: object, more: object = {}) => ({ openapi: "3.1.0", info: { t
 const answering = (content: object, more: object = {}) => ({ responses: { 200: { description: "OK", content } }, ...more });
 const rules = (a: MockAnswer) => (a.issues ?? []).map((i) => `${i.ruleId.replace("mock/", "")} ${i.name ?? i.in}${i.pointer ?? ""}`);
 
+describe("mock: patterns that can't be read", () => {
+  it("are told at the start, and each answer is the same", async () => {
+    const New = { type: "object", required: ["code"], properties: { code: { type: "string", pattern: "^([0-9]+$" } } };
+    const { mock, call } = await mockOf(api({ "/things": { post: { requestBody: { content: { "application/json": { schema: { $ref: "#/components/schemas/New" } } } }, responses: { 201: { description: "Added", content: { "application/json": { schema: { $ref: "#/components/schemas/New" } } } } } } } }, { components: { schemas: { New } } }));
+    assert.deepEqual(mock.problems.map((p) => p.message), ['pattern "^([0-9]+$" isn\'t a valid regular expression (Unterminated group), so the mock doesn\'t check it']);
+    const post = (body: object) => call("POST", "/things", { "content-type": "application/json" }, JSON.stringify(body));
+    for (let i = 0; i < 2; i++) assert.equal(post({ code: "12" }).status, 201);
+    // The rest of the schema still counts
+    for (let i = 0; i < 2; i++) assert.deepEqual([post({}).status, post({ code: 1 }).status], [422, 422]);
+  });
+});
+
 describe("mock: finding the operation", () => {
   it("prefers fixed text over parameters, but needs the method", async () => {
     const { mock, call } = await mockOf(api({ "/pets/{id}": { get: OK, delete: OK }, "/pets/mine": { get: OK }, "/pets/{id}.json": { get: OK }, "/{a}/x": { get: OK }, "/r/{from}-{to}": { get: OK } }));

@@ -13,6 +13,7 @@ export const HOW_TO_FIX: Readonly<Record<string, string>> = {
   "response-codes-valid": "Use a status code in quotes such as \"200\", a range such as \"4XX\", or `default`.",
   "schema-valid": "Correct or remove the field, or move it to where the specification allows it. The link shows which fields this object has. Your own fields start with `x-`.",
   "examples-valid": "Change the example so that it matches the schema. If the example is what the API really sends, correct the schema.",
+  "pattern-valid": "Correct the regular expression. It has to work in JavaScript (ECMA-262), so leave out what only other languages have, such as `(?i)` at the start.",
   "parameters-unique": "Remove one of the two, or rename it if they mean different things.",
   "parameter-schema-or-content": "Keep either `schema`, or `content` with exactly one media type. `schema` is right for simple values.",
   "parameter-style-valid": "Remove `style` to get the default, or use one that this location supports: path has simple, label and matrix; query has form, spaceDelimited, pipeDelimited and deepObject; header has simple; cookie has form.",

@@ -15,6 +15,7 @@ None at the moment.
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.45.0 | A `pattern` that isn't a regular expression wasn't reported, made `examples-valid` crash when there was an example, and gave the mock's callers a 500 and then a wrong 422 | [#125](https://github.com/rahuljhs/apiward/issues/125) |
 | 0.43.0 | OpenAPI 3.1: references that are relative to an `$id` weren't followed, and `$ref: "#"` below one meant the whole file | Review of 0.42.0 |
 | 0.43.0 | `ctx.resolve` in a TypeScript rule found other files only if another rule had selected something in them | [#108](https://github.com/rahuljhs/apiward/issues/108) |
 | 0.43.0 | A rule whose `match()` or `search()` pattern can't work selected nothing, without saying why | [#109](https://github.com/rahuljhs/apiward/issues/109) |

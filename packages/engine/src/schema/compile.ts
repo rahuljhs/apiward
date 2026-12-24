@@ -29,6 +29,8 @@ export interface CompileOptions {
   readonly anchor?: (uri: string, name: string) => readonly PointerSegment[] | undefined;
   /** Treat `format` as an assertion instead of an annotation. */
   readonly assertFormats?: boolean;
+  /** Any text matches a `pattern` that isn't a regular expression. Without this, it can't be compiled. For schemas that others wrote: a rule says what is wrong with them. */
+  readonly skipBadPatterns?: boolean;
 }
 
 export interface ValidateOptions {
@@ -200,6 +202,19 @@ function codePoints(s: string): number {
   return n;
 }
 
+/** Why a pattern isn't a regular expression, such as "Unterminated group". */
+export function patternProblem(pattern: string): string | undefined {
+  try {
+    regex(pattern);
+    return undefined;
+  } catch (err) {
+    // "Invalid regular expression: /(/: Unterminated group", where the pattern can have anything
+    const { message } = err as Error;
+    return message.slice(message.lastIndexOf(": ") + 2);
+  }
+}
+
+const ANY = /(?:)/;
 const regexCache = new Map<string, RegExp>();
 function regex(pattern: string): RegExp {
   let r = regexCache.get(pattern);
@@ -445,9 +460,18 @@ class Compiler {
     let real: Validator = () => true;
     const lazy: Validator = (i, st, a) => real(i, st, a);
     this.compiled.set(schema, lazy);
-    real = this.build(schema, info);
+    try {
+      real = this.build(schema, info);
+    } catch (err) {
+      this.compiled.delete(schema); // or it would allow everything the next time
+      throw err;
+    }
     this.compiled.set(schema, real);
     return real;
+  }
+
+  private regex(pattern: string): RegExp {
+    return this.options.skipBadPatterns === true && patternProblem(pattern) !== undefined ? ANY : regex(pattern);
   }
 
   private sub(parent: Info, value: unknown, ...path: (string | number)[]): Validator {
@@ -530,9 +554,9 @@ class Compiler {
     let resolved = false;
     return (inst, st, ann) => {
       if (!resolved) {
-        resolved = true;
         const found = this.lookup(ref, info);
         if (found !== undefined) target = this.compile(found.schema, found.info);
+        resolved = true; // not before: if it can't be compiled, the reference is fine
       }
       if (target === undefined) return fail(st, inst, loc, "$ref", `cannot resolve reference ${quote(ref)}`);
       if (++st.depth > MAX_DEPTH) {
@@ -643,7 +667,7 @@ class Compiler {
     const format = has("format") && typeof s["format"] === "string" && this.options.assertFormats ? s["format"] : undefined;
     const formatCheck = format !== undefined ? FORMATS[format] : undefined;
     if (minLength === undefined && maxLength === undefined && pattern === undefined && formatCheck === undefined) return;
-    const re = pattern !== undefined ? regex(pattern) : undefined;
+    const re = pattern !== undefined ? this.regex(pattern) : undefined;
     checks.push((inst, st) => {
       if (inst.kind !== "scalar" || typeof inst.value !== "string") return true;
       const v = inst.value;
@@ -778,7 +802,11 @@ class Compiler {
     const propSet = new Set(propNames);
     const patterns =
       d !== "oas3.0" && has("patternProperties") && isObj(s["patternProperties"])
-        ? Object.entries(s["patternProperties"] as Obj).map(([p, x]) => ({ re: regex(p), v: this.sub(info, x, "patternProperties", p) }))
+        ? Object.entries(s["patternProperties"] as Obj).map(([p, x]) => {
+            const re = this.regex(p);
+            // It isn't known which properties it is about, so none of them is wrong
+            return { re, v: re === ANY ? () => true : this.sub(info, x, "patternProperties", p) };
+          })
         : [];
     const additional = has("additionalProperties") ? s["additionalProperties"] : undefined;
     const additionalV = additional !== undefined && additional !== false ? this.sub(info, additional, "additionalProperties") : undefined;

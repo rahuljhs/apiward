@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { check, MemoryHost } from "@apiward/engine";
+import { openapiPack } from "../src/index.ts";
+
+const BAD = "^([0-9]+$";
+/** What rules say about an API, as "rule pointer: message". */
+async function found(api: object, only: RegExp, options: { recommended?: boolean; optional?: string[] } = {}): Promise<string[]> {
+  const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api) });
+  const result = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], ...options });
+  return result.issues.filter((i) => only.test(i.ruleId)).map((i) => `${i.ruleId} ${i.location.pointer}: ${i.message}`);
+}
+const three = (version: string, schema: object) => ({ openapi: version, info: { title: "A", version: "1" }, paths: {}, components: { schemas: { New: schema } } });
+
+describe("patterns that aren't regular expressions", () => {
+  const all = /pattern-valid|examples-valid|crashed/;
+
+  it("are found with and without an example, which isn't blamed", async () => {
+    for (const [version, prefix] of [["3.0.3", "oas3.0"], ["3.1.0", "oas3.1"], ["3.2.0", "oas3.2"]] as const) {
+      for (const more of [{}, { example: "12" }]) {
+        assert.deepEqual(await found(three(version, { type: "object", properties: { code: { type: "string", pattern: BAD, ...more } } }), all), [
+          `${prefix}/pattern-valid /components/schemas/New/properties/code/pattern: pattern isn't a valid regular expression: Unterminated group`,
+        ]);
+      }
+    }
+  });
+
+  it("don't keep the rest of the schema from being checked", async () => {
+    const issues = await found(three("3.1.0", { type: "string", pattern: BAD, maxLength: 1, example: "12" }), all);
+    assert.equal(issues.length, 2);
+    assert.match(issues.join("\n"), /examples-valid .*at most 1 characters/);
+  });
+
+  it("are found in patternProperties, whose properties are then all allowed", async () => {
+    const schema = { type: "object", patternProperties: { "x(": { type: "string" } }, additionalProperties: false, example: { a: 1 } };
+    assert.deepEqual(await found(three("3.1.0", schema), all), ["oas3.1/pattern-valid /components/schemas/New/patternProperties/x(: pattern isn't a valid regular expression: Unterminated group"]);
+  });
+
+  it("are found where Swagger 2.0 has them", async () => {
+    const s = { type: "string", pattern: BAD };
+    const api = { swagger: "2.0", info: { title: "A", version: "1" }, definitions: { D: s }, paths: { "/a": { get: { parameters: [{ name: "q", in: "query", ...s }, { name: "l", in: "query", type: "array", items: s }], responses: { 200: { description: "OK", headers: { H: s } } } } } } };
+    assert.deepEqual((await found(api, all)).map((i) => i.split(": ")[0]).sort(), [
+      "swagger2/pattern-valid /definitions/D/pattern",
+      "swagger2/pattern-valid /paths/~1a/get/parameters/0/pattern",
+      "swagger2/pattern-valid /paths/~1a/get/parameters/1/items/pattern",
+      "swagger2/pattern-valid /paths/~1a/get/responses/200/headers/H/pattern",
+    ]);
+  });
+
+  it("aren't a problem when they are fine, or are no patterns", async () => {
+    const fine = { type: "object", properties: { pattern: { type: "string" }, code: { type: "string", pattern: "^\\Z\\-[a-z]{2}$" } }, example: { pattern: "(" }, "x-more": { pattern: "(" } };
+    assert.deepEqual(await found(three("3.1.0", fine), all), []);
+  });
+});

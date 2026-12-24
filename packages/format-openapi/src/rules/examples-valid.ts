@@ -59,7 +59,7 @@ export function examplesValid(family: Family): Rule {
         const key = `${doc.uri}#${encodePointer(pointer)}`;
         let v = validators.get(key);
         if (v === undefined) {
-          v = compileSchema({ $ref: key }, { dialect, baseUri: "apiward:examples", retrieve, anchor, ...(refer !== undefined ? { refer } : {}) });
+          v = compileSchema({ $ref: key }, { dialect, baseUri: "apiward:examples", retrieve, anchor, skipBadPatterns: true, ...(refer !== undefined ? { refer } : {}) });
           validators.set(key, v);
         }
         return v;
