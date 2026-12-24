@@ -40,6 +40,17 @@ describe("check --fix", () => {
     assert.match(p.run("check", "api.yaml", "--fix").stdout, /Nothing to fix automatically/);
   });
 
+  it("corrects what a named file refers to, also with a config in another folder", () => {
+    const p = project({
+      "api.yaml": spec('responses:\n  "200": { description: OK, content: { a/b: { schema: { $ref: "schemas/pet.yaml" } } } }'),
+      "schemas/pet.yaml": "type: object\ndescripton: A pet\n",
+      "conf/strict.yaml": "extends: []\napis:\n  other: { entry: other.yaml }\n",
+    });
+    const r = p.run("check", "api.yaml", "--fix", "--config", "conf/strict.yaml");
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(p.read("schemas/pet.yaml"), "type: object\ndescription: A pet\n");
+  });
+
   it("--dry-run writes nothing and keeps the exit code of the files as they are", () => {
     const text = spec(`sumary: Pets\n${OK}`);
     const p = project({ "api.yaml": text });

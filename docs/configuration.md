@@ -31,7 +31,7 @@ rules:
     then: { function: pattern, match: "^[a-z0-9/{}-]+$" }
 ```
 
-The second line gives you completion and checking in editors that support YAML schemas. An unknown field is an error, so typos don't go unnoticed. If you name files, as in `npx apiward check openapi.yaml`, this file isn't used: they are checked with the specification's rules and `apiward:recommended`. To use it for them too, name it: `npx apiward check openapi.yaml --config .apiward.yaml`. A file that is the `entry` of an API is then checked as that API, with its own rules, gate, baseline and waivers.
+The second line gives you completion and checking in editors that support YAML schemas. An unknown field is an error, so typos don't go unnoticed. If you name files, as in `npx apiward check openapi.yaml`, this file isn't used: they are checked with the specification's rules and `apiward:recommended`. To use it for them too, name it: `npx apiward check openapi.yaml --config .apiward.yaml`. A file that belongs to an API (`entry` or `files`) is then checked as that API, with its own rules, gate, baseline and waivers.
 
 ## Fields
 

@@ -92,6 +92,13 @@ describe("check --watch", () => {
     assert.match(await w.next(), /Missing[^]*1 new/);
   });
 
+  it("follows a config that is named for a file in a folder", async () => {
+    const w = watching({ "conf/rules.yaml": "extends: []\napis:\n  other: { entry: other.yaml }\n", "specs/api.yaml": SPEC.replace("shared", "../shared"), "shared.yaml": "Pet: {}\n" }, "specs/api.yaml", "--config", "conf/rules.yaml");
+    assert.match(await w.next(), /No problems in 1 API/);
+    w.write("conf/rules.yaml", 'extends: []\nrules: { t/title: { message: Wrong title, given: "$.info.title", then: { function: pattern, match: "^Z" } } }\napis:\n  other: { entry: other.yaml }\n');
+    assert.match(await w.next(), /Wrong title[^]*rules\.yaml changed: 1 new/);
+  });
+
   it("works on a single file, and refuses options that write", async () => {
     const w = watching({ "api.yaml": SPEC, "shared.yaml": "Pet: {}\n" }, "api.yaml", "--no-recommended");
     assert.match(await w.next(), /No problems/);

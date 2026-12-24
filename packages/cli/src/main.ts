@@ -2,7 +2,7 @@
 // In a checkout Node runs this TypeScript directly (type stripping). Node won't
 // strip types under node_modules, so the npm package is compiled JavaScript:
 // `npm run build` (scripts/build.ts) produces build/apiward/.
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, relative, resolve, sep } from "node:path";
@@ -42,7 +42,7 @@ import { explainRule } from "./explain.ts";
 import { writeFixed } from "./fix.ts";
 import { canMove, formatUpgrade } from "./upgrade.ts";
 import { Inputs, nextChange } from "./watch.ts";
-import { ConfigProblem, discover, displayPath, findConfig, readConfig, starterConfig } from "./project.ts";
+import { ConfigProblem, discover, displayPath, expandGlobs, findConfig, readConfig, starterConfig } from "./project.ts";
 
 const HELP = `apiward ${VERSION}: API contract validator (Swagger 2.0, OpenAPI 3.0/3.1/3.2, GraphQL SDL)
 
@@ -356,17 +356,34 @@ function revision(ref: string): GitRevisionHost {
   }
 }
 
-/** The config for the files that are named. One that is an API of the project is checked as that API. */
-function forFiles(config: ProjectConfig, files: readonly string[]): ProjectConfig {
+/** The same for each way to write a path, also with links and where upper and lower case don't matter. */
+function realPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
+/** The APIs that files belong to. Files that aren't of the project are APIs of their own, in `others`. */
+async function apisOf(config: ProjectConfig, files: readonly string[]): Promise<{ config: ProjectConfig; others: ReadonlySet<string> }> {
   const cwd = process.cwd();
-  const apis = files.flatMap((f): ProjectConfig["apis"] => {
-    const abs = resolve(cwd, f);
-    const entry = pathToFileURL(abs).href;
-    const known = config.apis.filter((a) => a.entry === entry);
-    const id = relative(cwd, abs).split(sep).join("/") || f;
-    return known.length > 0 ? known : [{ id, entry, status: "active", baseline: resolveUri(config.root, `.apiward/baselines/${encodeURIComponent(id)}.json`), generated: false }];
-  });
-  return { ...config, apis: [...new Map(apis.map((a) => [a.id, a])).values()] };
+  const owned = await Promise.all(
+    config.apis.map(async (api) => ({ api, paths: new Set([...(api.entry !== undefined ? [api.entry] : []), ...(api.files !== undefined ? await expandGlobs(config.root, api.files) : [])].filter((uri) => uri.startsWith("file:")).map((uri) => realPath(fileURLToPath(uri)))) })),
+  );
+  const apis = new Map<string, ProjectConfig["apis"][number]>();
+  const others = new Set<string>();
+  for (const f of files) {
+    const path = resolve(cwd, f);
+    const known = owned.filter((o) => o.paths.has(realPath(path)));
+    for (const { api } of known) apis.set(api.id, api);
+    if (known.length > 0) continue;
+    let id = relative(cwd, path).split(sep).join("/") || f;
+    while (config.apis.some((a) => a.id === id)) id = `./${id}`;
+    others.add(id);
+    apis.set(id, { id, entry: pathToFileURL(path).href, status: "active", baseline: resolveUri(config.root, `.apiward/baselines/${id.replace(/[^\w.-]+/g, "_")}.json`), generated: false });
+  }
+  return { config: { ...config, apis: [...apis.values()] }, others };
 }
 
 /** Run the project's APIs (from config) or ad-hoc files, which only use a config that is named too. */
@@ -394,7 +411,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
 
   if (opts["no-recommended"]) throw new UsageError("--no-recommended is for files named here without a config; in a project, remove apiward:recommended from extends");
   const project = await loadProject(opts);
-  const config = project !== undefined && files.length > 0 ? forFiles(project, files) : project;
+  const { config, others } = project !== undefined && files.length > 0 ? await apisOf(project, files) : { config: project, others: new Set<string>() };
   if (config === undefined) {
     throw new UsageError('no .apiward.yaml found here or in a parent folder; pass files to check, or run "apiward init"');
   }
@@ -411,12 +428,18 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
     views = views.map((v) => ({ ...v, run: { ...v.run, apis: v.run.apis.filter((a) => affected.has(a.id)) } })).filter((v) => v.run.apis.length > 0);
   }
   for (const { run } of views) for (const uri of [...run.packFiles, ...run.modules.map((m) => m.module)]) inputs?.addFile(uri);
+  const here = pathToFileURL(cwd).href.replace(/\/?$/, "/");
+  if (others.size > 0) {
+    // Places in these are relative to this folder, as without a config. Those of the project's APIs have to match their baselines
+    const part = (v: (typeof views)[number], other: boolean) => ({ ...v, config: other ? { ...v.config, root: here } : v.config, run: { ...v.run, apis: v.run.apis.filter((a) => others.has(a.id) === other) } });
+    views = views.flatMap((v) => [part(v, false), part(v, true)]).filter((v) => v.run.apis.length > 0);
+  }
   const context = opts.context ?? config.context;
   const result = await checkViews(views, { host: from, context, recommended: opts.recommended === true, order: config.apis.map((a) => a.id) }, (view, rules) =>
     verifyGates(view.config, view.run, rules, { context, recommended: view.run.recommended || opts.recommended === true }),
   );
   // Those about rules in TypeScript are known now
-  return { result, root: config.root, notes: [...new Set([...notes, ...notesOf(views)])], config };
+  return { result, root: files.length > 0 ? here : config.root, notes: [...new Set([...notes, ...notesOf(views)])], config };
 }
 
 async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
@@ -546,7 +569,7 @@ async function runFix(files: string[], opts: CheckFlags): Promise<{ result: Chec
       return last.result;
     },
     // Only the project's own files: a $ref can lead anywhere
-    (uri) => named.has(uri) || (uri.startsWith((last as NonNullable<typeof last>).root) && !uri.includes("/node_modules/")),
+    (uri) => named.has(uri) || ([last?.root, last?.config?.root].some((root) => root !== undefined && uri.startsWith(root)) && !uri.includes("/node_modules/")),
   );
   const { root, notes } = last as NonNullable<typeof last>;
   for (const uri of skipped) notes.push(`${displayPath(uri, cwd)} has problems that could be fixed, but it is outside the project, so it was not changed`);

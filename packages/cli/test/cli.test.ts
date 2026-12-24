@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { sandboxUnsupported } from "../src/sandbox/index.ts";
 
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -76,6 +76,32 @@ describe("apiward CLI", () => {
 
     assert.equal(run("check", "clean.json", "--config", "nowhere.yaml").status, 3);
     assert.equal(run("check", "clean.json", "--config", "conf/strict.yaml", "--no-recommended").status, 3);
+
+    // Whatever the names are: one like an API, with characters that addresses write in another way, in a folder
+    mkdirSync(join(dir, "conf/sub"));
+    for (const name of ["[v1] ~a.json", "sub/x.json"]) writeFileSync(join(dir, "conf", name), spec(true));
+    config(`extends: []\nrules: ${rule("error")}\napis:\n  clean.json: { entry: ../bad.json }\n  odd: { entry: "[v1] ~a.json", rules: { t/title: off } }\n`);
+    const ids = (...files: string[]) => JSON.parse(run("check", ...files, "--config", "conf/strict.yaml", "--format", "json").stdout).apis.map((a: { api: string }) => a.api).sort();
+    assert.deepEqual(ids("clean.json", "bad.json", "conf/[v1] ~a.json", "conf/sub/x.json"), ["./clean.json", "clean.json", "conf/sub/x.json", "odd"]);
+    assert.equal(run("check", "conf/[v1] ~a.json", "--config", "conf/strict.yaml").status, 0);
+
+    // Places are relative to this folder, and what the file refers to can be fixed
+    const sarif = run("check", "clean.json", "--config", "conf/strict.yaml", "--format", "sarif").stdout;
+    assert.ok(sarif.includes('"uri": "clean.json"') || sarif.includes('"uri":"clean.json"'), sarif);
+    assert.ok(!sarif.includes(pathToFileURL(dir).href), sarif);
+    const alone = JSON.parse(run("check", "clean.json", "--config", "conf/strict.yaml", "--format", "json").stdout).issues;
+    writeFileSync(join(dir, "same.yaml"), readFileSync(join(dir, "conf/strict.yaml"), "utf8").replace("../bad.json", "bad.json").replace('"[v1]', '"conf/[v1]'));
+    const near = JSON.parse(run("check", "clean.json", "--config", "same.yaml", "--format", "json").stdout).issues;
+    assert.deepEqual(alone.map((i: { fingerprint: string }) => i.fingerprint), near.map((i: { fingerprint: string }) => i.fingerprint));
+    rmSync(join(dir, "same.yaml"));
+
+    // One file of several stands for its API
+    writeFileSync(join(dir, "conf/a.graphql"), "type Query { b: B }\n");
+    writeFileSync(join(dir, "conf/b.graphql"), "type B { id: ID }\n");
+    config('extends: []\napis:\n  graph: { files: ["*.graphql"] }\n');
+    const graph = run("check", "conf/a.graphql", "--config", "conf/strict.yaml");
+    assert.equal(graph.status, 0, graph.stdout + graph.stderr);
+    assert.deepEqual(ids("conf/a.graphql", "conf/b.graphql"), ["graph"]);
     rmSync(join(dir, "conf"), { recursive: true });
   });
 
