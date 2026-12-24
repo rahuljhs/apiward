@@ -268,7 +268,9 @@ const errorHasCode = rule(
         return answer;
       }));
     }
-    const hasCode = levels[2] as (p: Place) => Answer;
+    const inBody = levels[2] as (p: Place) => Answer;
+    /** The body can also be a list of errors. */
+    const hasCode = asker(api, (p) => { const items = child(p, "items"); return inBody(p) || (items === undefined ? inBody(p) : inBody(items)); });
     const isNew = unseen();
     for (const o of api.operations) for (const r of responses(api, o, /^(?:[45]..|default)$/i)) {
       if (!isNew(r)) continue;
@@ -330,7 +332,8 @@ const bodyRefusesUnknown = rule(
   (api) => {
     const keys = api.family === "2.0" || api.family === "3.0" ? ["additionalProperties"] : ["additionalProperties", "unevaluatedProperties"];
     // With a schema, other fields are what the body is for
-    const isClosed = asker(api, ({ node }) => keys.some((k) => isFalse(get(node, k)) || entries(get(node, k)).length > 0));
+    // `additionalProperties: false` would refuse the fields in `allOf`, and there is nothing else before OpenAPI 3.1
+    const isClosed = asker(api, ({ node }) => (keys.length === 1 && get(node, "allOf") !== undefined) || keys.some((k) => isFalse(get(node, k)) || entries(get(node, k)).length > 0));
     const hasFields = asker(api, ({ node }) => entries(get(node, "properties")).length > 0);
     const bodiesOf = bodyFinder(api);
     const isNew = unseen();
@@ -339,8 +342,6 @@ const bodyRefusesUnknown = rule(
       if (hasFields(body) !== true || isClosed(body) !== false) continue;
       const end = follow(api.ctx, body);
       const schema = isLost(end) ? body : end;
-      // `additionalProperties: false` would refuse the fields in `allOf`, and there is nothing else before OpenAPI 3.1
-      if (keys.length === 1 && get(schema.node, "allOf") !== undefined) continue;
       if (isNew(schema)) report(api, schema, "This request body doesn't refuse unknown fields");
     }
   },

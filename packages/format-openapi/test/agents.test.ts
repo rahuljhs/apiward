@@ -74,7 +74,7 @@ describe("agents/error-has-code", () => {
   });
   it("finds it in a list that can be null, and in errors of OAuth 2.0", async () => {
     const list = { type: "array", items: props({ code: {} }) };
-    for (const schema of [props({ errors: { anyOf: [list, { type: "null" }] } }), props({ errors: { allOf: [list] } }), props({ error: { type: "string", enum: ["invalid_request", "invalid_grant"] } }), props({ error: { type: "string" }, error_description: { type: "string" } })])
+    for (const schema of [props({ errors: { anyOf: [list, { type: "null" }] } }), props({ errors: { allOf: [list] } }), props({ error: { type: "string", enum: ["invalid_request", "invalid_grant"] } }), props({ error: { type: "string" }, error_description: { type: "string" } }), list])
       assert.deepEqual(await found(RULE, error(schema)), [], JSON.stringify(schema));
     assert.equal((await found(RULE, error(props({ error: { type: "string" } })))).length, 1);
   });
@@ -167,6 +167,8 @@ describe("agents/body-refuses-unknown", () => {
     const all = { allOf: [{ $ref: "#/components/schemas/New" }, { properties: { b: {} } }] };
     assert.deepEqual(await found(RULE, { ...post(all, New), openapi: "3.0.3" }), []);
     assert.equal((await found(RULE, post(all, New))).length, 2);
+    assert.deepEqual(await found(RULE, { ...post({ oneOf: [all] }, New), openapi: "3.0.3" }), []);
+    assert.equal((await found(RULE, { ...post({ oneOf: [all, FIELDS] }, New), openapi: "3.0.3" })).length, 2);
   });
   it("leaves out maps, bodies without described fields, and what it can't read", async () => {
     for (const schema of [{ ...FIELDS, additionalProperties: { type: "string" } }, { type: "object" }, { type: "array", items: FIELDS }, { allOf: [FIELDS, { $ref: "https://example.com/a.json" }] }]) assert.deepEqual(await found(RULE, post(schema)), [], JSON.stringify(schema));
