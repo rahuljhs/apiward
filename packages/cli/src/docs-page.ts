@@ -140,12 +140,17 @@ export function filesOf(entry: string, texts: ReadonlyMap<string, string>): Desc
     while (n < shared.length && n < parts.length - 1 && shared[n] === parts[n]) n++;
     shared = shared.slice(0, n);
   }
+  // A name counts only if a file has it in a reference, or people could find out the others by asking for them
+  const written = [...texts.values()].map((text) => text.replaceAll("\\/", "/"));
+  const known = (part: string) => written.some((text) => text.includes(`/${part}/`) || text.includes(`/${decoded(part)}/`));
   const files = new Map([...texts].map(([uri, text]) => [partsOf(uri).map(decoded).join("/"), text]));
   return {
     entry: partsOf(entry).map((part, i) => (i < shared.length ? "_" : part)).join("/"),
     read(path) {
       const parts = path.split("/");
-      for (let i = 0; i < shared.length && parts[i] === "_"; i++) parts[i] = shared[i] as string;
+      let i = 0;
+      for (; i < shared.length && parts[i] === "_"; i++) parts[i] = shared[i] as string;
+      if (parts.slice(i, shared.length).some((part) => !known(part))) return undefined;
       return files.get(parts.map(decoded).join("/"));
     },
   };

@@ -89,6 +89,9 @@ describe("--docs", { concurrency: 3 }, () => {
       const [{ src }] = (await m.apis()) as [{ src: string }];
       assert.match(src, /^api\/work-specs-api\/(?:_\/)+api\.json$/);
       const entry = new URL(src, "http://a/docs/");
+      // The names of other folders can't be found out by asking for them
+      const parts = entry.pathname.split("/");
+      for (const [i, name] of temp.split("/").slice(1).entries()) assert.equal((await m.get([...parts.slice(0, 4 + i), name, ...parts.slice(5 + i)].join("/"))).status, 404, name);
       const { $ref } = (JSON.parse(await (await m.get(entry.pathname)).text()) as { paths: { "/n": { get: { responses: { "200": { $ref: string } } } } } }).paths["/n"].get.responses["200"];
       assert.equal(await (await m.get(new URL($ref, entry).pathname)).text(), '{"description":"OK"}', ref);
     }
