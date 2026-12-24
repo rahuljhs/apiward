@@ -173,6 +173,29 @@ describe("changed descriptions", () => {
     assert.deepEqual(await texts(make("a"), make("b", more)), ["schema Task due"]);
   });
 
+  it("are compared however a schema is wrapped", async () => {
+    const texts = async (was: object, is: object, more: object = { description: "A task" }) => {
+      const make = (t: string, schema: object) => api(answer({ properties: { t: schema } }), { schemas: { Task: task({ description: t }, more) } });
+      return (await changes(make("a", was), make("b", is))).filter((c) => c.text !== undefined).map((c) => `${c.subject}: ${c.text?.before} > ${c.text?.after}`).sort();
+    };
+    const due = "schema Task due: a > b";
+    const x = { properties: { x: {} } };
+    for (const [was, is] of [
+      [{ allOf: [TASK], nullable: true }, { anyOf: [TASK, { type: "null" }] }],
+      [{ oneOf: [TASK, x] }, { anyOf: [x, TASK] }],
+      [TASK, { allOf: [TASK, x] }],
+      [{ anyOf: [x, TASK] }, TASK],
+    ] as const) assert.deepEqual(await texts(was, is), [due], JSON.stringify([was, is]));
+    const at = "GET /tasks/{} response 200 application/json t";
+    assert.deepEqual(await texts(TASK, { allOf: [TASK], description: "Who pays" }), [`${at}: A task > Who pays`, due]);
+    // The shared description changed too
+    const own = (t: string, schema: object) => api(answer({ properties: { t: schema } }), { schemas: { Task: { type: "object", description: t } } });
+    assert.equal((await changes(own("A", TASK), own("B", { allOf: [TASK], description: "Who pays" }))).filter((c) => c.text !== undefined).length, 2);
+    // What is next to the members
+    const map = (t: string, more: object) => api(answer({ type: "object", additionalProperties: { description: t }, ...more }), { schemas: { Task: task({}) } });
+    assert.deepEqual((await changes(map("a", {}), map("b", { allOf: [TASK] }))).flatMap((c) => c.text ?? []), [{ before: "a", after: "b" }]);
+  });
+
   it("don't follow references and wrappers in a circle", { timeout: 20_000 }, async () => {
     const A = { $ref: "#/components/schemas/A" };
     const circle = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [i === 0 ? "A" : `A${i}`, { $ref: `#/components/schemas/${i + 1 === n ? "A" : `A${i + 1}`}` }]));
