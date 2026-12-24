@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -55,6 +55,94 @@ describe("apiward CLI", () => {
     assert.match(project.stdout, /No problems in 1 API/);
     assert.equal(run("check", "--no-recommended").status, 3);
     rmSync(join(dir, ".apiward.yaml"));
+  });
+
+  it("uses a config that is named for the files that are named", () => {
+    mkdirSync(join(dir, "conf"), { recursive: true });
+    const config = (text: string) => writeFileSync(join(dir, "conf/strict.yaml"), text);
+    const rule = (severity: string) => `{ t/title: { message: No, severity: ${severity}, given: "$.info.title", then: { function: pattern, match: "^Z" } } }`;
+    config(`extends: []\nrules: ${rule("error")}\napis:\n  other: { entry: ../bad.json }\n`);
+    const named = run("check", "clean.json", "--config", "conf/strict.yaml");
+    assert.deepEqual([named.status, named.stderr], [1, ""], named.stdout);
+    assert.match(named.stdout, /t\/title/);
+    assert.ok(!named.stdout.includes("apiward/") && !named.stdout.includes("bad.json"), named.stdout);
+    assert.deepEqual(JSON.parse(run("check", "clean.json", "--config", "conf/strict.yaml", "--format", "json").stdout).apis.map((a: { api: string }) => a.api), ["clean.json"]);
+
+    // The same as without the file, if it is an API of the project
+    config(`extends: []\nrules: ${rule("error")}\napis:\n  mine: { entry: ../clean.json, rules: { t/title: warn } }\n  other: { entry: ../bad.json }\n`);
+    const mine = run("check", "clean.json", "--config", "conf/strict.yaml");
+    assert.equal(mine.status, 0, mine.stdout + mine.stderr);
+    assert.equal(mine.stdout, run("check", "--api", "mine", "--config", "conf/strict.yaml").stdout);
+
+    assert.equal(run("check", "clean.json", "--config", "nowhere.yaml").status, 3);
+    assert.equal(run("check", "clean.json", "--config", "conf/strict.yaml", "--no-recommended").status, 3);
+
+    // Whatever the names are: one like an API, with characters that addresses write in another way, in a folder
+    mkdirSync(join(dir, "conf/sub"));
+    for (const name of ["[v1] ~a.json", "sub/x.json"]) writeFileSync(join(dir, "conf", name), spec(true));
+    config(`extends: []\nrules: ${rule("error")}\napis:\n  clean.json: { entry: ../bad.json }\n  odd: { entry: "[v1] ~a.json", rules: { t/title: off } }\n`);
+    const ids = (...files: string[]) => JSON.parse(run("check", ...files, "--config", "conf/strict.yaml", "--format", "json").stdout).apis.map((a: { api: string }) => a.api).sort();
+    assert.deepEqual(ids("clean.json", "bad.json", "conf/[v1] ~a.json", "conf/sub/x.json"), ["./clean.json", "clean.json", "conf/sub/x.json", "odd"]);
+    assert.equal(run("check", "conf/[v1] ~a.json", "--config", "conf/strict.yaml").status, 0);
+
+    // Places are relative to this folder, and what the file refers to can be fixed
+    const sarif = run("check", "clean.json", "--config", "conf/strict.yaml", "--format", "sarif").stdout;
+    assert.deepEqual(JSON.parse(sarif).runs[0].results.map((r: { locations: { physicalLocation: { artifactLocation: { uri: string } } }[] }) => r.locations[0]?.physicalLocation.artifactLocation.uri), ["clean.json"]);
+    const alone = JSON.parse(run("check", "clean.json", "--config", "conf/strict.yaml", "--format", "json").stdout).issues;
+    writeFileSync(join(dir, "same.yaml"), readFileSync(join(dir, "conf/strict.yaml"), "utf8").replace("../bad.json", "bad.json").replace('"[v1]', '"conf/[v1]'));
+    const near = JSON.parse(run("check", "clean.json", "--config", "same.yaml", "--format", "json").stdout).issues;
+    assert.deepEqual(alone.map((i: { fingerprint: string }) => i.fingerprint), near.map((i: { fingerprint: string }) => i.fingerprint));
+    rmSync(join(dir, "same.yaml"));
+
+    // Files in waivers are relative to the project, and an API that isn't here is no problem
+    mkdirSync(join(dir, "conf/.apiward"), { recursive: true });
+    const waive = (file: string) => writeFileSync(join(dir, "conf/.apiward/waivers.yaml"), `- { rule: t/title, file: ${file}, pointer: /info/title, reason: Because }\n`);
+    config(`extends: []\nrules: ${rule("error")}\napis:\n  far: { entry: //specs/api.yaml }\n`);
+    waive("clean.json");
+    assert.equal(run("check", "clean.json", "--config", "conf/strict.yaml").status, 1);
+    waive("../clean.json");
+    assert.equal(run("check", "clean.json", "--config", "conf/strict.yaml").status, 0);
+    rmSync(join(dir, "conf/.apiward"), { recursive: true });
+
+    // An API whose address can't be read isn't checked as if it were none of the project's: that would pass without its rules
+    writeFileSync(join(dir, "100%.json"), spec(true));
+    config('extends: []\napis:\n  odd: { entry: "../100%.json" }\n');
+    const odd = run("check", "100%.json", "--config", "conf/strict.yaml");
+    assert.deepEqual([odd.status, odd.stdout], [3, run("check", "--api", "odd", "--config", "conf/strict.yaml").stdout]);
+    rmSync(join(dir, "100%.json"));
+
+    // One file of several stands for its API
+    writeFileSync(join(dir, "conf/a.graphql"), "type Query { b: B }\n");
+    writeFileSync(join(dir, "conf/b.graphql"), "type B { id: ID }\n");
+    config('extends: []\napis:\n  graph: { files: ["*.graphql"] }\n');
+    const graph = run("check", "conf/a.graphql", "--config", "conf/strict.yaml");
+    assert.equal(graph.status, 0, graph.stdout + graph.stderr);
+    assert.deepEqual(ids("conf/a.graphql", "conf/b.graphql"), ["graph"]);
+    rmSync(join(dir, "conf"), { recursive: true });
+  });
+
+  it("knows the files of the project behind links", { skip: process.platform === "win32" ? "links need rights" : undefined }, () => {
+    mkdirSync(join(dir, "real"));
+    writeFileSync(join(dir, "real/a.yaml"), "openapi: 3.1.0\ninfo: { title: T, version: 1.0.0, sumary: S }\npaths: {}\n");
+    symlinkSync(join(dir, "real"), join(dir, "link"));
+    symlinkSync(join(dir, "real/a.yaml"), join(dir, "real/latest.yaml"));
+    mkdirSync(join(dir, "real/conf"));
+    writeFileSync(join(dir, "real/conf/c.yaml"), "extends: []\napis:\n  a: { entry: ../a.yaml }\n  latest: { entry: ../latest.yaml }\n");
+    const ids = (file: string) => JSON.parse(run("check", file, "--config", "real/conf/c.yaml", "--format", "json").stdout).apis.map((a: { api: string }) => a.api);
+    assert.deepEqual([ids("real/latest.yaml"), ids("link/a.yaml"), ids("link/latest.yaml")], [["latest"], ["a"], ["latest"]]);
+
+    // Waivers too, whichever side has the link, and with characters that addresses write in another way
+    mkdirSync(join(dir, "real/w/.apiward"), { recursive: true });
+    writeFileSync(join(dir, "real/w/c.yaml"), 'extends: []\nrules: { t/title: { message: No, severity: error, given: "$.info.title", then: { function: pattern, match: "^Z" } } }\napis: {}\n');
+    writeFileSync(join(dir, "real/w/.apiward/waivers.yaml"), '- { rule: t/title, file: "../[v1] o.json", pointer: /info/title, reason: Because }\n');
+    for (const name of ["[v1] o.json", "p.json"]) writeFileSync(join(dir, "real", name), spec(true));
+    const status = (file: string, folder: string) => run("check", file, "--config", `${folder}/w/c.yaml`).status;
+    assert.deepEqual([status("real/[v1] o.json", "real"), status("real/[v1] o.json", "link"), status("link/[v1] o.json", "real"), status("link/p.json", "real")], [0, 0, 0, 1]);
+    // In a folder that neither has the config nor this file
+    const fixed = spawnSync(process.execPath, [main, "check", "../a.yaml", "--fix", "--config", "c.yaml"], { cwd: join(dir, "real/conf"), encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+    assert.equal(fixed.status, 0, fixed.stdout + fixed.stderr);
+    assert.match(readFileSync(join(dir, "real/a.yaml"), "utf8"), /summary: S/);
+    for (const name of ["real", "link"]) rmSync(join(dir, name), { recursive: true });
   });
 
   it("tells you about a pattern in a rule that can't work", () => {
