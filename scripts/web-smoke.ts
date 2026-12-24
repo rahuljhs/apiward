@@ -299,7 +299,7 @@ paths:
   const title = `${D}.querySelector('h1')?.textContent`;
   for (const [name, heading] of [["trains", "Train tickets"], ["versions", "Coffee shop"], ["coffee", "Coffee shop"]]) {
     await evaluate(`${D}.querySelector('[data-example=${name}]').click()`);
-    await waitFor(`${title} === '${heading}' && ${D}.querySelector('[data-example=${name}]').getAttribute('aria-pressed') === 'true'`, heading as string);
+    await waitFor(`${title} === '${heading}' && ${D}.querySelector('[data-example=${name}]').getAttribute('aria-pressed') === 'true' && ${D}.querySelector('.apis').hidden === ${name !== "versions"}`, heading as string); // two have the same title
     if (name === "versions") {
       const versions = await evaluate<string>(`[...${D}.querySelectorAll('.apis option')].map((o) => o.value).join()`);
       expect(versions === "v1,v2", "a sample with two versions", versions);
