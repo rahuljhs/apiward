@@ -1,7 +1,7 @@
 /** Running a project's rules, shared by the commands and the language server. */
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { builtInIds, check, mergeResults, satisfies, severityOverrides, tier3Rules, tier3Warnings, unusedRules, viewsOf, type BuiltInIds, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module, type UnusedRule } from "@apiward/engine";
+import { builtInIds, check, mergeResults, satisfies, severityOverrides, tier3Rules, tier3Warnings, unusedRules, viewsOf, type BuiltInIds, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
@@ -27,8 +27,8 @@ export interface View {
   readonly packs: readonly ResolvedPack[];
 }
 
-/** Packs (extends), the lock file, the engine pin, then rules, baselines and waivers. `readOnly` never writes a lock file, and `recommended` is for `--recommended`. */
-export async function prepare(config: ProjectConfig, only: readonly string[], options: { readonly readOnly?: boolean; readonly recommended?: boolean } = {}): Promise<View[]> {
+/** Packs (extends), the lock file, the engine pin, then rules, baselines and waivers. `readOnly` never writes a lock file, and `recommended` is for `--recommended`. `all` is the whole config, if this is a part of it. */
+export async function prepare(config: ProjectConfig, only: readonly string[], options: { readonly readOnly?: boolean; readonly recommended?: boolean; readonly all?: ProjectConfig } = {}): Promise<View[]> {
   const unknown = only.filter((id) => !config.apis.some((a) => a.id === id));
   if (unknown.length > 0) throw new ConfigProblem(unknown.map((id) => ({ uri: config.uri, pointer: "/apis", message: `no API named "${id}" in ${config.uri}` })));
   const views: View[] = [];
@@ -36,11 +36,12 @@ export async function prepare(config: ProjectConfig, only: readonly string[], op
     const mine = only.filter((id) => view.apis.some((a) => a.id === id));
     if (only.length > 0 && mine.length === 0) continue;
     const run = await prepareProject(view, host, mine, packs.map((p) => p.id), packSet);
-    const unused = unusedIn(view, run, packSet, options.recommended === true);
+    const apis = (options.all ?? config).apis.filter((a) => a.ruleset === view.ruleset);
+    const unused = (loaded: readonly string[]) => unusedIn(view, apis, run, packSet, options.recommended === true, loaded);
     // Rules in TypeScript that packs have get their IDs when they are loaded
-    const unsure = run.modules.some((m) => m.id === undefined);
-    if (!unsure) run.notes.push(...unused.map((u) => u.note));
-    views.push({ config: view, run: unsure ? { ...run, unsure: unused } : run, packs: packSet.packs });
+    const later = run.modules.some((m) => m.id === undefined);
+    if (!later) run.notes.push(...unused([]));
+    views.push({ config: view, run: later ? { ...run, unused } : run, packs: packSet.packs });
   }
   return views;
 }
@@ -49,11 +50,11 @@ const VERSIONS = ["2.0", "3.0.0", "3.1.0", "3.2.0", GRAPHQL_EDITION];
 let ids: BuiltInIds | undefined;
 
 /** Severities that do nothing, in the config and in packs from a folder. Those from npm aren't the project's to change. */
-function unusedIn(view: ProjectConfig, run: ProjectRun, packSet: PackSet, recommended: boolean): UnusedRule[] {
+function unusedIn(view: ProjectConfig, apis: ProjectConfig["apis"], run: ProjectRun, packSet: PackSet, recommended: boolean, loaded: readonly string[]): string[] {
   const builtIn = (ids ??= builtInIds(packs, VERSIONS));
   // Also those of APIs that aren't checked this time
-  const defined = view.apis.flatMap((a) => { const set = severityOverrides(a.rules ?? {}); return Object.keys(a.rules ?? {}).filter((id) => !set.has(id)); });
-  const own = new Set([...run.rules.map((r) => r.meta.id), ...run.modules.flatMap((m) => m.id ?? []), ...defined]);
+  const defined = apis.flatMap((a) => { const set = severityOverrides(a.rules ?? {}); return Object.keys(a.rules ?? {}).filter((id) => !set.has(id)); });
+  const own = new Set([...run.rules.map((r) => r.meta.id), ...run.modules.flatMap((m) => m.id ?? []), ...loaded, ...defined]);
   const extended = new Set([...(run.recommended || recommended ? ["apiward:recommended"] : []), ...run.optional.map((name) => `apiward:${name}`)]);
   const inSet = view.ruleset === undefined ? "" : `rulesets.${view.ruleset}.`;
   const file = view.uri.replace(/^.*\//, "");
@@ -67,7 +68,7 @@ function unusedIn(view: ProjectConfig, run: ProjectRun, packSet: PackSet, recomm
     }),
     ...unusedRules(severityOverrides(view.rules), { ...from, where: `${inSet}rules in ${file}` }),
     ...view.apis.flatMap((a) => unusedRules(severityOverrides(a.rules ?? {}), { ...from, where: `apis.${a.id}.rules in ${file}` })),
-  ];
+  ].map((u) => u.note);
 }
 
 /** The notes of all views: what is about the project as a whole comes once. */
@@ -174,8 +175,7 @@ export async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly 
       modules.push({ ...loaded, ...(m.options ? { options: m.options } : {}) });
     }
     if (problems.length > 0) throw new ConfigProblem(problems);
-    const loaded = new Set(modules.map((m) => m.definition.id));
-    for (const { id, note } of run.unsure ?? []) if (!loaded.has(id) && !run.notes.includes(note)) run.notes.push(note);
+    for (const note of run.unused?.(modules.map((m) => m.definition.id)) ?? []) if (!run.notes.includes(note)) run.notes.push(note);
     return await fn([...run.rules, ...tier3Rules(modules, sandbox).rules]);
   } finally {
     await sandbox.close();

@@ -17,7 +17,6 @@ import {
   discoverApis,
   viewPointer,
   unusedCompanions,
-  type UnusedRule,
   unusedFields,
   type CustomRule,
   type DiscoveredApi,
@@ -85,8 +84,8 @@ export interface ProjectRun {
   readonly overrides: Map<string, SeveritySetting>;
   /** Tier 3 rule modules (`id: { module: path, options }`, or a pack's rule files); run in the host sandbox. */
   readonly modules: { readonly id?: string; readonly module: string; readonly options?: Record<string, unknown> }[];
-  /** Severities for rules that aren't known. It takes the packs' rules in TypeScript, once loaded, to be sure. */
-  readonly unsure?: readonly UnusedRule[];
+  /** Notes about severities that do nothing, if it takes the IDs of the packs' rules in TypeScript to know. */
+  readonly unused?: (loaded: readonly string[]) => string[];
   /** Files of the rule packs in use. */
   readonly packFiles: readonly string[];
 }

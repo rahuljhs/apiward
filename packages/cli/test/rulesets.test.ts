@@ -317,6 +317,9 @@ describe("severities for rules that aren't there", () => {
     assert.doesNotMatch(told, /"acme\/x"/);
     assert.match(told, /rules in \.apiward\.yaml: there is no rule "acme\/y"/);
     assert.match(told, /apis\.a\.rules in \.apiward\.yaml: there is no rule "acme\/z"/);
+    const named = run(project(files), "check", "a.yaml", "--config", ".apiward.yaml");
+    assert.doesNotMatch(named.out + named.err, /"acme\/x"/);
+    assert.match(named.out + named.err, /there is no rule "acme\/y"/);
   });
   it("looks at rule sets and packs in a folder", () => {
     const pack = { "pack/apiward-pack.yaml": "name: acme\nversion: 1.0.0\nrules: { apiward/operation-idd: warn, agents/list-has-limit: warn }\n" };
@@ -331,6 +334,9 @@ describe("severities for rules that aren't there", () => {
       "pack/rules/a.ts": 'export default { id: "acme/typed", severity: "warn", message: "x", given: "$.info", check() {} };\n',
     };
     const { told } = notes("extends: [./pack]\nrules: { acme/typed: error, acme/tiped2: error }\n", pack);
-    assert.deepEqual(told, ['rules in .apiward.yaml: there is no rule "acme/tiped2", so this does nothing']);
+    assert.deepEqual(told, ['rules in .apiward.yaml: there is no rule "acme/tiped2", so this does nothing; did you mean acme/typed?']);
+    const many = Array.from({ length: 25 }, (_, i) => `acme/t${i}`);
+    const files = Object.fromEntries(many.map((id, i) => [`pack/rules/t${i}.ts`, pack["pack/rules/a.ts"].replace("acme/typed", id)]));
+    assert.deepEqual(notes(`extends: [./pack]\nrules: { ${many.map((id) => `${id}: error`).join(", ")}, acme/other: error }\n`, { ...pack, ...files }).told, ['rules in .apiward.yaml: there is no rule "acme/other", so this does nothing']);
   });
 });
