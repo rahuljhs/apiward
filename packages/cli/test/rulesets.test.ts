@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { compileSchema, parseJson } from "@apiward/engine";
+import { sandboxUnsupported } from "../src/sandbox/index.ts";
 import { describeService } from "../src/serve/description.ts";
 
 /** `rulesets:` in the config: for an API that names one, and for a request to the service that does. */
@@ -284,5 +285,59 @@ describe("rule sets in the service", () => {
     });
     assert.deepEqual(rules((await call("/v1/check", { spec: SPEC() })).body), []);
     assert.deepEqual(rules((await call("/v1/check", { spec: SPEC(), ruleset: "strict" })).body), ["acme/ts"]);
+  });
+});
+
+describe("severities for rules that aren't there", () => {
+  const SIMPLE = SPEC();
+  const notes = (config: string, files: Record<string, string> = {}, ...args: string[]) => {
+    const r = run(project({ ".apiward.yaml": `${config}apis: { a: { entry: a.yaml } }\n`, "a.yaml": SIMPLE, ...files }), "check", ...args);
+    return { status: r.status, told: (r.out + r.err).split("\n").filter((l) => /there is no rule|does nothing/.test(l)).map((l) => l.replace(/^[\s!]*(?:apiward: )?/, "")) };
+  };
+
+  it("suggests the right name, and doesn't fail", () => {
+    assert.deepEqual(notes("extends: []\nrules: { openapi/pattern-portabel: error, apiward/pattern-portabel: error }\n"), {
+      status: 0,
+      told: [
+        'rules in .apiward.yaml: there is no rule "openapi/pattern-portabel", so this does nothing',
+        'rules in .apiward.yaml: there is no rule "apiward/pattern-portabel", so this does nothing; did you mean apiward/pattern-portable?',
+      ],
+    });
+  });
+  it("says which pack a rule needs, unless the rule is turned off", () => {
+    const need = ["rules in .apiward.yaml: \"agents/list-has-limit\" does nothing without apiward:agents in extends"];
+    assert.deepEqual(notes("extends: []\nrules: { agents/list-has-limit: error, agents/error-has-code: off }\n").told, need);
+    assert.deepEqual(notes("extends: [apiward:agents]\nrules: { agents/list-has-limit: error }\n").told, []);
+    assert.deepEqual(notes("extends: []\nrules: { apiward/pattern-portable: error }\n").told, ['rules in .apiward.yaml: "apiward/pattern-portable" does nothing without apiward:recommended in extends']);
+  });
+  it("knows the project's own rules, also those of an API that isn't checked", () => {
+    const own = "acme/x: { severity: warn, message: X, given: $, then: { field: x, function: truthy } }";
+    const files = { "a.yaml": SIMPLE, "b.yaml": SIMPLE, ".apiward.yaml": `extends: []\nrules: { acme/x: error, acme/y: warn }\napis:\n  a: { entry: a.yaml, rules: { acme/z: warn } }\n  b: { entry: b.yaml, rules: { ${own} } }\n` };
+    const r = run(project(files), "check", "--api", "a");
+    const told = r.out + r.err;
+    assert.doesNotMatch(told, /"acme\/x"/);
+    assert.match(told, /rules in \.apiward\.yaml: there is no rule "acme\/y"/);
+    assert.match(told, /apis\.a\.rules in \.apiward\.yaml: there is no rule "acme\/z"/);
+    const named = run(project(files), "check", "a.yaml", "--config", ".apiward.yaml");
+    assert.doesNotMatch(named.out + named.err, /"acme\/x"/);
+    assert.match(named.out + named.err, /there is no rule "acme\/y"/);
+  });
+  it("looks at rule sets and packs in a folder", () => {
+    const pack = { "pack/apiward-pack.yaml": "name: acme\nversion: 1.0.0\nrules: { apiward/operation-idd: warn, agents/list-has-limit: warn }\n" };
+    assert.deepEqual(notes("extends: [apiward:recommended, ./pack]\nrulesets: { strict: { rules: { kong/tags: error } } }\n", pack).told, [
+      'rules in apiward-pack.yaml of acme: there is no rule "apiward/operation-idd", so this does nothing; did you mean apiward/operation-id?',
+      'rulesets.strict.rules in .apiward.yaml: "kong/tags" does nothing without apiward:kong in rulesets.strict.extends',
+    ]);
+  });
+  it("waits for the rules in TypeScript of a pack", { skip: sandboxUnsupported() ?? false }, () => {
+    const pack = {
+      "pack/apiward-pack.yaml": "name: acme\nversion: 1.0.0\nruleFiles: [rules/*.ts]\n".replace("ruleFiles", "rules"),
+      "pack/rules/a.ts": 'export default { id: "acme/typed", severity: "warn", message: "x", given: "$.info", check() {} };\n',
+    };
+    const { told } = notes("extends: [./pack]\nrules: { acme/typed: error, acme/tiped2: error }\n", pack);
+    assert.deepEqual(told, ['rules in .apiward.yaml: there is no rule "acme/tiped2", so this does nothing; did you mean acme/typed?']);
+    const many = Array.from({ length: 25 }, (_, i) => `acme/t${i}`);
+    const files = Object.fromEntries(many.map((id, i) => [`pack/rules/t${i}.ts`, pack["pack/rules/a.ts"].replace("acme/typed", id)]));
+    assert.deepEqual(notes(`extends: [./pack]\nrules: { ${many.map((id) => `${id}: error`).join(", ")}, acme/other: error }\n`, { ...pack, ...files }).told, ['rules in .apiward.yaml: there is no rule "acme/other", so this does nothing']);
   });
 });

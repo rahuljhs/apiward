@@ -478,7 +478,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
   for (const uri of [config.uri, config.waivers, `${config.root}${LOCK_FILE}`, ...config.apis.map((a) => a.baseline)]) inputs?.addFile(uri);
   for (const ref of viewsOf(config).flatMap((v) => v.extends)) if (/^\.\.?\//.test(ref)) inputs?.addFile(resolveUri(config.uri, /\.(?:ya?ml|json)$/i.test(ref) ? ref : `${ref.replace(/\/$/, "")}/${PACK_FILE}`));
   for (const pattern of config.apis.flatMap((a) => a.files ?? [])) inputs?.addFolder(resolve(fileURLToPath(config.root), /^(?:[^*?[{]*\/)?/.exec(pattern)?.[0] ?? ""));
-  let views = await prepare(config, opts.api ?? []);
+  let views = await prepare(config, opts.api ?? [], { recommended: opts.recommended === true, ...(project !== undefined ? { all: project } : {}) });
   const notes = notesOf(views);
   if (opts.base !== undefined) {
     const base = revision(opts.base);

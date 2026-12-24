@@ -1,5 +1,5 @@
 /** `apiward explain`: what a rule checks, why, and how to fix what it finds. */
-import { closest, type Rule, type RuleMeta, type SeveritySetting } from "@apiward/engine";
+import { similarRules, type Rule, type RuleMeta, type SeveritySetting } from "@apiward/engine";
 import { displayPath, readConfig } from "./project.ts";
 import { builtInRules, prepare, withProjectRules } from "./runner.ts";
 import { sandboxUnsupported } from "./sandbox/index.ts";
@@ -32,7 +32,7 @@ export async function explainRule(id: string | undefined, config: string | undef
     process.stdout.write(`${all.join("\n")}\n`);
     return 0;
   }
-  const near = similar(id, all);
+  const near = similarRules(id, all);
   process.stderr.write([`Unknown rule: ${id}`, ...(near.length > 0 ? ["Did you mean:", ...near.map((k) => `  ${k}`)] : []), 'To list all rules, run "apiward explain" without an ID.', ""].join("\n"));
   return 3;
 }
@@ -72,13 +72,6 @@ async function projectRules(path: string, only: string | undefined): Promise<Map
   }
   forApis();
   return found;
-}
-
-/** Those that are a typo away, or have the same name after another prefix. */
-function similar(id: string, all: readonly string[]): string[] {
-  const nameOf = (rule: string) => rule.slice(rule.indexOf("/") + 1);
-  const same = all.filter((k) => nameOf(k) === nameOf(id));
-  return same.length > 0 ? same : closest(id, all);
 }
 
 const severityText = (s: SeveritySetting) => (typeof s === "string" ? s : Object.entries(s).map(([context, v]) => `${context}: ${v}`).join(", "));
