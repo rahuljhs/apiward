@@ -18,7 +18,7 @@ export interface Page {
   /** Show a place in the editor. */
   show?(place: Mistake): void;
   /** The server that answers, and not this page. */
-  readonly remote?: Pick<Remote, "base" | "mock">;
+  readonly remote?: Pick<Remote, "base" | "mock"> & { cancel(): void };
   /** The address of the real API, for a command that calls it. */
   server?(): string | undefined;
   /** The form of this operation is there, with so many fields in each part. Without them, there is none. */
@@ -146,6 +146,10 @@ export class MockPanel {
     this.current = o === undefined ? undefined : { api: api.id, operation, name: `${o.method} ${o.path}` };
     this.shell.textContent = this.page.command?.(api.id) ?? "";
     if (!same) {
+      // The answer for another operation isn't wanted any more, and may never come
+      this.sending++;
+      this.page.remote?.cancel();
+      this.go.disabled = false;
       this.shown = {};
       this.wants.value = "";
       this.result.replaceChildren();
@@ -274,10 +278,17 @@ export class MockPanel {
     const turn = ++this.sending; // not `turn`: what is being loaded still counts
     const ask = (made: number | undefined) => this.ask({ send: this.filledIn(current, form, made) });
     if (this.page.remote !== undefined) this.go.disabled = true;
-    const { sent, error, turn: shown } = await (this.page.remote === undefined ? answerWith(ask, this.data, this.shown, again) : this.once(ask)).finally(() => (this.go.disabled = false));
+    const { sent, error, turn: shown } = await (this.page.remote === undefined ? answerWith(ask, this.data, this.shown, again) : this.once(ask)).finally(() => {
+      if (turn === this.sending) this.go.disabled = false;
+    });
     if (turn !== this.sending || this.current?.name !== current.name) return;
     this.shown = shown;
-    if (sent === undefined) this.result.replaceChildren(h("div", { class: "problem err" }, error ?? "This request can't be answered."));
+    if (sent === undefined) {
+      const server = this.page.server?.();
+      const request = this.page.remote === undefined || server === undefined ? undefined : await this.filledRequest();
+      if (turn !== this.sending) return;
+      this.result.replaceChildren(h("div", { class: "problem err" }, error ?? "This request can't be answered."), ...(request === undefined ? [] : [h("details", { class: "small mock-curl" }, h("summary", {}, "The same as a command (curl)"), ...this.curl(current.name.split(" ", 1)[0] ?? "", `${server}${request.target}`, request))]));
+    }
     else {
       const method = current.name.split(" ", 1)[0] ?? "";
       this.renderAnswer(method, sent);

@@ -1,23 +1,25 @@
 /** "Try it" with a server: the request that the form makes goes there, and not to the mock in the page. */
-import type { MockAsk, MockSend, MockSent, Session } from "./session.ts";
+import { works, type MockAsk, type MockSend, type MockSent, type Session } from "./session.ts";
 
 export interface Remote {
   /** Where the API is, such as "https://api.example.com/v1". */
   readonly base: string;
   /** It is `apiward mock`, which can be asked for an answer. */
   readonly mock: boolean;
-  /** Sent with each request, over what the form has. */
+  /** Sent with each request, instead of those in the form with the same name. */
   readonly headers: Readonly<Record<string, string>>;
 }
 
 type Request = MockSent["request"];
+const PATIENCE = 60_000;
 
-/** The address of a request. A path in a description, such as "/../../admin", can't lead out of the API. */
+/** The address of a request. A path in a description, such as "/../../admin", can't lead anywhere else. */
 export function addressOf(base: string, target: string): string {
   const root = base.replace(/\/+$/, "");
   const url = new URL(`${root}${target}`);
   const { origin, pathname } = new URL(`${root}/`);
-  if (url.origin !== origin || !url.pathname.startsWith(pathname)) throw new Error("This request would leave the API, so it isn't sent.");
+  const steps = (target.split(/[?#]/, 1)[0] ?? "").replaceAll("\\", "/").split("/");
+  if (url.origin !== origin || !url.pathname.startsWith(pathname) || steps.some((s) => /^(?:\.|%2e){1,2}$/i.test(s))) throw new Error('This request isn\'t sent: with "." or ".." in its path, it could leave the API.');
   return url.href;
 }
 
@@ -26,55 +28,83 @@ function wishes({ code, example, made }: MockSend["prefer"]): string {
   return [...(code !== undefined ? [`__code=${code}`] : []), ...(example !== undefined ? [`__example=${encodeURIComponent(example)}`] : []), ...(made !== undefined ? ["__dynamic=true", `__seed=${made}`] : [])].join("&");
 }
 
-function payloadOf(method: string, { headers, body, parts }: Request): { readonly headers: Record<string, string>; readonly body?: string | FormData } {
+/** What a page can send. If it isn't what the form says, nothing is sent. */
+function payloadOf(remote: Remote, method: string, what: MockSend, { headers, body, parts }: Request): { readonly headers: Record<string, string>; readonly body?: string | FormData } {
+  const empty = what.fields.find((f) => f.in === "path" && f.value === "");
+  if (empty !== undefined) throw new Error(`Fill in ${empty.name} first: without it, this would be another request.`);
   const sent: Record<string, string> = { ...headers };
-  if (method === "GET" || method === "HEAD") return { headers: sent }; // a browser refuses a body here
-  if (parts?.some((p) => p.value === undefined) === true) throw new Error("This page can't send files. The command below can.");
-  if (parts === undefined || !/^multipart\//i.test(sent["content-type"] ?? "")) return { headers: sent, ...(body !== "" ? { body } : {}) };
+  if (method === "GET" || method === "HEAD") {
+    if (body !== "" || parts !== undefined) throw new Error(`A browser can't send a body with ${method}. The command can.`);
+    return { headers: sent };
+  }
+  if (parts === undefined) return { headers: sent, ...(body !== "" ? { body } : {}) };
+  // Our mock doesn't look into forms. A real API does, and what was typed as the body of one isn't in the parts
+  if (!remote.mock && (parts.some((p) => p.value === undefined) || /^multipart\//i.test(what.body?.type ?? ""))) throw new Error("This page can't send files or multipart bodies. The command can, with your values in it.");
+  if (parts.length === 1 && parts[0]?.name === "") return { headers: sent, body: "file" };
   delete sent["content-type"]; // the browser's own has the boundary between the parts
   const form = new FormData();
-  for (const { name, value = "" } of parts) form.append(name, value);
+  for (const { name, value } of parts) form.append(name, value ?? new Blob(["file"]));
   return { headers: sent, body: form };
 }
 
-async function send(remote: Remote, method: string, request: Request, prefer: MockSend["prefer"]): Promise<MockSent> {
-  const { headers, body } = payloadOf(method, request);
+async function send(remote: Remote, method: string, what: MockSend, request: Request, cancelled: AbortSignal): Promise<MockSent> {
   const url = addressOf(remote.base, request.target);
-  const wanted = remote.mock ? wishes(prefer) : "";
-  let res: Response;
+  const { headers, body } = payloadOf(remote, method, what, request);
+  const wanted = remote.mock ? wishes(what.prefer) : "";
+  const late = AbortSignal.timeout(PATIENCE);
+  let answer: { readonly status: number; readonly headers: Record<string, string>; readonly body: string };
+  let redirected: boolean;
   try {
-    res = await fetch(wanted === "" ? url : `${url}${url.includes("?") ? "&" : "?"}${wanted}`, { method, headers, ...(body !== undefined ? { body } : {}) });
+    // A redirect could lead out of the API, with the same method and headers
+    const res = await fetch(wanted === "" ? url : `${url}${url.includes("?") ? "&" : "?"}${wanted}`, { method, headers, redirect: "manual", signal: AbortSignal.any([cancelled, late]), ...(body !== undefined ? { body } : {}) });
+    redirected = res.type === "opaqueredirect";
+    answer = { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() };
   } catch (err) {
+    if (late.aborted) throw new Error(`${new URL(url).origin} didn't finish its answer within ${PATIENCE / 1000} seconds.`);
     throw new Error(`${new URL(url).origin} gave no answer: it can't be reached, or it doesn't let this page read it (CORS). ${err instanceof Error ? err.message : ""}`.trim());
   }
-  return {
-    url,
-    request,
-    answer: {
-      status: res.status,
-      headers: Object.fromEntries(res.headers),
-      body: await res.text(),
-      ...(Object.keys(headers).some((name) => name.toLowerCase() === "cookie") ? { reason: "a page can't send cookies of its own, so the server didn't get the ones above. The command below sends them" } : {}),
-    },
-    given: false,
-  };
+  if (redirected) throw new Error("The server answered with a redirect. This page doesn't follow it, because it could lead out of the API. The command shows where it leads, with -i.");
+  const cookie = Object.keys(headers).includes("cookie");
+  return { url, request, answer: { ...answer, ...(cookie ? { reason: "a page can't send cookies of its own, so the server didn't get those of the form. The command sends them" } : {}) }, given: false };
+}
+
+export interface RemoteAsk {
+  readonly ask: MockAsk;
+  /** Stop waiting for the last answer. */
+  cancel(): void;
 }
 
 /** Asks the page for all but the answer. */
-export function withRemote(session: Session, ask: MockAsk, remote: Remote): MockAsk {
+export function withRemote(session: Session, ask: MockAsk, remote: Remote): RemoteAsk {
+  const ours = Object.fromEntries(Object.entries(remote.headers).map(([name, value]) => [name.toLowerCase(), value]));
+  let last = new AbortController();
   const complete = (what: MockSend): Request | undefined => {
     const request = session.request(what);
-    return request && { ...request, headers: { ...request.headers, ...remote.headers } };
+    if (request === undefined) return undefined;
+    const typed = Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value]));
+    return { ...request, headers: { ...typed, ...ours } };
   };
-  return (async (what: { readonly send?: MockSend; readonly request?: MockSend }) => {
-    if (what.request !== undefined) {
-      const request = complete(what.request);
-      return request === undefined ? {} : { request };
-    }
-    if (what.send === undefined) return (ask as (w: typeof what) => Promise<object>)(what);
-    const request = complete(what.send);
-    const operation = session.apis.find((a) => a.id === what.send?.api)?.operations[what.send.operation];
-    if (request === undefined || operation === undefined) return {};
-    return { sent: await send(remote, operation.method, request, what.send.prefer) };
-  }) as MockAsk;
+  return {
+    cancel: () => last.abort(),
+    ask: (async (what: { readonly send?: MockSend; readonly request?: MockSend }) => {
+      if (what.request !== undefined) {
+        const request = complete(what.request);
+        return request === undefined ? {} : { request };
+      }
+      if (what.send === undefined) return (ask as (w: typeof what) => Promise<object>)(what);
+      let wanted = what.send;
+      const request = complete(wanted);
+      const operation = session.apis.find((a) => a.id === wanted.api)?.operations[wanted.operation];
+      if (request === undefined || operation === undefined) return {};
+      if (remote.mock && wanted.prefer.made !== undefined) {
+        // The page has the same mock, and knows whether data can be generated. If not, the example answers
+        const local = session.send(wanted)?.answer;
+        const { made: _, ...prefer } = wanted.prefer;
+        if (local === undefined || !works(local)) wanted = { ...wanted, prefer };
+      }
+      last.abort();
+      last = new AbortController();
+      return { sent: await send(remote, operation.method, wanted, request, last.signal) };
+    }) as MockAsk,
+  };
 }

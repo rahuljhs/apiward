@@ -350,8 +350,9 @@ Without `server` or `mock`, the form is answered in the page. With one of them, 
 
 - Nothing is sent before a reader presses **Send**. With `server`, a request does what it says, also if it deletes something.
 - If the API is on another site, it has to allow your page (CORS).
-- A path in a description can't lead a request to another place than below that address.
-- A page can't send files or cookies of its own choice. The `curl` command below the form can.
+- A description can't lead a request to another place than below that address. Redirects aren't followed for the same reason.
+- A browser can't send everything: files, multipart bodies, cookies and bodies with `GET`. The page then says so, and the `curl` command below it can.
+- An answer has 60 seconds.
 - In a list of `apis`, each one has its own: `{ src: "/v2/openapi.yaml", name: "v2", server: "https://api.example.com/v2" }`.
 
 ## Size and colours

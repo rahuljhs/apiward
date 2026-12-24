@@ -234,7 +234,10 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
   private get remote(): Remote | undefined {
     const { server = null, mock = null } = this.chosen ?? this;
     const base = server || mock;
-    return base ? { base: new URL(base, document.baseURI).href.replace(/\/+$/, ""), mock: !server, headers: this.sentWith } : undefined;
+    if (!base) return undefined;
+    const url = URL.canParse(base, document.baseURI) ? new URL(base, document.baseURI) : undefined;
+    if (url === undefined || !/^https?:$/.test(url.protocol)) throw new Error(`${server ? "server" : "mock"} isn't a web address: ${base}`);
+    return { base: `${url.origin}${url.pathname}`.replace(/\/+$/, ""), mock: !server, headers: this.sentWith };
   }
 
   private put(name: string, value: string | null | undefined): void {
@@ -271,7 +274,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
       const session = openSession([{ id: "api", pack: reading, graph }], (uri) => uri);
       const problem = session.apis[0]?.problem;
       if (problem !== undefined) throw new Error(problem);
-      view = this.fresh(root, session, pages);
+      view = this.fresh(root, session, pages, this.remote);
       await view.refresh();
       if (turn !== this.turn) return;
       const { wanted } = this;
@@ -339,15 +342,15 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     return this.button;
   }
 
-  private fresh(root: ShadowRoot, session: ReturnType<typeof openSession>, pages: OwnPage[] = []): DocsView {
+  private fresh(root: ShadowRoot, session: ReturnType<typeof openSession>, pages: OwnPage[] = [], remote?: Remote): DocsView {
     const { named, chosen } = this;
     const choosing = root.activeElement?.matches(".apis") === true;
     this.viewed = chosen?.name;
     root.replaceChildren();
-    const { remote } = this;
     const source = sourceOf(session);
-    this.view = new DocsView(root, remote === undefined ? source : { ...source, mock: withRemote(session, source.mock, remote) }, {
-      ...(remote !== undefined ? { remote } : {}),
+    const server = remote && withRemote(session, source.mock, remote);
+    this.view = new DocsView(root, server === undefined ? source : { ...source, mock: server.ask }, {
+      ...(remote !== undefined && server !== undefined ? { remote: { base: remote.base, mock: remote.mock, cancel: server.cancel } } : {}),
       withoutTry: !this.tryIt,
       layout: this.layout,
       exports: this.export,

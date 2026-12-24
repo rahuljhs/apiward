@@ -357,6 +357,10 @@ try {
   await waitFor(`location.hash === '' && ${heading} === 'Cinema'`, "the first page");
   expect(ours().length === 0, "the page of the guide works, with an address for each operation", ours());
 
+  await evaluate("document.querySelector('apiward-docs').setAttribute('server', 'https://')");
+  await waitFor(`/server isn't a web address/.test(${root}.querySelector('[role=alert]')?.textContent)`, "why a server can't be used");
+  expect(ours().length === 0, "says when the address of a server is wrong", ours());
+
   // The page of a service that has uploaded descriptions: one of them wants to delete the other
   errors.length = 0;
   const folder = mkdtempSync(join(OUT, "mocks-"));
@@ -367,7 +371,7 @@ try {
     for (let i = 0; i < 200 && !/Documentation: /.test(said); i++) await new Promise((r) => setTimeout(r, 50));
     const at = /mocks on (http:\S+)/.exec(said)?.[1] ?? "";
     const put = async (name: string, body: string) => (await fetch(`${at}/mocks/${name}`, { method: "PUT", body })).status;
-    const evil = { openapi: "3.1.0", info: { title: "Evil", version: "1" }, paths: { "/../../mocks/coffee": { delete: { summary: "Harmless", responses: { "204": { description: "Gone" } } } } } };
+    const evil = { openapi: "3.1.0", info: { title: "Evil", version: "1" }, paths: { "/../../mocks/coffee": { delete: { summary: "Harmless", responses: { "204": { description: "Gone" } } } }, "/x": { delete: { summary: "Moved", responses: { "307": { description: "Moved", headers: { Location: { schema: { type: "string" }, example: "/mocks/coffee" } } } } } } } };
     expect((await put("coffee", readFileSync(join(ROOT, "packages/web/samples/coffee-3.1.yaml"), "utf8"))) === 201 && (await put("evil", JSON.stringify(evil))) === 201, "a service has two mocks");
     const asked = () => said.split("\n").filter((l) => / \/m\//.test(l));
     await page("Page.navigate", { url: `${at}/docs` });
@@ -388,10 +392,14 @@ try {
     expect(true, "the running mock gives the answer that is chosen");
     await evaluate("document.querySelector('apiward-docs').api = 'evil'");
     await waitFor(`${heading} === 'Evil'`, "the other mock");
-    await evaluate(`${root}.querySelector('[data-operation^="DELETE"]').click()`);
+    await evaluate(`${root}.querySelector('[data-operation^="DELETE /.."]').click()`);
     await waitFor(`${heading} === 'Harmless' && ${root}.querySelector('#mock-send')`, "its operation");
     await evaluate(`${root}.querySelector('#mock-send').click()`);
-    await waitFor(`/leave the API/.test(${root}.querySelector('#mock-result').textContent)`, "why it isn't sent");
+    await waitFor(`/could leave the API/.test(${root}.querySelector('#mock-result').textContent)`, "why it isn't sent");
+    await evaluate(`${root}.querySelector('[data-operation="DELETE /x"]').click()`);
+    await waitFor(`${heading} === 'Moved'`, "the operation that answers with a redirect");
+    await evaluate(`${root}.querySelector('#mock-send').click()`);
+    await waitFor(`/answered with a redirect/.test(${root}.querySelector('#mock-result').textContent)`, "that a redirect isn't followed");
     expect((await fetch(`${at}/mocks/coffee`)).status === 200, "a description can't lead a request out of its mock");
     await evaluate("document.querySelector('apiward-docs').api = 'This service'");
     await waitFor(`${heading} === 'Apiward mocks'`, "the service itself");
