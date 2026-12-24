@@ -252,7 +252,8 @@ describe("text made to be slow", () => {
       found.answer({ path: `/${names[0]}`, query: "", headers: {}, body: "" });
       const answered = performance.now();
       if (process.env["SHOW"]) console.log("$id", what, Math.round(checked - start), Math.round(compared - checked), Math.round(answered - compared));
-      assert.ok(answered - start < 10_000, `${what}: ${(answered - start).toFixed(0)} ms`);
+      // Tighter than the others: each part takes less than 0.3 s here, and one that got ten times slower should show
+      for (const [part, ms] of [["check", checked - start], ["diff", compared - checked], ["mock", answered - compared]] as const) assert.ok(ms < 5_000, `${what}, ${part}: ${ms.toFixed(0)} ms`);
     }
   });
 
