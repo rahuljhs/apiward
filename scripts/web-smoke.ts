@@ -167,7 +167,8 @@ try {
     expect(true, "Back goes to the operation of the other API");
     // Something is opened while other files are on their way
     await load(["three"]);
-    await press("In one");
+    // On a fast computer they are there already, and the button isn't
+    await evaluate(`[...${docs}.querySelectorAll('button, a, summary')].find(b => b.textContent.includes("In one"))?.click()`);
     await waitFor(`${heading} === 'three' || ${heading} === 'In three'`, "the new files");
     expect(true, "opening something doesn't stop new files from being shown");
     await s("Page.navigate", { url: both });
