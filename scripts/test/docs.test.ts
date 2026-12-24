@@ -92,6 +92,18 @@ describe("docs: examples", () => {
     });
   }
 
+  it("the README quick start", () => {
+    const section = /^## Quick start\n([\s\S]*?)^## /m.exec(read("README.md"))![1]!;
+    const [, base, names] = /apiward\/main\/(\S+?)\{(\S+?)\}\.yaml/.exec(section)!;
+    const at = join(dir, "quick-start");
+    mkdirSync(at);
+    for (const name of names!.split(",")) writeFileSync(join(at, `${name.split("/").pop()}.yaml`), read(`${base}${name}.yaml`));
+    const r = cli(at, ...(/npx apiward (diff .+)/.exec(section)![1] as string).split(" "));
+    assert.equal(r.code, 2, r.out);
+    const shown = /^```\n([\s\S]*?)^```/m.exec(section.replace(/^```bash\n[\s\S]*?^```\n/gm, ""))![1]!;
+    for (const line of shown.split("\n").map((l) => l.replace(/…$/, "").trim()).filter(Boolean)) assert.ok(r.out.includes(line), `not in the output: ${line}\n${r.out}`);
+  });
+
   it("the getting-started walkthrough", () => {
     const at = join(dir, "walkthrough");
     mkdirSync(at);
