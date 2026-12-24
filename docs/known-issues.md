@@ -16,6 +16,13 @@ the fix probably goes.
 - **Impact:** a small file that is made for this keeps `check`, the mock or `serve` busy for hours. Real descriptions don't have it.
 - **Fix:** in `packages/engine/src/schema/compile.ts`, a limit on the steps of a validation. Keeping results doesn't work, as they depend on the path, the dynamic scope, the `allOf` around them, what is evaluated and the depth. The limit has to count the work of `enum`, `const`, `uniqueItems`, `patternProperties` and long names, errors that were found have to stay, and what wasn't checked must be said, in `check` and in the mock, and must not count as valid where the mock chooses.
 
+### A very long chain of schemas takes `diff` more than twice as long when it is twice as long
+
+- **Found by:** measuring a hostile input test for #131.
+- **Repro:** 64,000 schemas under `x-s`, each with a property `next` that refers to the next one, and a changed `description` in the second version. `apiward diff` takes about 5 seconds, and 1 second for 32,000. Measured on a busy computer, so the exact times can differ.
+- **Impact:** a file of several megabytes that is made for this keeps `diff` or `serve` busy for seconds. Real descriptions don't have such chains.
+- **Fix:** not looked into yet. It is in the normal comparison (`packages/format-openapi/src/diff/schema.ts`), as it is the same without `--descriptions`.
+
 ## Fixed
 
 | Fixed in | Issue | Found by |
