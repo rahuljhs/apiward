@@ -48,10 +48,30 @@ Without a wish, it answers with the first `2xx` response. The client can ask for
 | `Prefer: example=empty` | `?__example=empty` | The example with this name |
 | `Prefer: dynamic=true` | `?__dynamic=true` | Generated data, also when there is an example |
 | `Prefer: dynamic=true, seed=2` | `?__dynamic=true&__seed=2` | Other generated data. The same number gives the same data |
+| `Prefer: no-answer` | `?__no-answer=true` | [No answer](#test-retries) |
 
 They can be combined: `Prefer: code=404, example=gone`. If you ask for an error (400 or higher), you get it whatever the request is like.
 
 The `Accept` header chooses the media type.
+
+## Test retries
+
+What does a client do when it gets no answer? If it sends the request again without the same `Idempotency-Key`, things are ordered or paid twice. With `Prefer: no-answer`, the mock checks the request, and then closes the connection without an answer.
+
+Agents and generated clients often can't set headers. For them, name the operation when you start the mock, by its `operationId` or its method and path:
+
+```bash
+npx apiward mock openapi.yaml --drop create_order:1 --drop "POST /payments:2"
+```
+
+The first request to create an order gets no answer, and the first two payments. The next ones do. The log shows whether they came, and with which key:
+
+```
+POST /orders no answer 3 ms, Idempotency-Key: 7f2c
+POST /orders 201 1 ms, Idempotency-Key: 7f2c
+```
+
+Requests that break the contract or have no credentials are refused as always, and don't count. Without a number, it is one request. The mock counts again from the start when you restart it, not when a file changes. Some HTTP clients and browsers send a request again by themselves.
 
 ## When something breaks the contract
 
@@ -116,13 +136,14 @@ curl -T openapi.yaml -H "Authorization: Bearer $APIWARD_TOKEN" http://mocks.exam
 | `--seed <number>` | Default: 1 |
 | `--invalid-status <400-499>` | Default: 422 |
 | `--max-body <MB>` | Default: 10, at most 500 |
+| `--drop <operation:count>` | Give [no answer](#test-retries) to the first valid requests for an operation. Can be repeated; not with `--uploads` |
 | `--config <file\|folder>` | Use this config instead of searching for `.apiward.yaml` |
 | `--docs` | Show the APIs [at `/docs`](#see-it-in-a-browser). Default: off |
 | `--uploads <folder>` | Take descriptions over HTTP, and keep them in this folder |
 | `--keep <days>` | With `--uploads`: default 30 |
 | `--timeout <seconds>` | With `--uploads`: default 30 |
 
-Web pages from `localhost` can call the mock (CORS). Pages from elsewhere can't read its answers. The log has paths and the names of fields, but no queries, headers or values, as those can have credentials.
+Web pages from `localhost` can call the mock (CORS). Pages from elsewhere can't read its answers. The log has paths and the names of fields, but no queries, headers or values, as those can have credentials. The one exception is `Idempotency-Key`, which isn't logged with `--uploads`.
 
 ## What it doesn't do
 

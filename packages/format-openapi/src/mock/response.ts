@@ -12,6 +12,7 @@ export interface Wanted {
   readonly dynamic: boolean;
   /** For other generated data than usual. */
   readonly seed?: number;
+  readonly noAnswer?: boolean;
 }
 
 /** An answer that explains what is wrong. */
@@ -31,7 +32,8 @@ export function wantedBy(request: MockRequest): Wanted | MockAnswer {
   const given = new Map<string, string>();
   for (const part of (request.headers["prefer"] ?? "").split(/[,;]/)) {
     const at = part.indexOf("=");
-    if (at !== -1) given.set(part.slice(0, at).trim().toLowerCase(), part.slice(at + 1).trim().replace(/^"|"$/g, ""));
+    if (at === -1) given.set(part.trim().toLowerCase(), "true");
+    else given.set(part.slice(0, at).trim().toLowerCase(), part.slice(at + 1).trim().replace(/^"|"$/g, ""));
   }
   for (const [name, value] of pairsOf(request.query)) if (PREFERENCES.includes(name)) given.set(name.slice(2), plain(value));
   const code = given.get("code");
@@ -39,7 +41,7 @@ export function wantedBy(request: MockRequest): Wanted | MockAnswer {
   const example = given.get("example");
   const seed = given.get("seed");
   if (seed !== undefined && !(/^\d{1,10}$/.test(seed) && Number(seed) <= 4294967295)) return problem(400, "The mock can't do that", "the seed must be a whole number up to 4294967295, such as seed=2");
-  return { ...(seed !== undefined ? { seed: Number(seed) } : {}), ...(code !== undefined ? { code: Number(code) } : {}), ...(example !== undefined ? { example } : {}), dynamic: given.get("dynamic") === "true" };
+  return { ...(seed !== undefined ? { seed: Number(seed) } : {}), ...(code !== undefined ? { code: Number(code) } : {}), ...(example !== undefined ? { example } : {}), dynamic: given.get("dynamic") === "true", ...(given.get("no-answer") === "true" ? { noAnswer: true } : {}) };
 }
 
 /** Node writes these itself, or they are about the connection. */

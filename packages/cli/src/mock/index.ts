@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createMockServer, isLocal, problem, type MockHead, type Mount } from "@apiward/mock";
-import type { MockAnswer } from "@apiward/engine";
+import { closest, type MockAnswer, type MockListing, type MockOptions } from "@apiward/engine";
 import { decoded, DocsPage, filesOf, type DescribedFiles } from "../docs-page.ts";
 import { ConfigProblem, displayPath, readConfig } from "../project.ts";
 import { host as disk } from "../runner.ts";
@@ -13,19 +13,54 @@ import { loadApi, MockProblem, type LoadedApi, type MockCommand, type Source } f
 
 export { MockProblem };
 
+type Drop = NonNullable<MockCommand["drop"]>[number];
+const isNamed = (name: string, { id, method, path }: Pick<MockListing, "id" | "method" | "path">) => name === id || name === `${method} ${path}`;
+
+/** Counts for each API, also when a file is loaded again. */
+class Drops {
+  private readonly wanted: readonly Drop[];
+  private readonly counts = new Map<string, number>();
+
+  constructor(wanted: readonly Drop[]) {
+    this.wanted = wanted;
+  }
+
+  of(api: string): NonNullable<MockOptions["drops"]> {
+    return (operation) => {
+      const most = this.wanted.find((d) => isNamed(d.operation, operation))?.count;
+      if (most === undefined) return false;
+      const key = `${api} ${operation.method} ${operation.path}`;
+      const count = (this.counts.get(key) ?? 0) + 1;
+      this.counts.set(key, count);
+      return count <= most;
+    };
+  }
+
+  /** A name with a typo would drop nothing, and nobody would know. */
+  verify(apis: readonly LoadedApi[]): void {
+    const operations = apis.flatMap((a) => a.mock.operations);
+    for (const { operation } of this.wanted) {
+      if (operations.some((o) => isNamed(operation, o))) continue;
+      const near = closest(operation, operations.flatMap((o) => [...(o.id !== undefined ? [o.id] : []), `${o.method} ${o.path}`]));
+      throw new MockProblem(`--drop: there is no operation "${operation}"${near.length > 0 ? `; did you mean ${near.map((n) => `"${n}"`).join(" or ")}?` : '. It takes an operationId, or a method and a path: --drop "POST /orders:1"'}`);
+    }
+  }
+}
+
 /** Runs until the process is told to stop. */
 export async function mock(command: MockCommand): Promise<number> {
   const cwd = process.cwd();
   const stop = new AbortController();
+  const drops = new Drops(command.drop ?? []);
   let described = new Map<string, DescribedFiles>();
   const page = command.docs === true ? openPage() : undefined;
   const own = page && ((head: MockHead, mounts: readonly Mount[]) => (DocsPage.has(head.path) ? pageFile(page, head, mounts, described) : undefined));
-  const { server, use } = createMockServer({ ...(own !== undefined ? { own } : {}), localOnly: isLocal(command.host.includes(":") ? `[${command.host}]` : command.host), maxBody: command.maxBody, log: say, error: (text) => warn(`internal error: ${text}`) });
+  const { server, use } = createMockServer({ ...(own !== undefined ? { own } : {}), keys: true, localOnly: isLocal(command.host.includes(":") ? `[${command.host}]` : command.host), maxBody: command.maxBody, log: say, error: (text) => warn(`internal error: ${text}`) });
   let address = "";
   let shown = "";
 
   const load = async (inputs: Inputs) => {
-    const { apis, notes } = await loadApis(command, inputs, cwd);
+    const { apis, notes } = await loadApis(command, inputs, cwd, drops);
     const files = page === undefined ? [] : await Promise.all(apis.map(async (a) => [a.id, await filesOf(a)] as const));
     const mounts = use(apis);
     described = new Map(files);
@@ -100,7 +135,7 @@ function explain(err: unknown, cwd: string): string {
   return `  ${err instanceof Error ? err.message : String(err)}`;
 }
 
-async function loadApis(command: MockCommand, inputs: Inputs, cwd: string): Promise<{ readonly apis: LoadedApi[]; readonly notes: string[] }> {
+async function loadApis(command: MockCommand, inputs: Inputs, cwd: string, drops: Drops): Promise<{ readonly apis: LoadedApi[]; readonly notes: string[] }> {
   const host = inputs.noting(disk);
   const notes: string[] = [];
   if (command.config !== undefined) inputs.addFile(pathToFileURL(command.config).href);
@@ -127,7 +162,7 @@ async function loadApis(command: MockCommand, inputs: Inputs, cwd: string): Prom
     let source = named;
     for (let i = 2; ids.has(source.id); i++) source = { ...named, id: `${named.id}-${i}` };
     ids.add(source.id);
-    const api = await loadApi(source, host, command, cwd);
+    const api = await loadApi(source, host, { ...command, drops: drops.of(source.id) }, cwd);
     if (typeof api !== "string") apis.push(api);
     else if (files.length > 0) throw new MockProblem(api);
     else notes.push(`${api}, so it is left out`);
@@ -137,5 +172,6 @@ async function loadApis(command: MockCommand, inputs: Inputs, cwd: string): Prom
     if (mock.problems.length > 10) notes.push(`${id} has ${mock.problems.length - 10} more such problems; apiward check shows them`);
   }
   if (apis.length === 0) throw new MockProblem(["there is no API to mock", ...notes].join("\n  "));
+  drops.verify(apis);
   return { apis, notes };
 }

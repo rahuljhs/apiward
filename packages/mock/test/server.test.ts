@@ -14,7 +14,7 @@ const api = (id: string, bases: string[], path = "/a", reply: (r: MockRequest) =
 const servers: { close(): void; closeAllConnections(): void }[] = [];
 after(() => servers.forEach((s) => (s.close(), s.closeAllConnections())));
 
-async function start(apis: MockApi[], options: { localOnly?: boolean; maxBody?: number } = {}) {
+async function start(apis: MockApi[], options: { localOnly?: boolean; maxBody?: number; keys?: boolean } = {}) {
   const log: string[] = [];
   const errors: string[] = [];
   const mock = createMockServer({ localOnly: true, maxBody: 1000, log: (l) => log.push(l), error: (e) => errors.push(e), ...options });
@@ -42,6 +42,19 @@ describe("mock server", () => {
     const { call } = await start([api("root", [""], "/v1/b"), api("one", ["/v1"]), api("two", ["/v2"])]);
     assert.deepEqual([(await call("GET", "/v1/a")).body, (await call("GET", "/v2/a")).body, (await call("GET", "/v1/b")).body], ["one", "two", "root"]);
     assert.equal((await call("GET", "/v10/a")).status, 404);
+  });
+
+  it("closes the connection when there is no answer, and logs keys if it should", async () => {
+    let dropped = true;
+    const { mock, call, log } = await start([api("a", [""], "/a", () => answer({ dropped }))], { keys: true });
+    await assert.rejects(call("POST", "/a", { "idempotency-key": "k\u00e91" }, "x"), /hang up|ECONNRESET/);
+    dropped = false;
+    assert.equal((await call("POST", "/a", { "idempotency-key": "k1" })).status, 200);
+    assert.match(log.join("\n"), /^POST \/a no answer \d+ ms, Idempotency-Key: k\S+\nPOST \/a 200 \d+ ms, Idempotency-Key: k1$/);
+    assert.ok(mock.server.listening);
+    const quiet = await start([api("a", [""])]);
+    await quiet.call("GET", "/a", { "idempotency-key": "k1" });
+    assert.ok(!quiet.log.join().includes("k1"));
   });
 
   it("passes the request on, and sends the answer", async () => {

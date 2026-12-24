@@ -91,6 +91,7 @@ interface Parts {
 
 class Operation implements MockListing {
   readonly label: string;
+  readonly id?: string;
   readonly method: string;
   readonly path: string;
   readonly about?: string;
@@ -104,6 +105,8 @@ class Operation implements MockListing {
     this.method = method;
     this.path = path;
     this.label = `${method} ${path}`;
+    const id = text(place, "operationId");
+    if (id !== undefined) this.id = id;
     const about = text(place, "summary");
     if (about !== undefined) this.about = about;
     this.places = places;
@@ -155,6 +158,9 @@ class Operation implements MockListing {
       const issues = check.issues(request, path);
       if (issues.length > 0) return problem(this.options.invalidStatus, "The request breaks the contract", `${issues.length} problem${issues.length === 1 ? "" : "s"} in the request for ${this.label}`, { issues });
     }
-    return responses.answer(request, wanted);
+    // An invalid one was refused above, as a real service does before it does anything
+    const dropped = wanted.noAnswer === true || this.options.drops?.(this) === true;
+    const answer = responses.answer(request, wanted);
+    return dropped ? { ...answer, dropped } : answer;
   }
 }

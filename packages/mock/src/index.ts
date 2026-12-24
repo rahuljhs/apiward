@@ -20,6 +20,8 @@ export interface MockServerOptions {
   readonly error: (text: string) => void;
   /** Whether web pages that are being developed can use what is at this path. Without it, they can use everything. */
   readonly pages?: (path: string) => boolean;
+  /** Log the `Idempotency-Key` of requests, which shows whether one was sent again. */
+  readonly keys?: boolean;
   /** Pages of the server itself, which come before the APIs. */
   readonly own?: (head: MockHead, mounts: readonly Mount[]) => MockAnswer | undefined;
 }
@@ -86,6 +88,11 @@ export async function answerFrom(mounts: readonly Mount[], { method, path, query
   return problem(404, "Not found", here.length > 0 ? "the API has no such path" : `there is no API here; the paths of this mock start with ${places}`);
 }
 
+const keyOf = (req: IncomingMessage) => {
+  const key = req.headers["idempotency-key"];
+  return key === undefined ? "" : `, Idempotency-Key: ${visible(String(key).slice(0, 100))}`;
+};
+
 /** Sends the answers that `answer` gives, and logs them. */
 export function createAnswerServer(options: MockServerOptions, answer: (req: IncomingMessage, head: MockHead, res: ServerResponse) => Promise<MockAnswer>): Server {
   const pages = options.pages ?? (() => true);
@@ -110,7 +117,8 @@ export function createAnswerServer(options: MockServerOptions, answer: (req: Inc
     const empty = result.status === 204 || result.status === 304;
     // Who can read the answers is up to the mock, not to the API's gateway
     const headers = Object.fromEntries(Object.entries(result.headers).filter(([name]) => !/^access-control-/i.test(name)));
-    if (!res.destroyed) {
+    if (result.dropped === true) req.socket.destroy();
+    else if (!res.destroyed) {
       const length = empty ? {} : { "content-length": String(Buffer.byteLength(result.body)) };
       try {
         res.writeHead(result.status, { "cache-control": "no-store", ...headers, ...length, ...(pages(path) ? cors(req) : {}) });
@@ -124,7 +132,7 @@ export function createAnswerServer(options: MockServerOptions, answer: (req: Inc
       if (!req.complete) req.resume(); // what isn't read would keep the connection busy
     }
     // Without the query, which can have credentials
-    options.log(`${req.method} ${visible(path)} ${result.status} ${Math.round(performance.now() - start)} ms${result.reason === undefined ? "" : `: ${visible(result.reason)}`}`);
+    options.log(`${req.method} ${visible(path)} ${result.dropped === true ? "no answer" : result.status} ${Math.round(performance.now() - start)} ms${result.reason === undefined ? "" : `: ${visible(result.reason)}`}${options.keys === true ? keyOf(req) : ""}`);
     for (const issue of result.issues ?? []) options.log(`  ${line(issue)}`);
   });
 }

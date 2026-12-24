@@ -4,6 +4,8 @@ export interface MockOptions {
   readonly seed: number;
   /** The status for a request that breaks the contract. */
   readonly invalidStatus: number;
+  /** Asked for each valid request: whether it gets no answer. */
+  readonly drops?: (operation: Pick<MockListing, "id" | "method" | "path">) => boolean;
 }
 
 export interface MockRequest {
@@ -50,6 +52,8 @@ export interface MockAnswer {
   readonly source?: "example" | "schema-examples" | "generated";
   /** The mistake in the description because of which there is no answer, such as "file:///a.yaml#/paths/~1pets/get". */
   readonly mistake?: string;
+  /** The connection is closed instead, as if the answer was lost on its way. */
+  readonly dropped?: boolean;
 }
 
 export interface MockOperation {
@@ -85,6 +89,8 @@ export interface MockForm {
 }
 
 export interface MockListing {
+  /** Its `operationId`. */
+  readonly id?: string;
   readonly method: string;
   readonly path: string;
   readonly about?: string;
