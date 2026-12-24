@@ -31,15 +31,6 @@ export interface CompileOptions {
   readonly assertFormats?: boolean;
   /** Any text matches a `pattern` that isn't a regular expression. Without this, it can't be compiled. For schemas that others wrote: a rule says what is wrong with them. */
   readonly skipBadPatterns?: boolean;
-  /** How much work validations may take, together. Share this where a file that others wrote has schemas and values. */
-  readonly effort?: Effort;
-}
-
-/** 100 million steps take about a second. */
-export interface Effort {
-  left: number;
-  /** One validation can't take all. */
-  readonly each: number;
 }
 
 export interface ValidateOptions {
@@ -93,39 +84,9 @@ interface State {
    * invalid is so without them. What turns valid into invalid, such as `not`, has to look at it.
    */
   readonly guesses: { count: number };
-  readonly work: Work;
   /** The `allOf` that is being looked at, and those around it. */
   whole?: Whole | undefined;
 }
-
-/**
- * Schemas that refer to the next one twice double the work at each level, so a small file could keep Apiward busy for
- * hours. So steps are counted, and at a limit the validation gives up. Results aren't kept instead, as they depend on
- * too much else: the path, the dynamic scope, the `allOf` around them, what is evaluated, how deep references are.
- */
-interface Work {
-  left: number;
-}
-
-/** For schemas of our own or of the user. */
-const MOST_STEPS = 500_000_000;
-/** Errors are kept until the end, so this limits the memory they take, too. */
-const STEPS_PER_ERROR = 300;
-
-/** Thrown when a validation takes too much work. */
-class TooMuch extends Error {}
-
-const UNCHECKED = "unchecked";
-
-/** Whether this says that the value couldn't be checked. Then nobody knows if it is valid. */
-export const isUnchecked = (e: SchemaError): boolean => e.keyword === UNCHECKED;
-
-function spend(st: State, steps: number): void {
-  if ((st.work.left -= steps) < 0) throw new TooMuch();
-}
-
-/** How much there is to look at in a value, without what is in it: that has schemas of its own. */
-const sizeOf = (n: Node): number => (n.kind === "object" ? n.entries.length >> 3 : n.kind === "array" ? n.items.length >> 3 : typeof n.value === "string" ? n.value.length >> 5 : 0);
 
 interface Whole {
   readonly inst: Node;
@@ -301,32 +262,19 @@ function addProp(ann: Ann | null, key: string): void {
 export function compileSchema(schema: unknown, options: CompileOptions): CompiledSchema {
   const compiler = new Compiler(options);
   const root = compiler.addRoot(schema);
-  const { effort } = options;
-  /** Gives up when it is too much work: then nothing is known, which isn't the same as valid. */
-  const run = (instance: Node, errs: SchemaError[] | null, opts: ValidateOptions | undefined): boolean => {
-    const most = effort !== undefined ? Math.min(effort.left, effort.each) : MOST_STEPS;
-    const work: Work = { left: most };
-    try {
-      return root(instance, compiler.state(errs, opts, work), null);
-    } catch (err) {
-      if (!(err instanceof TooMuch)) throw err;
-      errs?.splice(0, errs.length, { instancePointer: [], schemaPointer: "", keyword: UNCHECKED, message: "can't be checked, as it would take too long: its schemas refer to each other too often", instance });
-      return false;
-    } finally {
-      if (effort !== undefined) effort.left -= most - Math.max(0, work.left);
-    }
-  };
   return {
     validate(instance, opts) {
       const errs: SchemaError[] = [];
-      run(instance, errs, opts);
+      root(instance, compiler.state(errs, opts), null);
       return dedupe(errs);
     },
-    isValid: (instance, opts) => run(instance, null, opts),
+    isValid(instance, opts) {
+      return root(instance, compiler.state(null, opts), null);
+    },
   };
 }
 
-function dedupe(errs: readonly SchemaError[]): SchemaError[] {
+function dedupe(errs: SchemaError[]): SchemaError[] {
   const seen = new Set<string>();
   const out: SchemaError[] = [];
   for (const e of errs) {
@@ -352,8 +300,8 @@ class Compiler {
     this.options = options;
   }
 
-  state(errs: SchemaError[] | null, opts: ValidateOptions | undefined, work: Work): State {
-    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0, guesses: { count: 0 }, work };
+  state(errs: SchemaError[] | null, opts: ValidateOptions | undefined): State {
+    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0, guesses: { count: 0 } };
   }
 
   addRoot(schema: unknown): Validator {
@@ -575,12 +523,7 @@ class Compiler {
     }
 
     const unevaluated = d === "2020-12" ? this.unevaluatedChecks(s, info, has, loc) : null;
-    // Lists such as enum and required are looked through
-    const own = Object.values(s).reduce<number>((n, v) => n + (typeof v !== "object" || v === null ? 0 : Array.isArray(v) ? v.length : Object.keys(v).length), 0);
-    const steps = 1 + checks.length + (own >> 2);
-    const keys = has("propertyNames") || has("patternProperties");
     return this.wrapResource(res, (inst, st, ann) => {
-      spend(st, steps + sizeOf(inst) + (keys && inst.kind === "object" ? inst.entries.reduce((n, e) => n + 1 + (e.key.length >> 5), 0) : 0));
       const own = unevaluated !== null ? newAnn() : ann;
       let ok = true;
       for (const c of checks) {
@@ -626,7 +569,6 @@ class Compiler {
         return fail(st, inst, loc, "$ref", "schema references are nested too deeply (possible infinite loop)");
       }
       try {
-        spend(st, 1);
         return target(inst, st, ann);
       } finally {
         st.depth--;
@@ -664,7 +606,6 @@ class Compiler {
         return fail(st, inst, loc, "$dynamicRef", "schema references are nested too deeply (possible infinite loop)");
       }
       try {
-        spend(st, 1);
         return this.compile(schema, info)(inst, st, ann);
       } finally {
         st.depth--;
@@ -1279,14 +1220,13 @@ function decimal(x: number): [bigint, number] {
 
 function fail(st: State, inst: Node, loc: string, keyword: string, message: string): false {
   if (st.errs !== null) {
-    spend(st, STEPS_PER_ERROR + st.path.length);
     st.errs.push({ instancePointer: st.path.slice(), schemaPointer: `${loc}/${keyword}`, keyword, message, instance: inst });
   }
   return false;
 }
 
 function quietState(st: State): State {
-  return st.errs === null ? st : { errs: null, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, work: st.work, whole: st.whole };
+  return st.errs === null ? st : { errs: null, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, whole: st.whole };
 }
 
 /**
@@ -1299,7 +1239,7 @@ function reportBest(st: State, inst: Node, subs: readonly Validator[], loc: stri
   const depth = st.path.length;
   const branches = subs.map((v) => {
     const errs: SchemaError[] = [];
-    v(inst, { errs, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, work: st.work, whole: st.whole }, null);
+    v(inst, { errs, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, whole: st.whole }, null);
     const shallow = errs.length > 0 && errs.every((e) => e.instancePointer.length === depth);
     const shallowType = shallow && errs.every((e) => e.keyword === "type" || e.keyword === "false");
     // A Reference-object branch ({ required: ["$ref"] }) is irrelevant for an instance without $ref.
