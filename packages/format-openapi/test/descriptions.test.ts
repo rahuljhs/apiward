@@ -165,6 +165,24 @@ describe("changed descriptions", () => {
     }
   });
 
+  it("are compared when a schema gets one more part", async () => {
+    const make = (t: string, ...more: object[]) => api(answer({ properties: { t: { allOf: [TASK, ...more] } } }), { schemas: { Task: task({ description: t }, { description: "A task" }) } });
+    const texts = async (a: object, b: object) => (await changes(a, b)).filter((c) => c.text !== undefined).map((c) => c.subject);
+    const more = { properties: { x: { type: "string" } } };
+    assert.deepEqual(await texts(make("a"), make("a", more)), []);
+    assert.deepEqual(await texts(make("a"), make("b", more)), ["schema Task due"]);
+  });
+
+  it("don't follow references and wrappers in a circle", { timeout: 20_000 }, async () => {
+    const A = { $ref: "#/components/schemas/A" };
+    const circle = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [i === 0 ? "A" : `A${i}`, { $ref: `#/components/schemas/${i + 1 === n ? "A" : `A${i + 1}`}` }]));
+    const all: object[] = [{ A: { allOf: [A] } }, { A: { anyOf: [A, { type: "null" }] } }, { A: { allOf: [{ oneOf: [A] }] } }, { A: { type: "object" } }, { A: { description: "x", properties: { a: A }, allOf: [A] } }, circle(1), circle(2), circle(3), circle(7)];
+    for (const was of all) for (const is of all) {
+      const load = (schemas: object) => openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify(api(answer(A), { schemas })) }));
+      diffApis(await load(was), await load(is), openapiPack, { descriptions: true });
+    }
+  });
+
   it("of members with other types aren't mixed up", async () => {
     const make = (...members: string[][]) => api(answer({ oneOf: members.map(([type, description]) => ({ type, description })) }));
     const found = await changes(make(["string", "A name"], ["integer", "A number"]), make(["boolean", "All"], ["string", "A name"], ["integer", "A whole number"]));

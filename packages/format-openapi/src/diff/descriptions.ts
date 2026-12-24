@@ -64,6 +64,7 @@ export class DescriptionDiffer {
   private readonly after: Version;
   private readonly out: RawChange[] = [];
   private readonly told = new Map<Node, Set<Node>>();
+  private readonly compared = new Map<Node, Set<Node>>();
   private readonly seen = new Map<Node, Set<Node>>();
   private readonly words = new Map<Node, string>();
   private readonly signatures = new Map<Node, readonly string[]>();
@@ -184,9 +185,11 @@ export class DescriptionDiffer {
     if (!isObject(b.node) || !isObject(a.node)) return;
     const [x, y] = [this.end(this.before, b), this.end(this.after, a)];
     if (inside === true) return this.inside(x, y, named, path);
+    this.spend(1);
+    if (!this.isNew(this.compared, b.node, a.node)) return; // references and wrappers can lead in a circle
     // `anyOf: [{ $ref }, { type: "null" }]` is the same schema, which can be null
     const [bm, am] = [onlyMember(b), onlyMember(a)];
-    if ((bm === undefined) !== (am === undefined)) {
+    if ((bm === undefined) !== (am === undefined) && !hasMembers(bm === undefined ? b : a)) {
       const [p, q] = [bm ?? b, am ?? a];
       const wrapper = bm === undefined ? a : b;
       if (getString(wrapper.node, "description") === undefined) this.left.push({ b: p, a: q, named, path });
@@ -279,6 +282,8 @@ export class DescriptionDiffer {
 
 const WAYS = 4;
 const NONE = { node: { kind: "scalar", value: null, range: { start: { line: 1, column: 1 }, end: { line: 1, column: 1 } } } as unknown as Node };
+
+const hasMembers = (l: Located) => ["allOf", "anyOf", "oneOf"].some((key) => get(l.node, key) !== undefined);
 
 /** The schema in an `allOf`, `anyOf` or `oneOf` that has no other, except for null. */
 function onlyMember(l: Located): Located | undefined {
