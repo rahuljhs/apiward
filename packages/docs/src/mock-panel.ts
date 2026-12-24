@@ -3,6 +3,7 @@ import type { MockField, MockForm } from "@apiward/engine";
 import { curlOf } from "./curl.ts";
 import { answerWith, type Data, type Turn } from "./data.ts";
 import { h } from "./dom.ts";
+import { refusalOf } from "./refusal.ts";
 import type { Remote } from "./remote.ts";
 import type { Mistake, MockAsk, MockedApi, MockSend, MockSent } from "./session.ts";
 
@@ -265,9 +266,15 @@ export class MockPanel {
     if (request !== undefined) this.renderCommand(this.current?.name.split(" ", 1)[0] ?? "", request);
   }
 
+  /** A command would do what the page doesn't. */
+  private refuses(request: MockSent["request"]): boolean {
+    const { remote } = this.page;
+    return remote !== undefined && refusalOf(remote.base, request) !== undefined;
+  }
+
   private renderCommand(method: string, request: MockSent["request"]): void {
     const server = this.page.server?.();
-    this.command.replaceChildren(...(server === undefined ? [] : this.curl(method, `${server}${request.target}`, request)));
+    this.command.replaceChildren(...(server === undefined || this.refuses(request) ? [] : this.curl(method, `${server}${request.target}`, request)));
   }
 
   /** `again`: the reader asked for it, so data that is generated is new. */
@@ -287,7 +294,7 @@ export class MockPanel {
       const server = this.page.server?.();
       const request = this.page.remote === undefined || server === undefined ? undefined : await this.filledRequest();
       if (turn !== this.sending) return;
-      this.result.replaceChildren(h("div", { class: "problem err" }, error ?? "This request can't be answered."), ...(request === undefined ? [] : [h("details", { class: "small mock-curl" }, h("summary", {}, "The same as a command (curl)"), ...this.curl(current.name.split(" ", 1)[0] ?? "", `${server}${request.target}`, request))]));
+      this.result.replaceChildren(h("div", { class: "problem err" }, error ?? "This request can't be answered."), ...(request === undefined || this.refuses(request) ? [] : [h("details", { class: "small mock-curl" }, h("summary", {}, "The same as a command (curl)"), ...this.curl(current.name.split(" ", 1)[0] ?? "", `${server}${request.target}`, request))]));
     }
     else {
       const method = current.name.split(" ", 1)[0] ?? "";

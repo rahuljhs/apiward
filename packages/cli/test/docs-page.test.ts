@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const temp = realpathSync(mkdtempSync(join(tmpdir(), "apiward-docs-page-")));
@@ -64,25 +64,37 @@ describe("--docs", { concurrency: 3 }, () => {
     assert.match(page.headers.get("content-security-policy") ?? "", /default-src 'none'; script-src 'self';.*frame-ancestors 'none'/);
     assert.equal((await m.get("/docs")).headers.get("location"), "docs/");
     for (const file of ["page.js", "page.css", "apiward-docs.js"]) assert.equal((await m.get(`/docs/${file}`)).status, 200, file);
-    assert.deepEqual(await m.apis(), [
-      { name: "one", src: "api/one/one/api.yaml", mock: "../one/v1" },
-      { name: "two", src: "api/two/two.yaml", mock: "../two/v1" },
-    ]);
-    const text = await m.get("/docs/api/one/one/api.yaml");
+    const list = (await m.apis()) as { name: string; src: string; mock: string }[];
+    assert.deepEqual(list.map(({ name, mock }) => [name, mock]), [["one", "../one/v1"], ["two", "../two/v1"]]);
+    // Nobody has to know where they are on this computer
+    assert.match(list[0]!.src, /^api\/one\/(?:_\/)+one\/api\.yaml$/);
+    assert.match(list[1]!.src, /^api\/two\/(?:_\/)+two\.yaml$/);
+    const from = (src: string, ref = "") => new URL(ref, new URL(src, "http://a/docs/")).pathname;
+    const text = await m.get(from(list[0]!.src));
     assert.deepEqual([text.headers.get("content-type"), text.headers.get("x-content-type-options")], ["text/plain; charset=utf-8", "nosniff"]);
     assert.match(await text.text(), /title: One/);
-    assert.equal(await (await m.get("/docs/api/one/shared/ok%20it.yaml")).text(), "description: OK\n");
-    for (const path of ["one/secret.yaml", "one/..%2f.apiward.yaml", "one/..%2fsecret.yaml", "two/one/api.yaml", "three/x", "__proto__/x", "one/%zz"]) assert.equal((await m.get(`/docs/api/${path}`)).status, 404, path);
+    assert.equal(await (await m.get(from(list[0]!.src, "../shared/ok%20it.yaml"))).text(), "description: OK\n");
+    for (const ref of ["../secret.yaml", "..%2fsecret.yaml", "../two.yaml", "../../.apiward.yaml", "%zz"]) assert.equal((await m.get(from(list[0]!.src, ref))).status, 404, ref);
+    for (const path of ["three/x", "__proto__/x", "one/x"]) assert.equal((await m.get(`/docs/api/${path}`)).status, 404, path);
     assert.equal((await m.get("/docs/", { method: "POST" })).status, 405);
     assert.equal((await m.get("/one/v1/n")).status, 200);
   });
 
-  it("has the files of references that leave the folder and come back", async () => {
-    const m = await start(["mock", "specs/api.yaml", "--docs"], { "specs/api.yaml": spec("One", "/v1", '"200": { $ref: "../specs/ok.yaml" }'), "specs/ok.yaml": "description: OK\n" });
-    const [{ src }] = (await m.apis()) as [{ src: string }];
-    const entry = new URL(src, "http://a/docs/");
-    assert.match(await (await m.get(entry.pathname)).text(), /title: One/);
-    assert.equal(await (await m.get(new URL("../specs/ok.yaml", entry).pathname)).text(), "description: OK\n");
+  it("has the files of references that leave the folder and come back, without the names of other folders", async () => {
+    for (const ref of ["../specs/ok.json", "..\\/specs\\/ok.json", "../../work/specs/ok.json", "../sp\\u0065cs/ok.json"]) {
+      const m = await start(["mock", "work/specs/api.json", "--docs"], {
+        "work/specs/api.json": `{"openapi":"3.1.0","info":{"title":"One","version":"1","description":"See ../../../../README.md and /work/specs/ and ${pathToFileURL(temp).pathname}/"},"paths":{"/n":{"get":{"responses":{"200":{"$ref":"${ref}"}}}}}}`,
+        "work/specs/ok.json": '{"description":"OK"}',
+      });
+      const [{ src }] = (await m.apis()) as [{ src: string }];
+      assert.match(src, /^api\/work-specs-api\/(?:_\/)+api\.json$/);
+      const entry = new URL(src, "http://a/docs/");
+      // The names of other folders can't be found out by asking for them
+      const parts = entry.pathname.split("/");
+      for (const [i, name] of pathToFileURL(temp).pathname.split("/").slice(1).entries()) assert.equal((await m.get([...parts.slice(0, 4 + i), name, ...parts.slice(5 + i)].join("/"))).status, 404, name);
+      const { $ref } = (JSON.parse(await (await m.get(entry.pathname)).text()) as { paths: { "/n": { get: { responses: { "200": { $ref: string } } } } } }).paths["/n"].get.responses["200"];
+      assert.equal(await (await m.get(new URL($ref, entry).pathname)).text(), '{"description":"OK"}', ref);
+    }
   });
 
   it("shows uploaded APIs to those who can use the mocks", async () => {

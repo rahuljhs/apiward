@@ -16,6 +16,8 @@ export interface MockRequest {
   readonly body: string;
   /** What other tools have to send instead of `body`, which only the mock takes: a form with files, or one file, which has no name. */
   readonly parts?: readonly MockPart[];
+  /** A value in the path that comes out as nothing, such as that of an empty list. Without it, this is another request. */
+  readonly missing?: string;
 }
 
 export interface MockPart {

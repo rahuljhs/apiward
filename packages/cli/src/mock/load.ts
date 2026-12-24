@@ -24,6 +24,8 @@ export interface LoadedApi extends MockApi {
   readonly entry: string;
   /** What was read for it, by address. */
   readonly texts: ReadonlyMap<string, string>;
+  /** Loads it again, from other addresses. */
+  readonly assemble: (entry: string, from: Host) => Promise<unknown>;
 }
 
 export type Source = Pick<ApiConfig, "id" | "entry" | "format" | "status" | "sunset">;
@@ -62,6 +64,7 @@ export async function loadApi(source: Source, from: Host, command: Pick<MockComm
     id,
     entry,
     texts,
+    assemble: async (uri, other) => pack.assemble(uri, other),
     mock: pack.mock(graph, version, { seed: command.seed, invalidStatus: command.invalidStatus }),
     deprecated: source.status !== "active",
     ...(source.sunset !== undefined ? { sunset: source.sunset } : {}),

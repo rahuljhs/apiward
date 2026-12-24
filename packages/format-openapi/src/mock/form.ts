@@ -132,9 +132,13 @@ export class FormOf {
     if (cookies.length > 0) headers["cookie"] = cookies.join("; ");
     const sent = form.length > 0 ? { type: FORM, value: form.join("&") } : body;
     if (sent !== undefined && sent.value !== "") headers["content-type"] = sent.type;
+    const missing = fields.find((f) => {
+      const p = f.in === "path" ? this.parameters.get(keyOf(f)) : undefined;
+      return f.in === "path" && isNothing(p === undefined ? f.value : this.typed(p, f.value));
+    })?.name;
     const path = !withPath ? "" : this.route.replace(IN_PATH, (part, name: string) => inPath.get(name) ?? part);
     const parts = form.length > 0 ? this.oldParts(fields) : body && this.parts(body);
-    return { path, query: query.join("&"), headers, body: sent?.value ?? "", ...(parts !== undefined ? { parts } : {}) };
+    return { path, query: query.join("&"), headers, body: sent?.value ?? "", ...(parts !== undefined ? { parts } : {}), ...(missing !== undefined ? { missing } : {}) };
   }
 
   /** In Swagger 2.0, the fields of the form are parameters. */
@@ -209,6 +213,9 @@ export class FormOf {
 }
 
 const isBinary = (schema: Place | undefined) => text(schema, "format") === "binary" || text(schema, "contentMediaType") !== undefined;
+
+/** Blank, or a list or an object in which all is written as blank. */
+const isNothing = (value: unknown): boolean => (Array.isArray(value) ? value : isObj(value) ? Object.values(value) : [value]).every((v) => plainText(v).trim() === "");
 
 function plainText(value: unknown): string {
   return typeof value === "string" ? value : value === undefined || value === null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
