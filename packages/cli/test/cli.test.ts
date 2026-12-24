@@ -104,6 +104,13 @@ describe("apiward CLI", () => {
     assert.equal(run("check", "clean.json", "--config", "conf/strict.yaml").status, 0);
     rmSync(join(dir, "conf/.apiward"), { recursive: true });
 
+    // An API whose address can't be read isn't checked as if it were none of the project's: that would pass without its rules
+    writeFileSync(join(dir, "100%.json"), spec(true));
+    config('extends: []\napis:\n  odd: { entry: "../100%.json" }\n');
+    const odd = run("check", "100%.json", "--config", "conf/strict.yaml");
+    assert.deepEqual([odd.status, odd.stdout], [3, run("check", "--api", "odd", "--config", "conf/strict.yaml").stdout]);
+    rmSync(join(dir, "100%.json"));
+
     // One file of several stands for its API
     writeFileSync(join(dir, "conf/a.graphql"), "type Query { b: B }\n");
     writeFileSync(join(dir, "conf/b.graphql"), "type B { id: ID }\n");
@@ -122,7 +129,15 @@ describe("apiward CLI", () => {
     mkdirSync(join(dir, "real/conf"));
     writeFileSync(join(dir, "real/conf/c.yaml"), "extends: []\napis:\n  a: { entry: ../a.yaml }\n  latest: { entry: ../latest.yaml }\n");
     const ids = (file: string) => JSON.parse(run("check", file, "--config", "real/conf/c.yaml", "--format", "json").stdout).apis.map((a: { api: string }) => a.api);
-    assert.deepEqual([ids("real/latest.yaml"), ids("link/a.yaml")], [["latest"], ["a"]]);
+    assert.deepEqual([ids("real/latest.yaml"), ids("link/a.yaml"), ids("link/latest.yaml")], [["latest"], ["a"], ["latest"]]);
+
+    // Waivers too, whichever side has the link, and with characters that addresses write in another way
+    mkdirSync(join(dir, "real/w/.apiward"), { recursive: true });
+    writeFileSync(join(dir, "real/w/c.yaml"), 'extends: []\nrules: { t/title: { message: No, severity: error, given: "$.info.title", then: { function: pattern, match: "^Z" } } }\napis: {}\n');
+    writeFileSync(join(dir, "real/w/.apiward/waivers.yaml"), '- { rule: t/title, file: "../[v1] o.json", pointer: /info/title, reason: Because }\n');
+    for (const name of ["[v1] o.json", "p.json"]) writeFileSync(join(dir, "real", name), spec(true));
+    const status = (file: string, folder: string) => run("check", file, "--config", `${folder}/w/c.yaml`).status;
+    assert.deepEqual([status("real/[v1] o.json", "real"), status("real/[v1] o.json", "link"), status("link/[v1] o.json", "real"), status("link/p.json", "real")], [0, 0, 0, 1]);
     // In a folder that neither has the config nor this file
     const fixed = spawnSync(process.execPath, [main, "check", "../a.yaml", "--fix", "--config", "c.yaml"], { cwd: join(dir, "real/conf"), encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
     assert.equal(fixed.status, 0, fixed.stdout + fixed.stderr);

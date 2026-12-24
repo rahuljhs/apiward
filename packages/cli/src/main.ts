@@ -5,7 +5,7 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
-import { dirname, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import {
@@ -365,13 +365,29 @@ function realPath(path: string): string {
   }
 }
 
+/** The same for each way to write the folder. Unlike `realPath`, a link to a file stays a file of its own. */
+const placeOf = (path: string): string => join(realPath(dirname(path)), basename(path));
+
 /** Undefined for what isn't a file here, such as the address of another computer. */
 function pathOf(uri: string): string | undefined {
-  try {
-    return fileURLToPath(uri);
-  } catch {
-    return undefined;
+  // A config has paths as they are, so a `%` can be part of the name
+  const literal = () =>
+    uri.replace(/(?:%[\da-f]{2})+|%/gi, (codes) => {
+      try {
+        decodeURIComponent(codes);
+        return codes.replace(/%(?=2f|5c)/gi, "%25");
+      } catch {
+        return codes.replaceAll("%", "%25");
+      }
+    });
+  for (const address of [() => uri, literal]) {
+    try {
+      return fileURLToPath(address());
+    } catch {
+      // Not in this form
+    }
   }
+  return undefined;
 }
 
 /** The APIs that files belong to. Files that aren't of the project are APIs of their own, in `others`. */
@@ -381,7 +397,7 @@ async function apisOf(config: ProjectConfig, files: readonly string[]): Promise<
     config.apis.map(async (api) => {
       const uris = [...(api.entry !== undefined ? [api.entry] : []), ...(api.files !== undefined ? await expandGlobs(config.root, api.files) : [])];
       const paths = uris.flatMap((uri) => pathOf(uri) ?? []);
-      return { api, paths: new Set(paths), real: new Set(paths.map(realPath)) };
+      return { api, paths: new Set(paths), places: new Set(paths.map(placeOf)), real: new Set(paths.map(realPath)) };
     }),
   );
   const apis = new Map<string, ProjectConfig["apis"][number]>();
@@ -390,7 +406,7 @@ async function apisOf(config: ProjectConfig, files: readonly string[]): Promise<
     const path = resolve(cwd, f);
     // One API can have a link to the file of another
     const real = realPath(path);
-    const known = [owned.filter((o) => o.paths.has(path)), owned.filter((o) => o.paths.has(real)), owned.filter((o) => o.real.has(real))].find((found) => found.length > 0) ?? [];
+    const known = [owned.filter((o) => o.paths.has(path)), owned.filter((o) => o.places.has(placeOf(path))), owned.filter((o) => o.places.has(real)), owned.filter((o) => o.real.has(real))].find((found) => found.length > 0) ?? [];
     for (const { api } of known) apis.set(api.id, api);
     if (known.length > 0) continue;
     let id = relative(cwd, path).split(sep).join("/") || f;
@@ -399,6 +415,21 @@ async function apisOf(config: ProjectConfig, files: readonly string[]): Promise<
     apis.set(id, { id, entry: pathToFileURL(path).href, status: "active", baseline: resolveUri(config.root, `.apiward/baselines/${id.replace(/[^\w.-]+/g, "_")}.json`), generated: false });
   }
   return { config: { ...config, apis: [...apis.values()] }, others };
+}
+
+/** The addresses that the file of a waiver can have in these APIs: folders behind links and special characters can be written in several ways. */
+function spellingsOf(uri: string, apis: readonly ApiSpec[]): string[] {
+  const path = pathOf(uri);
+  if (path === undefined) return [uri];
+  const place = placeOf(path);
+  const near = apis.flatMap((a) => {
+    const entry = a.entry === undefined ? undefined : pathOf(a.entry);
+    if (entry === undefined) return [];
+    const spelled = join(dirname(entry), relative(realPath(dirname(entry)), place));
+    // Above a link is another folder
+    return placeOf(spelled) === place ? [spelled] : [];
+  });
+  return [...new Set([uri, ...[place, ...near].map((p) => pathToFileURL(p).href)])];
 }
 
 /** Run the project's APIs (from config) or ad-hoc files, which only use a config that is named too. */
@@ -450,7 +481,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
       const apis = v.run.apis.filter((a) => others.has(a.id) === other);
       if (!other) return { ...v, run: { ...v.run, apis } };
       // Files in waivers stay relative to the project
-      const waivers = v.run.waivers.map((w) => (w.file === undefined ? w : { ...w, file: resolveUri(config.root, w.file) }));
+      const waivers = v.run.waivers.flatMap((w) => (w.file === undefined ? [w] : spellingsOf(resolveUri(config.root, w.file), apis).map((file) => ({ ...w, file }))));
       return { ...v, config: { ...v.config, root: here }, run: { ...v.run, apis, waivers } };
     };
     views = views.flatMap((v) => [part(v, false), part(v, true)]).filter((v) => v.run.apis.length > 0);
