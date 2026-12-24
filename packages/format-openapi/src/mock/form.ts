@@ -214,11 +214,8 @@ export class FormOf {
 
 const isBinary = (schema: Place | undefined) => text(schema, "format") === "binary" || text(schema, "contentMediaType") !== undefined;
 
-/** Blank, or a list or an object without anything in it. */
-function isNothing(value: unknown): boolean {
-  if (Array.isArray(value)) return value.every(isNothing);
-  return isObj(value) ? Object.keys(value).length === 0 : plainText(value).trim() === "";
-}
+/** Blank, or a list or an object in which all is written as blank. */
+const isNothing = (value: unknown): boolean => (Array.isArray(value) ? value : isObj(value) ? Object.values(value) : [value]).every((v) => plainText(v).trim() === "");
 
 function plainText(value: unknown): string {
   return typeof value === "string" ? value : value === undefined || value === null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
