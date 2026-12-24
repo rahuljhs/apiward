@@ -460,6 +460,25 @@ describe("text made to be slow", () => {
     assert.ok(ms - without.ms < 1000, `${(ms - without.ms).toFixed(0)} ms more than without the pack`);
   });
 
+  it("operations that share bodies with thousands of media types, for apiward:agents", async () => {
+    const many = 4000;
+    const times = <T>(make: (i: number) => T) => Array.from({ length: many }, (_, i) => make(i));
+    const list = { type: "array", maxItems: 1, items: { type: "string" } };
+    const content = Object.fromEntries(times((i) => [`a${i}/json`, { schema: list }]));
+    const three = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: Object.fromEntries(times((i) => [`/a${i}`, { get: { responses: { 200: { $ref: "#/components/responses/R" } } }, post: { requestBody: { $ref: "#/components/requestBodies/B" }, responses: { 201: { description: "" }, 409: { $ref: "#/components/responses/R" } } } }])), components: { responses: { R: { description: "", content } }, requestBodies: { B: { content } } } };
+    const two = { swagger: "2.0", info: { title: "A", version: "1" }, produces: times((i) => `a/b${i}`), consumes: times((i) => `a/b${i}`), paths: Object.fromEntries(times((i) => [`/a${i}`, { post: { parameters: [{ $ref: "#/parameters/B" }], responses: { 201: { $ref: "#/responses/R" }, 409: { $ref: "#/responses/R" } } } }])), parameters: { B: { name: "b", in: "body", schema: list } }, responses: { R: { description: "", schema: list } } };
+    for (const api of [three, two]) {
+      const time = async (optional: string[]) => {
+        const start = performance.now();
+        await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": JSON.stringify(api) }), packs, optional });
+        return performance.now() - start;
+      };
+      const without = await time([]);
+      const more = (await time(["agents"])) - without;
+      assert.ok(more < 1000, `${more.toFixed(0)} ms more than without the pack (${without.toFixed(0)} ms)`);
+    }
+  });
+
   it("schemas that share very large parts, for apiward:agents", async () => {
     const many = 500;
     const each = (make: (i: number) => object, name = "s") => Object.fromEntries(Array.from({ length: many }, (_, i) => [`${name}${i}`, make(i)]));

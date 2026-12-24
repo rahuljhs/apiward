@@ -92,6 +92,9 @@ describe("agents/error-has-code", () => {
     assert.deepEqual(await found(RULE, api({ produces: ["application/json"] }, { produces: ["text/plain"] })), []);
     assert.equal((await found(RULE, api({ produces: ["application/json"] }))).length, 1);
     assert.equal((await found(RULE, api({}))).length, 1);
+    const E = { $ref: "#/responses/E" };
+    const shared = { openapi: undefined, swagger: "2.0", paths: Object.fromEntries([["/a", "text/plain"], ["/b", "application/json"]].map(([p, type]) => [p, { get: { produces: [type], responses: { 404: E } } }])), responses: { E: { description: "", schema: props({ message: {} }) } } };
+    assert.equal((await found(RULE, shared)).length, 1);
   });
   it("says nothing about other answers, errors without JSON, and what it can't read", async () => {
     assert.deepEqual(await found(RULE, error(props({ message: {} }), "200")), []);
