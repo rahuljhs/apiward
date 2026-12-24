@@ -45,7 +45,7 @@ describe("changed descriptions", () => {
       api({ parameters: [{ name: "id", in: "path", required: true, description: own, schema: { type: "string" } }, { $ref: "#/components/parameters/Expand" }] }, { parameters: { Expand: { name: "expand", in: "query", description: shared, schema: { type: "string", description: schema } } } });
     assert.deepEqual((await told(make("a", "b", "c"), make("x", "y", "z"))).sort(), [
       'GET /tasks/{} path #0: The description of path parameter "id" of GET /tasks/{id} changed from "a" to "x"',
-      'parameter Expand: The description of the schema of the shared parameter "Expand" changed from "c" to "z"',
+      'GET /tasks/{} query expand: The description of the schema of query parameter "expand" of GET /tasks/{id} changed from "c" to "z"',
       'parameter Expand: The description of the shared parameter "Expand" changed from "b" to "y"',
     ]);
   });
@@ -57,7 +57,7 @@ describe("changed descriptions", () => {
 
   it("of members of allOf, items and additional properties", async () => {
     const make = (t: string) => api(answer({ allOf: [TASK, { properties: { x: { type: "array", items: { description: t } }, y: { additionalProperties: { description: t } } } }] }), { schemas: { Task: task({}) } });
-    assert.deepEqual((await told(make("a"), make("b"))).map((m) => m.split(": ")[0]).sort(), ["GET /tasks/{} 200 application/json x/[]", "GET /tasks/{} 200 application/json y/*"]);
+    assert.deepEqual((await told(make("a"), make("b"))).map((m) => m.split(": ")[0]).sort(), ["GET /tasks/{} response 200 application/json x/[]", "GET /tasks/{} response 200 application/json y/*"]);
   });
 
   it("next to a $ref count since OpenAPI 3.1", async () => {
@@ -69,6 +69,84 @@ describe("changed descriptions", () => {
   it("aren't changed by moving a schema to components", async () => {
     const text = { description: "When" };
     assert.deepEqual(await told(api(answer(task(text, { description: "A task" })), { schemas: { Task: task(text, { description: "A task" }) } }), api(answer(TASK), { schemas: { Task: task(text, { description: "A task" }) } })), []);
+  });
+
+  it("are found behind a $ref with something next to it", async () => {
+    for (const version of ["3.0.3", "3.1.0"]) {
+      const make = (t: string) => api(answer({ properties: { t: { ...TASK, readOnly: true } } }), { schemas: { Task: task({ description: t }) } }, version);
+      assert.deepEqual(await told(make("a"), make("b")), ['schema Task due: The description of property "due" of schema "Task" changed from "a" to "b"'], version);
+    }
+  });
+
+  it("are found when the media type or status is written in another way", async () => {
+    const make = (t: string, type: string, status: string) => api({ responses: { [status]: { description: t, content: { [type]: { schema: { description: t } } } } } });
+    const texts = async (a: object, b: object) => (await changes(a, b)).filter((c) => c.text !== undefined).length;
+    assert.equal(await texts(make("a", "application/json", "200"), make("b", "application/json; charset=utf-8", "200")), 2);
+    assert.equal(await texts(make("a", "application/json", "2xx"), make("b", "application/json", "2XX")), 2);
+    assert.equal(await texts(make("a", "application/json", "200"), make("b", "application/json", "2XX")), 2);
+  });
+
+  it("in every part of a schema, in headers, webhooks and callbacks", async () => {
+    const make = (d: string) => {
+      const t = { description: d };
+      return {
+        ...api({
+          responses: { "200": { description: "ok", headers: { "X-A": t }, content: { "application/json": { schema: { prefixItems: [t], patternProperties: { "^a": t }, not: t, if: t, then: t, else: t, contains: t } } } } },
+          callbacks: { done: { "{$request.body#/url}": { post: { summary: d, requestBody: { ...t, content: {} }, responses: {} } } } },
+        }),
+        webhooks: { made: { post: { summary: d, requestBody: { ...t, content: {} }, responses: {} } } },
+      };
+    };
+    const found = await told(make("a"), make("b"));
+    assert.equal(found.length, 7 + 1 + 2 + 2, found.join("\n"));
+  });
+
+  it("aren't mixed up by a new member of oneOf", async () => {
+    const make = (...members: object[]) => api(answer({ oneOf: members }));
+    const kind = (name: string, text: string) => ({ type: "object", properties: { kind: { const: name }, id: { type: "string", description: text } } });
+    const texts = async (a: object, b: object) => (await changes(a, b)).filter((c) => c.text !== undefined).map((c) => c.text);
+    const [card, bank, wallet] = [{ description: "A card" }, { description: "A bank account" }, { description: "A wallet" }];
+    assert.deepEqual(await texts(make(card, bank), make(wallet, card, bank)), []);
+    assert.deepEqual(await texts(make(kind("card", "x"), kind("bank", "y")), make(kind("wallet", "z"), kind("bank", "y"), kind("card", "new"))), [{ before: "x", after: "new" }]);
+    assert.deepEqual(await texts(make(card, bank), make(card, wallet)), [{ before: "A bank account", after: "A wallet" }]);
+  });
+
+  it("are told once when a schema moves to one without a description", async () => {
+    assert.equal((await changes(api(answer(task({}, { description: "When" })), { schemas: { Task: task({}) } }), api(answer(TASK), { schemas: { Task: task({}) } }))).length, 1);
+  });
+
+  it("have the subject of other changes there, and say when it is that of the schema", async () => {
+    const [found] = await changes(api(answer({ description: "a" })), api(answer({ description: "b" })));
+    assert.equal(found?.subject, "GET /tasks/{} response 200 application/json");
+    assert.match(found?.message ?? "", /^The description of the schema of the 200 response of GET/);
+  });
+
+  it("come after the other changes that are as risky", async () => {
+    const found = await changes(api({ operationId: "a", summary: "x" }), api({ operationId: "b", summary: "y" }));
+    assert.deepEqual(found.map((c) => c.kind), ["operation-id-changed", "description-changed"]);
+  });
+
+  it("are the same in Swagger 2.0 and in the OpenAPI 3 file that replaces it", async () => {
+    const two = (t: string) => ({
+      swagger: "2.0", info: { title: "T", version: "1" }, consumes: ["application/json"], produces: ["application/json"],
+      paths: { "/a": {
+        get: { summary: t, description: t, parameters: [{ name: "q", in: "query", type: "string", description: t }], responses: { 200: { description: t, headers: { "X-A": { type: "string", description: t } }, schema: { type: "object", description: t } } } },
+        post: { parameters: [{ name: "b", in: "body", description: t, schema: { type: "object" } }], responses: { 200: { description: "ok" } } },
+        put: { consumes: ["multipart/form-data"], parameters: [{ name: "f", in: "formData", type: "string", description: t }], responses: { 200: { description: "ok" } } },
+      } },
+    });
+    const three = (t: string) => ({
+      openapi: "3.0.3", info: { title: "T", version: "1" },
+      paths: { "/a": {
+        get: { summary: t, description: t, parameters: [{ name: "q", in: "query", schema: { type: "string" }, description: t }], responses: { 200: { description: t, headers: { "X-A": { schema: { type: "string" }, description: t } }, content: { "application/json": { schema: { type: "object", description: t } } } } } },
+        post: { requestBody: { description: t, content: { "application/json": { schema: { type: "object" } } } }, responses: { 200: { description: "ok" } } },
+        put: { requestBody: { content: { "multipart/form-data": { schema: { type: "object", properties: { f: { type: "string", description: t } } } } } }, responses: { 200: { description: "ok" } } },
+      } },
+    });
+    const texts = async (a: object, b: object) => (await changes(a, b)).filter((c) => c.text !== undefined).map((c) => c.message);
+    assert.deepEqual(await texts(two("a"), three("a")), []);
+    assert.equal((await texts(two("a"), three("b"))).length, 8);
+    assert.equal((await texts(two("a"), two("b"))).length, 8);
   });
 
   it("are found in Swagger 2.0, with their place in the file", async () => {

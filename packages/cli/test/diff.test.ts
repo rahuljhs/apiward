@@ -74,6 +74,12 @@ describe("apiward diff", () => {
       writeFileSync(join(root, ".apiward.yaml"), "extends: [apiward:agents]\napis:\n  one: { entry: one.json }\n  two: { entry: two.json }\n");
       assert.equal(count(cli("--base", "HEAD")), 2);
       assert.match(cli("--base", "HEAD", "--format", "markdown").stdout, /changed from "Old" to "New"/);
+      // A pack that isn't installed could extend it too
+      writeFileSync(join(root, ".apiward.yaml"), "extends: ['npm:missing-rules']\napis:\n  one: { entry: one.json }\n  two: { entry: two.json }\n");
+      const missing = cli("--base", "HEAD");
+      assert.equal(count(missing), 0);
+      assert.match(missing.stderr, /a rule pack can't be read, so changed descriptions may only be listed with --descriptions: .*missing-rules/);
+      assert.equal(cli("--base", "HEAD", "--descriptions").stderr, "");
     } finally {
       rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     }

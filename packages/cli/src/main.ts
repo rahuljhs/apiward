@@ -743,6 +743,22 @@ async function runLock(opts: CheckFlags): Promise<number> {
 }
 
 /** FR-BC-1..3: semantic diff of each API against a git revision, or of two files. */
+/** The APIs whose rules include `apiward:agents`. A rule pack that can't be read doesn't stop the comparison. */
+async function apisForAgents(config: ProjectConfig): Promise<string[]> {
+  const found: string[] = [];
+  let problem: string | undefined;
+  try {
+    for (const v of await resolveViews(config)) {
+      if (v.packSet.optional.includes("agents")) found.push(...v.config.apis.map((a) => a.id));
+      else problem ??= v.packSet.errors[0]?.message;
+    }
+  } catch (err) {
+    problem = err instanceof Error ? err.message : String(err);
+  }
+  if (problem !== undefined) process.stderr.write(`apiward: a rule pack can't be read, so changed descriptions may only be listed with --descriptions: ${problem}\n`);
+  return found;
+}
+
 async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
   const format = opts.format ?? "text";
   if (!["text", "json", "markdown", "junit"].includes(format)) throw new UsageError(`unknown format for diff: ${format}`);
@@ -770,7 +786,7 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
       // no waivers file
     }
     // An API for agents, by its own rule set
-    const forAgents = new Set(opts.descriptions === true ? [] : (await resolveViews(config)).flatMap((v) => (v.packSet.optional.includes("agents") ? v.config.apis.map((a) => a.id) : [])));
+    const forAgents = new Set(opts.descriptions === true ? [] : await apisForAgents(config));
     diffs = await diffProject(config, packs, host, base, opts.api ?? [], today(), acknowledgements, (id) => opts.descriptions === true || forAgents.has(id));
   }
 

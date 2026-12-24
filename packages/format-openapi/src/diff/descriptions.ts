@@ -1,15 +1,9 @@
-/** Changed texts: what an AI agent chooses an operation by, and fills it in by. Only on request, as most teams don't review them. */
-import { DiffProblem, encodePointer, get, isString, type ApiGraph, type Located, type Node, type RawChange } from "@apiward/engine";
-import { derefPure, refOf } from "./schema.ts";
-
-/** What two versions of one operation have in common. */
-export interface OperationPair {
-  readonly group: string;
-  readonly subject: string;
-  readonly before: Located;
-  readonly after: Located;
-  readonly parameters: readonly { readonly what: string; readonly subject: string; readonly before: Located; readonly after: Located }[];
-}
+/**
+ * Changed texts: what an AI agent chooses an operation by, and fills it in by. Only on request, as most teams don't
+ * review them. The comparison says which parts belong together; schemas are followed here, as it leaves their texts out.
+ */
+import { DiffProblem, get, getString, isArray, isObject, isString, toValue, type ApiGraph, type Located, type Node, type RawChange } from "@apiward/engine";
+import { refOf } from "./schema.ts";
 
 /** One version. In OpenAPI 3.1 and later, a description next to a `$ref` counts instead of the one it leads to. */
 export interface Version {
@@ -17,177 +11,266 @@ export interface Version {
   readonly besideRef: boolean;
 }
 
-interface Place {
-  /** Such as `the request body of POST /orders`. */
+/** What to call a part, such as `the 200 response of GET /orders`. */
+export interface Named {
   readonly what: string;
   readonly subject: string;
   readonly group: string;
-  readonly path: readonly string[];
 }
 
 interface Pair {
   readonly b: Located;
   readonly a: Located;
-  readonly place: Place;
+  readonly named: Named;
+  /** From the named part to this one. References start anew, so it is no longer than the schemas are deep. */
+  readonly path: readonly string[];
 }
 
-/** Schemas and what is in them, in all pairs together. */
+/** Schemas, what is in them, and changes, all together. */
 const MOST_STEPS = 5_000_000;
-/** One long text can have been replaced in thousands of places. */
+/** A change takes much more room than a schema that is looked at. */
+const CHANGE_STEPS = 200;
+/** One long text can have been replaced in thousands of places, so not all of them come with the whole texts. */
 const MOST_TEXT = 10_000;
+const MOST_TEXTS = 10_000_000;
+const MOST_MESSAGES = 50_000_000;
 const MOST_REFS = 50;
 const SHOWN = 120;
+
+/** The keywords with schemas in them, and how. */
+const KEYWORDS: ReadonlyMap<string, "map" | "one" | "list" | "places"> = new Map([
+  ...["properties", "patternProperties", "dependentSchemas"].map((k) => [k, "map"] as const),
+  ...["items", "additionalProperties", "additionalItems", "unevaluatedItems", "unevaluatedProperties", "contains", "propertyNames", "not", "if", "then", "else"].map((k) => [k, "one"] as const),
+  ...["allOf", "oneOf", "anyOf"].map((k) => [k, "list"] as const),
+  ["prefixItems", "places"],
+]);
+const STEP_NAMES: Readonly<Record<string, string>> = { items: "[]", additionalProperties: "*" };
 
 const child = (parent: Located, segments: readonly (string | number)[], node: Node): Located => ({ doc: parent.doc, pointer: [...parent.pointer, ...segments], node });
 const step = (parent: Located, key: string): Located | undefined => {
   const node = get(parent.node, key);
   return node === undefined ? undefined : child(parent, [key], node);
 };
-const entries = (parent: Located, key: string): Map<string, Located> => {
+const members = (parent: Located, key: string): Located[] => {
   const node = get(parent.node, key);
-  return new Map(node?.kind === "object" ? node.entries.map((e) => [e.key, child(parent, [key, e.key], e.value)]) : []);
+  return isArray(node) ? node.items.map((item, i) => child(parent, [key, i], item)) : [];
 };
+const valueOf = (l: Located | undefined) => (l !== undefined && isString(l.node) ? l.node.value : "");
 
-export function descriptionChanges(before: Version, after: Version, operations: readonly OperationPair[]): RawChange[] {
-  const out: RawChange[] = [];
-  const told = new Map<Node, Set<Node>>();
-  const seen = new Map<Node, Set<Node>>();
-  const left: Pair[] = [];
-  const visited = new Map<Node, Set<Node>>();
-  const words = new Map<Node, string>();
-  let steps = 0;
+export class DescriptionDiffer {
+  private readonly before: Version;
+  private readonly after: Version;
+  private readonly out: RawChange[] = [];
+  private readonly told = new Map<Node, Set<Node>>();
+  private readonly seen = new Map<Node, Set<Node>>();
+  private readonly words = new Map<Node, string>();
+  private readonly signatures = new Map<Node, readonly string[]>();
+  private readonly left: Pair[] = [];
+  private steps = 0;
+  private texts = 0;
+  private messages = 0;
 
-  const spend = (n: number) => {
-    steps += n;
-    if (steps > MOST_STEPS) throw new DiffProblem("too many schemas would have to be compared with each other to find changed descriptions; compare the API without them");
-  };
-  /** Other line breaks don't make another text. */
-  const plain = (l: Located | undefined): string => {
-    if (l === undefined) return "";
-    let known = words.get(l.node);
-    if (known === undefined) words.set(l.node, (known = valueOf(l).split(/\s+/).filter(Boolean).join(" ")));
-    return known;
-  };
+  constructor(before: Version, after: Version) {
+    this.before = before;
+    this.after = after;
+  }
 
-  const isNew = (known: Map<Node, Set<Node>>, b: Node, a: Node) => {
+  operation(b: Located, a: Located, named: Named): void {
+    for (const key of ["summary", "description"]) this.text(key, b, a, named);
+  }
+
+  /** A parameter, body, response or header, as it is written where it is used: that can be a `$ref`. */
+  part(b: Located | undefined, a: Located | undefined, named: Named): void {
+    if (b === undefined || a === undefined) return; // added or removed: there is another change for that
+    this.text("description", b, a, named);
+    const [x, y] = [this.end(this.before, b), this.end(this.after, a)];
+    if (x.node !== b.node || y.node !== a.node) this.text("description", x, y, y.node === a.node ? named : (nameOf(y, false) ?? named));
+  }
+
+  schema(b: Located, a: Located, named: Named): void {
+    this.left.push({ b, a, named, path: [] });
+  }
+
+  changes(): readonly RawChange[] {
+    for (let pair = this.left.pop(); pair !== undefined; pair = this.left.pop()) this.compare(pair);
+    return this.out;
+  }
+
+  private spend(n: number): void {
+    this.steps += n;
+    if (this.steps > MOST_STEPS || this.messages > MOST_MESSAGES) throw new DiffProblem("too many descriptions changed, or too many schemas have to be compared with each other to find them; compare the API without `--descriptions` and `apiward:agents`");
+  }
+
+  private isNew(known: Map<Node, Set<Node>>, b: Node, a: Node): boolean {
     const others = known.get(b);
     if (others === undefined) known.set(b, new Set([a]));
     else if (others.has(a)) return false;
     else others.add(a);
     return true;
-  };
+  }
 
-  const text = (key: string, b: Located, a: Located, what: string, place: Pick<Place, "subject" | "group">) => {
+  /** What the `$ref`s of a place lead to. */
+  private end({ graph }: Version, from: Located): Located {
+    let at = from;
+    for (let i = 0; i < MOST_REFS; i++) {
+      const ref = refOf(at.node);
+      const target = ref === undefined ? undefined : graph.resolve(at.doc, ref, at.node);
+      if (target === undefined) break;
+      at = target;
+    }
+    return at;
+  }
+
+  private textAt(version: Version, from: Located, key: string): Located | undefined {
+    let at = from;
+    for (let i = 0; i < MOST_REFS; i++) {
+      const ref = refOf(at.node);
+      const found = step(at, key);
+      if (found !== undefined && isString(found.node) && (ref === undefined || version.besideRef)) return found;
+      const target = ref === undefined ? undefined : version.graph.resolve(at.doc, ref, at.node);
+      if (target === undefined) return undefined;
+      at = target;
+    }
+    return undefined;
+  }
+
+  /** Other line breaks don't make another text. */
+  private plain(l: Located | undefined): string {
+    if (l === undefined) return "";
+    let known = this.words.get(l.node);
+    if (known === undefined) this.words.set(l.node, (known = valueOf(l).split(/\s+/).filter(Boolean).join(" ")));
+    return known;
+  }
+
+  private text(key: string, b: Located, a: Located, named: Named, path: readonly string[] = []): void {
     const own = (v: Version, l: Located) => refOf(l.node) === undefined || (v.besideRef && isString(get(l.node, key)));
-    if (!own(before, b) && !own(after, a)) return; // that of what it refers to is looked at there
-    const [was, is] = [textAt(before, b, key), textAt(after, a, key)];
-    if (!isNew(told, (was ?? b).node, (is ?? a).node)) return;
-    const [x, y] = [plain(was), plain(is)];
+    if (!own(this.before, b) && !own(this.after, a)) return; // that of what it refers to is looked at there
+    const [was, is] = [this.textAt(this.before, b, key), this.textAt(this.after, a, key)];
+    if (was === undefined && is === undefined) return;
+    if (!this.isNew(this.told, (was ?? this.end(this.before, b)).node, (is ?? this.end(this.after, a)).node)) return;
+    const [x, y] = [this.plain(was), this.plain(is)];
     if (x === y) return;
     const [from, to] = excerpts(x, y);
     const how = x === "" ? `was added: ${to}` : y === "" ? `was removed. It was ${from}` : `changed from ${from} to ${to}`;
-    out.push({
-      kind: "description-changed",
-      direction: "none",
-      message: `The ${key} of ${what} ${how}`,
-      subject: place.subject,
-      group: place.group,
-      before: was ?? b,
-      after: is ?? a,
-      text: { ...(x !== "" ? { before: whole(was) } : {}), ...(y !== "" ? { after: whole(is) } : {}) },
-    });
-  };
+    const { group } = named;
+    const message = `The ${key} of ${path.length === 0 ? named.what : `property "${readable(path)}" of ${named.what}`} ${how}`;
+    const subject = path.length === 0 ? named.subject : `${named.subject} ${path.join("/")}`;
+    this.messages += message.length + subject.length;
+    this.spend(CHANGE_STEPS);
+    const text = { ...(x !== "" ? { before: this.whole(was) } : {}), ...(y !== "" ? { after: this.whole(is) } : {}) };
+    this.out.push({ kind: "description-changed", direction: "none", message, subject, group, before: was ?? b, after: is ?? a, text });
+  }
 
-  const schema = ({ b: b0, a: a0, place }: Pair) => {
-    const what = place.path.length === 0 ? place.what : `property "${readable(place.path)}" of ${place.what}`;
-    text("description", b0, a0, what, { group: place.group, subject: place.path.length === 0 ? place.subject : `${place.subject} ${place.path.join("/")}` });
-    const [b, a] = [derefPure(before.graph, b0), derefPure(after.graph, a0)];
-    if (!isNew(seen, b.node, a.node)) return;
-    for (const { node } of [b, a]) for (const key of ["properties", "allOf", "oneOf", "anyOf"]) {
-      const inside = get(node, key);
-      spend(1 + (inside?.kind === "object" ? inside.entries.length : inside?.kind === "array" ? inside.items.length : 0));
+  private whole(l: Located | undefined): string {
+    const value = valueOf(l);
+    const most = this.texts > MOST_TEXTS ? SHOWN : MOST_TEXT;
+    this.texts += Math.min(value.length, most);
+    return value.length > most ? `${value.slice(0, most).toWellFormed()}…` : value;
+  }
+
+  private compare({ b, a, named, path }: Pair): void {
+    if (!isObject(b.node) || !isObject(a.node)) return;
+    this.text("description", b, a, named, path);
+    const [x, y] = [this.end(this.before, b), this.end(this.after, a)];
+    if (x.node !== b.node || y.node !== a.node) {
+      const at = y.node === a.node ? { named, path } : { named: nameOf(y) ?? named, path: nameOf(y) === undefined ? path : [] };
+      if (isObject(x.node) && isObject(y.node)) {
+        this.text("description", x, y, at.named, at.path);
+        this.inside(x, y, at.named, at.path);
+      }
+      // What is next to a `$ref` counts too since OpenAPI 3.1
+      if (!this.before.besideRef || !this.after.besideRef || refOf(b.node) === undefined || refOf(a.node) === undefined) return;
     }
-    const name = a.node === a0.node ? undefined : /^\/components\/schemas\/([^/]+)$/.exec(encodePointer(a.pointer))?.[1];
-    const at: Place = name === undefined ? place : { what: `schema "${name}"`, subject: `schema ${name}`, group: `schema ${name}`, path: [] };
-    if (b.node !== b0.node || a.node !== a0.node) text("description", b, a, name === undefined ? what : at.what, at);
-    const next = (x: Located | undefined, y: Located | undefined, ...path: string[]) => {
-      if (x?.node.kind === "object" && y?.node.kind === "object") left.push({ b: x, a: y, place: { ...at, path: [...at.path, ...path] } });
+    this.inside(b, a, named, path);
+  }
+
+  private inside(b: Located, a: Located, named: Named, path: readonly string[]): void {
+    if (!this.isNew(this.seen, b.node, a.node)) return;
+    this.spend(1);
+    const next = (x: Located | undefined, y: Located | undefined, name?: string) => {
+      if (x !== undefined && y !== undefined && isObject(x.node) && isObject(y.node)) this.left.push({ b: x, a: y, named, path: name === undefined ? path : [...path, name] });
     };
-    const ys = entries(a, "properties");
-    for (const [key, x] of entries(b, "properties")) next(x, ys.get(key), key);
-    next(step(b, "items"), step(a, "items"), "[]");
-    next(step(b, "additionalProperties"), step(a, "additionalProperties"), "*");
-    for (const key of ["allOf", "oneOf", "anyOf"]) {
-      const [x, y] = [parts(b, key), parts(a, key)];
-      for (const [id, part] of x) next(part, y.get(id));
+    // Only what is there: most schemas have few of the many keywords
+    for (const { key, value } of isObject(b.node) ? b.node.entries : []) {
+      const kind = KEYWORDS.get(key);
+      const other = kind === undefined ? undefined : get(a.node, key);
+      if (other === undefined) continue;
+      if (kind === "one") next(child(b, [key], value), child(a, [key], other), STEP_NAMES[key] ?? `(${key})`);
+      else if (kind === "list") for (const [x, y] of this.pairUp(members(b, key), members(a, key))) next(x, y);
+      else if (kind === "places") {
+        const ys = members(a, key);
+        this.spend(ys.length);
+        members(b, key).forEach((x, i) => next(x, ys[i], `[${i}]`));
+      } else if (isObject(value) && isObject(other)) {
+        this.spend(value.entries.length);
+        for (const e of value.entries) {
+          const same = get(other, e.key);
+          if (same !== undefined) next(child(b, [key, e.key], e.value), child(a, [key, e.key], same), key === "properties" ? e.key : `(${key} ${e.key})`);
+        }
+      }
     }
-  };
+  }
 
-  const content = (b: Located, a: Located, place: Omit<Place, "path">) => {
-    const ys = entries(a, "content");
-    for (const [type, x] of entries(b, "content")) {
-      const y = ys.get(type);
-      const [bs, as] = y === undefined ? [] : [step(derefPure(before.graph, x), "schema"), step(derefPure(after.graph, y), "schema")];
-      if (bs !== undefined && as !== undefined) left.push({ b: bs, a: as, place: { ...place, subject: `${place.subject} ${type}`, path: [] } });
+  /** Which members of an `allOf` and such are the same one: a new one can be anywhere. */
+  private pairUp(b: readonly Located[], a: readonly Located[]): [Located, Located][] {
+    this.spend(b.length + a.length);
+    const out: [Located, Located][] = [];
+    let [was, is] = [b, a];
+    for (let way = 0; way < WAYS && was.length > 0 && is.length > 0; way++) {
+      const by = new Map<string, Located[]>();
+      for (const y of is) {
+        const key = this.signature(y)[way] as string;
+        const same = by.get(key);
+        if (same === undefined) by.set(key, [y]);
+        else same.push(y);
+      }
+      for (const same of by.values()) same.reverse();
+      const used = new Set<Located>();
+      was = was.filter((x) => {
+        const y = by.get(this.signature(x)[way] as string)?.pop();
+        if (y === undefined) return true;
+        out.push([x, y]);
+        used.add(y);
+        return false;
+      });
+      is = is.filter((y) => !used.has(y));
     }
-  };
-  const part = (b: Located | undefined, a: Located | undefined, place: Omit<Place, "path">) => {
-    if (b === undefined || a === undefined || !isNew(visited, b.node, a.node)) return; // added or removed: there is another change for that
-    text("description", b, a, place.what, place);
-    const [x, y] = [derefPure(before.graph, b), derefPure(after.graph, a)];
-    const at = (y.node === a.node ? undefined : shared(y)) ?? place;
-    if (x.node !== b.node || y.node !== a.node) text("description", x, y, at.what, at);
-    content(x, y, at);
-    const [bs, as] = [step(x, "schema"), step(y, "schema")]; // of a parameter
-    if (bs !== undefined && as !== undefined) left.push({ b: bs, a: as, place: { ...at, what: `the schema of ${at.what}`, path: [] } });
-  };
-
-  for (const { group, subject, before: b, after: a, parameters } of operations) {
-    for (const key of ["summary", "description"]) text(key, b, a, group, { group, subject });
-    for (const p of parameters) part(p.before, p.after, { what: `${p.what} of ${group}`, subject: p.subject, group });
-    if (!isNew(visited, b.node, a.node)) continue; // paths can share an operation
-    part(step(b, "requestBody"), step(a, "requestBody"), { what: `the request body of ${group}`, subject: `${subject} request`, group });
-    const ys = entries(a, "responses");
-    for (const [status, x] of entries(b, "responses")) part(x, ys.get(status), { what: `the ${status} response of ${group}`, subject: `${subject} ${status}`, group });
+    return out;
   }
-  for (let pair = left.pop(); pair !== undefined; pair = left.pop()) schema(pair);
-  return out;
-}
 
-const SHARED: Readonly<Record<string, string>> = { parameters: "parameter", requestBodies: "request body", responses: "response" };
-
-/** What to call a part that several operations can refer to. */
-function shared({ pointer }: Located): Omit<Place, "path"> | undefined {
-  const [root, type, name, ...rest] = pointer;
-  const kind = root === "components" && rest.length === 0 && name !== undefined ? SHARED[String(type)] : undefined;
-  return kind === undefined ? undefined : { what: `the shared ${kind} "${name}"`, subject: `${kind} ${name}`, group: `${kind} ${name}` };
-}
-
-/** The members of an `allOf` and such: by where they refer to, the others by their place among those. */
-function parts(owner: Located, key: string): Map<string, Located> {
-  const list = get(owner.node, key);
-  let others = 0;
-  return new Map(list?.kind === "array" ? list.items.map((node, i) => [refOf(node) ?? `#${others++}`, child(owner, [key, i], node)]) : []);
-}
-
-function textAt({ graph, besideRef }: Version, from: Located, key: string): Located | undefined {
-  let at = from;
-  for (let i = 0; i < MOST_REFS; i++) {
-    const ref = refOf(at.node);
-    const found = step(at, key);
-    if (found !== undefined && isString(found.node) && (ref === undefined || besideRef)) return found;
-    const target = ref === undefined ? undefined : graph.resolve(at.doc, ref, at.node);
-    if (target === undefined) return undefined;
-    at = target;
+  /** What tells a member from the others, from the most exact way to its place among those that are left. */
+  private signature({ node }: Located): readonly string[] {
+    let known = this.signatures.get(node);
+    if (known === undefined) {
+      const ref = refOf(node);
+      const properties = get(node, "properties");
+      const fields = isObject(properties) ? properties.entries.map((e) => [e.key, get(e.value, "const") ?? get(e.value, "enum")] as const).map(([name, value]) => [name, value === undefined ? null : toValue(value)]) : [];
+      this.spend(fields.length);
+      const base = [ref === undefined ? null : ref.slice(ref.lastIndexOf("/") + 1), getString(node, "title") ?? null, fields];
+      const type = get(node, "type");
+      const exact = [...base, type === undefined ? null : toValue(type), getString(node, "description") ?? null];
+      this.signatures.set(node, (known = [JSON.stringify(exact), JSON.stringify(base), ""]));
+    }
+    return known;
   }
-  return undefined;
 }
 
-const valueOf = (l: Located | undefined) => (l !== undefined && isString(l.node) ? l.node.value : "");
-const whole = (l: Located | undefined) => {
-  const value = valueOf(l);
-  return value.length > MOST_TEXT ? `${value.slice(0, MOST_TEXT).toWellFormed()}…` : value;
-};
+const WAYS = 3;
+
+const SHARED: Readonly<Record<string, string>> = { schemas: "schema", parameters: "shared parameter", requestBodies: "shared request body", responses: "shared response", headers: "shared header" };
+
+/** What to call a part that others refer to. */
+function nameOf({ doc, pointer }: Located, isSchema = true): Named | undefined {
+  const [root, type] = pointer;
+  const last = pointer.at(-1);
+  if (root === "components" && pointer.length === 3) {
+    const kind = SHARED[String(type)];
+    if (kind !== undefined) return { what: `${kind === "schema" ? "" : "the "}${kind} "${last}"`, subject: `${kind.replace("shared ", "")} ${last}`, group: `${kind.replace("shared ", "")} ${last}` };
+  }
+  if (!isSchema) return undefined;
+  const name = last ?? doc.uri.slice(doc.uri.lastIndexOf("/") + 1);
+  return { what: `"${name}"`, subject: `schema ${name}`, group: `schema ${name}` };
+}
 
 /** The part of long texts in which they differ. */
 function excerpts(was: string, is: string): [string, string] {
@@ -198,4 +281,4 @@ function excerpts(was: string, is: string): [string, string] {
   return [cut(was), cut(is)];
 }
 
-const readable = (path: readonly string[]) => path.reduce((out, s) => (s === "[]" ? `${out}[]` : out === "" ? s : `${out}.${s}`), "");
+const readable = (path: readonly string[]) => path.reduce((out, s) => (s.startsWith("[") ? `${out}${s}` : s.startsWith("(") ? `${out}${out === "" ? "" : " "}${s}` : out === "" ? s : `${out}.${s}`), "");
