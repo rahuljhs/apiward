@@ -84,9 +84,36 @@ interface State {
    * invalid is so without them. What turns valid into invalid, such as `not`, has to look at it.
    */
   readonly guesses: { count: number };
+  readonly work: Work;
   /** The `allOf` that is being looked at, and those around it. */
   whole?: Whole | undefined;
 }
+
+/**
+ * What references led to, in one validation. Schemas that refer to the next one twice would double the work at each
+ * level, so that a small file could keep Apiward busy for hours. Results are only kept once there are many.
+ */
+interface Work {
+  refs: number;
+  readonly known: Map<Validator, Map<Node, Result>>;
+}
+
+interface Result {
+  readonly ok: boolean;
+  readonly guesses: number;
+  readonly ann: Ann | null;
+  /** Null if nobody asked for them. */
+  readonly errs: readonly SchemaError[] | null;
+  /** What else it depends on. */
+  readonly path: string;
+  readonly dyn: readonly Resource[];
+  readonly whole: readonly Obj[];
+}
+
+/** So many references are followed before results are kept. */
+const KEEP_AFTER = 5_000;
+/** After so many, a result also counts for other surroundings. Only schemas that are made to be slow get here with one. */
+const REUSE_AFTER = 100_000;
 
 interface Whole {
   readonly inst: Node;
@@ -274,7 +301,45 @@ export function compileSchema(schema: unknown, options: CompileOptions): Compile
   };
 }
 
-function dedupe(errs: SchemaError[]): SchemaError[] {
+const same = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** Validates with what a reference leads to, or takes the result from before. */
+function visit(target: Validator, inst: Node, st: State, ann: Ann | null): boolean {
+  const { work } = st;
+  if (++work.refs <= KEEP_AFTER) return target(inst, st, ann);
+  let results = work.known.get(target);
+  if (results === undefined) work.known.set(target, (results = new Map()));
+  const before = results.get(inst);
+  const path = st.path.join("\u0000");
+  const whole: Obj[] = [];
+  for (let w = st.whole; w !== undefined && w.inst === inst; w = w.up) whole.push(w.schema);
+  let result = before;
+  if (
+    result === undefined ||
+    (result.ok ? ann !== null && result.ann === null : st.errs !== null && (result.errs === null || result.path !== path)) ||
+    (work.refs <= REUSE_AFTER && !(same(result.dyn, st.dyn) && same(result.whole, whole)))
+  ) {
+    const outer = st.errs;
+    const errs: SchemaError[] | null = outer === null ? null : [];
+    const own = ann !== null || (before?.ann ?? null) !== null ? newAnn() : null;
+    const dyn = st.dyn.slice();
+    const guesses = st.guesses.count;
+    st.errs = errs;
+    let ok: boolean;
+    try {
+      ok = target(inst, st, own);
+    } finally {
+      st.errs = outer;
+    }
+    result = { ok, guesses: st.guesses.count - guesses, ann: own, errs: errs && dedupe(errs), path, dyn, whole };
+    results.set(inst, result);
+  } else st.guesses.count += result.guesses;
+  if (ann !== null && result.ann !== null) mergeAnn(ann, result.ann);
+  if (st.errs !== null && result.errs !== null) for (const e of result.errs) st.errs.push(e);
+  return result.ok;
+}
+
+function dedupe(errs: readonly SchemaError[]): SchemaError[] {
   const seen = new Set<string>();
   const out: SchemaError[] = [];
   for (const e of errs) {
@@ -301,7 +366,7 @@ class Compiler {
   }
 
   state(errs: SchemaError[] | null, opts: ValidateOptions | undefined): State {
-    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0, guesses: { count: 0 } };
+    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0, guesses: { count: 0 }, work: { refs: 0, known: new Map() } };
   }
 
   addRoot(schema: unknown): Validator {
@@ -569,7 +634,7 @@ class Compiler {
         return fail(st, inst, loc, "$ref", "schema references are nested too deeply (possible infinite loop)");
       }
       try {
-        return target(inst, st, ann);
+        return visit(target, inst, st, ann);
       } finally {
         st.depth--;
       }
@@ -606,7 +671,7 @@ class Compiler {
         return fail(st, inst, loc, "$dynamicRef", "schema references are nested too deeply (possible infinite loop)");
       }
       try {
-        return this.compile(schema, info)(inst, st, ann);
+        return visit(this.compile(schema, info), inst, st, ann);
       } finally {
         st.depth--;
       }
@@ -1226,7 +1291,7 @@ function fail(st: State, inst: Node, loc: string, keyword: string, message: stri
 }
 
 function quietState(st: State): State {
-  return st.errs === null ? st : { errs: null, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, whole: st.whole };
+  return st.errs === null ? st : { errs: null, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, work: st.work, whole: st.whole };
 }
 
 /**
@@ -1239,7 +1304,7 @@ function reportBest(st: State, inst: Node, subs: readonly Validator[], loc: stri
   const depth = st.path.length;
   const branches = subs.map((v) => {
     const errs: SchemaError[] = [];
-    v(inst, { errs, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, whole: st.whole }, null);
+    v(inst, { errs, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, work: st.work, whole: st.whole }, null);
     const shallow = errs.length > 0 && errs.every((e) => e.instancePointer.length === depth);
     const shallowType = shallow && errs.every((e) => e.keyword === "type" || e.keyword === "false");
     // A Reference-object branch ({ required: ["$ref"] }) is irrelevant for an instance without $ref.

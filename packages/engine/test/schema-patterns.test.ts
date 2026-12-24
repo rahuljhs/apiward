@@ -50,3 +50,20 @@ describe("patterns that aren't regular expressions", () => {
     }
   });
 });
+
+describe("many references", () => {
+  it("give the same errors, at their own places, as few do", () => {
+    const $defs = {
+      Item: { type: "object", required: ["id"], properties: { id: { $ref: "#/$defs/Id" }, tags: { type: "array", items: { $ref: "#/$defs/Id" } } }, allOf: [{ $ref: "#/$defs/Named" }], unevaluatedProperties: false },
+      Named: { properties: { name: { $ref: "#/$defs/Id" } } },
+      Id: { anyOf: [{ type: "string", minLength: 2 }, { type: "integer" }] },
+    };
+    const compiled = compileSchema({ type: "array", items: { $ref: "#/$defs/Item" }, $defs }, { dialect: "2020-12", baseUri: "mem:///s" });
+    const item = (i: number) => (i % 7 === 0 ? { id: "a", name: true, more: 1 } : i % 5 === 0 ? { tags: ["ab", null] } : { id: i, name: "ab", tags: ["cd", 1] });
+    const all = Array.from({ length: 6000 }, (_, i) => item(i));
+    const text = (e: { instancePointer: readonly (string | number)[]; message: string }) => `${e.instancePointer.join("/")} ${e.message}`;
+    const alone = all.flatMap((v, i) => compiled.validate(fromValue([v])).map((e) => text({ ...e, instancePointer: [i, ...e.instancePointer.slice(1)] })));
+    assert.ok(alone.length > 1000);
+    assert.deepEqual(compiled.validate(fromValue(all)).map(text), alone);
+  });
+});

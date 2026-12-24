@@ -460,6 +460,33 @@ describe("text made to be slow", () => {
     assert.ok(ms - without.ms < 1000, `${(ms - without.ms).toFixed(0)} ms more than without the pack`);
   });
 
+  it("schemas that refer to the next one twice", () => {
+    const N = 60;
+    type Level = (next: object, i: number) => object;
+    const chain = (level: Level, end: object) => ({ $ref: "#/$defs/A0", $defs: Object.fromEntries([...Array.from({ length: N }, (_, i) => [`A${i}`, level({ $ref: `#/$defs/A${i + 1}` }, i)]), [`A${N}`, end]]) });
+    const text = { type: "string" };
+    const bad = { type: "string", pattern: "(" };
+    const cases: [string, Level, object, unknown, boolean][] = [
+      ["allOf", (n) => ({ allOf: [n, n] }), text, "x", true],
+      ["allOf, wrong", (n) => ({ allOf: [n, n] }), text, 1, false],
+      ["allOf with other surroundings", (n, i) => ({ allOf: [{ allOf: [n], title: `a${i}` }, { allOf: [n], title: `b${i}` }] }), text, "x", true],
+      ["anyOf, wrong", (n) => ({ anyOf: [n, n] }), text, 1, false],
+      ["anyOf with a guess", (n) => ({ anyOf: [n, n] }), bad, "x", true],
+      ["oneOf", (n) => ({ oneOf: [n, n] }), text, "x", false],
+      ["not", (n) => ({ not: { anyOf: [n, n] } }), text, "x", true],
+      ["if with a guess", (n) => ({ if: { pattern: "(" }, then: n, else: n }), text, "x", true],
+      ["if with a guess, wrong", (n) => ({ if: { properties: { a: bad } }, then: n, else: n }), text, 1, false],
+      ["properties that are evaluated", (n) => ({ allOf: [n, n], unevaluatedProperties: false }), { properties: { a: {} } }, { a: 1 }, true],
+    ];
+    for (const [what, level, end, value, valid] of cases) {
+      const compiled = compileSchema(chain(level, end), { dialect: "2020-12", baseUri: "mem:///s", skipBadPatterns: true });
+      const errors = quick(what, () => compiled.validate(fromValue(value)));
+      assert.equal(errors.length === 0, valid, what);
+      assert.ok(errors.length < 5, `${what}: ${errors.length} errors`);
+      assert.equal(quick(what, () => compiled.isValid(fromValue(value))), valid, what);
+    }
+  });
+
   it("conditions inside each other, with a pattern that can't be read", () => {
     let schema: object = { required: ["b"] };
     for (let i = 0; i < 200; i++) schema = { if: { properties: { a: { pattern: "(" } } }, then: schema, else: false };
