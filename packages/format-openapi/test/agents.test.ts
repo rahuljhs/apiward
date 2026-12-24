@@ -192,3 +192,42 @@ describe("agents/body-refuses-unknown", () => {
     assert.equal((await found(RULE, { openapi: undefined, swagger: "2.0", paths: { "/a": { post: { parameters: [{ name: "b", in: "body", schema: FIELDS }], responses: {} } } } })).length, 1);
   });
 });
+
+describe("agents/argument-has-simple-name", () => {
+  const RULE = "argument-has-simple-name";
+  const names = async (api: object, files?: Record<string, object>) => (await found(RULE, api, files)).map((m) => /"(.*)" has other/.exec(m)?.[1]).sort();
+  const put = (schema: object, more: object = {}, type?: string) => ({ paths: { "/a": { put: { requestBody: json(schema, type), responses: {} } } }, ...more });
+  const query = (name: string, where = "query") => ({ name, in: where, schema: {} });
+
+  it("reports query and path parameters, but not headers and cookies", async () => {
+    const parameters = [query("filter[name]"), query("$top"), query("page_size"), query("Idempotency-Key", "header"), query("a-b", "cookie")];
+    const api = { paths: { "/a/{order-id}": { parameters: [query("order-id", "path")], get: { parameters, responses: {} }, put: { responses: {} } } } };
+    assert.deepEqual(await names(api), ["$top", "filter[name]", "order-id"]);
+    assert.deepEqual(await found(RULE, { paths: { "/a": { get: { parameters: [query("$top")], responses: {} } } } }), [`info /paths/~1a/get/parameters/0: "$top" has other characters than letters, digits and '_', and not every model can write such a name for an argument`]);
+  });
+  it("reports a shared parameter once", async () => {
+    const get = { parameters: [{ $ref: "#/components/parameters/Top" }], responses: {} };
+    assert.deepEqual(await names({ paths: { "/a": { get }, "/b": { get } }, components: { parameters: { Top: query("$top") } } }), ["$top"]);
+  });
+  it("reports fields of bodies, wherever they are in it", async () => {
+    const S = { properties: { "s-1": {}, self: { $ref: "#/components/schemas/S" } } };
+    const schema = { properties: { "a.b": {}, ok_1: { type: "array", items: { properties: { "c d": {} } } }, map: { additionalProperties: { properties: { "e-f": {} } } } }, allOf: [{ $ref: "#/components/schemas/S" }], oneOf: [{ properties: { "g:h": {} } }] };
+    assert.deepEqual(await names(put(schema, { components: { schemas: { S } } })), ["a.b", "c d", "e-f", "g:h", "s-1"]);
+    assert.deepEqual(await names(put({ properties: { "a.b": {} } }, {}, "multipart/form-data")), ["a.b"]);
+  });
+  it("leaves out fields that are only in answers, answers, and what it can't read", async () => {
+    assert.deepEqual(await names(put({ properties: { "a.b": { readOnly: true }, "c.d": { $ref: "#/components/schemas/Id" } } }, { components: { schemas: { Id: { readOnly: true } } } })), []);
+    assert.deepEqual(await names({ paths: { "/a": { get: { responses: { 200: { description: "", ...json({ properties: { "a.b": {} } }) } } } } } }), []);
+    assert.deepEqual(await names(put({ $ref: "https://example.com/a.json" })), []);
+  });
+  it("ignores what is next to a reference before OpenAPI 3.1", async () => {
+    const api = put({ $ref: "#/components/schemas/S", properties: { "a.b": {} } }, { components: { schemas: { S: FIELDS } } });
+    assert.deepEqual(await names(api), ["a.b"]);
+    assert.deepEqual(await names({ ...api, openapi: "3.0.3" }), []);
+  });
+  it("reads Swagger 2.0", async () => {
+    const parameters = [{ name: "a-b", in: "formData", type: "string" }];
+    const body = [{ name: "the-body", in: "body", schema: { properties: { "c-d": {} } } }];
+    assert.deepEqual(await names({ openapi: undefined, swagger: "2.0", paths: { "/a": { post: { parameters, responses: {} }, put: { parameters: body, responses: {} } } } }), ["a-b", "c-d"]);
+  });
+});

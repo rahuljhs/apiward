@@ -383,7 +383,55 @@ const bodyRefusesUnknown = rule(
   },
 );
 
-const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, bodyRefusesUnknown];
+const argumentHasSimpleName = rule(
+  "argument-has-simple-name",
+  "naming",
+  "info",
+  "The names of parameters and body fields become the names of a tool's arguments. Some models can't write one such as `filter[name]` or `order.key`, and then every call of the tool fails.",
+  "In a new API, use only letters, digits and '_', such as `filter_name`. A new name for an existing query parameter or field breaks clients, so turn this rule off there.",
+  (api) => {
+    const tell = (p: Place, name: string) => {
+      if (name !== "" && !/^[A-Za-z0-9_]+$/.test(name)) report(api, p, `"${name}" has other characters than letters, digits and '_', and not every model can write such a name for an argument`);
+    };
+    const isNew = unseen();
+    const isAnswer = asker(api, ({ node }) => isTrue(get(node, "readOnly")));
+    const isRef = (p: Place) => isString(get(p.node, "$ref"));
+    const bodiesOf = bodyFinder(api, true);
+    const lists = new Set<Schemas>();
+    for (const o of api.operations) {
+      // Not headers: `Idempotency-Key` is right for one
+      for (const owner of [o, o.item].filter(isNew)) for (const p of list(owner, "parameters")) {
+        const at = follow(api.ctx, p);
+        if (/^(?:query|path|formData)$/.test(text(get(at.node, "in")) ?? "") && isNew(at)) tell(at, text(get(at.node, "name")) ?? "");
+      }
+      lists.add(bodiesOf(o) ?? NONE);
+    }
+    for (const schemas of lists) {
+      const open = [...schemas];
+      for (let p = open.pop(); p !== undefined; p = open.pop()) {
+        if (!isNew(p)) continue;
+        if (isRef(p)) {
+          const target = follow(api.ctx, p);
+          if (!isLost(target)) open.push(target);
+          if (api.family === "2.0" || api.family === "3.0") continue; // nothing next to it counts
+        }
+        for (const e of entries(get(p.node, "properties"))) {
+          const field: Place = { doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value };
+          if (isAnswer(field) === true) continue; // only in answers
+          tell(field, e.key);
+          open.push(field);
+        }
+        for (const key of ["allOf", "anyOf", "oneOf", "prefixItems"]) for (const part of list(p, key)) open.push(part);
+        for (const key of ["items", "additionalProperties"]) {
+          const inner = child(p, key);
+          if (inner !== undefined && isObject(inner.node)) open.push(inner);
+        }
+      }
+    }
+  },
+);
+
+const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, bodyRefusesUnknown, argumentHasSimpleName];
 const rulesOf = (family: Family): readonly Rule[] => ALL.map((make) => make(family));
 const RULES: Record<Family, readonly Rule[]> = { "2.0": rulesOf("2.0"), "3.0": rulesOf("3.0"), "3.1": rulesOf("3.1"), "3.2": rulesOf("3.2") };
 

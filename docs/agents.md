@@ -1,6 +1,6 @@
 # APIs that AI agents use
 
-Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules (one is an error, one a warning, and three are suggestions):
+Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules (one is an error, one a warning, and four are suggestions):
 
 ```yaml
 # .apiward.yaml
@@ -28,13 +28,15 @@ The other rules are opinions about what an agent needs. To change one, or turn i
 
 When an answer gets lost, an agent sends the request again. Without a key by which the API recognizes the second request, that makes two orders or two payments. So a `POST` that answers with `201` needs a required key: a header or query parameter such as `Idempotency-Key` or `Repeatability-Request-ID`, or a field in the body such as `idempotencyKey` or `clientToken`. A key that can be left out is reported too, because an agent does leave it out.
 
+`Idempotency-Key` is the usual name for the header, but some models can't write a `-` in the name of an argument. Whatever makes the tools has to choose a simpler name there, such as `idempotency_key`, or send the header itself.
+
 A `POST` that only searches or calculates answers with `200`, and isn't reported. If a second request does no harm, [waive](configuration.md) the issue.
 
 The [mock server](mock.md#test-retries) can leave requests without an answer, to test what an agent does then.
 
 ## `agents/error-has-code`
 
-An agent decides by the error what to do next: correct the request, wait, or ask. An error (`4xx`, `5xx` or `default`) with a JSON body needs a `code` or a `type`, by itself or inside `error` or `errors`. An `error` with fixed values, or next to an `error_description` as in OAuth 2.0, counts too. A `type` that is always `about:blank` says nothing. Errors without a described JSON body aren't reported.
+An agent decides by the error what to do next: correct the request, wait, or ask. An error (`4xx`, `5xx` or `default`) with a JSON body needs a `code` or a `type`, by itself or inside `error` or `errors`. An `error` with fixed values, or next to an `error_description` as in OAuth 2.0, counts too. A `type` that is always `about:blank` says nothing. Errors without a described JSON body aren't reported. A schema that several errors share is reported once, at the schema.
 
 ## `agents/list-has-limit`
 
@@ -45,3 +47,9 @@ All that an operation answers goes into the context of the agent, and a long lis
 Agents sometimes make up a field, or misspell one. If the API ignores it, the agent never learns that a part of its request was lost. A JSON request body with described fields needs `additionalProperties: false`, or `unevaluatedProperties: false` from OpenAPI 3.1 on. Before 3.1, a body with `allOf` isn't reported, because `additionalProperties: false` would refuse the fields of its parts. Only the body itself is checked, not the objects in it. A schema under `additionalProperties` is fine, as other fields are then what the body is for.
 
 If the API ignored unknown fields before, refusing them breaks clients that send some, and `apiward diff` says so.
+
+## `agents/argument-has-simple-name`
+
+The names of query and path parameters, form fields and fields in the request body become the names of a tool's arguments. Not every model can write every name: with some, each call of a tool with an argument such as `order.key` fails. This rule reports names with other characters than letters, digits and `_`, such as `filter[name]`, `$top` or `order-key`, also in objects inside the body.
+
+Headers aren't reported, and neither are fields that are `readOnly`. Many APIs can't rename a parameter any more. There, turn the rule off, and let whatever makes the tools choose simpler names.

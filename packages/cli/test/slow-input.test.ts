@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseRange } from "../../engine/src/project/semver.ts";
-import { check, closest, compileSchema, diffApis, fromValue, isClearTypo, MemoryHost, parseJson } from "@apiward/engine";
+import { builtInIds, unusedRules, check, closest, compileSchema, diffApis, fromValue, isClearTypo, MemoryHost, parseJson } from "@apiward/engine";
 import { findPrefixes, openapiPack, upgradeOpenApi } from "@apiward/format-openapi";
 import { endlessCircles } from "../../format-openapi/src/kong/circular.ts";
 import { normalizeTemplate } from "../../format-openapi/src/diff/catalog.ts";
@@ -477,6 +477,31 @@ describe("text made to be slow", () => {
       const more = (await time(["agents"])) - without;
       assert.ok(more < 1000, `${more.toFixed(0)} ms more than without the pack (${without.toFixed(0)} ms)`);
     }
+  });
+
+  it("a body with very many fields, inside each other and next to each other, for apiward:agents", async () => {
+    const many = 10_000;
+    const schemas = Object.fromEntries(Array.from({ length: many }, (_, i) => [`S${i}`, { properties: { "a-b": { $ref: `#/components/schemas/S${(i + 1) % many}` }, c: { $ref: `#/components/schemas/S${(i * 7) % many}` } } }]));
+    const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { put: { requestBody: { content: { "application/json": { schema: { $ref: "#/components/schemas/S0" } } } }, responses: {} } } }, components: { schemas } };
+    const time = async (optional: string[]) => {
+      const start = performance.now();
+      const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": JSON.stringify(api) }), packs, optional });
+      return { ms: performance.now() - start, found: issues.filter((i) => i.ruleId === "agents/argument-has-simple-name").length };
+    };
+    const without = await time([]);
+    const all = await time(["agents"]);
+    assert.equal(all.found, many);
+    assert.ok(all.ms - without.ms < 1500, `${(all.ms - without.ms).toFixed(0)} ms more than without the pack (${without.ms.toFixed(0)} ms)`);
+  });
+
+  it("a config with very many rules that don't exist", () => {
+    const builtIn = builtInIds(packs, ["3.1.0"]);
+    const settings = new Map(Array.from({ length: 100_000 }, (_, i) => [`apiward/${"a".repeat(i % 50)}${i}`, "warn" as const]));
+    const start = performance.now();
+    const found = unusedRules(settings, { builtIn, own: new Set(), extended: new Set(), where: "rules" });
+    assert.equal(found.length, 21);
+    assert.match(found.at(-1)?.note ?? "", /99980 more entries do nothing/);
+    assert.ok(performance.now() - start < 1000);
   });
 
   it("schemas that share very large parts, for apiward:agents", async () => {
