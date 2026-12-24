@@ -97,6 +97,19 @@ describe("apiward:agents", () => {
     assert.deepEqual(await names({ webhooks: { new: { post: op("c.d") } }, paths: { "/a": { get: { ...op("fine"), callbacks } } } }), []);
   });
 
+  it("follows references to operations in other files", async () => {
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ ...three("3.1.0", {}), paths: { "/a": { get: { $ref: "get.json" } } } }), "mem:///get.json": JSON.stringify(op("a.b")) });
+    const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], optional: ["agents"] });
+    assert.deepEqual(issues.filter((i) => i.ruleId.startsWith("agents/")).map((i) => `${i.location.uri}#${i.location.pointer}`), ["mem:///get.json#/operationId"]);
+  });
+
+  it("knows additionalOperations only in OpenAPI 3.2", async () => {
+    for (const [version, n] of [["3.1.0", 0], ["3.2.0", 1]] as const) {
+      const api = { ...three(version, {}), paths: { "/a": { additionalOperations: { COPY: op("a.b") } } } };
+      assert.equal((await found(api, /^agents\//, { optional: ["agents"] })).length, n, version);
+    }
+  });
+
   it("looks at what paths lead to, in any order", async () => {
     const parts = { components: { pathItems: { New: { post: op("thing.created") } } }, webhooks: { new: { $ref: "#/components/pathItems/New" } } };
     const paths = { "/new": { $ref: "#/components/pathItems/New" }, "/again": { $ref: "#/components/pathItems/New" } };

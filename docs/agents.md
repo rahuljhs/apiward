@@ -18,4 +18,4 @@ To give an agent Apiward's own checks as tools, see [AI agents](mcp.md).
 
 ## `agents/operation-id-is-tool-name`
 
-Common limits for the name of a tool are 1 to 64 letters, digits, `_` and `-`. An `operationId` such as `things.add one/now` is valid in OpenAPI, and can't be such a name. Webhooks and callbacks aren't checked, as an agent doesn't call them.
+Common limits for the name of a tool are 1 to 64 letters, digits, `_` and `-`. An `operationId` such as `things.add one/now` is valid in OpenAPI, and can't be such a name. Only the operations that `paths` leads to are checked. Webhooks and callbacks aren't, as an agent doesn't call them, and neither are path items under `components` that no path refers to.

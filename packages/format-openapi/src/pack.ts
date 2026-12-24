@@ -51,7 +51,7 @@ export const openapiPack: FormatPack = {
   },
   compliance: (version) => complianceRules(family(version)),
   recommended: (version) => recommendedRules(family(version)),
-  optional: { kong: (version) => kongRules(family(version)), agents: () => agentRules },
+  optional: { kong: (version) => kongRules(family(version)), agents: (version) => agentRules(family(version)) },
   diff: openapiChangeCatalog,
   resolveName,
 };

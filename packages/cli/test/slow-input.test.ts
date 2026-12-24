@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseRange } from "../../engine/src/project/semver.ts";
-import { check, closest, diffApis, isClearTypo, MemoryHost, parseJson } from "@apiward/engine";
+import { check, closest, compileSchema, diffApis, fromValue, isClearTypo, MemoryHost, parseJson } from "@apiward/engine";
 import { findPrefixes, openapiPack, upgradeOpenApi } from "@apiward/format-openapi";
 import { endlessCircles } from "../../format-openapi/src/kong/circular.ts";
 import { normalizeTemplate } from "../../format-openapi/src/diff/catalog.ts";
@@ -442,5 +442,29 @@ describe("text made to be slow", () => {
     const path = `/v${"1".repeat(MB)}!`;
     assert.equal(quick("same", () => sameOperation([{ method: "GET", path }], "GET /v2/a")), undefined);
     assert.equal(quick("names", () => namesOf([path, `${path}a`])).length, 2);
+  });
+
+  it("thousands of paths that share a path item with thousands of operations, for apiward:agents", async () => {
+    const many = 5000;
+    const each = (make: (i: number) => [string, object]) => Object.fromEntries(Array.from({ length: many }, (_, i) => make(i)));
+    const api = { openapi: "3.2.0", info: { title: "A", version: "1" }, paths: each((i) => [`/p${i}`, { $ref: "#/components/pathItems/x" }]), components: { pathItems: { x: { additionalOperations: each((i) => [`M${i}`, { operationId: `a.${i}`, responses: {} }]) } } } };
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api) });
+    const time = async (optional: string[]) => {
+      const start = performance.now();
+      const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, optional });
+      return { ms: performance.now() - start, found: issues.filter((i) => i.ruleId.startsWith("agents/")).length };
+    };
+    const without = await time([]);
+    const { ms, found } = await time(["agents"]);
+    assert.ok(found > 0);
+    assert.ok(ms - without.ms < 1000, `${(ms - without.ms).toFixed(0)} ms more than without the pack`);
+  });
+
+  it("conditions inside each other, with a pattern that can't be read", () => {
+    let schema: object = { required: ["b"] };
+    for (let i = 0; i < 200; i++) schema = { if: { properties: { a: { pattern: "(" } } }, then: schema, else: false };
+    const compiled = compileSchema(schema, { dialect: "2020-12", baseUri: "mem:///s", skipBadPatterns: true });
+    assert.equal(quick("invalid", () => compiled.validate(fromValue({ a: "x" }))).length > 0, true);
+    assert.equal(quick("valid", () => compiled.validate(fromValue({ a: "x", b: 1 }))).length, 0);
   });
 });
