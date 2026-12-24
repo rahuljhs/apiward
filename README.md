@@ -1,8 +1,11 @@
 # Apiward
 
-**Guards your API contracts.** Apiward is an open-source API contract validator for API developers and reviewers. It tells you whether a contract is spec-compliant, *what it is missing*, and whether a change breaks consumers. It also mocks the API before it exists, and shows it as [documentation in your own pages](docs/embed.md). It runs on the command line, in CI and in the browser, with the same results.
+**Catches API changes that break your clients, before you merge them.** Apiward checks OpenAPI and GraphQL descriptions on every pull request: what a change would break, what is wrong or missing, and whether your team's own rules are kept.
 
-**OpenAPI first, not OpenAPI only.** The engine is format-neutral; OpenAPI and GraphQL work today, and AsyncAPI is planned ([ADR 0007](docs/adr/0007-format-packs.md)).
+- **The same answer every time.** Fixed rules decide, not an AI model: the same files, config and version give the same result on your machine, in CI and in the browser.
+- **CI fails until someone decides.** A breaking change is fixed, or accepted with a written reason, and an owner and expiry date if you want. Old problems go in a baseline, so only new ones fail.
+- **It says what to do.** Each issue names its line, why it matters and the rule behind it. Each breaking change comes with a way to avoid it.
+- **Free and private.** Open source with no runtime dependencies. No account, and your files stay on your machine.
 
 **[Try it in your browser →](https://rahuljhs.github.io/apiward/)** Drop a spec or a whole repo folder, paste one, or open one by URL. It runs entirely on the page; nothing is uploaded.
 
@@ -14,14 +17,21 @@
 *What would break your clients? [Open this example](https://rahuljhs.github.io/apiward/?sample=changes).*
 
 ```bash
-npx apiward check openapi.yaml    # what is wrong, and what is missing
+npx apiward diff old.yaml new.yaml   # what would break your clients
+npx apiward check openapi.yaml       # what is wrong, and what is missing
 ```
+
+On GitHub, [the Action](action/README.md) does both and [comments on the pull request](https://github.com/rahuljhs/apiward-demo/pull/1). For [other CI systems](docs/ci.md), it is two commands.
+
+**Do you write APIs with an AI agent?** Give it the same checks that CI will run, so that it can correct its work first: `claude mcp add apiward -- npx -y apiward mcp`, or [set up another client](docs/mcp.md).
 
 **New here? Follow [Getting started](docs/getting-started.md).**
 
 > **Status: 0.43.** Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2 compliance, `apiward:recommended`, custom rules, rule packs, baselines, waivers and breaking-change detection work today, for OpenAPI and GraphQL SDL. Mocks and documentation are for Swagger 2.0 and OpenAPI. Node 24 or later; TypeScript custom rules need Node 26. See [ROADMAP.md](ROADMAP.md).
 
 ## Why another validator?
+
+**OpenAPI first, not OpenAPI only.** The engine is format-neutral; OpenAPI and GraphQL work today, and AsyncAPI is planned ([ADR 0007](docs/adr/0007-format-packs.md)).
 
 Every feature below exists *somewhere*, but spread across separate tools: Spectral or vacuum for linting, oasdiff for breaking changes, separate baseline and waiver tools, and a different set again for GraphQL. Optic, the tool that combined linting and breaking changes, was archived in January 2026. buf shows what one integrated tool looks like for protobuf; **Apiward aims to be that for OpenAPI, then for other API formats.** See the [landscape review](docs/landscape.md).
 
@@ -57,8 +67,6 @@ npx apiward explain oas3.1/path-params-declared   # why a rule exists
 npx apiward rules test                    # run your custom rules' tests
 npx apiward import spectral               # coming from Spectral? convert your .spectral.yaml
 ```
-
-On GitHub, the [Apiward Action](action/README.md) runs both checks on pull requests and reports them in one comment. See it on an [example pull request](https://github.com/rahuljhs/apiward-demo/pull/1).
 
 ```yaml
 # .apiward.yaml
