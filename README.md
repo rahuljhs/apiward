@@ -50,18 +50,12 @@ Every feature below exists *somewhere*, but spread across separate tools: Spectr
 
 | Gap today | Apiward |
 |---|---|
-| Lint and breaking changes are separate tools with separate configs | **One engine, one config**: compliance, custom rules, breaking changes, baselines, waivers |
+| Linting, breaking changes, mocks and documentation are separate tools, and each reads a contract its own way | **One engine, one config** for all of them, down to [documentation for your own pages](docs/embed.md) |
 | Each API format needs its own toolchain | **Format packs**: the same rules, baselines, waivers and reports for OpenAPI and GraphQL; more planned |
-| "Line 42: invalid" | Every issue explains **why it matters** and cites the **spec section** or rule doc |
 | Split files linted standalone give false errors | **APIs are the unit**, not files: validation starts at each entry point and follows `$ref`s |
-| Legacy APIs drown in violations | **Baselines**: CI fails only on *new* violations |
-| `# disable` comments live forever | **Waivers** with reason, owner and expiry |
-| Local and CI results drift | **One config, pinned engine and rule versions**, so dev and CI give identical results |
-| Mocks have their own idea of what is valid | **The same engine**: the mock refuses what the contract does, and says why |
-| Documentation, mocks and checks read a contract differently | **The same engine**: [documentation for your own pages](docs/embed.md), with a mock to try each operation |
+| Legacy APIs drown in violations, and `# disable` comments live forever | **Baselines**, so CI fails only on *new* violations, and **waivers** with reason, owner and expiry |
 | Breaking changes found in production | **Version-aware breaking-change diff** (`v1 → v2` may break; `v2 → v2` may not) |
 | Slow on large specs | **Performance budget**: GitHub's 380k-line spec in < 3 s, < 1 GB |
-| Deep dependency trees | **Zero runtime dependencies** |
 
 ## Using it
 
