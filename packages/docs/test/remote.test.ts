@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { reading } from "@apiward/format-openapi/reading";
-import { addressOf, withRemote } from "../src/remote.ts";
+import { refusalOf, withRemote } from "../src/remote.ts";
 import { openSession, type MockAsk, type MockSend } from "../src/session.ts";
 
 const real = globalThis.fetch;
 afterEach(() => void (globalThis.fetch = real));
 
 /** What one operation sends, and what the reader gets to see. */
-async function sending(doc: object, { mock = false, headers = {}, answer = () => new Response("ok"), edit = (s: MockSend) => s }: { mock?: boolean; headers?: Record<string, string>; answer?: (init: RequestInit) => Response | Promise<Response>; edit?: (s: MockSend) => MockSend } = {}) {
+async function sending(doc: object, { mock = false, patience, headers = {}, answer = () => new Response("ok"), edit = (s: MockSend) => s }: { mock?: boolean; patience?: number; headers?: Record<string, string>; answer?: (init: RequestInit) => Response | Promise<Response>; edit?: (s: MockSend) => MockSend } = {}) {
   const graph = await reading.assemble("mem:///a.json", { readText: async () => JSON.stringify(doc) });
   const session = openSession([{ id: "a", pack: reading, graph }], (uri) => uri);
   assert.equal(session.apis[0]?.problem, undefined);
   const requests: { url: string; init: RequestInit & { headers: Record<string, string> } }[] = [];
   globalThis.fetch = (async (url: string, init: RequestInit) => (requests.push({ url, init: init as never }), answer(init))) as typeof fetch;
-  const remote = withRemote(session, (async () => ({})) as unknown as MockAsk, { base: "https://a.test/v1", mock, headers });
+  const remote = withRemote(session, (async () => ({})) as unknown as MockAsk, { base: "https://a.test/v1", mock, headers }, patience);
   const form = session.form("a", 0)!;
   const what = edit({ api: "a", operation: 0, fields: form.fields, ...(form.bodies[0] !== undefined ? { body: form.bodies[0] } : {}), prefer: mock ? { made: 1 } : {} });
   return { requests, remote, what, send: () => remote.ask({ send: what }) };
@@ -23,25 +23,34 @@ const doc = (path: string, method: string, operation: object, more: object = {})
 
 describe("requests to a server", () => {
   it("go to the API", () => {
-    for (const [base, target, url] of [
-      ["https://a.test/v1", "/pets?limit=3&at=../x", "https://a.test/v1/pets?limit=3&at=../x"],
-      ["https://a.test/v1/", "/pets/a..b", "https://a.test/v1/pets/a..b"],
-      ["https://a.test", "/", "https://a.test/"],
-      ["https://a.test", "//evil.test/x", "https://a.test//evil.test/x"],
-    ] as const) assert.equal(addressOf(base, target), url);
+    for (const [base, path, target] of [
+      ["https://a.test/v1", "/pets", "/pets?limit=3&at=../x"],
+      ["https://a.test/v1/", "/pets/{id}", "/pets/a..b"],
+      ["https://a.test/v1", "/pets/{id}", "/pets/a%2Fb"],
+      ["https://a.test/v1", "/pets/", "/pets/"],
+      ["https://a.test", "/", "/"],
+      ["https://a.test", "//evil.test/x", "//evil.test/x"],
+    ] as const) assert.equal(refusalOf(base, path, target), undefined, target);
   });
 
   it("can't be led out of it by a description", () => {
     for (const [base, target] of [
       ["https://a.test/m/evil/v1", "/../../../mocks/orders"],
       ["https://a.test/m/evil", "/%2e%2E/orders"],
+      ["https://a.test/m/evil", "/..%2f..%2Fmocks"],
+      ["https://a.test/m/evil", "/x%5c..%5Cmocks"],
       ["https://a.test/m/evil", "\\..\\..\\mocks"],
       ["https://a.test/m/evil", "x"],
       ["https://a.test/v1", "/pets/.."],
       ["https://a.test", ".evil.test/x"],
       ["https://a.test", "@evil.test/x"],
       ["https://a.test", ":81/x"],
-    ] as const) assert.throws(() => addressOf(base, target), /leave the API/, target);
+      ["https://a.test", ":x/"],
+    ] as const) assert.match(refusalOf(base, target, target) ?? "", /leave the API/, target);
+  });
+
+  it("aren't others because a value in the path is nothing", () => {
+    for (const [path, target] of [["/pets/{id}", "/pets/"], ["/pets/{id}/toys", "/pets//toys?a=1"], ["/pets/x{id}", "/pets/x"]] as const) assert.match(refusalOf("https://a.test", path, target) ?? "", /Fill in/, target);
   });
 
   it("don't follow a redirect", async () => {
@@ -50,9 +59,33 @@ describe("requests to a server", () => {
     assert.deepEqual([s.requests.length, s.requests[0]?.init.redirect], [1, "manual"]);
   });
 
+  it("show the redirect of a mock, which a browser hides", async () => {
+    const moved = { responses: { "200": { description: "OK" }, "302": { description: "Moved", headers: { Location: { schema: { type: "string" }, example: "/b" } } } } };
+    const s = await sending(doc("/a", "get", moved), { mock: true, edit: (w) => ({ ...w, prefer: { code: 302 } }), answer: () => Object.defineProperty(new Response(""), "type", { value: "opaqueredirect" }) });
+    const { sent } = await s.send();
+    assert.deepEqual([sent?.answer.status, sent?.answer.headers["location"], sent?.request.target], [302, "/b", "/a?__code=302"]);
+  });
+
+  it("have no body when the reader empties it", async () => {
+    for (const [method, type] of [["post", "application/octet-stream"], ["post", "multipart/form-data"], ["get", "application/json"]] as const) {
+      const s = await sending(doc("/a", method, { requestBody: { content: { [type]: {} } } }), { edit: (w) => ({ ...w, body: { type, value: "" } }) });
+      await s.send();
+      assert.deepEqual([s.requests[0]?.init.body, s.requests[0]?.init.headers["content-type"]], [undefined, undefined], type);
+      assert.equal((await s.remote.ask({ request: s.what })).request?.parts, undefined);
+    }
+  });
+
+  it("don't wait forever", async () => {
+    const s = await sending(doc("/a", "get", {}), { patience: 20, answer: ({ signal }) => new Promise((_, no) => signal!.addEventListener("abort", () => no(signal!.reason))) });
+    // The timer alone doesn't keep Node running
+    const alive = setTimeout(() => undefined, 5000);
+    await assert.rejects(s.send(), /within 0\.02 seconds/);
+    clearTimeout(alive);
+  });
+
   it("aren't sent without a value in the path, as they would be others", async () => {
     const pet = doc("/pets/{id}", "delete", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] });
-    for (const [value, why] of [["", /Fill in id/], ["..", /leave the API/], [".", /leave the API/]] as const) {
+    for (const [value, why] of [["", /Fill in \{id\}/], ["..", /leave the API/], [".", /leave the API/]] as const) {
       const s = await sending(pet, { edit: (w) => ({ ...w, fields: w.fields.map((f) => ({ ...f, value })) }) });
       await assert.rejects(s.send(), why);
       assert.equal(s.requests.length, 0);
