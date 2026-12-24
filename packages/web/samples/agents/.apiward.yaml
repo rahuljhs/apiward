@@ -1,0 +1,4 @@
+# The rules for APIs whose operations become the tools of AI agents
+extends: [apiward:recommended, apiward:agents]
+apis:
+  tasks: { entry: tasks.yaml }

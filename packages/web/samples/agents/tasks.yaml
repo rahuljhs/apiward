@@ -1,0 +1,60 @@
+openapi: 3.1.1
+info:
+  title: Tasks
+  version: 1.0.0
+  description: A list of tasks that an AI agent can use. Three things would stop it.
+  contact: { name: Tasks team, url: https://tasks.example.com/help }
+  license: { name: MIT, identifier: MIT }
+servers:
+  - url: https://tasks.example.com/v1
+security:
+  - token: []
+tags:
+  - { name: Tasks, description: What there is to do }
+paths:
+  /tasks:
+    get:
+      operationId: listTasks
+      tags: [Tasks]
+      summary: List the open tasks
+      responses:
+        "200":
+          description: The open tasks, with the newest first
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Task" } }
+        "401": { description: The token is missing or not valid }
+    post:
+      # A tool can't have this name: only letters, digits, "_" and "-"
+      operationId: tasks.add one/now
+      tags: [Tasks]
+      summary: Add a task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Task" }
+      responses:
+        "201": { description: The task was added }
+        "401": { description: The token is missing or not valid }
+components:
+  schemas:
+    Task:
+      type: object
+      description: Something to do
+      required: [title, code]
+      properties:
+        title: { type: string, description: What to do }
+        code:
+          type: string
+          description: Up to five digits, but not only zeros
+          # Go and Rust have no lookaheads. Instead: "not: { pattern: '^0+$' }"
+          pattern: '^(?!0+$)[0-9]{1,5}$'
+        room:
+          type: string
+          description: Where to do it, such as B12
+          # The ")" is missing
+          pattern: '^([A-Z][0-9]+$'
+      example: { title: Water the plants, code: "12", room: B12 }
+  securitySchemes:
+    token: { type: http, scheme: bearer }

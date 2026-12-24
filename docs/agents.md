@@ -7,6 +7,8 @@ Many tools turn an OpenAPI description into tools for an AI agent: each operatio
 extends: [apiward:recommended, apiward:agents]
 ```
 
+To see them at work, open the sample **Tasks** in the [playground](https://rahuljhs.github.io/apiward/).
+
 `apiward:recommended` already has two rules that matter here:
 
 - [`apiward/operation-id`](../packages/format-openapi/src/recommended/README.md#apiwardoperation-id): without an `operationId`, a tool gets a made-up name.
