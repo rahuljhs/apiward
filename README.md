@@ -1,5 +1,7 @@
 # Apiward
 
+[![CI](https://github.com/rahuljhs/apiward/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rahuljhs/apiward/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/apiward)](https://www.npmjs.com/package/apiward) [![License: Apache-2.0](https://img.shields.io/npm/l/apiward)](LICENSE)
+
 **Catches API changes that break your clients, before you merge them.** Apiward checks OpenAPI and GraphQL descriptions on every pull request: what a change would break, what is wrong or missing, and whether your team's own rules are kept.
 
 ## Quick start
@@ -39,8 +41,6 @@ Then check your own: `npx apiward check openapi.yaml` says what is wrong and wha
 On GitHub, [the Action](action/README.md) runs both checks and [comments on the pull request](https://github.com/rahuljhs/apiward-demo/pull/1). For [other CI systems](docs/ci.md), it is two commands.
 
 **Do you write APIs with an AI agent?** Give it the same checks that CI will run, so that it can correct its work first: `claude mcp add apiward -- npx -y apiward mcp`, or [set up another client](docs/mcp.md).
-
-> **Status: 0.43.** Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2 compliance, `apiward:recommended`, custom rules, rule packs, baselines, waivers and breaking-change detection work today, for OpenAPI and GraphQL SDL. Mocks and documentation are for Swagger 2.0 and OpenAPI. Node 24 or later; TypeScript custom rules need Node 26. See [ROADMAP.md](ROADMAP.md).
 
 ## Why another validator?
 
@@ -96,6 +96,10 @@ rules:
 ```
 
 Exit codes: `0` clean, `1` rule violations, `2` breaking changes, `3` tool or config error.
+
+## What works today
+
+**Status: 0.43.** Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2 compliance, `apiward:recommended`, custom rules, rule packs, baselines, waivers and breaking-change detection work today, for OpenAPI and GraphQL SDL. Mocks and documentation are for Swagger 2.0 and OpenAPI. Node 24 or later; TypeScript custom rules need Node 26. See [ROADMAP.md](ROADMAP.md).
 
 ## Documentation
 
