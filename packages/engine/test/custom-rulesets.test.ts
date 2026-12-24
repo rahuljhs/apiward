@@ -4,7 +4,6 @@
  * vendored rule is accounted for: translated, or why not.
  */
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
 import { check, HostError, type Host } from "../src/index.ts";
@@ -154,37 +153,5 @@ describe("custom rules: real Spectral rulesets", () => {
       assert.ok(ids.has(expected), `${expected} fires`);
     }
     assert.equal(res.issues.filter((i) => i.ruleId === "apiward/rule-crashed").length, 0);
-  });
-
-  const github = new URL("bench/specs/github.json", ROOT);
-  it("adds < 300 ms for 20+ Tier 1 rules on the GitHub spec", { skip: !existsSync(github) && "run npm run bench:fetch" }, async () => {
-    const { rules } = await loadTranslated();
-    const api = [{ id: "github", entry: github.href }];
-    const opts = { host: fileHost, packs: [openapiPack] };
-    await check(api, opts); // warm up (parse caches are per run, JIT is not)
-    const time = async (r: typeof rules) => {
-      const runs: number[] = [];
-      for (let i = 0; i < 3; i++) {
-        const t = performance.now();
-        const res = await check(api, { ...opts, rules: r });
-        runs.push(performance.now() - t);
-        if (r.length > 0) assert.equal(res.issues.filter((x) => x.ruleId === "apiward/rule-crashed").length, 0);
-      }
-      return runs.sort((a, b) => a - b)[1]!;
-    };
-    // The two "every property" Azure rules flag ~52k properties in this spec; their
-    // cost is per issue (reporting), measured separately below.
-    const FLOOD = new Set(["azure/property-description", "azure/property-names-convention"]);
-    const twenty = rules.filter((r) => !FLOOD.has(r.meta.id)).slice(0, 20);
-    const base = await time([]);
-    const withTwenty = await time(twenty);
-    const withAll = await time(rules);
-    const res = await check(api, { ...opts, rules });
-    const counts = new Map<string, number>();
-    for (const i of res.issues) if (!i.ruleId.startsWith("oas")) counts.set(i.ruleId, (counts.get(i.ruleId) ?? 0) + 1);
-    const total = [...counts.values()].reduce((a, b) => a + b, 0);
-    console.log(`github: base ${base.toFixed(0)} ms; 20 rules +${(withTwenty - base).toFixed(0)} ms; all ${rules.length} rules +${(withAll - base).toFixed(0)} ms for ${total} findings`);
-    console.log(`github findings: ${[...counts].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}=${v}`).join(", ")}`);
-    assert.ok(withTwenty - base < 300, `20 rules added ${withTwenty - base} ms`);
   });
 });

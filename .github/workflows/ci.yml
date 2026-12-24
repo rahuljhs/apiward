@@ -61,6 +61,7 @@ jobs:
       - run: npm ci
       - run: npm run bench:fetch
       - run: npm run bench
+      - run: npm run bench:rules -- --budget 100000
       - run: npm run bench:ui
 
   vscode:

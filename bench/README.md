@@ -14,6 +14,10 @@ npm run bench         # measure each spec in a fresh process; exit 1 if a budget
 
 Specs are pinned by commit and sha256 in [`specs.json`](specs.json). `JSON.parse` time is shown as the floor for comparison. See [the baseline of existing tools](../docs/benchmarks/2026-12-baseline.md) for why these budgets were chosen.
 
+## Your own rules
+
+`npm run bench:rules` measures what 20 custom rules add to a check of `github`. They come from public Spectral rulesets. The budget is 300 ms on a recent Mac.
+
 ## Documentation in a browser
 
 `npm run bench:ui` opens the same specs in Chrome with [`<apiward-docs>`](../docs/embed.md), once as they are and once at the size of a phone with the processor 4 times slower. It checks that each of 40 operations and the mock's answer are really there. Each time includes the browser's layout.
