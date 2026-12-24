@@ -36,8 +36,8 @@ function payloadOf(remote: Remote, method: string, what: MockSend, { headers, bo
   return { headers: sent, body: form };
 }
 
-async function send(remote: Remote, { method, path }: { readonly method: string; readonly path: string }, what: MockSend, request: Request, local: () => MockSent["answer"] | undefined, cancelled: AbortSignal, patience: number): Promise<MockSent> {
-  const refusal = refusalOf(remote.base, path, request.target, what.fields);
+async function send(remote: Remote, method: string, what: MockSend, request: Request, local: () => MockSent["answer"] | undefined, cancelled: AbortSignal, patience: number): Promise<MockSent> {
+  const refusal = refusalOf(remote.base, request);
   if (refusal !== undefined) throw new Error(refusal);
   const url = `${remote.base}${request.target}`;
   const { headers, body } = payloadOf(remote, method, what, request);
@@ -83,7 +83,7 @@ export function withRemote(session: Session, ask: MockAsk, remote: Remote, patie
     if (what.body?.value !== "") return { ...request, headers: { ...typed, ...ours } };
     // Who empties the body wants none, also not the example of a file
     delete typed["content-type"];
-    return { target: request.target, headers: { ...typed, ...ours }, body: "" };
+    return { target: request.target, headers: { ...typed, ...ours }, body: "", ...(request.missing !== undefined ? { missing: request.missing } : {}) };
   };
   return {
     cancel: () => last.abort(),
@@ -105,7 +105,7 @@ export function withRemote(session: Session, ask: MockAsk, remote: Remote, patie
       }
       last.abort();
       last = new AbortController();
-      return { sent: await send(remote, operation, wanted, request, () => session.send(wanted)?.answer, last.signal, patience) };
+      return { sent: await send(remote, operation.method, wanted, request, () => session.send(wanted)?.answer, last.signal, patience) };
     }) as MockAsk,
   };
 }

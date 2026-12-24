@@ -25,14 +25,13 @@ const doc = (path: string, method: string, operation: object, more: object = {})
 
 describe("requests to a server", () => {
   it("go to the API", () => {
-    for (const [base, path, target] of [
-      ["https://a.test/v1", "/pets", "/pets?limit=3&at=../x"],
-      ["https://a.test/v1/", "/pets/{id}", "/pets/a..b"],
-      ["https://a.test/v1", "/pets/{id}", "/pets/a%2Fb"],
-      ["https://a.test/v1", "/pets/", "/pets/"],
-      ["https://a.test", "/", "/"],
-      ["https://a.test", "//evil.test/x", "//evil.test/x"],
-    ] as const) assert.equal(refusalOf(base, path, target), undefined, target);
+    for (const [base, target] of [
+      ["https://a.test/v1", "/pets?limit=3&at=../x"],
+      ["https://a.test/v1/", "/pets/a..b"],
+      ["https://a.test/v1", "/pets/a%2Fb;x=1"],
+      ["https://a.test", "/"],
+      ["https://a.test", "//evil.test/x"],
+    ] as const) assert.equal(refusalOf(base, { target }), undefined, target);
   });
 
   it("can't be led out of it by a description", () => {
@@ -43,6 +42,9 @@ describe("requests to a server", () => {
       ["https://a.test/m/evil", "/x%5c..%5Cmocks"],
       ["https://a.test/app/v1", "/..;/..;x=1/manager"],
       ["https://a.test/app/v1", "/%2e.%3Bx/manager"],
+      ["https://a.test/app/v1", "/.\t.;/.\n.;/manager"],
+      ["https://a.test/app/v1", "/.\r.%2f.%\t2e%2\nfmanager"],
+      ["https://a.test/app/v1", "/a/.. "],
       ["https://a.test/m/evil", "\\..\\..\\mocks"],
       ["https://a.test/m/evil", "x"],
       ["https://a.test/v1", "/pets/.."],
@@ -50,22 +52,28 @@ describe("requests to a server", () => {
       ["https://a.test", "@evil.test/x"],
       ["https://a.test", ":81/x"],
       ["https://a.test", ":x/"],
-    ] as const) assert.match(refusalOf(base, target, target) ?? "", /leave the API/, target);
+    ] as const) assert.match(refusalOf(base, { target }) ?? "", /leave the API/, JSON.stringify(target));
   });
 
-  it("aren't others because a value in the path is nothing", () => {
-    for (const [path, target] of [["/pets/{id}", "/pets/"], ["/pets/{id}/toys", "/pets//toys?a=1"], ["/pets/x{id}", "/pets/x"]] as const) assert.match(refusalOf("https://a.test", path, target) ?? "", /Fill in/, target);
-    // One of two in the same part
-    const fields = (repo: string) => [{ in: "path", name: "owner", value: "acme" }, { in: "path", name: "repo", value: repo }];
-    for (const nothing of ["", " ", "{}", "[ ]"]) assert.match(refusalOf("https://a.test", "/repos/{owner}:{repo}", "/repos/acme:", fields(nothing)) ?? "", /Fill in repo/);
-    assert.equal(refusalOf("https://a.test", "/repos/{owner}:{repo}", "/repos/acme:x", fields("x")), undefined);
+  it("aren't others because a value in the path comes out as nothing", async () => {
+    const repo = (type: string, style: string, explode: boolean) => doc("/repos/{owner}:{repo}", "delete", { parameters: [{ name: "owner", in: "path", required: true, schema: { type: "string" } }, { name: "repo", in: "path", required: true, style, explode, schema: { type } }] });
+    const of = (d: object, value: string) => sending(d, { edit: (w) => ({ ...w, fields: w.fields.map((f) => ({ ...f, value: f.name === "repo" ? value : "acme" })) }) });
+    for (const style of ["simple", "label", "matrix"]) for (const explode of [true, false]) {
+      for (const [type, value] of [["string", ""], ["array", "[]"], ["array", '[""]'], ["array", "[null, null]"], ["array", ","], ...(style === "simple" ? [["object", "{ }"]] : [])] as [string, string][]) {
+        const s = await of(repo(type, style, explode), value);
+        await assert.rejects(s.send(), /Fill in repo/, `${style} ${explode} ${value}`);
+        assert.equal(s.requests.length, 0);
+      }
+      const s = await of(repo("array", style, explode), '["a","b"]');
+      await s.send();
+      assert.equal(s.requests.length, 1);
+    }
   });
 
   it("are checked in linear time", () => {
     const n = 200_000;
     const start = performance.now();
-    for (const value of [`${" ".repeat(n)}x`, `{${" ".repeat(n)}x`]) assert.equal(refusalOf("https://a.test", "/a/{b}", "/a/x", [{ in: "path", name: "b", value }]), undefined);
-    refusalOf("https://a.test", `/${"{".repeat(n)}`, "/a");
+    for (const part of [" ", ".", "/", "%2f", "\t", ";", "%"]) refusalOf("https://a.test", { target: `/${part.repeat(n)}x` });
     assert.ok(performance.now() - start < 2000);
   });
 

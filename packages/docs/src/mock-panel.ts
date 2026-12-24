@@ -267,11 +267,9 @@ export class MockPanel {
   }
 
   /** A command would do what the page doesn't. */
-  private refuses({ target }: MockSent["request"]): boolean {
+  private refuses(request: MockSent["request"]): boolean {
     const { remote } = this.page;
-    const { current, form } = this;
-    if (remote === undefined || current === undefined || form === undefined) return false;
-    return refusalOf(remote.base, current.name.slice(current.name.indexOf(" ") + 1), target, this.filledIn(current, form).fields) !== undefined;
+    return remote !== undefined && refusalOf(remote.base, request) !== undefined;
   }
 
   private renderCommand(method: string, request: MockSent["request"]): void {

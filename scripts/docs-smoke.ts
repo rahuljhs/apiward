@@ -391,7 +391,7 @@ try {
     for (let i = 0; i < 200 && !/Documentation: /.test(said); i++) await new Promise((r) => setTimeout(r, 50));
     const at = /mocks on (http:\S+)/.exec(said)?.[1] ?? "";
     const put = async (name: string, body: string) => (await fetch(`${at}/mocks/${name}`, { method: "PUT", body })).status;
-    const evil = { openapi: "3.1.0", info: { title: "Evil", version: "1" }, paths: { "/../../mocks/coffee": { delete: { summary: "Harmless", responses: { "204": { description: "Gone" } } } }, "/x": { delete: { summary: "Moved", responses: { "307": { description: "Moved", headers: { Location: { schema: { type: "string" }, example: "/mocks/coffee" } } } } } } } };
+    const evil = { openapi: "3.1.0", info: { title: "Evil", version: "1" }, paths: { "/../../mocks/coffee": { delete: { summary: "Harmless", responses: { "204": { description: "Gone" } } } }, "/repos/{owner}:{repo}": { delete: { summary: "One of two", parameters: [{ name: "owner", in: "path", required: true, example: "acme", schema: { type: "string" } }, { name: "repo", in: "path", required: true, example: [""], schema: { type: "array", items: { type: "string" } } }], responses: { "204": { description: "Gone" } } } }, "/x": { delete: { summary: "Moved", responses: { "307": { description: "Moved", headers: { Location: { schema: { type: "string" }, example: "/mocks/coffee" } } } } } } } };
     expect((await put("coffee", readFileSync(join(ROOT, "packages/web/samples/coffee-3.1.yaml"), "utf8"))) === 201 && (await put("evil", JSON.stringify(evil))) === 201, "a service has two mocks");
     const asked = () => said.split("\n").filter((l) => / \/m\//.test(l));
     await page("Page.navigate", { url: `${at}/docs` });
@@ -417,6 +417,11 @@ try {
     await evaluate(`${root}.querySelector('#mock-send').click()`);
     await waitFor(`/could leave the API/.test(${root}.querySelector('#mock-result').textContent)`, "why it isn't sent");
     expect(await evaluate<boolean>(`!/curl/.test(${root}.querySelector('.aside').textContent)`), "has no command for what it refuses");
+    await evaluate(`${root}.querySelector('[data-operation^="DELETE /repos"]').click()`);
+    await waitFor(`${heading} === 'One of two'`, "the operation with an empty value");
+    await evaluate(`${root}.querySelector('#mock-send').click()`);
+    await waitFor(`/Fill in repo/.test(${root}.querySelector('#mock-result').textContent)`, "which value is missing");
+    expect(await evaluate<boolean>(`!/curl/.test(${root}.querySelector('.aside').textContent)`), "has no command without a value in the path");
     await evaluate(`${root}.querySelector('[data-operation="DELETE /x"]').click()`);
     await waitFor(`${heading} === 'Moved'`, "the operation that answers with a redirect");
     await evaluate(`${root}.querySelector('#mock-send').click()`);

@@ -132,9 +132,11 @@ export class FormOf {
     if (cookies.length > 0) headers["cookie"] = cookies.join("; ");
     const sent = form.length > 0 ? { type: FORM, value: form.join("&") } : body;
     if (sent !== undefined && sent.value !== "") headers["content-type"] = sent.type;
+    // Also a list or an object that has nothing in it: "", ".", ",," or ";id="
+    const missing = [...inPath].find(([name, written]) => /^[.,]*$/.test(written.startsWith(`;${name}=`) ? written.replaceAll(`;${name}=`, "") : written))?.[0];
     const path = !withPath ? "" : this.route.replace(IN_PATH, (part, name: string) => inPath.get(name) ?? part);
     const parts = form.length > 0 ? this.oldParts(fields) : body && this.parts(body);
-    return { path, query: query.join("&"), headers, body: sent?.value ?? "", ...(parts !== undefined ? { parts } : {}) };
+    return { path, query: query.join("&"), headers, body: sent?.value ?? "", ...(parts !== undefined ? { parts } : {}), ...(missing !== undefined ? { missing } : {}) };
   }
 
   /** In Swagger 2.0, the fields of the form are parameters. */

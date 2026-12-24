@@ -37,7 +37,7 @@ export interface MockSent {
   /** `/v1/pets?limit=3` */
   readonly url: string;
   /** The same request, for other tools. */
-  readonly request: { readonly target: string; readonly headers: Readonly<Record<string, string>>; readonly body: string; readonly parts?: readonly MockPart[] };
+  readonly request: { readonly target: string; readonly headers: Readonly<Record<string, string>>; readonly body: string; readonly parts?: readonly MockPart[]; readonly missing?: string };
   readonly answer: Pick<MockAnswer, "status" | "headers" | "body" | "reason" | "issues" | "source">;
   /** The place in the description that has to be corrected first. */
   readonly mistake?: Mistake;
@@ -80,11 +80,12 @@ export interface Session {
 /** A 500 can also be what was asked for. */
 export const works = (answer: Pick<MockAnswer, "source" | "issues">): boolean => answer.source !== undefined && answer.issues === undefined;
 
-const sentOf = ({ path, query, headers, body, parts }: MockRequest): MockSent["request"] => ({
+const sentOf = ({ path, query, headers, body, parts, missing }: MockRequest): MockSent["request"] => ({
   target: `${path}${query === "" ? "" : `?${query}`}`,
   headers: Object.fromEntries(Object.entries(headers).flatMap(([k, v]) => (v === undefined ? [] : [[k, v]]))),
   body,
   ...(parts !== undefined ? { parts } : {}),
+  ...(missing !== undefined ? { missing } : {}),
 });
 
 /** Some schemas allow only a few values, which come again. */
