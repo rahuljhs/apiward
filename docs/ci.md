@@ -24,7 +24,7 @@ Use the [Apiward Action](../action/README.md). It runs both commands, writes one
 
 ```yaml
 include:
-  - remote: https://raw.githubusercontent.com/rahuljhs/apiward/v0.43/gitlab/apiward.yml
+  - remote: https://raw.githubusercontent.com/rahuljhs/apiward/v0.44/gitlab/apiward.yml
 ```
 
 This adds [a job](../gitlab/apiward.yml) to merge request pipelines. It runs both commands, and the merge request lists what fails under its test results. To change something, such as the image or the stage, add a job named `apiward` with only that to your `.gitlab-ci.yml`.
