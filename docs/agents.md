@@ -1,6 +1,6 @@
 # APIs that AI agents use
 
-Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules:
+Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules (one is an error, one a warning, and three are suggestions):
 
 ```yaml
 # .apiward.yaml
@@ -21,3 +21,27 @@ To give an agent Apiward's own checks as tools, see [AI agents](mcp.md).
 ## `agents/operation-id-is-tool-name`
 
 Common limits for the name of a tool are 1 to 64 letters, digits, `_` and `-`. An `operationId` such as `things.add one/now` is valid in OpenAPI, and can't be such a name. Only the operations that `paths` leads to are checked. Webhooks and callbacks aren't, as an agent doesn't call them, and neither are path items under `components` that no path refers to.
+
+The other rules are opinions about what an agent needs. To change one, or turn it off, write for example `rules: { agents/list-has-limit: off }`. They look at the same operations. Where a `$ref` leads to a file that isn't loaded, they say nothing, and neither do they about a schema with more than 200 parts (its `allOf`, `oneOf` and `anyOf` members and the references to them, all together).
+
+## `agents/create-is-repeatable`
+
+When an answer gets lost, an agent sends the request again. Without a key by which the API recognizes the second request, that makes two orders or two payments. So a `POST` that answers with `201` needs a required key: a header or query parameter such as `Idempotency-Key` or `Repeatability-Request-ID`, or a field in the body such as `idempotencyKey` or `clientToken`. A key that can be left out is reported too, because an agent does leave it out.
+
+A `POST` that only searches or calculates answers with `200`, and isn't reported. If a second request does no harm, [waive](configuration.md) the issue.
+
+The [mock server](mock.md#test-retries) can leave requests without an answer, to test what an agent does then.
+
+## `agents/error-has-code`
+
+An agent decides by the error what to do next: correct the request, wait, or ask. An error (`4xx`, `5xx` or `default`) with a JSON body needs a `code` or a `type`, by itself or inside `error` or `errors`. An `error` with fixed values, or next to an `error_description` as in OAuth 2.0, counts too. A `type` that is always `about:blank` says nothing. Errors without a described JSON body aren't reported.
+
+## `agents/list-has-limit`
+
+All that an operation answers goes into the context of the agent, and a long list can fill it. A `GET` that answers with a list needs a query parameter such as `limit` or `page_size` with a `maximum`, or `maxItems` on the list. A list inside a page counts when its property has a usual name, such as `data`, `items` or `results`.
+
+## `agents/body-refuses-unknown`
+
+Agents sometimes make up a field, or misspell one. If the API ignores it, the agent never learns that a part of its request was lost. A JSON request body with described fields needs `additionalProperties: false`, or `unevaluatedProperties: false` from OpenAPI 3.1 on. Before 3.1, a body with `allOf` isn't reported, because `additionalProperties: false` would refuse the fields of its parts. Only the body itself is checked, not the objects in it. A schema under `additionalProperties` is fine, as other fields are then what the body is for.
+
+If the API ignored unknown fields before, refusing them breaks clients that send some, and `apiward diff` says so.

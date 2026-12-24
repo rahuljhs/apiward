@@ -1,45 +1,386 @@
 /** `apiward:agents`: rules for APIs whose operations become the tools of AI agents. */
-import { get, isObject, isString, type Node, type Rule } from "@apiward/engine";
-import { follow, type Place } from "./kong/api.ts";
+import { get, isArray, isObject, isString, type Category, type Node, type Rule, type RuleContext, type Severity } from "@apiward/engine";
+import { child, entries, follow, text, type Place } from "./kong/api.ts";
 import { operationsOf, type Family } from "./types.ts";
 
 const DOCS = "https://github.com/rahuljhs/apiward/blob/main/docs/agents.md";
 const LONGEST = 64;
+/** A schema with more parts than this isn't judged. */
+const MOST_PARTS = 200;
 
-const operationIdIsToolName = (family: Family): Rule => ({
-  meta: {
-    id: "agents/operation-id-is-tool-name",
-    category: "naming",
-    severity: "error",
-    formats: ["openapi"],
-    why: "Tools for AI agents take the operationId as the name of the tool. Most allow 1 to 64 letters, digits, '_' and '-', and refuse a tool with another name, or all tools of the API.",
-    howToFix: "Use only letters, digits, '_' and '-', at most 64 of them, such as `addThing`. If generated clients already use the old name, their method is renamed too.",
-    docs: `${DOCS}#agentsoperation-id-is-tool-name`,
-  },
-  // Only what `paths` leads to: webhooks and callbacks are calls that the API makes, and can share a path item with it
-  create: (ctx) => ({
-    visit: {},
-    end: () => {
-      const doc = ctx.graph.entry;
-      if (doc === undefined) return;
-      const paths = follow(ctx, { doc, pointer: ["paths"], node: get(doc.root, "paths") ?? doc.root });
-      if (!isObject(paths.node) || paths.node === doc.root) return;
-      // Each once: thousands of paths can lead to one path item with thousands of operations
-      const seen = new Set<Node>();
-      const isNew = ({ node }: Place) => !seen.has(node) && seen.add(node) !== undefined;
-      const items = paths.node.entries.filter((e) => e.key.startsWith("/")).map((e) => follow(ctx, { doc: paths.doc, pointer: [...paths.pointer, e.key], node: e.value })).filter(isNew);
-      for (const item of items) for (const o of operationsOf(item.node, family)) {
-        const { doc: file, pointer, node } = follow(ctx, { doc: item.doc, pointer: [...item.pointer, ...o.path], node: o.node });
-        if (!isNew({ doc: file, pointer, node })) continue;
-        const id = get(node, "operationId");
-        if (!isString(id) || id.value === "") continue; // there is another rule for that
-        const problem = id.value.length > LONGEST ? `it has ${id.value.length} characters, and ${LONGEST} is a common limit` : /^[A-Za-z0-9_-]+$/.test(id.value) ? undefined : "it has other characters than letters, digits, '_' and '-'";
-        if (problem !== undefined) ctx.reportAt(file, [...pointer, "operationId"], id, `operationId "${id.value}" can't be the name of a tool: ${problem}`);
+interface Operation extends Place {
+  readonly method: string;
+  readonly item: Place;
+}
+
+interface Api {
+  readonly ctx: RuleContext;
+  readonly family: Family;
+  /** Each once: thousands of paths can lead to one path item with thousands of operations. */
+  readonly operations: readonly Operation[];
+}
+
+/** `undefined`: a part of it isn't known, such as a file that wasn't loaded. */
+type Answer = boolean | undefined;
+
+function rule(name: string, category: Category, severity: Severity, why: string, howToFix: string, run: (api: Api) => void): (family: Family) => Rule {
+  return (family) => ({
+    meta: { id: `agents/${name}`, category, severity, formats: ["openapi"], why, howToFix, docs: `${DOCS}#agents${name}` },
+    create: (ctx) => ({ visit: {}, end: () => run({ ctx, family, operations: operations(ctx, family) }) }),
+  });
+}
+
+/** Only what `paths` leads to: webhooks and callbacks are calls that the API makes, and can share a path item with it. */
+function operations(ctx: RuleContext, family: Family): Operation[] {
+  const doc = ctx.graph.entry;
+  const start = doc === undefined ? undefined : get(doc.root, "paths");
+  if (doc === undefined || start === undefined) return [];
+  const paths = follow(ctx, { doc, pointer: ["paths"], node: start });
+  const isNew = unseen();
+  return entries(paths.node)
+    .filter((e) => e.key.startsWith("/"))
+    .map((e) => follow(ctx, { doc: paths.doc, pointer: [...paths.pointer, e.key], node: e.value }))
+    .filter(isNew)
+    .flatMap((item) => operationsOf(item.node, family).map((o) => ({ ...follow(ctx, { doc: item.doc, pointer: [...item.pointer, ...o.path], node: o.node }), method: o.method, item })))
+    .filter(isNew);
+}
+
+function unseen(): (p: Place) => boolean {
+  const seen = new Set<Node>();
+  return ({ node }) => !seen.has(node) && seen.add(node) !== undefined;
+}
+
+/** Marks the key of a place, and not all that is in it. */
+function report({ ctx }: Api, p: Place, message: string): void {
+  const key = p.pointer.at(-1);
+  const owner = child({ doc: p.doc, pointer: [], node: p.doc.root }, ...p.pointer.slice(0, -1));
+  if (owner !== undefined && isObject(owner.node) && key !== undefined) ctx.reportAt(p.doc, owner.pointer, owner.node, message, String(key));
+  else ctx.reportAt(p.doc, p.pointer, p.node, message);
+}
+
+/** Remembers what was found out about a node: many schemas can share a large part. */
+function remember<T>(find: (p: Place) => T): (p: Place) => T {
+  const known = new Map<Node, T>();
+  return (p) => {
+    if (!known.has(p.node)) known.set(p.node, find(p));
+    return known.get(p.node) as T;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Schemas
+
+interface Budget {
+  left: number;
+}
+
+/** Whether a schema is what `own` looks for, by itself, by what it refers to or its `allOf`, or in each `oneOf` or `anyOf` variant. */
+function holds(api: Api, p: Place, own: (p: Place) => Answer, budget: Budget): Answer {
+  if (--budget.left < 0) return undefined;
+  const ref = isString(get(p.node, "$ref"));
+  // Before OpenAPI 3.1, nothing next to a `$ref` counts
+  const alone = ref && (api.family === "2.0" || api.family === "3.0");
+  const answers: Answer[] = [alone ? false : own(p)];
+  if (answers[0] === true) return true;
+  const inside = (q: Place) => holds(api, q, own, budget);
+  if (ref) {
+    const target = api.ctx.resolve(p.doc, p.node);
+    answers.push(target === undefined ? undefined : inside({ doc: target.doc, pointer: target.pointer, node: target.node }));
+  }
+  if (!alone) {
+    if (get(p.node, "$dynamicRef") !== undefined) answers.push(undefined);
+    for (const part of list(p, "allOf")) {
+      if (answers.includes(true) || budget.left < 0) break;
+      answers.push(inside(part));
+    }
+    for (const key of ["oneOf", "anyOf"]) {
+      const variants: Answer[] = [];
+      for (const v of list(p, key)) {
+        if (budget.left < 0) return undefined;
+        if (text(get(v.node, "type")) === "null") continue;
+        variants.push(inside(v));
+        if (variants.at(-1) === false) break;
       }
-    },
-  }),
-});
+      if (variants.length > 0) answers.push(variants.includes(false) ? false : variants.includes(undefined) ? undefined : true);
+    }
+  }
+  return answers.includes(true) ? true : answers.includes(undefined) ? undefined : false;
+}
+/** `own`, asked about whole schemas. Each is only gone through once, and so are the parts that they share. */
+function asker(api: Api, own: (p: Place) => Answer): (p: Place) => Answer {
+  const known = remember(own);
+  const whole = remember((p) => holds(api, p, known, { left: MOST_PARTS }));
+  return (p) => {
+    // Many places can refer to the same schema
+    for (let i = 0; i < MOST_PARTS && isString(get(p.node, "$ref")) && entries(p.node).length === 1; i++) {
+      const target = api.ctx.resolve(p.doc, p.node);
+      if (target === undefined) return undefined;
+      p = { doc: target.doc, pointer: target.pointer, node: target.node };
+    }
+    return whole(p);
+  };
+}
 
-const RULES: Record<Family, readonly Rule[]> = { "2.0": [operationIdIsToolName("2.0")], "3.0": [operationIdIsToolName("3.0")], "3.1": [operationIdIsToolName("3.1")], "3.2": [operationIdIsToolName("3.2")] };
+/** One at a time: a list can be very long, and is often left early. */
+function* list(p: Place, key: string): Generator<Place> {
+  const node = get(p.node, key);
+  if (isArray(node)) for (const [i, item] of node.items.entries()) yield { doc: p.doc, pointer: [...p.pointer, key, i], node: item };
+}
+
+const isJson = (type: string) => /^[^/;]+\/(?:[^/;]+\+)?json\s*(?:;|$)/i.test(type);
+
+type Schemas = readonly Place[];
+const NONE: Schemas = [];
+
+/**
+ * Finds the JSON schemas of a response or a request body, or those of all its media types: the same list for the same one, as thousands of operations can
+ * share one with thousands of media types. In Swagger 2.0, the media types are those of the operation or of the document.
+ */
+function schemaFinder(api: Api, of: "response" | "request", allTypes = false): (o: Operation, p: Place) => Schemas {
+  if (api.family === "2.0") {
+    const hasJson = remember(({ node }) => !isArray(node) || node.items.length === 0 || node.items.some((t) => isJson(text(t) ?? "")));
+    const schemaOf = remember((p): Schemas => [child(p, "schema")].filter((x) => x !== undefined));
+    return (o, p) => {
+      if (allTypes) return schemaOf(p);
+      const key = of === "request" ? "consumes" : "produces";
+      const node = get(o.node, key) ?? get(api.ctx.graph.entry?.root, key);
+      return node === undefined || hasJson({ ...p, node }) ? schemaOf(p) : NONE;
+    };
+  }
+  const find = remember((p): Schemas =>
+    entries(get(p.node, "content"))
+      .filter((e) => allTypes || isJson(e.key))
+      .map((e) => child(follow(api.ctx, { doc: p.doc, pointer: [...p.pointer, "content", e.key], node: e.value }), "schema"))
+      .filter((x) => x !== undefined),
+  );
+  return (_, p) => find(p);
+}
+
+/** Remembers what was found out about a list of schemas. */
+function perList<T>(find: (all: Schemas) => T): (all: Schemas) => T {
+  const known = new Map<Schemas, T>();
+  return (all) => {
+    if (!known.has(all)) known.set(all, find(all));
+    return known.get(all) as T;
+  };
+}
+
+function responses(api: Api, o: Operation, status: RegExp): Place[] {
+  return entries(get(o.node, "responses")).flatMap((e) => (status.test(e.key) ? [follow(api.ctx, { doc: o.doc, pointer: [...o.pointer, "responses", e.key], node: e.value })] : []));
+}
+
+/** "page[limit]", "page_limit" and "pageLimit" are the same name. */
+const simple = (name: string) => name.slice(0, 100).toLowerCase().replace(/[^a-z\d]/g, "");
+const isTrue = (n: Node | undefined) => n?.kind === "scalar" && n.value === true;
+const isFalse = (n: Node | undefined) => n?.kind === "scalar" && n.value === false;
+
+interface Found {
+  readonly places: readonly Place[];
+  /** One of the parameters is in a file that wasn't loaded: it can be the one. */
+  readonly unknown: boolean;
+}
+
+/** The parameters that `is` accepts, of the operation or else of its path. */
+function parameterFinder(api: Api, is: (p: Node) => boolean): (o: Operation) => Found {
+  const inList = remember((owner): Found => {
+    const all = [...list(owner, "parameters")].map((p) => follow(api.ctx, p));
+    return { places: all.filter((p) => is(p.node)), unknown: all.some(isLost) };
+  });
+  return (o) => {
+    const [own, shared] = [inList(o), inList(o.item)];
+    const key = ({ node }: Place) => JSON.stringify([text(get(node, "in")), text(get(node, "name"))]);
+    const mine = new Set(own.places.map(key)); // these count instead of those of the path
+    return { places: [...own.places, ...shared.places.filter((p) => !mine.has(key(p)))], unknown: own.unknown || shared.unknown };
+  };
+}
+
+/** After `follow`, a `$ref` is one that leads nowhere. */
+const isLost = (p: Place) => isString(get(p.node, "$ref"));
+
+// ---------------------------------------------------------------------------
+// Rules
+
+const operationIdIsToolName = rule(
+  "operation-id-is-tool-name",
+  "naming",
+  "error",
+  "Tools for AI agents take the operationId as the name of the tool. Most allow 1 to 64 letters, digits, '_' and '-', and refuse a tool with another name, or all tools of the API.",
+  "Use only letters, digits, '_' and '-', at most 64 of them, such as `addThing`. If generated clients already use the old name, their method is renamed too.",
+  ({ ctx, operations }) => {
+    for (const { doc, pointer, node } of operations) {
+      const id = get(node, "operationId");
+      if (!isString(id) || id.value === "") continue; // there is another rule for that
+      const problem = id.value.length > LONGEST ? `it has ${id.value.length} characters, and ${LONGEST} is a common limit` : /^[A-Za-z0-9_-]+$/.test(id.value) ? undefined : "it has other characters than letters, digits, '_' and '-'";
+      if (problem !== undefined) ctx.reportAt(doc, [...pointer, "operationId"], id, `operationId "${id.value}" can't be the name of a tool: ${problem}`);
+    }
+  },
+);
+
+/** Names of a key that makes a request safe to repeat: `Idempotency-Key`, `Repeatability-Request-ID`, `clientToken`. */
+const isRepeatKey = (name: string) => /idempoten|repeatabilityrequestid|^client(?:request)?token$/.test(simple(name));
+
+const createIsRepeatable = rule(
+  "create-is-repeatable",
+  "design",
+  "warn",
+  "When an answer gets lost, an agent sends the request again. Without a key by which the API recognizes the second one, that makes two orders, or two payments.",
+  "Add a required header parameter `Idempotency-Key`, and answer a second request with the same key like the first one. Waive this where a second request does no harm.",
+  (api) => {
+    const find = parameterFinder(api, (p) => /^(?:header|query|formData)$/.test(text(get(p, "in")) ?? "") && isRepeatKey(text(get(p, "name")) ?? ""));
+    const bodiesOf = bodyFinder(api, true);
+    const has = asker(api, ({ node }) => entries(get(node, "properties")).some((e) => isRepeatKey(e.key)));
+    const needs = asker(api, ({ node }) => {
+      const required = get(node, "required");
+      return isArray(required) && required.items.some((k) => isRepeatKey(text(k) ?? ""));
+    });
+    const allNeed = perList((all) => all.length > 0 && all.every((b) => needs(b) !== false));
+    const someHave = perList((all) => all.some((b) => has(b) !== false));
+    for (const o of api.operations) {
+      // One that only searches or calculates answers with 200
+      if (o.method !== "POST" || get(get(o.node, "responses"), "201") === undefined) continue;
+      const { places, unknown } = find(o);
+      const bodies = bodiesOf(o);
+      if (unknown || bodies === undefined || places.some((p) => isTrue(get(p.node, "required")))) continue;
+      if (allNeed(bodies)) continue;
+      const [key] = places;
+      if (key !== undefined) report(api, o, `"${text(get(key.node, "name"))}" makes this request safe to repeat, but it isn't required, so an agent can leave it out`);
+      else if (someHave(bodies)) report(api, o, "The key in the body that makes this request safe to repeat isn't required, so an agent can leave it out");
+      else report(api, o, "This creates something, and has no key such as a required `Idempotency-Key` header that makes it safe to repeat");
+    }
+  },
+);
+
+/** Finds the schemas that the body of a request can have, of JSON or of all media types; undefined if its `$ref` leads nowhere. */
+function bodyFinder(api: Api, allTypes = false): (o: Operation) => Schemas | undefined {
+  const schemas = schemaFinder(api, "request", allTypes);
+  const find = parameterFinder(api, (p) => text(get(p, "in")) === "body");
+  return (o) => {
+    const at = api.family === "2.0" ? find(o) : undefined;
+    if (at?.unknown === true) return undefined;
+    const body = at === undefined ? child(o, "requestBody") : at.places[0];
+    if (body === undefined) return NONE;
+    const target = follow(api.ctx, body);
+    return isLost(target) ? undefined : schemas(o, target);
+  };
+}
+
+const CODES = new Set(["code", "type", "errorcode", "errortype"]);
+const ERRORS = new Set(["error", "errors"]);
+
+const errorHasCode = rule(
+  "error-has-code",
+  "design",
+  "info",
+  "An agent decides by the error what to do next: correct the request, wait, or ask. A text for people can change at any time, and a status such as 409 has several reasons.",
+  "Describe a property `code` with a fixed value for each reason, or a `type` as in RFC 9457 that isn't always `about:blank`.",
+  (api) => {
+    const isFixed = asker(api, ({ node }) => fixed(node).some(isString));
+    const isBlank = asker(api, ({ node }) => fixed(node).length === 1 && text(fixed(node)[0]) === "about:blank");
+    // Inside `error` or `errors`, and in an `error` in there
+    const levels: ((p: Place) => Answer)[] = [];
+    for (const deep of [0, 1, 2]) {
+      const inner = levels[deep - 1];
+      const inItems = inner && asker(api, (p) => { const items = child(p, "items"); return items === undefined ? false : inner(items); });
+      levels.push(asker(api, (p) => {
+        let answer: Answer = false;
+        for (const e of entries(get(p.node, "properties"))) {
+          const name = simple(e.key);
+          const at: Place = { doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value };
+          if (CODES.has(name) && isBlank(at) !== true) return true;
+          if (!ERRORS.has(name)) continue;
+          // As in OAuth 2.0: `error` is the code, and the text for people is next to it
+          const found = [isFixed(at) || (name === "error" && get(get(p.node, "properties"), "error_description") !== undefined), inner?.(at), inItems?.(at)];
+          if (found.includes(true)) return true;
+          if (inner !== undefined && found.includes(undefined)) answer = undefined;
+        }
+        return answer;
+      }));
+    }
+    const inBody = levels[2] as (p: Place) => Answer;
+    /** The body can also be a list of errors. */
+    const hasCode = asker(api, (p) => { const items = child(p, "items"); return inBody(p) || (items === undefined ? inBody(p) : inBody(items)); });
+    const schemas = schemaFinder(api, "response");
+    const firstBad = perList((all) => all.find((s) => hasCode(s) === false));
+    const isNew = unseen();
+    for (const o of api.operations) for (const r of responses(api, o, /^(?:[45]..|default)$/i)) {
+      const bad = firstBad(schemas(o, r));
+      if (bad !== undefined && isNew(bad)) report(api, bad, "This error has no machine-readable `code` or `type` that says what went wrong");
+    }
+  },
+);
+
+/** The only values that a schema allows, if it lists them. */
+function fixed(node: Node): readonly Node[] {
+  const [one, some] = [get(node, "const"), get(node, "enum")];
+  return one !== undefined ? [one] : isArray(some) ? some.items : [];
+}
+
+/** Names of the property with the list, in an answer that has more than the list. */
+const LISTS = new Set(["data", "items", "results", "values", "records", "entries", "list", "content", "elements", "rows", "hits", "matches"]);
+const LIMITS = new Set(["limit", "pagelimit", "pagesize", "perpage", "maxresults", "maxitems", "maxresultcount", "size", "count", "top", "first", "take", "resultsperpage", "itemsperpage", "maxpagesize"]);
+
+const listHasLimit = rule(
+  "list-has-limit",
+  "design",
+  "info",
+  "Everything that an operation answers goes into the context of an agent. A list without a limit can fill it, which is slow and expensive, or fails.",
+  "Add a query parameter `limit` with a `maximum`, and a `default` for requests without it. If the list is always short, say so with `maxItems`.",
+  (api) => {
+    const find = parameterFinder(api, (p) => text(get(p, "in")) === "query" && LIMITS.has(simple(text(get(p, "name")) ?? "")));
+    const isNumber = (n: Node) => n.kind === "scalar" && n.value !== null && typeof n.value !== "boolean" && String(n.value).trim() !== "" && Number.isFinite(Number(n.value));
+    const hasMaximum = asker(api, ({ node }) => ["maximum", "exclusiveMaximum"].some((k) => get(node, k) !== undefined && !isFalse(get(node, k))) || (fixed(node).length > 0 && fixed(node).every(isNumber)));
+    // `$count` of OData asks for the total
+    const isOther = asker(api, ({ node }) => /^(?:boolean|string|array|object)$/.test(text(get(node, "type")) ?? ""));
+    const isList = asker(api, ({ node }) => {
+      const type = get(node, "type");
+      return text(type) === "array" || (isArray(type) && type.items.some((t) => text(t) === "array")) || (type === undefined && get(node, "items") !== undefined);
+    });
+    const isShort = asker(api, ({ node }) => get(node, "maxItems") !== undefined);
+    /** A list without `maxItems`, by itself or as the property that has the results. */
+    const isLong = (p: Place) => isList(p) === true && isShort(p) === false;
+    const schemas = schemaFinder(api, "response");
+    const endless = perList((all) => all.some((s) => isLong(s) || hasLong(s) === true));
+    const hasLong = asker(api, (p) => entries(get(p.node, "properties")).some((e) => LISTS.has(simple(e.key)) && isLong({ doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value })));
+    const isNew = unseen();
+    for (const o of api.operations) {
+      if (o.method !== "GET" || !responses(api, o, /^2..$/).some((r) => endless(schemas(o, r)))) continue;
+      const { places, unknown } = find(o);
+      const limits = places.map((at) => ({ at, schema: api.family === "2.0" ? at : child(at, "schema") })).filter(({ schema }) => schema === undefined || hasMaximum(schema) === true || isOther(schema) !== true);
+      if (unknown || limits.some(({ schema }) => schema === undefined || hasMaximum(schema) !== false)) continue;
+      const [limit] = limits;
+      if (limit === undefined) report(api, o, "This answers with a list, and has no `limit` parameter or `maxItems`");
+      else if (isNew(limit.at)) report(api, limit.at, `"${text(get(limit.at.node, "name"))}" has no \`maximum\`, so an agent can ask for any number`);
+    }
+  },
+);
+
+const bodyRefusesUnknown = rule(
+  "body-refuses-unknown",
+  "design",
+  "info",
+  "Agents sometimes make up a field, or misspell one. An API that ignores it answers as if all went well, and the agent never learns that a part of its request was lost.",
+  "Write `additionalProperties: false`, or `unevaluatedProperties: false` next to `allOf` from OpenAPI 3.1 on, and answer unknown fields with an error.",
+  (api) => {
+    const keys = api.family === "2.0" || api.family === "3.0" ? ["additionalProperties"] : ["additionalProperties", "unevaluatedProperties"];
+    // With a schema, other fields are what the body is for
+    // `additionalProperties: false` would refuse the fields in `allOf`, and there is nothing else before OpenAPI 3.1
+    const isClosed = asker(api, ({ node }) => (keys.length === 1 && get(node, "allOf") !== undefined) || keys.some((k) => isFalse(get(node, k)) || entries(get(node, k)).length > 0));
+    const hasFields = asker(api, ({ node }) => entries(get(node, "properties")).length > 0);
+    const bodiesOf = bodyFinder(api);
+    const isNew = unseen();
+    const lists = new Set(api.operations.map((o) => bodiesOf(o) ?? NONE));
+    for (const list of lists) for (const body of list) {
+      // The schema itself is the place to change, and several operations can use it
+      if (hasFields(body) !== true || isClosed(body) !== false) continue;
+      const end = follow(api.ctx, body);
+      const schema = isLost(end) ? body : end;
+      if (isNew(schema)) report(api, schema, "This request body doesn't refuse unknown fields");
+    }
+  },
+);
+
+const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, bodyRefusesUnknown];
+const rulesOf = (family: Family): readonly Rule[] => ALL.map((make) => make(family));
+const RULES: Record<Family, readonly Rule[]> = { "2.0": rulesOf("2.0"), "3.0": rulesOf("3.0"), "3.1": rulesOf("3.1"), "3.2": rulesOf("3.2") };
 
 export const agentRules = (family: Family): readonly Rule[] => RULES[family];

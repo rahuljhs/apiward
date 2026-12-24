@@ -40,10 +40,9 @@ const MOST_REFS = 50;
 const SHOWN = 120;
 
 /** The keywords with schemas in them, and how. */
-const KEYWORDS: ReadonlyMap<string, "map" | "one" | "list" | "places"> = new Map([
+const KEYWORDS: ReadonlyMap<string, "map" | "one" | "places"> = new Map([
   ...["properties", "patternProperties", "dependentSchemas"].map((k) => [k, "map"] as const),
   ...["items", "additionalProperties", "additionalItems", "unevaluatedItems", "unevaluatedProperties", "contains", "propertyNames", "contentSchema", "not", "if", "then", "else"].map((k) => [k, "one"] as const),
-  ...["allOf", "oneOf", "anyOf"].map((k) => [k, "list"] as const),
   ["prefixItems", "places"],
 ]);
 const STEP_NAMES: Readonly<Record<string, string>> = { items: "[]", additionalProperties: "*" };
@@ -187,17 +186,21 @@ export class DescriptionDiffer {
     if (inside === true) return this.inside(x, y, named, path);
     this.spend(1);
     if (!this.isNew(this.compared, b.node, a.node)) return; // references and wrappers can lead in a circle
-    // `anyOf: [{ $ref }, { type: "null" }]` is the same schema, which can be null
-    const [bm, am] = [onlyMember(b), onlyMember(a)];
-    if ((bm === undefined) !== (am === undefined) && !hasMembers(bm === undefined ? b : a)) {
-      const [p, q] = [bm ?? b, am ?? a];
-      const wrapper = bm === undefined ? a : b;
-      if (getString(wrapper.node, "description") === undefined) this.left.push({ b: p, a: q, named, path });
-      else {
-        this.text("description", b, a, named, path);
-        this.left.push({ b: p, a: q, named, path, inside: true });
+    // One side is in an `allOf`, `anyOf` or `oneOf` now, such as `anyOf: [{ $ref }, { type: "null" }]`: it is still the same schema
+    const [bs, as] = [parts(b), parts(a)];
+    if ((bs.length === 0) !== (as.length === 0)) {
+      this.spend(bs.length + as.length);
+      const [single, wrapper, all] = bs.length === 0 ? [b, a, as] : [a, b, bs];
+      const same = memberFor(single, wrapper, all);
+      if (same !== undefined) {
+        const described = getString(wrapper.node, "description") !== undefined;
+        if (described) this.text("description", b, a, named, path);
+        const [p, q] = bs.length === 0 ? [b, same] : [same, a];
+        const inside = described && (refOf(single.node) === undefined || refOf(same.node) === undefined); // the wrapper's description is the one that counts
+        this.left.push({ b: p, a: q, named, path, ...(inside ? { inside } : {}) });
+        this.inside(x, y, named, path, true);
+        return;
       }
-      return;
     }
     this.text("description", b, a, named, path);
     if (x.node !== b.node || y.node !== a.node) {
@@ -209,8 +212,9 @@ export class DescriptionDiffer {
     this.inside(b, a, named, path);
   }
 
-  private inside(b: Located, a: Located, named: Named, path: readonly string[]): void {
-    if (!this.isNew(this.seen, b.node, a.node)) return;
+  /** `own`: only what a wrapper has itself, and not its members. */
+  private inside(b: Located, a: Located, named: Named, path: readonly string[], own = false): void {
+    if (!own && !this.isNew(this.seen, b.node, a.node)) return;
     this.spend(1);
     const next = (x: Located | undefined, y: Located | undefined, name?: string) => {
       if (x !== undefined && y !== undefined && isObject(x.node) && isObject(y.node)) this.left.push({ b: x, a: y, named, path: name === undefined ? path : [...path, name] });
@@ -221,7 +225,6 @@ export class DescriptionDiffer {
       const other = kind === undefined ? undefined : get(a.node, key);
       if (other === undefined) continue;
       if (kind === "one") next(child(b, [key], value), child(a, [key], other), STEP_NAMES[key] ?? `(${key})`);
-      else if (kind === "list") for (const [x, y] of this.pairUp(members(b, key), members(a, key))) next(x, y);
       else if (kind === "places") {
         const ys = members(a, key);
         this.spend(ys.length);
@@ -234,6 +237,8 @@ export class DescriptionDiffer {
         }
       }
     }
+    // Together, as `oneOf` can become `anyOf`
+    if (!own) for (const [x, y] of this.pairUp(parts(b), parts(a))) next(x, y);
   }
 
   /** Which members of an `allOf` and such are the same one: a new one can be anywhere. */
@@ -244,7 +249,7 @@ export class DescriptionDiffer {
     for (let way = 0; way < WAYS && was.length > 0 && is.length > 0; way++) {
       const by = new Map<string, Located[]>();
       for (const y of is) {
-        const key = this.signature(y)[way] as string;
+        const key = this.signature(y)[way] ?? place(y);
         const same = by.get(key);
         if (same === undefined) by.set(key, [y]);
         else same.push(y);
@@ -252,7 +257,7 @@ export class DescriptionDiffer {
       for (const same of by.values()) same.reverse();
       const used = new Set<Located>();
       was = was.filter((x) => {
-        const y = by.get(this.signature(x)[way] as string)?.pop();
+        const y = by.get(this.signature(x)[way] ?? place(x))?.pop();
         if (y === undefined) return true;
         out.push([x, y]);
         used.add(y);
@@ -274,7 +279,7 @@ export class DescriptionDiffer {
       const base = [ref === undefined ? null : ref.slice(ref.lastIndexOf("/") + 1), getString(node, "title") ?? null, fields];
       const type = get(node, "type");
       const exact = [...base, type === undefined ? null : toValue(type), getString(node, "description") ?? null];
-      this.signatures.set(node, (known = [JSON.stringify(exact), JSON.stringify(exact.slice(0, -1)), JSON.stringify(base), ""]));
+      this.signatures.set(node, (known = [JSON.stringify(exact), JSON.stringify(exact.slice(0, -1)), JSON.stringify(base)]));
     }
     return known;
   }
@@ -283,23 +288,21 @@ export class DescriptionDiffer {
 const WAYS = 4;
 const NONE = { node: { kind: "scalar", value: null, range: { start: { line: 1, column: 1 }, end: { line: 1, column: 1 } } } as unknown as Node };
 
-const hasMembers = (l: Located) => ["allOf", "anyOf", "oneOf"].some((key) => get(l.node, key) !== undefined);
+const COMPOSED = ["allOf", "anyOf", "oneOf"];
+/** The members of `allOf`, `anyOf` and `oneOf` together. */
+const parts = (l: Located): Located[] => COMPOSED.flatMap((key) => members(l, key));
+/** For members that nothing else tells apart: an `allOf` isn't one of several. */
+const place = ({ pointer }: Located) => (pointer.at(-2) === "allOf" ? "all" : "one");
 
-/** The schema in an `allOf`, `anyOf` or `oneOf` that has no other, except for null. */
-function onlyMember(l: Located): Located | undefined {
-  if (refOf(l.node) !== undefined || get(l.node, "properties") !== undefined) return undefined;
-  let found: Located | undefined;
-  for (const key of ["allOf", "anyOf", "oneOf"]) {
-    const list = get(l.node, key);
-    if (!isArray(list)) continue;
-    if (list.items.length > 2) return undefined;
-    for (const member of members(l, key)) {
-      if (getString(member.node, "type") === "null") continue;
-      if (found !== undefined) return undefined;
-      found = member;
-    }
-  }
-  return found;
+/** The member that a schema became, or was: the one with the same `$ref`, or the only one except for null. */
+function memberFor(single: Located, wrapper: Located, all: readonly Located[]): Located | undefined {
+  const name = (l: Located) => { const ref = refOf(l.node); return ref?.slice(ref.lastIndexOf("/") + 1); };
+  const mine = name(single);
+  const same = mine === undefined ? undefined : all.find((m) => name(m) === mine);
+  if (same !== undefined) return same;
+  if (get(wrapper.node, "properties") !== undefined) return undefined; // it got one more part
+  const others = all.filter((m) => getString(m.node, "type") !== "null");
+  return others.length === 1 ? others[0] : undefined;
 }
 
 const SHARED: Readonly<Record<string, string>> = { schemas: "schema", parameters: "shared parameter", requestBodies: "shared request body", responses: "shared response", headers: "shared header" };

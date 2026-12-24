@@ -460,6 +460,50 @@ describe("text made to be slow", () => {
     assert.ok(ms - without.ms < 1000, `${(ms - without.ms).toFixed(0)} ms more than without the pack`);
   });
 
+  it("operations that share bodies with thousands of media types, for apiward:agents", async () => {
+    const many = 4000;
+    const times = <T>(make: (i: number) => T) => Array.from({ length: many }, (_, i) => make(i));
+    const list = { type: "array", maxItems: 1, items: { type: "string" } };
+    const content = Object.fromEntries(times((i) => [`a${i}/json`, { schema: list }]));
+    const three = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: Object.fromEntries(times((i) => [`/a${i}`, { get: { responses: { 200: { $ref: "#/components/responses/R" } } }, post: { requestBody: { $ref: "#/components/requestBodies/B" }, responses: { 201: { description: "" }, 409: { $ref: "#/components/responses/R" } } } }])), components: { responses: { R: { description: "", content } }, requestBodies: { B: { content } } } };
+    const two = { swagger: "2.0", info: { title: "A", version: "1" }, produces: times((i) => `a/b${i}`), consumes: times((i) => `a/b${i}`), paths: Object.fromEntries(times((i) => [`/a${i}`, { post: { parameters: [{ $ref: "#/parameters/B" }], responses: { 201: { $ref: "#/responses/R" }, 409: { $ref: "#/responses/R" } } } }])), parameters: { B: { name: "b", in: "body", schema: list } }, responses: { R: { description: "", schema: list } } };
+    for (const api of [three, two]) {
+      const time = async (optional: string[]) => {
+        const start = performance.now();
+        await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": JSON.stringify(api) }), packs, optional });
+        return performance.now() - start;
+      };
+      const without = await time([]);
+      const more = (await time(["agents"])) - without;
+      assert.ok(more < 1000, `${more.toFixed(0)} ms more than without the pack (${without.toFixed(0)} ms)`);
+    }
+  });
+
+  it("schemas that share very large parts, for apiward:agents", async () => {
+    const many = 500;
+    const each = (make: (i: number) => object, name = "s") => Object.fromEntries(Array.from({ length: many }, (_, i) => [`${name}${i}`, make(i)]));
+    const all = { properties: each(() => ({ type: "string" }), "p") };
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+    // Each has the large one in its own oneOf, and leads to the next two
+    // The first variant is the answer, so that the rest of the long list isn't needed
+    const Early = { oneOf: [{ type: "string" }, ...Array.from({ length: many }, () => ref("All"))] };
+    const schemas = { Early, Often: { allOf: Array.from({ length: 90 }, () => ref("Early")) }, All: all, Wide: { oneOf: Array.from({ length: many }, () => ref("All")) }, ...each((i) => ({ allOf: [ref("All"), ref(`s${(i + 1) % many}`), ref(`s${(i + 2) % many}`), ref("Wide")], properties: { error: ref(`s${(i + 3) % many}`), data: ref(`s${(i + 5) % many}`) } })) };
+    const json = (i: number) => ({ content: { "application/json": { schema: ref(`s${i}`) } } });
+    const parameters = Array.from({ length: many }, (_, i) => ({ name: `q${i}`, in: "query", schema: ref(`s${i}`) }));
+    const often = { content: { "application/json": { schema: ref("Often") } } };
+    const operation = (i: number) => ({ requestBody: i % 2 === 0 ? json(i) : often, responses: { 201: json(i), 200: json(i), 409: json(i) } });
+    const paths = Object.fromEntries(Array.from({ length: many }, (_, i) => [`/a${i}`, { parameters: i === 0 ? parameters : [], get: operation(i), post: operation(i) }]));
+    const graph = JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } });
+    const time = async (optional: string[]) => {
+      const start = performance.now();
+      await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": graph }), packs, optional });
+      return performance.now() - start;
+    };
+    const without = await time([]);
+    const more = (await time(["agents"])) - without;
+    assert.ok(more < 3000, `${more.toFixed(0)} ms more than without the pack (${without.toFixed(0)} ms)`);
+  });
+
   it("changed descriptions: a long one that became thousands, and schemas that all meet each other", async () => {
     const load = (api: object) => openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, ...api }) }));
     const paths = (response: (i: number) => object) => Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [`/a${i}`, { get: { responses: { 200: response(i) } } }]));
