@@ -191,6 +191,14 @@ describe("changed descriptions", () => {
     // The shared description changed too
     const own = (t: string, schema: object) => api(answer({ properties: { t: schema } }), { schemas: { Task: { type: "object", description: t } } });
     assert.equal((await changes(own("A", TASK), own("B", { allOf: [TASK], description: "Who pays" }))).filter((c) => c.text !== undefined).length, 2);
+    // A schema that gets one more part, or has parts itself, is still compared with itself
+    const Base = { type: "object", description: "Base text", properties: { z: { type: "string" } } };
+    const none = async (was: object, is: object, Task: object) => assert.deepEqual((await changes(api(answer({ properties: { t: was } }), { schemas: { Task, Base } }), api(answer({ properties: { t: is } }), { schemas: { Task, Base } }))).filter((c) => c.text !== undefined), []);
+    const BASE = { $ref: "#/components/schemas/Base" };
+    const order = { type: "object", description: "Order text", properties: { a: {} } };
+    await none(order, { ...order, allOf: [BASE] }, {});
+    await none({ type: "string", description: "Own" }, { description: "Own", allOf: [BASE] }, {});
+    await none(TASK, { allOf: [TASK] }, { description: "A task", allOf: [BASE, { properties: { y: {} } }] });
     // What is next to the members
     const map = (t: string, more: object) => api(answer({ type: "object", additionalProperties: { description: t }, ...more }), { schemas: { Task: task({}) } });
     assert.deepEqual((await changes(map("a", {}), map("b", { allOf: [TASK] }))).flatMap((c) => c.text ?? []), [{ before: "a", after: "b" }]);

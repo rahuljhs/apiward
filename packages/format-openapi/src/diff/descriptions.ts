@@ -191,14 +191,14 @@ export class DescriptionDiffer {
     if ((bs.length === 0) !== (as.length === 0)) {
       this.spend(bs.length + as.length);
       const [single, wrapper, all] = bs.length === 0 ? [b, a, as] : [a, b, bs];
-      const same = memberFor(single, all);
+      const same = memberFor(single, wrapper, all);
       if (same !== undefined) {
         const described = getString(wrapper.node, "description") !== undefined;
         if (described) this.text("description", b, a, named, path);
         const [p, q] = bs.length === 0 ? [b, same] : [same, a];
-        const inside = described && refOf(same.node) === undefined && getString(same.node, "description") === undefined;
+        const inside = described && refOf(single.node) === undefined; // the wrapper's description is the one that counts
         this.left.push({ b: p, a: q, named, path, ...(inside ? { inside } : {}) });
-        this.inside(x, y, named, path); // what the wrapper has itself
+        this.inside(x, y, named, path, true);
         return;
       }
     }
@@ -212,8 +212,9 @@ export class DescriptionDiffer {
     this.inside(b, a, named, path);
   }
 
-  private inside(b: Located, a: Located, named: Named, path: readonly string[]): void {
-    if (!this.isNew(this.seen, b.node, a.node)) return;
+  /** `own`: only what a wrapper has itself, and not its members. */
+  private inside(b: Located, a: Located, named: Named, path: readonly string[], own = false): void {
+    if (!own && !this.isNew(this.seen, b.node, a.node)) return;
     this.spend(1);
     const next = (x: Located | undefined, y: Located | undefined, name?: string) => {
       if (x !== undefined && y !== undefined && isObject(x.node) && isObject(y.node)) this.left.push({ b: x, a: y, named, path: name === undefined ? path : [...path, name] });
@@ -237,7 +238,7 @@ export class DescriptionDiffer {
       }
     }
     // Together, as `oneOf` can become `anyOf`
-    for (const [x, y] of this.pairUp(parts(b), parts(a))) next(x, y);
+    if (!own) for (const [x, y] of this.pairUp(parts(b), parts(a))) next(x, y);
   }
 
   /** Which members of an `allOf` and such are the same one: a new one can be anywhere. */
@@ -294,11 +295,12 @@ const parts = (l: Located): Located[] => COMPOSED.flatMap((key) => members(l, ke
 const place = ({ pointer }: Located) => (pointer.at(-2) === "allOf" ? "all" : "one");
 
 /** The member that a schema became, or was: the one with the same `$ref`, or the only one except for null. */
-function memberFor(single: Located, all: readonly Located[]): Located | undefined {
+function memberFor(single: Located, wrapper: Located, all: readonly Located[]): Located | undefined {
   const name = (l: Located) => { const ref = refOf(l.node); return ref?.slice(ref.lastIndexOf("/") + 1); };
   const mine = name(single);
   const same = mine === undefined ? undefined : all.find((m) => name(m) === mine);
   if (same !== undefined) return same;
+  if (get(wrapper.node, "properties") !== undefined) return undefined; // it got one more part
   const others = all.filter((m) => getString(m.node, "type") !== "null");
   return others.length === 1 ? others[0] : undefined;
 }
