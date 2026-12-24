@@ -6,7 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { check, MemoryHost } from "@apiward/engine";
+import { openapiPack } from "@apiward/format-openapi";
+import { describeUploads } from "../src/mock/description.ts";
 import { Processes } from "../src/mock/processes.ts";
+import { contractOf } from "./contract.ts";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const NODE = process.execPath; // one test changes it
@@ -17,6 +21,7 @@ after(async () => {
   rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
+const contract = contractOf(describeUploads("x", true));
 let n = 0;
 const folder = () => join(temp, String(n++));
 async function start({ dir = folder(), args = [], env = {} }: { dir?: string; args?: string[]; env?: Record<string, string> } = {}) {
@@ -27,7 +32,12 @@ async function start({ dir = folder(), args = [], env = {} }: { dir?: string; ar
   for (let i = 0; i < 1000 && !/upload with/.test(out) && proc.exitCode === null; i++) await new Promise((r) => setTimeout(r, 20));
   const url = /mocks on (http:\S+)/.exec(out)?.[1]?.replace("0.0.0.0", "127.0.0.1");
   assert.ok(url !== undefined, out);
-  const get = (path: string, init?: RequestInit) => fetch(url + path, init);
+  /** Every answer has to be in the contract. The mocks have contracts of their own. */
+  const get = async (path: string, init?: RequestInit) => {
+    const r = await fetch(url + path, init);
+    if (!path.startsWith("/m/")) contract.check({ method: init?.method ?? "GET", target: path, status: r.status, type: r.headers.get("content-type"), body: await r.clone().text() });
+    return r;
+  };
   const put = async (name: string, body: string, headers: Record<string, string> = {}) => {
     const r = await get(`/mocks/${name}`, { method: "PUT", body, headers });
     return { status: r.status, body: (await r.json()) as { urls: string[]; detail: string; problems: string[]; operations: number; expires: string; updated: string } };
@@ -43,6 +53,25 @@ paths:
       parameters: [{ name: q, in: query, schema: { type: integer } }]
       responses: { "200": { description: OK, content: { application/json: { example: ${JSON.stringify(value)} } } } }
 ${more}`;
+
+describe("apiward mock --uploads: the service describes itself", () => {
+  for (const token of [false, true]) {
+    it(`in a description without problems (token: ${token})`, async () => {
+      const result = await check([{ id: "a", entry: "mem:///openapi.json" }], { host: new MemoryHost({ "mem:///openapi.json": JSON.stringify(describeUploads("1.0.0", token)) }), packs: [openapiPack], recommended: true });
+      assert.deepEqual(result.apis[0]?.toolErrors, []);
+      assert.deepEqual(result.issues.filter((i) => i.ruleId !== "apiward/schema-example").map((i) => `${i.ruleId} ${i.location.pointer} ${i.message}`), []);
+    });
+  }
+
+  it("at /openapi.json, which needs no token", async () => {
+    for (const [env, security] of [[{}, undefined], [{ APIWARD_TOKEN: "up" }, [{ token: [] }]]] as const) {
+      const m = await start({ env });
+      const r = await m.get("/openapi.json");
+      assert.deepEqual([r.status, ((await r.json()) as { security?: unknown }).security], [200, security]);
+      for (const path of ["/openapi.json", "/healthz"]) assert.deepEqual([(await m.get(path, { method: "HEAD" })).status, (await m.get(path, { method: "POST" })).status], [200, 405]);
+    }
+  });
+});
 
 describe("apiward mock --uploads", { concurrency: 2 }, () => {
   it("takes a description, serves it, replaces it and deletes it", async () => {
@@ -68,6 +97,7 @@ describe("apiward mock --uploads", { concurrency: 2 }, () => {
     assert.equal((await m.put("json", JSON.stringify({ openapi: "3.0.4", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 204: { description: "OK" } } } } } }))).status, 201);
     assert.equal((await m.get("/m/json/a")).status, 204);
     assert.deepEqual(((await (await m.get("/mocks")).json()) as { name: string }[]).map((x) => x.name), ["json", "orders"]);
+    assert.equal((await m.get("/mocks/orders")).status, 200);
     assert.equal((await m.get("/mocks/orders", { method: "DELETE" })).status, 204);
     assert.deepEqual([(await m.get("/m/orders/v1/n")).status, (await m.get("/mocks/orders")).status], [404, 404]);
     assert.deepEqual(readdirSync(m.dir), ["mock-json.json"]);
@@ -294,4 +324,8 @@ describe("processes of uploaded mocks", () => {
     assert.deepEqual((await Promise.all(answers)).map((a) => a?.status), [200, 200]);
     mocks.close();
   });
+});
+
+describe("the contract of apiward mock --uploads", () => {
+  it("has nothing that the tests above didn't use", () => assert.deepEqual(contract.unused(), []));
 });

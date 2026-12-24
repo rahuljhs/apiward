@@ -1,17 +1,5 @@
 /** The service described in OpenAPI 3.1. Tests check it with Apiward, and real answers against it. */
-type Json = Record<string, unknown>;
-
-const ref = (name: string): Json => ({ $ref: `#/components/schemas/${name}` });
-const object = (properties: Json, optional: readonly string[] = [], description?: string): Json => ({
-  type: "object",
-  ...(description !== undefined ? { description } : {}),
-  required: Object.keys(properties).filter((k) => !optional.includes(k)),
-  properties,
-});
-const string = (description: string, extra: Json = {}): Json => ({ type: "string", description, ...extra });
-const integer = (description: string): Json => ({ type: "integer", minimum: 0, description });
-const boolean = (description: string): Json => ({ type: "boolean", description });
-const list = (items: Json, description: string): Json => ({ type: "array", description, items });
+import { body, boolean, integer, list, object, PROBLEM, problemResponses, problems, ref, string, type Json } from "../description.ts";
 
 const SPEC = "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n";
 const place = { file: string("The file, by its name in the request"), line: integer("Line, from 1"), column: integer("Column, from 1"), pointer: string("JSON pointer to the place") };
@@ -247,10 +235,9 @@ const schemas: Json = {
     "The rules that the service uses",
   ),
   Health: object({ status: { const: "ok", description: "The service works" }, version: string("Version of Apiward"), rules: object({ revision: string("The rules in use"), upToDate: boolean("False when the newest rule files have a mistake") }, [], "State of the rules") }, [], "State of the service"),
-  Problem: object({ title: string("The kind of problem"), status: integer("The HTTP status"), detail: string("What is wrong and what to do") }, [], "Problem details (RFC 9457)"),
+  Problem: PROBLEM,
 };
 
-const body = (name: string) => ({ "application/json": { schema: ref(name) } });
 const PROBLEMS: Readonly<Record<string, string>> = {
   "400": "The request can't be read",
   "401": "The token is missing or wrong",
@@ -262,7 +249,6 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   "503": "There are too many requests; try again soon",
   "504": "It took too long",
 };
-const problems = (...statuses: string[]): Json => Object.fromEntries(statuses.map((s) => [s, { $ref: `#/components/responses/Problem${s}` }]));
 
 function operation(open: Json, id: string, summary: string, description: string, request: Json, required: readonly string[], result: string, example: Json, extra: { readonly parameters?: readonly Json[]; readonly content?: Json } = {}): Json {
   return {
@@ -380,7 +366,7 @@ export function describeService(version: string, auth: boolean | OAuthInfo): Jso
     },
     components: {
       schemas,
-      responses: Object.fromEntries(Object.entries(PROBLEMS).map(([status, description]) => [`Problem${status}`, { description, content: { "application/problem+json": { schema: ref("Problem") } } }])),
+      responses: problemResponses(PROBLEMS),
       ...(needsToken ? { securitySchemes: { token: scheme } } : {}),
     },
   };

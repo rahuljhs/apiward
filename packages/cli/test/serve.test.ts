@@ -9,7 +9,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { check, compileSchema, MemoryHost, parseJson } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 import { describeService } from "../src/serve/description.ts";
+import { OPERATIONS } from "../src/serve/operations.ts";
 import { sandboxUnsupported } from "../src/sandbox/index.ts";
+import { contractOf } from "./contract.ts";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const SAMPLES = fileURLToPath(new URL("../../web/samples/", import.meta.url));
@@ -21,6 +23,7 @@ after(() => {
 });
 
 type Json = any;
+const contract = contractOf(describeService("x", true));
 let n = 0;
 
 async function start(files: Record<string, string> = {}, args: string[] = [], env: Record<string, string> = {}) {
@@ -48,7 +51,10 @@ async function start(files: Record<string, string> = {}, args: string[] = [], en
   const call = async (path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; type: string | null; body: Json; headers: Headers }> => {
     const raw = typeof body === "string";
     const res = await fetch(url + path, body === undefined ? { headers } : { method: "POST", headers: { "content-type": raw ? "application/yaml" : "application/json", ...headers }, body: raw ? body : JSON.stringify(body) });
-    return { status: res.status, type: res.headers.get("content-type"), body: await res.json(), headers: res.headers };
+    const text = await res.text();
+    const type = new Headers(headers).get("content-type") ?? (raw ? "application/yaml" : "application/json");
+    contract.check({ method: body === undefined ? "GET" : "POST", target: path, ...(body === undefined ? {} : { request: { type, body: raw ? body : JSON.stringify(body) } }), status: res.status, type: res.headers.get("content-type"), body: text });
+    return { status: res.status, type: res.headers.get("content-type"), body: JSON.parse(text), headers: res.headers };
   };
   return { dir, proc, write, until, url, call, output: () => out };
 }
@@ -358,4 +364,13 @@ describe("apiward serve: the report of a precheck", () => {
     const fine = await s.call("/v1/precheck", { spec: spec().replace("operationId", "summary: List\n      operationId") });
     assert.equal(fine.body.report, '✔ The API passed\n\nBreaking changes were not checked: there was no previous version in "base"\n');
   });
+});
+
+describe("the contract of apiward serve", () => {
+  it("has every operation", () => {
+    const paths = Object.keys((describeService("x", true) as Json).paths);
+    assert.deepEqual(Object.keys(OPERATIONS).filter((o) => !paths.includes(`/v1/${o}`)), []);
+  });
+  // rules-test.test.ts holds that one to the contract
+  it("has nothing else that the tests above didn't use", () => assert.deepEqual(contract.unused(), ["POST /v1/rules/test"]));
 });
