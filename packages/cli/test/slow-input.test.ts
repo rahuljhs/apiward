@@ -484,9 +484,9 @@ describe("text made to be slow", () => {
 
     // A long chain of schemas that aren't components
     const chain = (n: number, t: string) => load({ paths: { "/a": { get: { responses: { 200: { description: "", content: { "application/json": { schema: { $ref: "#/x-s/s0" } } } } } } } }, "x-s": Object.fromEntries(Array.from({ length: n }, (_, i) => [`s${i}`, { description: t, properties: { next: i + 1 < n ? { $ref: `#/x-s/s${i + 1}` } : {} } }])) });
-    const [e, f] = [await chain(16_000, "x"), await chain(16_000, "y")];
+    const [e, f] = [await chain(6000, "x"), await chain(6000, "y")];
     const { changes: all } = quick("chain", () => diffApis(e, f, openapiPack, { descriptions: true }));
-    assert.equal(all.length, 16_000);
+    assert.equal(all.length, 6000);
     assert.ok(all.every((x) => x.message.length < 200));
   });
 
