@@ -47,6 +47,15 @@ function decodePointer(p: string): Seg[] {
   return p.replace(/^#/, "").slice(1).split("/").map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~"));
 }
 
+/** The place in a `$ref` is part of an address, so it can be percent-encoded. */
+function decodeFragment(fragment: string): string {
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return fragment;
+  }
+}
+
 function definitionOf(m: RuleModule): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of ["id", "category", "severity", "why", "howToFix", "docs", "formats", "versions", "given"]) if (m[k] !== undefined) out[k] = structuredClone(m[k]);
@@ -84,6 +93,7 @@ async function run(job: Job) {
   const findings: { rule: string; doc: number; pointer: Seg[]; message: string }[] = [];
   const crashes: { rule: string; message: string }[] = [];
   const crashed = new Set<string>();
+  const byUri = new Map(job.documents.map((d) => [d.uri, d.value]));
   for (const t of job.targets) {
     const mod = loaded.get(t.rule);
     if (mod === undefined || crashed.has(t.rule)) continue;
@@ -103,10 +113,9 @@ async function run(job: Job) {
         let target = docValue;
         if (file !== "") {
           const base = job.documents[t.doc]?.uri ?? "";
-          const uri = new URL(file, base).href;
-          target = job.documents.find((d) => d.uri === uri)?.value;
+          target = URL.canParse(file, base) ? byUri.get(new URL(file, base).href) : undefined;
         }
-        return getAt(target, decodePointer(hash === -1 ? "" : ref.slice(hash)));
+        return getAt(target, decodePointer(hash === -1 ? "" : decodeFragment(ref.slice(hash))));
       },
       report: (r: { message?: unknown; at?: unknown }) => {
         if (typeof r?.message !== "string") throw new Error("ctx.report needs { message: string }");

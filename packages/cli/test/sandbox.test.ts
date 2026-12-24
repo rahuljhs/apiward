@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { check, HostError, tier3Rules, type Host } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 import { createSandbox, sandboxUnsupported } from "../src/sandbox/index.ts";
@@ -59,6 +61,36 @@ describe("Tier 3 rules in the Node sandbox", { skip: unsupported }, () => {
     const escape = byRule("acme/escape")[0]?.message ?? "";
     assert.equal(escape, "read:ERR_ACCESS_DENIED write:ERR_ACCESS_DENIED spawn:ERR_ACCESS_DENIED net:ERR_ACCESS_DENIED worker:ERR_ACCESS_DENIED");
     assert.deepEqual(byRule("apiward/rule-crashed").map((i) => i.message), ["Rule acme/crash crashed: boom"]);
+  });
+
+  it("ctx.resolve finds every file of the API, whatever other rules select", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "apiward-resolve-"));
+    try {
+      const write = (name: string, text: string) => writeFile(join(dir, name), text);
+      await write("api.yaml", 'openapi: 3.1.0\ninfo: { title: T, version: "1" }\npaths:\n  /a/{id}:\n    get:\n      operationId: a\n      responses:\n        "200": { description: ok }\n        "400": { $ref: "other%20one.yaml#/E" }\n');
+      await write("other one.yaml", "E: { description: bad, content: { application/json: { schema: { type: object, properties: { oops: { type: string } } } } } }\n");
+      await write("ext.js", `export default { id: "t/ext", severity: "error", given: { type: "Operation" }, check(op, ctx) {
+        const of = (ref) => JSON.stringify(ctx.resolve(ref))?.slice(0, 20);
+        ctx.report({ message: [op.responses["400"].$ref, "#/info/title", "#/paths/~1a~1%7Bid%7D/get/operationId", "gone.yaml#/E", "http://[", "other%20one.yaml#/no"].map(of).join(" | ") });
+      } };`);
+      await write("other.js", 'export default { id: "t/other", severity: "warn", given: "$..properties.oops", check() {} };');
+      const messages = async (...files: string[]) => {
+        const box = createSandbox({ modules: files.map((f) => join(dir, f)), timeoutMs: 10_000 });
+        try {
+          const { modules, errors } = await box.describe([]);
+          assert.deepEqual(errors, []);
+          const { issues } = await check([{ id: "a", entry: pathToFileURL(join(dir, "api.yaml")).href }], { host: fileHost, packs: [openapiPack], rules: tier3Rules(modules, box).rules });
+          return issues.filter((i) => i.ruleId === "t/ext" || i.ruleId === "apiward/rule-crashed").map((i) => [i.message, i.location.pointer]);
+        } finally {
+          await box.close();
+        }
+      };
+      const expected = [['{"description":"bad" | "T" | "a" |  |  | ', "/paths/~1a~1{id}/get"]];
+      assert.deepEqual(await messages("ext.js"), expected);
+      assert.deepEqual(await messages("ext.js", "other.js"), expected);
+    } finally {
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    }
   });
 
   it("kills a rule that never returns and reports it as crashed", async () => {

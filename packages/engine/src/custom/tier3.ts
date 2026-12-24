@@ -1,7 +1,7 @@
 import type { Category } from "../issue.ts";
 import { at, toValue, type Document, type Node, type PointerSegment } from "../model.ts";
 import type { Rule, RuleContext, RuleMeta, RuleVisitors, SeveritySetting } from "../rules.ts";
-import { parseGiven, passesFilters, resolveLocated, rootsOf, selectPath, type Given } from "./select.ts";
+import { givenWarnings, parseGiven, passesFilters, resolveLocated, rootsOf, selectPath, type Given } from "./select.ts";
 import type { Located } from "./types.ts";
 
 /**
@@ -110,6 +110,11 @@ export function validateTier3Definition(d: unknown): string | undefined {
   return undefined;
 }
 
+/** What probably isn't meant in a definition that is valid. */
+export function tier3Warnings(d: Tier3Definition): string[] {
+  const given = parseGiven(d.given);
+  return typeof given === "string" ? [] : givenWarnings(given).map((w) => `${d.id}: ${w}`);
+}
 
 export interface Tier3Set {
   /** Pass to `check` like any rules: they collect targets during the walk, then run them in the sandbox (endAsync). */
@@ -167,12 +172,14 @@ export function tier3Rules(modules: readonly Tier3Module[], runner: Tier3Runner)
       b.targets.push({ rule: id, doc: idx, pointer: loc.pointer, ...(type ? { type } : {}), ...(loc.key !== undefined ? { key: loc.key } : {}) });
     };
     const endAsync = async () => {
+      // Every file of the API: a rule can follow a reference into one in which nothing was selected
+      const others = () => [...ctx.graph.documents.values()].filter((d) => !b.docIndex.has(d));
       b.result ??= b.targets.length === 0
         ? Promise.resolve({ findings: [], crashes: [] })
         : runner.run({
             api: ctx.api,
             context: ctx.context,
-            documents: b.docs.map((d) => ({ uri: d.uri, value: toValue(d.root) })),
+            documents: [...b.docs, ...others()].map((d) => ({ uri: d.uri, value: toValue(d.root) })),
             targets: b.targets,
             options,
           });
