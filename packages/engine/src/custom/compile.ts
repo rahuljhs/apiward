@@ -238,6 +238,7 @@ function compileOne(
   return {
     tier: 1,
     baseUri: options.baseUri,
+    source: options.baseUri,
     ...(tests ? { tests } : {}),
     meta,
     create: (ctx) => buildVisitors(ctx, g, thens, template, description, resolved),

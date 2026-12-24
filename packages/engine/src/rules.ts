@@ -102,6 +102,8 @@ export interface RuleVisitors {
 
 export interface Rule {
   readonly meta: RuleMeta;
+  /** URI of the file that has it, for a rule that isn't built in. */
+  readonly source?: string;
   /** Called once per API per run; keep per-run state in the closure. */
   create(ctx: RuleContext): RuleVisitors;
 }

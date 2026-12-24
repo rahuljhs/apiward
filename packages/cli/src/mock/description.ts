@@ -77,7 +77,7 @@ export function describeUploads(version: string, needsToken: boolean): Json {
             name: ref("MockName"),
             urls: list({ type: "string" }, "Where the mock is: one address for each path that its servers have"),
             operations: integer("How many operations it answers"),
-            problems: list({ type: "string" }, "What in the description leads nowhere, such as references to other files"),
+            problems: list({ type: "string" }, "What the mock can't use of the description: what leads nowhere, such as references to other files, and patterns that aren't regular expressions"),
             updated: string("When it was uploaded last", { format: "date-time" }),
             expires: string("When it is deleted, unless it is uploaded again", { format: "date-time" }),
           },

@@ -403,6 +403,10 @@ paths:
   await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent === 'kong/security-enforced')`, "the Kong sample");
   p = await page();
   expect(p.issues.some((i) => i.startsWith("kong/plugin-scope")), "checks the plugin file of the Kong sample", p.issues.join("\n    "));
+  await evaluate("document.querySelector('[data-sample=agents]').click()");
+  await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent === 'agents/operation-id-is-tool-name')`, "the sample for AI agents");
+  p = await page();
+  expect(["oas3.1/pattern-valid", "apiward/pattern-portable"].every((id) => p.issues.some((i) => i.startsWith(id))), "finds both patterns that agents can't use", p.issues.join("\n    "));
   await evaluate("document.querySelector('[data-sample=spectral]').click()");
   await waitFor(`[...document.querySelectorAll('.rid')].some(e => e.textContent === 'spectral/paths-kebab-case')`, "the Spectral sample");
   p = await page();

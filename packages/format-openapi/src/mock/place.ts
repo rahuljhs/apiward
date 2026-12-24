@@ -1,4 +1,4 @@
-import { at, encodePointer, Schemas, toValue, type ApiGraph, type Document, type PointerSegment, type SchemaAt, type Target } from "@apiward/engine";
+import { at, encodePointer, patternProblem, Schemas, toValue, type ApiGraph, type Document, type PointerSegment, type SchemaAt, type Target } from "@apiward/engine";
 import { isOpenApiGraph, referById, splitRef } from "../assemble.ts";
 import { asThree, NAMED } from "../rules/util.ts";
 import type { Family } from "../types.ts";
@@ -84,7 +84,7 @@ export class Places {
     return undefined;
   }
 
-  /** References that lead nowhere. Those in examples are data. */
+  /** References that lead nowhere, and patterns that can't be read. Those in examples are data. */
   lost(): { readonly uri: string; readonly message: string }[] {
     const out = new Map<string, { uri: string; message: string }>();
     const data = new Set(["example", "default", "enum", "const", "value", "dataValue"]);
@@ -102,6 +102,12 @@ export class Places {
       if (!isObj(value)) continue;
       const ref = named ? undefined : value["$ref"];
       if (typeof ref === "string" && this.resolve(uri, ref, this.withIds ? pointerOf(next) : undefined) === undefined) out.set(`${uri} ${ref}`, { uri, message: `"$ref": ${JSON.stringify(ref)} leads nowhere, so the mock doesn't have what it stands for` });
+      const pattern = named ? undefined : value["pattern"];
+      const patterns = [...(typeof pattern === "string" ? [pattern] : []), ...(!named && this.family !== "2.0" && this.family !== "3.0" && isObj(value["patternProperties"]) ? Object.keys(value["patternProperties"]) : [])];
+      for (const p of patterns) {
+        const problem = patternProblem(p);
+        if (problem !== undefined) out.set(`${uri} pattern ${p}`, { uri, message: `pattern ${JSON.stringify(p)} isn't a valid regular expression (${problem}), so the mock doesn't check it` });
+      }
       for (const [key, v] of Object.entries(value)) {
         if (typeof v !== "object" || v === null) continue;
         if (!named && (data.has(key) || key.startsWith("x-") || (key === "examples" && (this.family === "2.0" || Array.isArray(v))))) continue;

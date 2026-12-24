@@ -27,6 +27,7 @@ import {
   serversDefined,
   unusedComponents,
 } from "./structure.ts";
+import { patternPortable } from "./patterns.ts";
 import { likelyTypo } from "./typos.ts";
 
 const RULES: readonly Rule[] = [
@@ -61,9 +62,11 @@ const RULES: readonly Rule[] = [
 /** About `requestBody` and `content`, which Swagger 2.0 doesn't have. */
 const ONLY_3: ReadonlySet<Rule> = new Set([requestBodyContent, mediaTypeSchema]);
 
-const TYPOS: Record<Family, Rule> = { "2.0": likelyTypo("2.0"), "3.0": likelyTypo("3.0"), "3.1": likelyTypo("3.1"), "3.2": likelyTypo("3.2") };
+/** Those that look at other places in each version. */
+const own = (family: Family): readonly Rule[] => [patternPortable(family), likelyTypo(family)];
+const OWN: Record<Family, readonly Rule[]> = { "2.0": own("2.0"), "3.0": own("3.0"), "3.1": own("3.1"), "3.2": own("3.2") };
 
 /** The `apiward:recommended` rules for OpenAPI (FR-CP-1). */
 export function recommendedRules(family: Family): readonly Rule[] {
-  return [...(family === "2.0" ? RULES.filter((r) => !ONLY_3.has(r)) : RULES), TYPOS[family]];
+  return [...(family === "2.0" ? RULES.filter((r) => !ONLY_3.has(r)) : RULES), ...OWN[family]];
 }

@@ -30,7 +30,7 @@ To give the agent the version that the project uses, install Apiward there (`npm
 |---|---|---|
 | `check` | Checks the project's APIs with the rules in `.apiward.yaml`, or files with the built-in rules | `files`, or `apis`; `limit` |
 | `diff` | Breaking changes since a git revision, or between two files, with a way to avoid each | `base` and `apis`, or `old` and `new`; `includeSafe`, `limit` |
-| `explain` | What a rule checks, why, and how to fix it | `rule` |
+| `explain` | What a rule checks, why, and how to fix it. Also for the rules of the project and its packs, with the file that has them | `rule` |
 
 Each runs the command of the same name, so the results are those of the command line. What fails comes first: mandatory rules, errors and breaking changes. The first 50 are listed and all are counted; `limit` changes that.
 

@@ -118,7 +118,7 @@ const diff: Tool = {
 const explain: Tool = {
   name: "explain",
   title: "Explain a rule",
-  description: "Says what a built-in rule checks, why it matters and how to fix it, with a link to the specification or the documentation. For a rule from the results of `check`, such as oas3.1/path-params-declared.",
+  description: "Says what a rule checks, why it matters and how to fix it, with a link to the specification or the documentation. For a built-in rule, such as oas3.1/path-params-declared, or one of the project and its rule packs, with the file that has it.",
   properties: { rule: { type: "string", description: "The ID of the rule." } },
   required: ["rule"],
   async run(args, context) {

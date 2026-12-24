@@ -16,7 +16,7 @@ POST /v1/orders 422 1 ms: 1 problem in the request for POST /orders
   ✖ The body at /quantity: must be integer (got string)  mock/body-valid
 ```
 
-It works for Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2. When you save a description, the mock uses the new one. If that has a mistake, it says so and keeps the last good one. When it starts, it also names references and security schemes that lead nowhere.
+It works for Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2. When you save a description, the mock uses the new one. If that has a mistake, it says so and keeps the last good one. When it starts, it also names references and security schemes that lead nowhere, and patterns that aren't valid regular expressions, which it doesn't check.
 
 To try it without installing anything, open a description in the [playground](https://rahuljhs.github.io/apiward/) and choose **Docs**. **Try it** fills in a request to each operation, and answers it in your browser. From the editor, **Open in Docs** goes to the operation at the cursor. Each **Send** gives other data that fits the schema; choose **Spec example** for the example in the description. If a mistake in the description prevents an answer, you see its line, and a fix if there is one. When you edit the description, the answer changes too. Other programs can't call that mock; for those, use the command. The same view can be [in your own pages](embed.md).
 
@@ -99,7 +99,7 @@ curl -T openapi.yaml -H "Authorization: Bearer $APIWARD_TOKEN" http://mocks.exam
 | `GET /health` | Whether the service is up. Until 0.43 it was `/healthz`. `HEAD` works too; other methods, such as the `OPTIONS` that HAProxy sends unless told otherwise, get `405` |
 | `GET /openapi.json` | All of this in OpenAPI 3.1, to generate a client from. It needs no token |
 
-- **One file.** A description can't refer to other files; `problems` lists the references that lead nowhere (the first 20, and how many more there are). Bundle it first if it has several.
+- **One file.** A description can't refer to other files; `problems` lists the references that lead nowhere, and patterns that can't be read (the first 20, and how many more there are). Bundle it first if it has several.
 - **Tokens.** `APIWARD_TOKEN` is for everything under `/mocks`. Without it, the service only starts on `127.0.0.1`. Everyone who can reach the service can use the mocks, unless you set `APIWARD_MOCK_TOKEN`: then requests to them need an `X-Mock-Token` header. (`Authorization` is for the API that is mocked.)
 - **A page.** With `--docs`, `/docs` shows [the uploaded APIs](#see-it-in-a-browser), and the service itself, to upload from a browser. Who can open it can read the descriptions, and sees the names of all mocks. If there is an `APIWARD_MOCK_TOKEN`, the page asks for it first, and keeps it until the tab is closed.
 - **Encryption.** The service speaks HTTP. Put a proxy with HTTPS in front of it if the network isn't private, and let it pass on `Host` and set `X-Forwarded-Proto`. If the proxy is on the same computer, leave out `--host`. Without `APIWARD_TOKEN`, a service on `127.0.0.1` only answers to `localhost`.

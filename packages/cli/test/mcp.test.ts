@@ -290,6 +290,7 @@ describe("apiward mcp", () => {
     await project(files, async (client, root) => {
       const { issues } = (await client.call("check")).json();
       assert.ok(issues.some((i: Json) => i.rule === "acme/described"));
+      assert.match((await client.call("explain", { rule: "acme/described" })).text, /Defined in: node_modules\/@acme\/standards\/apiward-pack\.yaml/);
       await client.call("diff", { base: "HEAD" });
       assert.equal(existsSync(join(root, "apiward.lock")), false);
       execFileSync(process.execPath, [MAIN, "check"], { cwd: root, stdio: "ignore", env: { ...process.env } });
