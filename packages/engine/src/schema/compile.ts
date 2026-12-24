@@ -79,6 +79,11 @@ interface State {
   readonly dyn: Resource[];
   readonly direction: "input" | "output" | undefined;
   depth: number;
+  /**
+   * How many times a pattern that can't be read was taken as met. If this grows, "valid" means "can't tell"; what is
+   * invalid is so without them. What turns valid into invalid, such as `not`, has to look at it.
+   */
+  readonly guesses: { count: number };
   /** The `allOf` that is being looked at, and those around it. */
   whole?: Whole | undefined;
 }
@@ -296,7 +301,7 @@ class Compiler {
   }
 
   state(errs: SchemaError[] | null, opts: ValidateOptions | undefined): State {
-    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0 };
+    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0, guesses: { count: 0 } };
   }
 
   addRoot(schema: unknown): Validator {
@@ -677,6 +682,7 @@ class Compiler {
         if (minLength !== undefined && n < minLength) ok = fail(st, inst, loc, "minLength", `must be at least ${minLength} characters long (got ${n})`) && ok;
         if (maxLength !== undefined && n > maxLength) ok = fail(st, inst, loc, "maxLength", `must be at most ${maxLength} characters long (got ${n})`) && ok;
       }
+      if (re === ANY) st.guesses.count++;
       if (re !== undefined && !re.test(v)) ok = fail(st, inst, loc, "pattern", `must match pattern ${quote(pattern as string)}`) && ok;
       if (formatCheck !== undefined && !formatCheck(v)) ok = fail(st, inst, loc, "format", `must be a valid ${format}`) && ok;
       return ok;
@@ -775,19 +781,22 @@ class Compiler {
         if (inst.kind !== "array") return true;
         const quiet = quietState(st);
         let count = 0;
+        let unsure = 0;
         for (let i = 0; i < inst.items.length; i++) {
+          const before = st.guesses.count;
           st.path.push(i);
           const good = contains(inst.items[i] as Node, quiet, null);
           st.path.pop();
           if (good) {
             count++;
+            if (st.guesses.count > before) unsure++;
             if (ann !== null) (ann.contained ??= new Set()).add(i);
           }
         }
         if (count < minC) {
           return fail(st, inst, loc, "contains", `must contain at least ${minC} item${minC === 1 ? "" : "s"} matching the "contains" schema (found ${count})`);
         }
-        if (maxC !== undefined && count > maxC) {
+        if (maxC !== undefined && count - unsure > maxC) {
           return fail(st, inst, loc, "maxContains", `must contain at most ${maxC} item${maxC === 1 ? "" : "s"} matching the "contains" schema (found ${count})`);
         }
         return true;
@@ -833,6 +842,7 @@ class Compiler {
             let matched = propSet.has(e.key);
             for (const p of patterns) {
               if (!p.re.test(e.key)) continue;
+              if (p.re === ANY) st.guesses.count++;
               matched = true;
               addProp(ann, e.key);
               st.path.push(e.key);
@@ -1052,16 +1062,19 @@ class Compiler {
       checks.push((inst, st, ann) => {
         const quiet = quietState(st);
         const passed: number[] = [];
-        let passedAnn: Ann | null = null;
+        const anns: Ann[] = [];
+        let unsure = 0;
         for (let i = 0; i < subs.length; i++) {
           const a = ann !== null ? newAnn() : null;
+          const before = st.guesses.count;
           if ((subs[i] as Validator)(inst, quiet, a)) {
             passed.push(i);
-            passedAnn = a;
-          }
+            if (a !== null) anns.push(a);
+            if (st.guesses.count > before) unsure++;
+          } else st.guesses.count = before;
         }
-        if (passed.length === 1) {
-          if (ann !== null && passedAnn !== null) mergeAnn(ann, passedAnn);
+        if (passed.length > 0 && passed.length - unsure <= 1) {
+          if (ann !== null) for (const a of anns) mergeAnn(ann, a);
           return true;
         }
         if (passed.length > 1) {
@@ -1072,7 +1085,14 @@ class Compiler {
     }
     if (has("not")) {
       const not = this.sub(info, s["not"], "not");
-      checks.push((inst, st) => (not(inst, quietState(st), null) ? fail(st, inst, loc, "not", 'must not match the schema in "not"') : true));
+      checks.push((inst, st) => {
+        const before = st.guesses.count;
+        if (!not(inst, quietState(st), null)) {
+          st.guesses.count = before;
+          return true;
+        }
+        return st.guesses.count > before || fail(st, inst, loc, "not", 'must not match the schema in "not"');
+      });
     }
     if (d === "2020-12" && has("if")) {
       const cond = this.sub(info, s["if"], "if");
@@ -1080,7 +1100,15 @@ class Compiler {
       const els = has("else") ? this.sub(info, s["else"], "else") : undefined;
       checks.push((inst, st, ann) => {
         const a = ann !== null ? newAnn() : null;
-        if (cond(inst, quietState(st), a)) {
+        const before = st.guesses.count;
+        const met = cond(inst, quietState(st), a);
+        if (met && st.guesses.count > before) {
+          // Neither `then` nor `else` is known to count, nor which properties they are about
+          if (ann !== null) ann.allProps = ann.allItems = true;
+          return true;
+        }
+        st.guesses.count = before;
+        if (met) {
           if (ann !== null && a !== null) mergeAnn(ann, a);
           return then === undefined || then(inst, st, ann);
         }
@@ -1183,7 +1211,7 @@ function fail(st: State, inst: Node, loc: string, keyword: string, message: stri
 }
 
 function quietState(st: State): State {
-  return st.errs === null ? st : { errs: null, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, whole: st.whole };
+  return st.errs === null ? st : { errs: null, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, whole: st.whole };
 }
 
 /**
@@ -1196,7 +1224,7 @@ function reportBest(st: State, inst: Node, subs: readonly Validator[], loc: stri
   const depth = st.path.length;
   const branches = subs.map((v) => {
     const errs: SchemaError[] = [];
-    v(inst, { errs, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, whole: st.whole }, null);
+    v(inst, { errs, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, whole: st.whole }, null);
     const shallow = errs.length > 0 && errs.every((e) => e.instancePointer.length === depth);
     const shallowType = shallow && errs.every((e) => e.keyword === "type" || e.keyword === "false");
     // A Reference-object branch ({ required: ["$ref"] }) is irrelevant for an instance without $ref.
