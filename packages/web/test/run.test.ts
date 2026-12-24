@@ -412,7 +412,7 @@ describe("playground upgrade", () => {
 
   it("answers requests to every operation of every OpenAPI sample", async () => {
     let answered = 0;
-    for (const sample of ["coffee-3.1.yaml", "trains-3.0.yaml", "petstore-3.0.yaml", "cinema-3.2.yaml", "parcels-2.0.yaml", "orders", "versions", "kong", "spectral"]) {
+    for (const sample of ["coffee-3.1.yaml", "trains-3.0.yaml", "petstore-3.0.yaml", "cinema-3.2.yaml", "parcels-2.0.yaml", "orders", "versions", "kong", "agents", "spectral"]) {
       const path = join(SAMPLES, sample);
       const files = statSync(path).isDirectory() ? folder(path) : { [sample]: readFileSync(path, "utf8") };
       const input: RunInput = { files, recommended: true, useConfig: true, today: "2026-12-22" };
@@ -422,7 +422,10 @@ describe("playground upgrade", () => {
         assert.equal(api.problem, undefined);
         for (const [operation, o] of api.operations.entries()) {
           const form = mocks.form(api.id, operation);
-          const sent = mocks.send({ api: api.id, operation, fields: form?.fields ?? [], ...(form?.bodies[0] ? { body: form.bodies[0] } : {}), prefer: { made: 2 } });
+          const send = (prefer: { made?: number }) => mocks.send({ api: api.id, operation, fields: form?.fields ?? [], ...(form?.bodies[0] ? { body: form.bodies[0] } : {}), prefer });
+          let sent = send({ made: 2 });
+          // It has a lookahead, for which no data can be made. The page then shows the example, too
+          if (sample === "agents" && sent?.answer.status === 500) sent = send({});
           // The pet store has mistakes for people to find
           if (sample.startsWith("petstore") && /reference that leads nowhere/.test(sent?.answer.reason ?? "")) continue;
           assert.ok(sent !== undefined && sent.answer.status < 400, `${sample} ${o.method} ${o.path}: ${sent?.answer.status} ${sent?.answer.reason} ${sent?.answer.issues?.[0]?.message}`);
