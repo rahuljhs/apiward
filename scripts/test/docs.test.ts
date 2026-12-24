@@ -92,6 +92,11 @@ describe("docs: examples", () => {
     });
   }
 
+  /** Every line of the output that a page shows is in the real one; "…" stands for what it leaves out. */
+  const shows = (shown: string, out: string) => {
+    for (const line of shown.split("\n").map((l) => l.replace(/…$/, "").trim()).filter(Boolean)) assert.ok(out.includes(line), `not in the output: ${line}\n${out}`);
+  };
+
   it("the README quick start", () => {
     const section = /^## Quick start\n([\s\S]*?)^## /m.exec(read("README.md"))![1]!;
     const [, base, names] = /apiward\/main\/(\S+?)\{(\S+?)\}\.yaml/.exec(section)!;
@@ -101,30 +106,32 @@ describe("docs: examples", () => {
     const r = cli(at, ...(/npx apiward (diff .+)/.exec(section)![1] as string).split(" "));
     assert.equal(r.code, 2, r.out);
     const shown = /^```\n([\s\S]*?)^```/m.exec(section.replace(/^```bash\n[\s\S]*?^```\n/gm, ""))![1]!;
-    for (const line of shown.split("\n").map((l) => l.replace(/…$/, "").trim()).filter(Boolean)) assert.ok(r.out.includes(line), `not in the output: ${line}\n${r.out}`);
+    shows(shown, r.out);
   });
 
   it("the getting-started walkthrough", () => {
-    const at = join(dir, "walkthrough");
+    const at = join(dir, "bookshop");
     mkdirSync(at);
     const git = (...a: string[]) => assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: at }).status, 0);
-    const schema = (props: string, required = "id") => `openapi: 3.1.0\ninfo: { title: Bookshop, version: 1.0.0 }\npaths:\n  /books/{bookId}:\n    get:\n      responses:\n        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/Book" } } } }\ncomponents:\n  schemas:\n    Book: { type: object, required: [${required}], properties: { ${props} } }\n`;
-    writeFileSync(join(at, "openapi.yaml"), schema("id: { type: string }, title: { type: string }", "id, title"));
-    assert.match(cli(at, "init").out, /Wrote \.apiward\.yaml with 1 API/);
+    const page = read("docs/getting-started.md");
+    const spec = blocks(page, "yaml").find((b) => b.startsWith("openapi: 3.1.0"))!;
+    const shown = (command: string) => new RegExp(`^npx apiward ${command}\n\`\`\`\n\n\`\`\`\n([^]*?)^\`\`\``, "m").exec(page)![1]!;
+    writeFileSync(join(at, "openapi.yaml"), spec);
+    shows(shown("init"), cli(at, "init").out);
     const first = cli(at, "check");
     assert.equal(first.code, 1);
-    assert.match(first.out, /oas3\.1\/path-params-declared/);
-    assert.match(cli(at, "baseline").out, /issues recorded/);
+    shows(shown("check"), first.out);
+    shows(shown("baseline"), cli(at, "baseline").out);
     const second = cli(at, "check");
     assert.equal(second.code, 0);
-    assert.match(second.out, /baselined/);
+    shows(/`(\d+ baselined)`/.exec(page)![1]!, second.out);
     git("init", "-q", "-b", "main");
     git("add", "-A");
     git("commit", "-qm", "base");
-    writeFileSync(join(at, "openapi.yaml"), schema("id: { type: string }"));
+    writeFileSync(join(at, "openapi.yaml"), spec.replace("[id, title]", "[id]").replace(/^ +title: \{ type: string \}\n/m, ""));
     const diff = cli(at, "diff", "--base", "main");
     assert.equal(diff.code, 2);
-    assert.match(diff.out, /1 breaking change fails this check/);
+    shows(shown("diff --base main"), diff.out);
     const entry = /to accept: (- \{.*\})/.exec(diff.out)![1]!;
     writeFileSync(join(at, ".apiward/waivers.yaml"), `${entry}\n`);
     assert.equal(cli(at, "diff", "--base", "main").code, 0);

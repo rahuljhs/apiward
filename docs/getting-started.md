@@ -9,7 +9,36 @@ You need [Node.js](https://nodejs.org) 24 or later. To look around without insta
 
 ## 1. Set up your project
 
-In the folder of your repository:
+In the folder of your repository, run the command below. To follow along with the results on this page instead, make a folder called `bookshop` and save this in it as `openapi.yaml`:
+
+```yaml
+openapi: 3.1.0
+info:
+  title: Bookshop
+  version: 1.0.0
+paths:
+  /books/{bookId}:
+    get:
+      summary: One book
+      responses:
+        "200":
+          description: The book
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+  /books:
+    get:
+      responses:
+        "200": { description: All books }
+components:
+  schemas:
+    Book:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: string }
+        title: { type: string }
+```
 
 ```bash
 npx apiward init
@@ -17,7 +46,7 @@ npx apiward init
 
 ```
 Wrote .apiward.yaml with 1 API:
-  openapi                  openapi.yaml  (openapi 3.1.0)
+  bookshop                 openapi.yaml  (openapi 3.1.0)
 Next: apiward check
 ```
 
@@ -45,12 +74,17 @@ npx apiward check
 
 ```
 openapi.yaml
-  openapi.yaml:9:5  error  GET /books/{bookId} uses {bookId} but declares no "in: path" parameter named "bookId"  oas3.1/path-params-declared
+  …
+  openapi.yaml:7:5  error  GET /books/{bookId} uses {bookId} but declares no "in: path" parameter named "bookId"  oas3.1/path-params-declared
     Every {variable} in a path must be declared as a required path parameter, …
-  openapi.yaml:18:5  warn   GET /books has no summary or description  apiward/operation-description
+    How to fix: Declare each {variable} of the path under `parameters` with the same name, `in: path` and `required: true`. …
+  …
+  openapi.yaml:16:5  warn   GET /books has no summary or description  apiward/operation-description
     Without a summary or description, readers of the docs and generated SDKs only see a method and a path; …
+    How to fix: Add a `summary` that says in a few words what it does, such as "List the pets of a store". …
+  …
 
-✖ 1 error, 1 warning in 1 API
+✖ 1 error, 7 warnings, 6 info in 1 API
 ```
 
 Each problem has its place, what is wrong, the rule's name, why it matters and how to fix it (once for each rule). Only the first few problems of each rule are listed, with a count of the rest; `--all` lists everything. For more about a rule, run `npx apiward explain oas3.1/path-params-declared`.
@@ -107,14 +141,14 @@ npx apiward baseline
 ```
 
 ```
-✔ bookshop: 13 issues recorded in .apiward/baselines/bookshop.json
+✔ bookshop: 14 issues recorded in .apiward/baselines/bookshop.json
 ```
 
-Commit that file. `check` now passes and says `13 baselined`. As you fix problems, run `baseline` again to shrink the list.
+Commit that file. `check` now passes and says `14 baselined`. As you fix problems, run `baseline` again to shrink the list.
 
 ## 4. Find breaking changes
 
-Change your API on a branch, then compare it with `main`:
+Commit your API to `main`. Then change it on a branch, for example by removing `title` from `Book` (and from its `required` list), and compare:
 
 ```bash
 npx apiward diff --base main
@@ -122,14 +156,15 @@ npx apiward diff --base main
 
 ```
 bookshop  3.1.0 → 3.1.0
-  ✖ breaking Response property "title" of schema "Book" was removed (used by GET /books/{bookId}, other schemas)  required-property-removed  openapi.yaml:30:7
-      to accept: - { change: required-property-removed, api: bookshop, subject: "response schema Book title", reason: "…" }
+  ✖ breaking Response property "title" of GET /books/{bookId} was removed  required-property-removed  openapi.yaml:21:5
+      instead:   Keep it and mark it `deprecated: true`. Remove it in a new major version.
+      to accept: - { change: required-property-removed, api: bookshop, subject: "GET /books/{} response 200 application/json title", reason: "…" }
   1 breaking, 0 risky, 0 safe
 
 ✖ 1 breaking change fails this check
 ```
 
-If you meant to do it, the `to accept` line is what to add to `.apiward/waivers.yaml`. See [Breaking changes](breaking-changes.md).
+If you meant to do it, add the `to accept` line to `.apiward/waivers.yaml` with your reason. That is a **waiver**: this one change passes, and the reason stays with the code. See [Breaking changes](breaking-changes.md).
 
 ## 5. Run it on every pull request
 
