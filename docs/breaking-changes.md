@@ -56,7 +56,11 @@ npx apiward diff --base origin/main --descriptions
 
 If an API in `.apiward.yaml` extends [`apiward:agents`](agents.md), its changed descriptions are always listed, also in the pull request comment.
 
-They are **risky** (`description-changed`), so they never fail the command. The texts of operations, parameters, request bodies, responses and fields are compared, and a shared one is listed once. The message shows where the old and the new text differ; `--format json` has both texts under `text`, up to 10,000 characters each. Other line breaks and spaces don't count. This works for OpenAPI, not for GraphQL, and editors don't show it.
+They are **risky** (`description-changed`), so they never fail the command, and they come after the other risky changes. The pull request comment has them in a list of their own.
+
+The texts of operations, parameters, request bodies, responses, headers and all parts of schemas are compared, also in the requests of webhooks and callbacks, but not in what receivers answer to those. A shared text is listed once. The message shows where the old and the new text differ; `--format json` has both under `text`, up to 10,000 characters each. Other line breaks and spaces don't count. This works for OpenAPI and Swagger 2.0, not for GraphQL, and editors don't show it.
+
+If more than 25,000 texts changed, `diff` reports nothing for that API and ends with exit code 3.
 
 ## Very large schemas
 

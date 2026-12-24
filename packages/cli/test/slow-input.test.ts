@@ -472,8 +472,18 @@ describe("text made to be slow", () => {
     // Each level refers twice to the next one, by other names in the two versions
     const levels = (n: number, text: string) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`s${i}`, { description: text, properties: { a: { $ref: `#/components/schemas/s${(i + 1) % n}` }, b: { $ref: `#/components/schemas/s${(i + 2) % n}` } } }]));
     const api = (n: number, text: string) => load({ paths: { "/a": { get: { responses: { 200: { description: "", content: { "application/json": { schema: { $ref: "#/components/schemas/s0" } } } } } } } }, components: { schemas: levels(n, text) } });
-    const [b, a] = [await api(301, "x"), await api(300, "x")];
+    const [b, a] = [await api(201, "x"), await api(200, "x")];
     quick("pairs", () => diffApis(b, a, openapiPack, { descriptions: true }));
+    const [d, c] = [await api(201, "x".repeat(5000)), await api(200, "y".repeat(5000))];
+    const found = quick("texts", () => diffApis(d, c, openapiPack, { descriptions: true }));
+    assert.match(found.toolErrors.join(), /too many descriptions changed/);
+
+    // A long chain of schemas that aren't components
+    const chain = (n: number, t: string) => load({ paths: { "/a": { get: { responses: { 200: { description: "", content: { "application/json": { schema: { $ref: "#/x-s/s0" } } } } } } } }, "x-s": Object.fromEntries(Array.from({ length: n }, (_, i) => [`s${i}`, { description: t, properties: { next: i + 1 < n ? { $ref: `#/x-s/s${i + 1}` } : {} } }])) });
+    const [e, f] = [await chain(16_000, "x"), await chain(16_000, "y")];
+    const { changes: all } = quick("chain", () => diffApis(e, f, openapiPack, { descriptions: true }));
+    assert.equal(all.length, 16_000);
+    assert.ok(all.every((x) => x.message.length < 200));
   });
 
   it("conditions inside each other, with a pattern that can't be read", () => {
