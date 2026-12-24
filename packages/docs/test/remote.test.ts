@@ -59,14 +59,16 @@ describe("requests to a server", () => {
     const repo = (type: string, style: string, explode: boolean) => doc("/repos/{owner}:{repo}", "delete", { parameters: [{ name: "owner", in: "path", required: true, schema: { type: "string" } }, { name: "repo", in: "path", required: true, style, explode, schema: { type } }] });
     const of = (d: object, value: string) => sending(d, { edit: (w) => ({ ...w, fields: w.fields.map((f) => ({ ...f, value: f.name === "repo" ? value : "acme" })) }) });
     for (const style of ["simple", "label", "matrix"]) for (const explode of [true, false]) {
-      for (const [type, value] of [["string", ""], ["array", "[]"], ["array", '[""]'], ["array", "[null, null]"], ["array", ","], ...(style === "simple" ? [["object", "{ }"]] : [])] as [string, string][]) {
+      for (const [type, value] of [["string", ""], ["string", " "], ["array", "[]"], ["array", '[" "]'], ["object", "{ }"], ["array", '[""]'], ["array", "[null, null]"], ["array", ","]] as const) {
         const s = await of(repo(type, style, explode), value);
         await assert.rejects(s.send(), /Fill in repo/, `${style} ${explode} ${value}`);
         assert.equal(s.requests.length, 0);
       }
-      const s = await of(repo("array", style, explode), '["a","b"]');
-      await s.send();
-      assert.equal(s.requests.length, 1);
+      for (const [type, value] of [["array", '["a","b"]'], ["array", '["","b"]'], ["object", '{"a":1}'], ["string", "."], ["string", "..."], ["string", ","], ["string", "0"]] as const) {
+        const s = await of(repo(type, style, explode), value);
+        await s.send();
+        assert.equal(s.requests.length, 1, `${style} ${explode} ${value}`);
+      }
     }
   });
 
