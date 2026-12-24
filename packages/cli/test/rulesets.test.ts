@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { compileSchema, parseJson } from "@apiward/engine";
+import { sandboxUnsupported } from "../src/sandbox/index.ts";
 import { describeService } from "../src/serve/description.ts";
 
 /** `rulesets:` in the config: for an API that names one, and for a request to the service that does. */
@@ -328,7 +329,7 @@ describe("severities for rules that aren't there", () => {
       'rulesets.strict.rules in .apiward.yaml: "kong/tags" does nothing without apiward:kong in rulesets.strict.extends',
     ]);
   });
-  it("waits for the rules in TypeScript of a pack", () => {
+  it("waits for the rules in TypeScript of a pack", { skip: sandboxUnsupported() ?? false }, () => {
     const pack = {
       "pack/apiward-pack.yaml": "name: acme\nversion: 1.0.0\nruleFiles: [rules/*.ts]\n".replace("ruleFiles", "rules"),
       "pack/rules/a.ts": 'export default { id: "acme/typed", severity: "warn", message: "x", given: "$.info", check() {} };\n',
