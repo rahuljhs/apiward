@@ -17,7 +17,7 @@ backend description ─► precheck ─► add the gateway's tags ─► prechec
 Put the rules in a repository of their own, and make an image with them:
 
 ```dockerfile
-FROM ghcr.io/rahuljhs/apiward:0.45
+FROM ghcr.io/rahuljhs/apiward:0.46
 COPY . /rules
 ```
 
