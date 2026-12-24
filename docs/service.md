@@ -172,6 +172,8 @@ Extensions such as `x-kong-…` or `x-amazon-apigateway-…`, and servers, don't
 | `GET /health` | For load balancers and containers. Until 0.43 it was `/healthz` |
 | `GET /openapi.json` | All of this in OpenAPI 3.1, to generate a client from |
 
+To see and try them in a browser, start the service with `--docs` and open `/docs`. The page needs no token, but the requests that it sends do: fill it in under **Authorization**.
+
 Problems with a request come as [problem details](https://www.rfc-editor.org/rfc/rfc9457), with a `detail` that says what to do. Unknown fields are refused, because a typo in `base` would otherwise skip the comparison.
 
 ### Sending a description
@@ -313,6 +315,7 @@ curl -sS -H "Authorization: Bearer $token" -H "Content-Type: application/yaml" \
 | `--timeout` | 30 | Seconds until a request is stopped |
 | `--max-body` | 32 | Size of a request in MB |
 | `--workers` | up to 4 | How many requests are checked at the same time |
+| `--docs` | off | A page at `/docs` that shows [the endpoints](#endpoints), with a form to try them |
 
 Most descriptions are checked in milliseconds and need little memory. For very large ones (GitHub's has 14 MB), allow about 500 MB for each worker. When too much arrives at once, the answer is 503 with `Retry-After`.
 

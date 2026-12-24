@@ -33,6 +33,7 @@
     "docs:images": "node scripts/build-web.ts && node scripts/web-smoke.ts --docs-images",
     "contracts": "node scripts/gen-contracts.ts",
     "check:docs": "node scripts/gen-reference.ts --check && node scripts/gen-contracts.ts --check",
+    "build:docs": "node scripts/build-docs.ts",
     "build:web": "node scripts/build-web.ts",
     "build:vscode": "node scripts/build-vscode.ts",
     "test:vscode": "node scripts/vscode-smoke.ts",

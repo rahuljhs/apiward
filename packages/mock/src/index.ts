@@ -20,6 +20,8 @@ export interface MockServerOptions {
   readonly error: (text: string) => void;
   /** Whether web pages that are being developed can use what is at this path. Without it, they can use everything. */
   readonly pages?: (path: string) => boolean;
+  /** Pages of the server itself, which come before the APIs. */
+  readonly own?: (head: MockHead, mounts: readonly Mount[]) => MockAnswer | undefined;
 }
 
 /** What is asked, without the body. */
@@ -50,7 +52,7 @@ export interface MockServer {
 export function createMockServer(options: MockServerOptions): MockServer {
   let mounts: readonly Mount[] = [];
   return {
-    server: createAnswerServer(options, (req, head) => answerFrom(mounts, head, () => readBody(req, options.maxBody))),
+    server: createAnswerServer(options, async (req, head) => options.own?.(head, mounts) ?? answerFrom(mounts, head, () => readBody(req, options.maxBody))),
     use(apis) {
       mounts = mountsOf(apis);
       return mounts;

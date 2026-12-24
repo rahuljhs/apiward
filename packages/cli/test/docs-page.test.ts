@@ -1,0 +1,99 @@
+/** `--docs`. scripts/docs-smoke.ts uses the page in a browser. */
+import assert from "node:assert/strict";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const temp = realpathSync(mkdtempSync(join(tmpdir(), "apiward-docs-page-")));
+const running: ChildProcess[] = [];
+before(() => {
+  if (!existsSync(at("../../../build/docs/apiward-docs.js"))) execFileSync(process.execPath, [at("../../../scripts/build-docs.ts")]);
+});
+after(async () => {
+  await Promise.all(running.filter((p) => p.exitCode === null && p.signalCode === null).map((p) => new Promise((done) => (p.on("exit", done), p.kill("SIGKILL")))));
+  rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+});
+
+let n = 0;
+async function start(args: string[], files: Record<string, string> = {}, env: Record<string, string> = {}) {
+  const cwd = join(temp, String(n++));
+  mkdirSync(cwd);
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(cwd, name)), { recursive: true });
+    writeFileSync(join(cwd, name), text);
+  }
+  const proc = spawn(process.execPath, [at("../src/main.ts"), ...args, "--port", "0"], { cwd, env: { ...process.env, ...env } });
+  running.push(proc);
+  let out = "";
+  for (const s of [proc.stdout, proc.stderr]) s.on("data", (d) => (out += d));
+  const ready = args[0] === "serve" ? /Rules: / : /upload with|operations?\)/;
+  for (let i = 0; i < 1000 && !ready.test(out) && proc.exitCode === null; i++) await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 50));
+  const url = /(?:mocks on|listening on) (http:\S+)/.exec(out)?.[1];
+  assert.ok(url !== undefined, out);
+  const get = (path: string, init: RequestInit = {}) => fetch(url + path, { redirect: "manual", ...init });
+  const apis = async (headers = {}) => ((await (await get("/docs/apis.json", { headers })).json()) as { apis: unknown }).apis;
+  return { get, apis, output: () => out };
+}
+const spec = (title: string, server: string, path = '"200": { description: OK }') => `openapi: 3.1.0\ninfo: { title: ${title}, version: 1.0.0 }\nservers: [{ url: "https://a.test${server}" }]\npaths: { /n: { get: { responses: { ${path} } } } }\n`;
+
+describe("--docs", { concurrency: 3 }, () => {
+  it("is off unless it is asked for", async () => {
+    const services = await Promise.all([start(["mock", "a.yaml"], { "a.yaml": spec("A", "/v1") }), start(["mock", "--uploads", "up"]), start(["serve"])]);
+    for (const s of services) {
+      assert.deepEqual([(await s.get("/docs")).status, (await s.get("/docs/")).status, (await s.get("/docs/apis.json")).status], [404, 404, 404]);
+      assert.doesNotMatch(s.output(), /Documentation/);
+    }
+  });
+
+  it("shows the APIs of files, with the files they refer to and no others", async () => {
+    const m = await start(["mock", "--docs"], {
+      ".apiward.yaml": "extends: []\napis:\n  one: { entry: specs/one/api.yaml }\n  two: { entry: specs/two.yaml }\n",
+      "specs/one/api.yaml": spec("One", "/v1", '"200": { $ref: "../shared/ok%20it.yaml" }'),
+      "specs/shared/ok it.yaml": "description: OK\n",
+      "specs/two.yaml": spec("Two", "/v1"),
+      "specs/secret.yaml": "secret: 1\n",
+    });
+    assert.match(m.output(), /Documentation: http:\S+\/docs\/\n/);
+    const page = await m.get("/docs/");
+    assert.deepEqual([page.status, page.headers.get("content-type")], [200, "text/html; charset=utf-8"]);
+    assert.match(page.headers.get("content-security-policy") ?? "", /default-src 'none'; script-src 'self';.*frame-ancestors 'none'/);
+    assert.equal((await m.get("/docs")).headers.get("location"), "docs/");
+    for (const file of ["page.js", "page.css", "apiward-docs.js"]) assert.equal((await m.get(`/docs/${file}`)).status, 200, file);
+    assert.deepEqual(await m.apis(), [
+      { name: "one", src: "api/one/one/api.yaml", mock: "../one/v1" },
+      { name: "two", src: "api/two/two.yaml", mock: "../two/v1" },
+    ]);
+    const text = await m.get("/docs/api/one/one/api.yaml");
+    assert.deepEqual([text.headers.get("content-type"), text.headers.get("x-content-type-options")], ["text/plain; charset=utf-8", "nosniff"]);
+    assert.match(await text.text(), /title: One/);
+    assert.equal(await (await m.get("/docs/api/one/shared/ok%20it.yaml")).text(), "description: OK\n");
+    for (const path of ["one/secret.yaml", "one/..%2f.apiward.yaml", "one/..%2fsecret.yaml", "two/one/api.yaml", "three/x", "__proto__/x", "one/%zz"]) assert.equal((await m.get(`/docs/api/${path}`)).status, 404, path);
+    assert.equal((await m.get("/docs/", { method: "POST" })).status, 405);
+    assert.equal((await m.get("/one/v1/n")).status, 200);
+  });
+
+  it("shows uploaded APIs to those who can use the mocks", async () => {
+    const m = await start(["mock", "--uploads", "up", "--docs"], {}, { APIWARD_TOKEN: "up", APIWARD_MOCK_TOKEN: "use" });
+    const headers = { "x-mock-token": "use" };
+    assert.equal((await m.get("/mocks/a", { method: "PUT", body: spec("A", "/v1"), headers: { authorization: "Bearer up" } })).status, 201);
+    assert.deepEqual([(await m.get("/docs/")).status, (await m.get("/docs/apis.json")).status, (await m.get("/docs/api/a")).status, (await m.get("/docs/api/a", { headers: { "x-mock-token": "up" } })).status], [200, 401, 401, 401]);
+    assert.deepEqual(await m.apis(headers), [
+      { name: "a", src: "api/a", mock: "../m/a/v1" },
+      { name: "This service", src: "../openapi.json", server: ".." },
+    ]);
+    assert.match(await (await m.get("/docs/api/a", { headers })).text(), /title: A/);
+    assert.deepEqual([(await m.get("/docs/api/b", { headers })).status, (await m.get("/docs/api/..%2fa", { headers })).status], [404, 404]);
+  });
+
+  it("shows the service of the checks, which still asks for its token", async () => {
+    const s = await start(["serve", "--docs"], {}, { APIWARD_TOKEN: "secret" });
+    assert.match(s.output(), /Documentation: http:\S+\/docs\/\n/);
+    assert.deepEqual([(await s.get("/docs/")).status, (await s.get("/docs/apiward-docs.js")).status, (await s.get("/docs/nothing")).status, (await s.get("/v1/rules")).status, (await s.get("/docs/", { method: "POST" })).status], [200, 200, 404, 401, 405]);
+    assert.deepEqual(await s.apis(), [{ name: "Apiward", src: "../openapi.json", server: ".." }]);
+  });
+});

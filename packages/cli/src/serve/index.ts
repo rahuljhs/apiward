@@ -11,6 +11,7 @@ import { VERSION } from "../runner.ts";
 import { Inputs, nextChange } from "../watch.ts";
 import { describeService } from "./description.ts";
 import { OPERATIONS, type Operation } from "./operations.ts";
+import { DocsPage } from "../docs-page.ts";
 import { oauth, OAuthProblem, type OAuth } from "./oauth.ts";
 import { Pool, type Ready } from "./pool.ts";
 import { problemBody, RequestProblem } from "./problem.ts";
@@ -27,6 +28,8 @@ export interface ServeOptions {
   readonly config?: string;
   readonly context?: string;
   readonly token?: string;
+  /** Show the service itself at /docs. */
+  readonly docs?: boolean;
 }
 
 /** The service can't start. */
@@ -41,6 +44,12 @@ const say = (line: string) => void process.stdout.write(`${line}\n`);
 
 /** Runs until the process is told to stop. */
 export async function serve(options: ServeOptions): Promise<number> {
+  let page: DocsPage | undefined;
+  try {
+    if (options.docs === true) page = new DocsPage();
+  } catch (err) {
+    throw new ServeProblem(err instanceof Error ? err.message : String(err));
+  }
   const temp = mkdtempSync(join(tmpdir(), "apiward-serve-"));
   const stop = new AbortController();
   const pool = new Pool(options.workers, options.timeoutMs);
@@ -129,6 +138,11 @@ export async function serve(options: ServeOptions): Promise<number> {
       const scopes = current.snapshot.config?.service.oauth2?.scopes ?? [];
       return json(200, describeService(VERSION, auth !== undefined ? { scopes, ...(auth.tokenUrl !== undefined ? { tokenUrl: auth.tokenUrl } : {}) } : secret !== undefined));
     }
+    if (page !== undefined && DocsPage.has(path)) {
+      allow("GET");
+      const { status, headers, body } = (path === "/docs/apis.json" ? page.list([{ name: "Apiward", src: "../openapi.json", server: ".." }]) : page.file(path)) ?? { status: 404, headers: { "content-type": "application/problem+json" }, body: problemBody(404, "the documentation has no such file") };
+      return { status, type: headers["content-type"] ?? "text/plain", headers, body };
+    }
     if (auth !== undefined) who.client = await auth.check(req.headers.authorization);
     else if (secret !== undefined) {
       const given = /^Bearer +(\S+) *$/i.exec(req.headers.authorization ?? "")?.[1];
@@ -210,6 +224,7 @@ export async function serve(options: ServeOptions): Promise<number> {
     const { address, port, family } = server.address() as AddressInfo;
     say(`Apiward ${VERSION} is listening on http://${family === "IPv6" ? `[${address}]` : address}:${port}`);
     say(options.config === undefined ? "Rules: built-in and recommended (no .apiward.yaml found; --config names one)" : `Rules: ${displayPath(pathToFileURL(options.config).href, process.cwd())}, revision ${current!.snapshot.revision}`);
+    if (page !== undefined) say(`Documentation: http://${family === "IPv6" ? `[${address}]` : address}:${port}/docs/`);
     if (oauth2 !== undefined) say(`Requests need an access token from ${oauth2.issuer}`);
     if (open() && !LOOPBACK.test(options.host)) process.stderr.write("apiward: other computers may be able to use this service without a token; set APIWARD_TOKEN, or service.oauth2 in the config, to ask for one\n");
     if (options.config !== undefined) follow(inputs).catch((err: unknown) => void (stop.signal.aborted || process.stderr.write(`apiward: changes to the rules are no longer picked up: ${String(err)}\n`)));

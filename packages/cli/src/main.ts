@@ -98,6 +98,7 @@ Options for serve:
   --timeout <seconds>          Stop a request that takes longer (default: 30)
   --max-body <MB>              Largest request (default: 32)
   --workers <number>           How many requests are checked at the same time
+  --docs                       Show the service at /docs, with a form to try it
   APIWARD_TOKEN                If this variable is set, requests need "Authorization: Bearer <token>"
                                (for OAuth 2, use service.oauth2 in the config)
 
@@ -108,6 +109,7 @@ Options for mock:
   --invalid-status <400-499>   Status for a request that breaks the contract (default: 422)
   --max-body <MB>              Largest request (default: 10)
   --config <file|folder>       Use this config instead of searching for .apiward.yaml
+  --docs                       Show the APIs at /docs, with a form that calls their mocks
   --uploads <folder>           Take descriptions over HTTP (PUT /mocks/<name>) and keep them here
   --keep <days>                With --uploads: delete what isn't uploaded again (default: 30)
   --timeout <seconds>          With --uploads: stop a request that takes longer (default: 30)
@@ -159,6 +161,7 @@ async function main(argv: string[]): Promise<number> {
         seed: { type: "string" },
         "invalid-status": { type: "string" },
         uploads: { type: "string" },
+        docs: { type: "boolean" },
         keep: { type: "string" },
         successor: { type: "boolean" },
         "show-safe": { type: "boolean" },
@@ -250,6 +253,7 @@ interface CheckFlags {
   seed?: string;
   "invalid-status"?: string;
   uploads?: string;
+  docs?: boolean;
   keep?: string;
   successor?: boolean;
   "show-safe"?: boolean;
@@ -286,6 +290,7 @@ async function runMock(names: string[], opts: CheckFlags): Promise<number> {
     seed: number("seed", 1, 0, 4294967295),
     invalidStatus: number("invalid-status", 422, 400, 499),
     maxBody: number("max-body", 10, 1, 500) * 1024 * 1024,
+    ...(opts.docs === true ? { docs: true } : {}),
   };
   // Loaded only here: other commands start faster without it
   const { MockProblem } = await import("./mock/load.ts");
@@ -335,6 +340,7 @@ async function runServe(opts: CheckFlags): Promise<number> {
     ...(config !== undefined ? { config } : {}),
     ...(opts.context !== undefined ? { context: opts.context } : {}),
     ...(token !== undefined ? { token } : {}),
+    ...(opts.docs === true ? { docs: true } : {}),
   }).catch((err: unknown) => {
     throw err instanceof ServeProblem ? new UsageError(err.message) : err;
   });

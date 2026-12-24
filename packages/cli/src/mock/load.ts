@@ -13,15 +13,32 @@ export interface MockCommand {
   readonly seed: number;
   readonly invalidStatus: number;
   readonly maxBody: number;
+  /** Show the APIs at /docs. */
+  readonly docs?: boolean;
 }
 
 /** Why there is nothing to serve. */
 export class MockProblem extends Error {}
 
+export interface LoadedApi extends MockApi {
+  readonly entry: string;
+  /** What was read for it, by address. */
+  readonly texts: ReadonlyMap<string, string>;
+}
+
 export type Source = Pick<ApiConfig, "id" | "entry" | "format" | "status" | "sunset">;
 
 /** Or why this kind of API can't be mocked. */
-export async function loadApi(source: Source, host: Host, command: Pick<MockCommand, "seed" | "invalidStatus">, cwd: string): Promise<MockApi | string> {
+export async function loadApi(source: Source, from: Host, command: Pick<MockCommand, "seed" | "invalidStatus">, cwd: string): Promise<LoadedApi | string> {
+  const texts = new Map<string, string>();
+  const host: Host = {
+    ...from,
+    async readText(uri) {
+      const text = await from.readText(uri);
+      texts.set(uri, text);
+      return text;
+    },
+  };
   const { id, entry } = source;
   if (entry === undefined) return `${id} is not an OpenAPI description, and only those can be mocked`;
   const file = displayPath(entry, cwd);
@@ -43,6 +60,8 @@ export async function loadApi(source: Source, host: Host, command: Pick<MockComm
   if (!pack.supports(version)) throw new MockProblem(`${file}: ${pack.misspelledVersion?.(graph, version)?.message ?? `OpenAPI ${version} is not supported yet`}`);
   return {
     id,
+    entry,
+    texts,
     mock: pack.mock(graph, version, { seed: command.seed, invalidStatus: command.invalidStatus }),
     deprecated: source.status !== "active",
     ...(source.sunset !== undefined ? { sunset: source.sunset } : {}),
