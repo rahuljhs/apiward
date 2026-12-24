@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const temp = realpathSync(mkdtempSync(join(tmpdir(), "apiward-docs-page-")));
@@ -81,9 +81,9 @@ describe("--docs", { concurrency: 3 }, () => {
   });
 
   it("has the files of references that leave the folder and come back, without the names of other folders", async () => {
-    for (const ref of ["../specs/ok.json", "..\\/specs\\/ok.json", "../../work/specs/ok.json"]) {
+    for (const ref of ["../specs/ok.json", "..\\/specs\\/ok.json", "../../work/specs/ok.json", "../sp\\u0065cs/ok.json"]) {
       const m = await start(["mock", "work/specs/api.json", "--docs"], {
-        "work/specs/api.json": `{"openapi":"3.1.0","info":{"title":"One","version":"1","description":"See ../../../../README.md"},"paths":{"/n":{"get":{"responses":{"200":{"$ref":"${ref}"}}}}}}`,
+        "work/specs/api.json": `{"openapi":"3.1.0","info":{"title":"One","version":"1","description":"See ../../../../README.md and /work/specs/ and ${pathToFileURL(temp).pathname}/"},"paths":{"/n":{"get":{"responses":{"200":{"$ref":"${ref}"}}}}}}`,
         "work/specs/ok.json": '{"description":"OK"}',
       });
       const [{ src }] = (await m.apis()) as [{ src: string }];
@@ -91,7 +91,7 @@ describe("--docs", { concurrency: 3 }, () => {
       const entry = new URL(src, "http://a/docs/");
       // The names of other folders can't be found out by asking for them
       const parts = entry.pathname.split("/");
-      for (const [i, name] of temp.split("/").slice(1).entries()) assert.equal((await m.get([...parts.slice(0, 4 + i), name, ...parts.slice(5 + i)].join("/"))).status, 404, name);
+      for (const [i, name] of pathToFileURL(temp).pathname.split("/").slice(1).entries()) assert.equal((await m.get([...parts.slice(0, 4 + i), name, ...parts.slice(5 + i)].join("/"))).status, 404, name);
       const { $ref } = (JSON.parse(await (await m.get(entry.pathname)).text()) as { paths: { "/n": { get: { responses: { "200": { $ref: string } } } } } }).paths["/n"].get.responses["200"];
       assert.equal(await (await m.get(new URL($ref, entry).pathname)).text(), '{"description":"OK"}', ref);
     }

@@ -26,8 +26,9 @@ export async function mock(command: MockCommand): Promise<number> {
 
   const load = async (inputs: Inputs) => {
     const { apis, notes } = await loadApis(command, inputs, cwd);
+    const files = page === undefined ? [] : await Promise.all(apis.map(async (a) => [a.id, await filesOf(a)] as const));
     const mounts = use(apis);
-    if (page !== undefined) described = new Map(apis.map((a) => [a.id, filesOf(a.entry, a.texts)]));
+    described = new Map(files);
     return () => {
       const lines = [
         ...notes.map((n) => `apiward: ${n}`),

@@ -1,6 +1,8 @@
 /** `--docs`: a page of a service that shows its APIs, with a form that calls them. */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { HostError } from "@apiward/engine";
+import type { LoadedApi } from "./mock/load.ts";
 
 export interface PageApi {
   readonly name: string;
@@ -129,8 +131,10 @@ export interface DescribedFiles {
 /**
  * The files of one description. References such as "../specs/a.yaml" work as on the disk, because all folders
  * above the files are there. They are called "_": who reads the page has no need to know their names.
+ * It is loaded again from there, as a browser will do. Only the addresses that this asks for exist, so
+ * nobody can find out a name by asking for it.
  */
-export function filesOf(entry: string, texts: ReadonlyMap<string, string>): DescribedFiles {
+export async function filesOf({ entry, texts, assemble }: Pick<LoadedApi, "entry" | "texts" | "assemble">): Promise<DescribedFiles> {
   // "file:///specs/a.yaml" has three parts before the folders
   const partsOf = (uri: string) => uri.split("/").slice(3);
   const all = [...texts.keys()].map(partsOf);
@@ -140,20 +144,19 @@ export function filesOf(entry: string, texts: ReadonlyMap<string, string>): Desc
     while (n < shared.length && n < parts.length - 1 && shared[n] === parts[n]) n++;
     shared = shared.slice(0, n);
   }
-  // A name counts only if a file has it in a reference, or people could find out the others by asking for them
-  const written = [...texts.values()].map((text) => text.replaceAll("\\/", "/"));
-  const known = (part: string) => written.some((text) => text.includes(`/${part}/`) || text.includes(`/${decoded(part)}/`));
-  const files = new Map([...texts].map(([uri, text]) => [partsOf(uri).map(decoded).join("/"), text]));
-  return {
-    entry: partsOf(entry).map((part, i) => (i < shared.length ? "_" : part)).join("/"),
-    read(path) {
-      const parts = path.split("/");
-      let i = 0;
-      for (; i < shared.length && parts[i] === "_"; i++) parts[i] = shared[i] as string;
-      if (parts.slice(i, shared.length).some((part) => !known(part))) return undefined;
-      return files.get(parts.map(decoded).join("/"));
+  const files = new Map([...texts].map(([uri, text]) => [decoded(partsOf(uri).join("/")), text]));
+  const start = partsOf(entry).map((part, i) => (i < shared.length ? "_" : part)).join("/");
+  const asked = new Map<string, string>();
+  await assemble(`file:///${start}`, {
+    async readText(uri) {
+      const parts = partsOf(uri);
+      const text = files.get(decoded(parts.map((part, i) => (part === "_" ? (shared[i] ?? part) : part)).join("/")));
+      if (text === undefined) throw new HostError("not-found", uri);
+      asked.set(decoded(parts.join("/")), text);
+      return text;
     },
-  };
+  });
+  return { entry: start, read: (path) => asked.get(decoded(path)) };
 }
 
 export function decoded(path: string): string {
