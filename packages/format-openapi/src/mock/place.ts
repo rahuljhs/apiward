@@ -49,8 +49,9 @@ export class Places {
   resolve(from: string, ref: string, pointer?: readonly PointerSegment[]): Place | undefined {
     const doc = this.document(from);
     const node = doc === undefined || pointer === undefined || !this.withIds ? undefined : at(doc.root, pointer);
-    const id = doc !== undefined && node !== undefined && isOpenApiGraph(this.graph) ? this.graph.byId(doc, splitRef(ref).uriPart, node)?.address : undefined;
-    const key = `${from} ${ref} ${id ?? ""}`;
+    // Below an `$id`, the same text can mean something else in each schema
+    const byId = doc !== undefined && node !== undefined && isOpenApiGraph(this.graph) && this.graph.byId(doc, splitRef(ref).uriPart, node) !== undefined;
+    const key = `${from} ${ref} ${byId ? encodePointer(pointer ?? []) : ""}`;
     if (this.targets.has(key)) return this.targets.get(key);
     const target = doc === undefined ? undefined : this.graph.resolve(doc, ref, node);
     let place: Place | undefined = target === undefined ? undefined : { uri: target.doc.uri, pointer: [], value: this.valueOf(target.doc) };

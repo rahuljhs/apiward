@@ -108,7 +108,7 @@ function dynamicOf(graph: ApiGraph, loc: Located): Dynamic | undefined {
   // To a pointer or an `$anchor` it is the same as `$ref`
   const dynamic = target === undefined ? splitRef(ref.value).uriPart === "" : toValue(get(target.node, "$dynamicAnchor") ?? target.node) === name;
   if (dynamic && anchors.length > 0) return { key: name, targets: anchors, several };
-  return { key: `${graph.byId(loc.doc, "", ref)?.address ?? loc.doc.uri} ${ref.value}`, targets: target === undefined ? [] : [target], several };
+  return { key: target === undefined ? `${loc.doc.uri} ${ref.value}` : `${target.doc.uri}#${encodePointer(target.pointer)}`, targets: target === undefined ? [] : [target], several };
 }
 
 const followed = new WeakMap<ApiGraph, WeakMap<Node, Located>>();

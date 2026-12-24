@@ -472,6 +472,13 @@ it("follows references that are relative to an $id", async () => {
   assert.deepEqual([post({ age: 7, parent: { name: "Ada" } }), post({ age: 8, parent: { name: "Ada" } })], [200, 422]);
 });
 
+it("doesn't mix up schemas that have the same $id", async () => {
+  const part = (value: unknown) => ({ $id: "https://x.example/pet", type: "object", required: ["size"], properties: { size: { $ref: "#/$defs/size" } }, $defs: { size: { const: value } } });
+  const to = (name: string) => answering({ "application/json": { schema: { $ref: `#/components/schemas/${name}` } } });
+  const { call } = await mockOf(api({ "/a": { get: to("A") }, "/b": { get: to("B") } }, { components: { schemas: { A: part(1), B: part("b") } } }));
+  assert.deepEqual([call("GET", "/a").json, call("GET", "/b").json], [{ size: 1 }, { size: "b" }]);
+});
+
 it("says that a reference below an $id leads nowhere", async () => {
   const { mock } = await mockOf(api({ "/a": { get: OK } }, { components: { schemas: { A: { $id: "https://x.example/a", properties: { b: { $ref: "gone" } } } } } }));
   assert.deepEqual(mock.problems.map((p) => p.message), ['"$ref": "gone" leads nowhere, so the mock doesn\'t have what it stands for']);
