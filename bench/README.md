@@ -26,3 +26,7 @@ Specs are pinned by commit and sha256 in [`specs.json`](specs.json). `JSON.parse
 | Elements on the page | 6000 | 6000 |
 
 The script may have 170 kB, compressed.
+
+## AI agents
+
+`node bench/agents/run.ts` gives Claude Code the same tasks with and without [`apiward mcp`](../docs/mcp.md). It uses up the Claude limit of whoever runs it, so CI doesn't. See [the results and how to repeat them](../docs/benchmarks/2026-12-agents.md).
