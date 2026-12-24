@@ -1,9 +1,9 @@
 /** The service of `apiward mock --uploads` in OpenAPI 3.1. Tests check it with Apiward, and every answer they get against it. */
-import { body, integer, list, object, PROBLEM, problemResponses, problems, ref, string, type Json } from "../description.ts";
+import { body, HEALTH, integer, list, object, PROBLEM, problemResponses, problems, ref, string, type Json } from "../description.ts";
 
 /** What the service has, apart from the mocks themselves. A route without a description doesn't compile. */
 export const ROUTES = {
-  "/healthz": ["GET"],
+  "/health": ["GET"],
   "/openapi.json": ["GET"],
   "/mocks": ["GET"],
   "/mocks/{name}": ["GET", "PUT", "DELETE"],
@@ -51,9 +51,7 @@ export function describeUploads(version: string, needsToken: boolean): Json {
       },
       delete: { ...open, operationId: "deleteMock", tags: ["Mocks"], summary: "Delete a mock", description: "The mock and its description are gone.", parameters: [name], responses: { "204": { description: "The mock was deleted" }, ...problems("400", "401", "403", "404") } },
     },
-    "/healthz": {
-      get: { operationId: "getHealth", tags: ["Service"], summary: "Ask whether it works", description: "For load balancers and containers. It needs no token.", security: [], responses: { "200": { description: "It works", content: body("Health") }, ...problems("403") } },
-    },
+    "/health": HEALTH,
     "/openapi.json": {
       get: { operationId: "getDescription", tags: ["Service"], summary: "Get this description", description: "It needs no token.", security: [], responses: { "200": { description: "The description of this service", content: { "application/json": { schema: { type: "object", description: "An OpenAPI document" } } } }, ...problems("403") } },
     },

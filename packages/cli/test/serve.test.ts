@@ -229,7 +229,7 @@ describe("apiward serve: without a config", () => {
     const r = await s.call("/v1/rules");
     follows("RuleList", r.body);
     assert.ok(r.body.rules.some((x: Json) => x.source === "recommended") && r.body.rules.some((x: Json) => x.source === "built-in"));
-    follows("Health", (await s.call("/healthz")).body);
+    follows("Health", (await s.call("/health")).body);
     assert.equal((await s.call("/openapi.json")).body.openapi, "3.1.0");
   });
 
@@ -275,7 +275,7 @@ describe("apiward serve: a team's rules", () => {
   it("picks up new rules, and keeps the last good ones when there is a mistake", async () => {
     const s = await start({ ".apiward.yaml": RULE }, ["--timeout", "2", "--workers", "1"]);
     const errors = async () => (await s.call("/v1/check", spec())).body.summary.errors;
-    const state = async () => (await s.call("/healthz")).body.rules;
+    const state = async () => (await s.call("/health")).body.rules;
     const { revision } = await state();
     assert.equal(await errors(), 1);
 
@@ -327,7 +327,7 @@ describe("apiward serve: protection", () => {
       assert.deepEqual([r.status, r.headers.get("www-authenticate")], [401, "Bearer"]);
     }
     assert.equal((await s.call("/v1/check", spec(), { authorization: "Bearer secret-1" })).status, 200);
-    assert.deepEqual([(await s.call("/healthz")).status, (await s.call("/openapi.json")).body.security], [200, [{ token: [] }]]);
+    assert.deepEqual([(await s.call("/health")).status, (await s.call("/openapi.json")).body.security], [200, [{ token: [] }]]);
     assert.doesNotMatch(s.output(), /secret-1/);
   });
 

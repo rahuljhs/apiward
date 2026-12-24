@@ -205,7 +205,7 @@ describe("apiward serve: OAuth 2", () => {
     const call = (authorization?: string) => fetch(`${url}/v1/precheck`, { method: "POST", headers: { "content-type": "application/yaml", ...(authorization ? { authorization } : {}) }, body: SPEC });
     assert.deepEqual([(await call()).status, (await call(`Bearer ${token(claims({ scope: "x" }))}`)).status], [401, 403]);
     const good = token();
-    assert.deepEqual([(await call(`Bearer ${good}`)).status, (await fetch(`${url}/v1/rules`)).status, (await fetch(`${url}/healthz`)).status], [200, 401, 200]);
+    assert.deepEqual([(await call(`Bearer ${good}`)).status, (await fetch(`${url}/v1/rules`)).status, (await fetch(`${url}/health`)).status], [200, 401, 200]);
     const doc = (await (await fetch(`${url}/openapi.json`)).json()) as { security: unknown; components: { securitySchemes: { token: Json } } };
     assert.deepEqual(doc.security, [{ token: ["apiward.check"] }]);
     assert.deepEqual(doc.components.securitySchemes.token["flows"], { clientCredentials: { tokenUrl: idp.metadata["token_endpoint"], scopes: { "apiward.check": "Needed for every request" } } });

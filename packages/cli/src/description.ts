@@ -19,3 +19,6 @@ export const body = (name: string): Json => ({ "application/json": { schema: ref
 export const problems = (...statuses: string[]): Json => Object.fromEntries(statuses.map((s) => [s, { $ref: `#/components/responses/Problem${s}` }]));
 export const problemResponses = (descriptions: Readonly<Record<string, string>>): Json =>
   Object.fromEntries(Object.entries(descriptions).map(([status, description]) => [`Problem${status}`, { description, content: { "application/problem+json": { schema: ref("Problem") } } }]));
+
+/** The health check, which is the same for all our services. */
+export const HEALTH = { get: { operationId: "getHealth", tags: ["Service"], summary: "Ask whether it works", description: "For load balancers and containers. It needs no token.", security: [], responses: { "200": { description: "It works", content: body("Health") }, ...problems("403") } } };

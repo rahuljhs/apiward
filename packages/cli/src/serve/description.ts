@@ -1,5 +1,5 @@
 /** The service described in OpenAPI 3.1. Tests check it with Apiward, and real answers against it. */
-import { body, boolean, integer, list, object, PROBLEM, problemResponses, problems, ref, string, type Json } from "../description.ts";
+import { body, boolean, HEALTH, integer, list, object, PROBLEM, problemResponses, problems, ref, string, type Json } from "../description.ts";
 
 const SPEC = "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n";
 const place = { file: string("The file, by its name in the request"), line: integer("Line, from 1"), column: integer("Column, from 1"), pointer: string("JSON pointer to the place") };
@@ -357,9 +357,7 @@ export function describeService(version: string, auth: boolean | OAuthInfo): Jso
       "/v1/rules": {
         get: { ...open, operationId: "listRules", tags: ["Service"], summary: "List the rules", description: "The rules in use. They come from files, so there is no way to change them here.", parameters: [rulesetQuery], responses: { "200": { description: "The rules", content: body("RuleList") }, ...problems("401", "403", "404") } },
       },
-      "/healthz": {
-        get: { operationId: "getHealth", tags: ["Service"], summary: "Ask whether it works", description: "For load balancers and containers. It needs no token.", security: [], responses: { "200": { description: "It works", content: body("Health") }, ...problems("403") } },
-      },
+      "/health": HEALTH,
       "/openapi.json": {
         get: { operationId: "getDescription", tags: ["Service"], summary: "Get this description", description: "It needs no token.", security: [], responses: { "200": { description: "The description of this service", content: { "application/json": { schema: { type: "object", description: "An OpenAPI document" } } } }, ...problems("403") } },
       },

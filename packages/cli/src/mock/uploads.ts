@@ -169,7 +169,7 @@ export async function uploads(command: UploadsCommand): Promise<number> {
 
   const server = createAnswerServer({ localOnly: local && token === undefined, maxBody: command.maxBody, log: say, error: internal, pages: (path) => path.startsWith("/m/") }, async (req, head, res) => {
     const { method, path } = head;
-    if (path === "/healthz") return takes(path, method) ? json(200, { status: "ok", version: VERSION }) : wrongMethod(path, path);
+    if (path === "/health") return takes(path, method) ? json(200, { status: "ok", version: VERSION }) : wrongMethod(path, path);
     if (path === "/openapi.json") return takes(path, method) ? json(200, describeUploads(VERSION, token !== undefined)) : wrongMethod(path, path);
     if (path.startsWith("/m/")) return use(req, head, res);
     if (path === "/mocks" || path.startsWith("/mocks/")) return manage(req, head);

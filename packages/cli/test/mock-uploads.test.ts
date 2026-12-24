@@ -68,7 +68,7 @@ describe("apiward mock --uploads: the service describes itself", () => {
       const m = await start({ env });
       const r = await m.get("/openapi.json");
       assert.deepEqual([r.status, ((await r.json()) as { security?: unknown }).security], [200, security]);
-      for (const path of ["/openapi.json", "/healthz"]) assert.deepEqual([(await m.get(path, { method: "HEAD" })).status, (await m.get(path, { method: "POST" })).status], [200, 405]);
+      for (const path of ["/openapi.json", "/health"]) assert.deepEqual([(await m.get(path, { method: "HEAD" })).status, (await m.get(path, { method: "POST" })).status], [200, 405]);
     }
   });
 });
@@ -107,7 +107,7 @@ describe("apiward mock --uploads", { concurrency: 2 }, () => {
     const m = await start();
     for (const name of ["..%2fx", "A", "-a", "a".repeat(64), "a.b", "a/b"]) assert.equal((await m.put(name, spec(1))).status, 400, name);
     assert.equal((await m.put("con", spec(1))).status, 201);
-    assert.deepEqual([(await m.get("/mocks/a", { method: "POST" })).status, (await m.get("/mocks", { method: "PUT" })).status, (await m.get("/healthz")).status, (await m.get("/")).status], [405, 405, 200, 404]);
+    assert.deepEqual([(await m.get("/mocks/a", { method: "POST" })).status, (await m.get("/mocks", { method: "PUT" })).status, (await m.get("/health")).status, (await m.get("/")).status], [405, 405, 200, 404]);
   });
 
   it("keeps mocks when it starts again, and deletes old ones", async () => {

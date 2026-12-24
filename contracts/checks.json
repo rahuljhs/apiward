@@ -693,7 +693,7 @@
         }
       }
     },
-    "/healthz": {
+    "/health": {
       "get": {
         "operationId": "getHealth",
         "tags": [

@@ -290,7 +290,7 @@ jobs:
           image="ghcr.io/${{ github.repository }}:$VERSION"
           test "$(docker run --rm "$image" --version)" = "$VERSION"
           docker run -d --name svc -p 8080:8080 "$image" >/dev/null
-          curl -sf --retry 20 --retry-all-errors --retry-delay 1 http://localhost:8080/healthz
+          curl -sf --retry 20 --retry-all-errors --retry-delay 1 http://localhost:8080/health
       - name: VS Code Marketplace (it can take a while)
         if: ${{ !contains(needs.build.outputs.version, '-') }}
         run: |
