@@ -91,6 +91,7 @@ interface Parts {
 
 class Operation implements MockListing {
   readonly label: string;
+  readonly id?: string;
   readonly method: string;
   readonly path: string;
   readonly about?: string;
@@ -104,6 +105,8 @@ class Operation implements MockListing {
     this.method = method;
     this.path = path;
     this.label = `${method} ${path}`;
+    const id = text(place, "operationId");
+    if (id !== undefined) this.id = id;
     const about = text(place, "summary");
     if (about !== undefined) this.about = about;
     this.places = places;
@@ -155,6 +158,11 @@ class Operation implements MockListing {
       const issues = check.issues(request, path);
       if (issues.length > 0) return problem(this.options.invalidStatus, "The request breaks the contract", `${issues.length} problem${issues.length === 1 ? "" : "s"} in the request for ${this.label}`, { issues });
     }
-    return responses.answer(request, wanted);
+    // An invalid one was refused above, as a real service does before it does anything
+    const answer = responses.answer(request, wanted);
+    // Nor is an explanation of the mock itself dropped: something has to be corrected first
+    if (answer.reason !== undefined || answer.issues !== undefined) return answer;
+    const asked = wanted.code !== undefined && wanted.code >= 400; // that wasn't checked
+    return wanted.noAnswer === true || (!asked && this.options.drops?.(this) === true) ? { ...answer, dropped: true } : answer;
   }
 }

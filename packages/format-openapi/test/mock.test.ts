@@ -337,6 +337,18 @@ describe("mock: the answer", () => {
     assert.equal(call("GET", "/a?__code=99").status, 400);
   });
 
+  it("is dropped when the request asks for that, if the request is right", async () => {
+    const { call } = await mockOf(api({ "/a": { post: { responses: { ...OK.responses, 503: { description: "Busy" } }, parameters: [{ name: "n", in: "query", required: true, schema: { type: "integer" } }] } } }));
+    const dropped = (url: string, prefer?: string) => call("POST", url, prefer === undefined ? {} : { prefer }).dropped;
+    assert.deepEqual([dropped("/a?n=1", "no-answer"), dropped("/a?n=1", "respond-async, No-Answer"), dropped("/a?n=1&__no-answer=true"), dropped("/a?n=x", "code=503, no-answer")], [true, true, true, true]);
+    assert.deepEqual([dropped("/a?n=1"), dropped("/a?n=1&__no-answer=false"), dropped("/a?n=1", "no-answer=false")], [undefined, undefined, undefined]);
+    const wrong = call("POST", "/a?n=x", { prefer: "no-answer" });
+    assert.deepEqual([wrong.status, wrong.dropped], [422, undefined]);
+    // The mock's own explanations aren't dropped
+    const bad = await mockOf(api({ "/a": { get: answering({ "application/json": { schema: { type: "integer" }, example: "x" } }) } }));
+    assert.deepEqual([bad.call("GET", "/a", { prefer: "no-answer" })].map((a) => [a.status, a.dropped]), [[500, undefined]]);
+  });
+
   it("isn't sent when it breaks the contract", async () => {
     const { call } = await mockOf(api({ "/e": { get: answering({ "application/json": { schema: S, example: { id: "x" } } }) }, "/h": { get: { responses: { 200: { description: "OK", headers: { "X-N": { schema: { type: "integer" }, example: "x" } } } } } }, "/n": { get: answering({ "application/json": { schema: { type: "integer", minimum: 2, maximum: 1 } } }) } }));
     const bad = call("GET", "/e");

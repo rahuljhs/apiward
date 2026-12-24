@@ -100,6 +100,36 @@ apis:
     assert.equal((await one.get("/v1/n")).status, 404);
   });
 
+  it("gives no answer to the first requests for an operation", async () => {
+    const file = (more = "") => `openapi: 3.1.0
+info: { title: A, version: "1" }
+paths:
+  /orders:
+    post:
+      operationId: create_order
+      parameters: [{ name: Idempotency-Key, in: header, required: true, schema: { type: string } }]
+      responses: { "201": { description: OK }, "503": { description: Busy } }
+  /orders:pay:
+    post: { responses: { "200": { description: OK } } }
+${more}`;
+    const m = await start({ "a.yaml": file() }, ["a.yaml", "--drop", "create_order", "--drop", "POST /orders:pay:2"]);
+    const post = async (path: string, key?: string) => m.get(path, { method: "POST", ...(key !== undefined ? { headers: { "idempotency-key": key } } : {}) }).then((r) => r.status, () => "none");
+    assert.equal(await post("/orders"), 422, "refused, so it doesn't count");
+    assert.equal((await m.get("/orders?__code=503", { method: "POST" })).status, 503, "asked for, and not checked");
+    assert.equal((await m.get("/orders?__code=204", { method: "POST", headers: { "idempotency-key": "k0" } })).status, 400, "the mock can't do that");
+    assert.equal(await post("/orders", "k1"), "none");
+    m.write("a.yaml", file("# changed\n"));
+    await m.until(/Loaded again/);
+    assert.equal(await post("/orders", "k1"), 201);
+    assert.deepEqual([await post("/orders:pay"), await post("/orders:pay"), await post("/orders:pay")], ["none", "none", 200]);
+    await m.until(/POST \/orders no answer \d+ ms, Idempotency-Key: k1\n[^]*POST \/orders 201 \d+ ms, Idempotency-Key: k1\n/);
+
+    const files = { "a.yaml": file() };
+    assert.match(refused(files, ["a.yaml", "--drop", "create_ordr:1"]), /there is no operation "create_ordr"; did you mean "create_order"\?/);
+    for (const wrong of ["", ":1", "create_order:0"]) assert.match(refused(files, ["a.yaml", "--drop", wrong]), /--drop takes an operation/);
+    assert.match(refused(files, ["--uploads", "x", "--drop", "create_order"]), /only without --uploads/);
+  });
+
   it("uses --seed and --invalid-status", async () => {
     const api = `openapi: 3.1.0
 info: { title: A, version: "1" }

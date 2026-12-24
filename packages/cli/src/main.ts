@@ -110,6 +110,8 @@ Options for mock:
   --invalid-status <400-499>   Status for a request that breaks the contract (default: 422)
   --max-body <MB>              Largest request (default: 10)
   --config <file|folder>       Use this config instead of searching for .apiward.yaml
+  --drop <operation:count>     Give no answer to the first valid requests for an operation, to test retries;
+                               an operationId or "POST /orders" (repeatable)
   --docs                       Show the APIs at /docs, with a form that calls their mocks
   --uploads <folder>           Take descriptions over HTTP (PUT /mocks/<name>) and keep them here
   --keep <days>                With --uploads: delete what isn't uploaded again (default: 30)
@@ -161,6 +163,7 @@ async function main(argv: string[]): Promise<number> {
         workers: { type: "string" },
         seed: { type: "string" },
         "invalid-status": { type: "string" },
+        drop: { type: "string", multiple: true },
         uploads: { type: "string" },
         docs: { type: "boolean" },
         keep: { type: "string" },
@@ -254,6 +257,7 @@ interface CheckFlags {
   workers?: string;
   seed?: string;
   "invalid-status"?: string;
+  drop?: string[];
   uploads?: string;
   docs?: boolean;
   keep?: string;
@@ -301,6 +305,7 @@ async function runMock(names: string[], opts: CheckFlags): Promise<number> {
   };
   if (opts.uploads !== undefined) {
     if (names.length > 0 || opts.config !== undefined) throw new UsageError("mock --uploads serves only what is uploaded; start another mock for files or a config");
+    if (opts.drop !== undefined) throw new UsageError('mock takes --drop only without --uploads; a request can ask for it with "Prefer: no-answer"');
     if (opts.uploads === "") throw new UsageError("--uploads needs a folder");
     const token = secretFrom("APIWARD_TOKEN");
     const mockToken = secretFrom("APIWARD_MOCK_TOKEN");
@@ -315,9 +320,14 @@ async function runMock(names: string[], opts: CheckFlags): Promise<number> {
     }).catch(failed);
   }
   for (const name of ["keep", "timeout"] as const) if (opts[name] !== undefined) throw new UsageError(`mock takes --${name} only with --uploads`);
+  const drop = (opts.drop ?? []).map((given) => {
+    const [, operation = "", count = "1"] = /^(.*?)(?::(\d+))?$/s.exec(given) ?? [];
+    if (operation === "" || Number(count) < 1 || count.length > 9) throw new UsageError(`--drop takes an operation and how many requests get no answer, such as create_order:1, not "${given}"`);
+    return { operation, count: Number(count) };
+  });
   const config = configPath(opts);
   const { mock } = await import("./mock/index.ts");
-  return mock({ names, ...common, ...(config !== undefined ? { config } : {}) }).catch(failed);
+  return mock({ names, ...common, drop, ...(config !== undefined ? { config } : {}) }).catch(failed);
 }
 
 /** A token from the environment. Programs that are started from here don't get it. */

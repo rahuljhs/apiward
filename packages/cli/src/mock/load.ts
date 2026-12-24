@@ -1,5 +1,5 @@
 /** Makes a mock from a description, in this process. */
-import { HostError, type ApiConfig, type Host } from "@apiward/engine";
+import { HostError, type ApiConfig, type Host, type MockOptions } from "@apiward/engine";
 import type { MockApi } from "@apiward/mock";
 import { displayPath } from "../project.ts";
 import { packs } from "../runner.ts";
@@ -15,6 +15,8 @@ export interface MockCommand {
   readonly maxBody: number;
   /** Show the APIs at /docs. */
   readonly docs?: boolean;
+  /** Which valid requests get no answer: the first ones of an operation. */
+  readonly drop?: readonly { readonly operation: string; readonly count: number }[];
 }
 
 /** Why there is nothing to serve. */
@@ -31,7 +33,7 @@ export interface LoadedApi extends MockApi {
 export type Source = Pick<ApiConfig, "id" | "entry" | "format" | "status" | "sunset">;
 
 /** Or why this kind of API can't be mocked. */
-export async function loadApi(source: Source, from: Host, command: Pick<MockCommand, "seed" | "invalidStatus">, cwd: string): Promise<LoadedApi | string> {
+export async function loadApi(source: Source, from: Host, command: Pick<MockCommand, "seed" | "invalidStatus"> & Pick<MockOptions, "drops">, cwd: string): Promise<LoadedApi | string> {
   const texts = new Map<string, string>();
   const host: Host = {
     ...from,
@@ -65,7 +67,7 @@ export async function loadApi(source: Source, from: Host, command: Pick<MockComm
     entry,
     texts,
     assemble: async (uri, other) => pack.assemble(uri, other),
-    mock: pack.mock(graph, version, { seed: command.seed, invalidStatus: command.invalidStatus }),
+    mock: pack.mock(graph, version, { seed: command.seed, invalidStatus: command.invalidStatus, ...(command.drops !== undefined ? { drops: command.drops } : {}) }),
     deprecated: source.status !== "active",
     ...(source.sunset !== undefined ? { sunset: source.sunset } : {}),
   };
