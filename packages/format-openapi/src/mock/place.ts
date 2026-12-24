@@ -1,4 +1,4 @@
-import { at, encodePointer, Schemas, toValue, type ApiGraph, type Document, type PointerSegment, type SchemaAt } from "@apiward/engine";
+import { at, encodePointer, Schemas, toValue, type ApiGraph, type Document, type PointerSegment, type SchemaAt, type Target } from "@apiward/engine";
 import { isOpenApiGraph, referById, splitRef } from "../assemble.ts";
 import { asThree, NAMED } from "../rules/util.ts";
 import type { Family } from "../types.ts";
@@ -54,9 +54,21 @@ export class Places {
     const key = `${from} ${ref} ${byId ? encodePointer(pointer ?? []) : ""}`;
     if (this.targets.has(key)) return this.targets.get(key);
     const target = doc === undefined ? undefined : this.graph.resolve(doc, ref, node);
-    let place: Place | undefined = target === undefined ? undefined : { uri: target.doc.uri, pointer: [], value: this.valueOf(target.doc) };
-    for (const key of target?.pointer ?? []) place = place && step(place, key);
+    const place = target === undefined ? undefined : this.placeOf(target);
     this.targets.set(key, place);
+    return place;
+  }
+
+  private readonly places = new Map<string, Place | undefined>();
+
+  /** Made once for each target: thousands of references can lead to one that is deep inside. By where it is, because a
+   * YAML alias gives one node several places, and the mock takes the name of a schema from its place. */
+  private placeOf({ doc, pointer }: Target): Place | undefined {
+    const key = `${doc.uri} ${JSON.stringify(pointer)}`;
+    if (this.places.has(key)) return this.places.get(key);
+    let place: Place | undefined = { uri: doc.uri, pointer: [], value: this.valueOf(doc) };
+    for (const segment of pointer) place = place && step(place, segment);
+    this.places.set(key, place);
     return place;
   }
 
