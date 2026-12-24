@@ -34,7 +34,10 @@ export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOption
         // Paths of AWS differ only after a "#": the request that fits tells which one it is
         const same = found.flatMap((f) => (withoutMark(f.target.get(m)?.path) === withoutMark(operation.path) ? (f.target.get(m) ?? []) : []));
         const chosen = same.find((o) => o === meant);
-        const answer: MockOperation["answer"] = (request) => (chosen ?? (same.length === 1 ? operation : bestOf(same, request, hit.values))).answer(request, hit.values);
+        const answer: MockOperation["answer"] = (request) => {
+          operation.begin();
+          return (chosen ?? (same.length === 1 ? operation : bestOf(same, request, hit.values))).answer(request, hit.values);
+        };
         return { label: operation.label, answer } satisfies MockOperation;
       }
       const allow = new Set(found.flatMap((f) => [...f.target.keys()]));
@@ -129,7 +132,13 @@ class Operation implements MockListing {
     return this.parts.check.issues(request, path).length === 0;
   }
 
+  /** Before each request, as it can only take so much work. */
+  begin(): void {
+    this.places.schemas.begin();
+  }
+
   form(): MockForm {
+    this.begin();
     return this.parts.form.form(this.parts.responses.choices());
   }
 
@@ -138,6 +147,7 @@ class Operation implements MockListing {
   }
 
   answer(request: MockRequest, path: ReadonlyMap<string, string>): MockAnswer {
+    this.begin();
     const { check, responses } = this.parts;
     const wanted = wantedBy(request);
     if ("status" in wanted) return wanted;

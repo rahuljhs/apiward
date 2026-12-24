@@ -20,7 +20,7 @@ const quick = <T>(what: string, run: () => T, most = 1000): T => {
   return result;
 };
 
-const TOO_MUCH = "can't be checked: the schemas refer to each other so often that it would take too long";
+const TOO_MUCH = "can't be checked, as it would take too long: its schemas refer to each other too often";
 
 describe("text made to be slow", () => {
   it("is recognised (or not) at once by every format", () => {
@@ -481,14 +481,21 @@ describe("text made to be slow", () => {
       ["properties that are evaluated", (n) => ({ allOf: [n, n], unevaluatedProperties: false }), { properties: { a: {} } }, { a: 1 }],
     ];
     const options = { dialect: "2020-12", baseUri: "mem:///s", skipBadPatterns: true } as const;
+    const effort = () => ({ left: 20_000_000, each: 20_000_000 });
     for (const [what, level, end, value] of cases) {
-      const compiled = compileSchema(chain(level, end), options);
+      const compiled = compileSchema(chain(level, end), { ...options, effort: { left: 40_000_000, each: 20_000_000 } });
       const errors = quick(what, () => compiled.validate(fromValue(value)), 4000);
       assert.deepEqual(errors.map((e) => e.message), [what === "if with a guess, wrong" ? "must be string (got integer)" : TOO_MUCH], what); // there "then" is enough
       assert.equal(quick(what, () => compiled.isValid(fromValue(value)), 4000), false, what);
     }
-    const large = compileSchema(chain((n) => ({ allOf: [n, n] }), { items: text }), options);
-    assert.deepEqual(quick("large", () => large.validate(fromValue(Array.from({ length: 5000 }, (_, i) => i))), 4000).map((e) => e.message), [TOO_MUCH]);
+    for (const [what, end, value] of [
+      ["a large value", { items: text }, Array.from({ length: 5000 }, (_, i) => i)],
+      ["a large schema", { allOf: Array.from({ length: 10_000 }, () => text) }, "x"],
+      ["a long name", { propertyNames: { minLength: 1 } }, { ["k".repeat(1_000_000)]: 1 }],
+    ] as const) {
+      const large = compileSchema(chain((n) => ({ allOf: [n, n] }), end), { ...options, effort: effort() });
+      assert.deepEqual(quick(what, () => large.validate(fromValue(value)), 4000).map((e) => e.message), [TOO_MUCH], what);
+    }
     const loop = compileSchema({ $ref: "#/$defs/A", $defs: { A: { allOf: [{ $ref: "#/$defs/A" }, { $ref: "#/$defs/A" }] } } }, options);
     assert.ok(quick("loop", () => loop.validate(fromValue("x"))).length > 0);
   });
@@ -510,22 +517,26 @@ describe("text made to be slow", () => {
     const aliases = ["l0: &l0 {}", ...Array.from({ length: 15 }, (_, i) => `l${i + 1}: &l${i + 1} { x: *l${i}, y: *l${i} }`)].map((l) => `  ${l}\n`).join("");
     const nested = api({ T: { allOf: [P, Q, P, Q] } }, { schema: { $ref: "#/components/schemas/T" }, example: "HERE" });
     const yaml = Object.entries(nested).map(([key, value]) => `${key}: ${JSON.stringify(value)}\n`).join("").replace('"HERE"', "*l15");
+    const big = { schema: { $ref: "#/components/schemas/A0" }, examples: { e: { $ref: "#/components/examples/Big" } } };
+    const shared = { ...api({ ...levels, A40: { items: { type: "string" } } }, {}), paths: Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`/p${i}`, { get: { responses: { 200: { description: "OK", content: { "application/json": big } } } } }])) };
     for (const [what, text] of [
       ["examples", JSON.stringify(api(levels, { schema: { $ref: "#/components/schemas/A0" }, examples }))],
+      ["a large example that many share", JSON.stringify({ ...shared, components: { ...shared.components, examples: { Big: { value: Array.from({ length: 100_000 }, (_, i) => i) } } } })],
       ["aliases", `x-levels:\n${aliases}${yaml}`],
     ] as const) {
       const host = new MemoryHost({ "mem:///a.yaml": text });
       const start = performance.now();
       const { issues } = await check([{ id: "a", entry: "mem:///a.yaml" }], { host, packs });
       const ms = performance.now() - start;
-      assert.ok(issues.some((i) => i.ruleId === "oas3.1/examples-valid" && i.message.includes(TOO_MUCH)), `${what}: ${issues.slice(0, 3).map((i) => `${i.ruleId} ${i.message}`).join("; ")}`);
-      assert.ok(ms < 5000, `${what}: ${ms.toFixed(0)} ms`);
+      assert.ok(issues.some((i) => i.ruleId === "oas3.1/examples-valid" && i.message.endsWith(` ${TOO_MUCH}`) && !i.message.includes("doesn't match")), `${what}: ${issues.slice(0, 3).map((i) => `${i.ruleId} ${i.message}`).join("; ")}`);
+      assert.ok(ms < 30_000, `${what}: ${ms.toFixed(0)} ms`); // at most 200 million steps
+      if (process.env["SHOW"]) console.log(what, ms);
     }
   });
 
   it("data for schemas that refer to the next one twice", () => {
-    for (const key of ["allOf", "anyOf", "oneOf"]) {
-      const root = { A40: { type: "string" }, ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`A${i}`, { [key]: [{ $ref: `#/A${i + 1}` }, { $ref: `#/A${i + 1}` }] }])) } as Record<string, unknown>;
+    for (const [key, examples] of [["allOf", false], ["anyOf", false], ["oneOf", false], ["allOf", true], ["anyOf", true]] as const) {
+      const root = { A40: { type: "string" }, ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`A${i}`, { [key]: [{ $ref: `#/A${i + 1}` }, { $ref: `#/A${i + 1}` }], ...(examples ? { examples: Array.from({ length: 10 }, (_, i) => i) } : {}) }])) } as Record<string, unknown>;
       const schemas = new Schemas({ dialect: "2020-12", retrieve: () => root, resolve: (uri, ref) => ({ uri, pointer: ref.slice(2).split("/"), value: root[ref.slice(2)] }) });
       const start = performance.now();
       schemas.generate({ uri: "mem:///s", pointer: ["A0"], value: root["A0"] }, {} as never);

@@ -3,6 +3,7 @@ import {
   encodePointer,
   get,
   isObject,
+  isUnchecked,
   toValue,
   type CompiledSchema,
   type Document,
@@ -39,7 +40,7 @@ export function examplesValid(family: Family): Rule {
       const dialect = family === "2.0" || family === "3.0" ? "oas3.0" : "2020-12"; // 2.0 differs only in what `asThree` changes
       const docValues = new Map<string, unknown>();
       const validators = new Map<string, CompiledSchema>();
-      const effort = { stopped: 0 };
+      const effort = { left: 200_000_000, each: 50_000_000 };
 
       const documentAt = (uri: string) => ctx.graph.documents.get(uri) ?? (isOpenApiGraph(ctx.graph) ? ctx.graph.bySelf.get(uri) : undefined);
       const anchor = (uri: string, name: string) => {
@@ -90,7 +91,7 @@ export function examplesValid(family: Family): Rule {
             exampleDoc,
             [...examplePointer, ...err.instancePointer],
             err.instance,
-            `${label} doesn't match its schema${where}: ${err.message}`,
+            isUnchecked(err) ? `${label} ${err.message}` : `${label} doesn't match its schema${where}: ${err.message}`,
           );
         }
       };

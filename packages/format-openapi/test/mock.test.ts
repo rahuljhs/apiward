@@ -187,6 +187,17 @@ describe("mock: more requests", () => {
     assert.deepEqual(mock.problems.map((p) => p.message), ['there is no security scheme "typo", so the mock doesn\'t ask for it']);
   });
 
+  it("doesn't refuse what it can't check, as that would take too long", async () => {
+    const next = (i: number) => ({ $ref: `#/components/schemas/A${i + 1}` });
+    const schemas = { ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`A${i}`, { allOf: [next(i), next(i)] }])), A40: { type: "string" } };
+    const content = { "application/json": { schema: { $ref: "#/components/schemas/A0" }, example: "x" } };
+    const { call } = await mockOf(api({ "/a": { post: answering(content, { requestBody: { content } }) } }, { components: { schemas } }));
+    for (let i = 0; i < 2; i++) {
+      const a = call("POST", "/a", { "content-type": "application/json" }, '"x"');
+      assert.deepEqual([a.status, a.json], [200, "x"], a.body);
+    }
+  });
+
   it("names references that lead nowhere, but not those in examples", async () => {
     const { mock } = await mockOf(api({ "/a": { $ref: "nope.json" }, "/b": { get: { parameters: [{ $ref: "#/components/parameters/nope" }], ...answering({ "application/json": { schema: { type: "object", properties: { default: { $ref: "#/gone" } } }, example: { $ref: "#/data" } } }) } } }));
     assert.deepEqual(mock.problems.map((p) => /"\$ref": "(.*?)"/.exec(p.message)?.[1]).sort(), ["#/components/parameters/nope", "#/gone", "nope.json"]);

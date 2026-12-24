@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { compileSchema, fromValue, patternProblem } from "../src/index.ts";
+import { compileSchema, fromValue, isUnchecked, patternProblem } from "../src/index.ts";
 
 describe("patterns that aren't regular expressions", () => {
   it("have a reason", () => {
@@ -92,5 +92,24 @@ describe("a value that a schema meets again and again", () => {
     const Named = { properties: { id: { $ref: "#/$defs/Id" }, name: { $ref: "#/$defs/Id" } } };
     const value = Array.from({ length: 20_000 }, (_, i) => ({ id: i, name: "ab", more: [{ id: "cd" }, { name: i % 1000 === 0 ? "x" : "ef" }] }));
     assert.equal(all({ type: "array", items: { $ref: "#/$defs/Item" } }, value, { Id, Item, Named }).length, 20);
+  });
+
+  it("can be nested deeply", () => {
+    const Node = { properties: { c: { $ref: "#/$defs/Node" }, v: { items: { type: "string" } } } };
+    let value: object = { v: Array.from({ length: 5000 }, (_, i) => i) };
+    for (let i = 0; i < 100; i++) value = { c: value };
+    assert.equal(all({ anyOf: [{ $ref: "#/$defs/Node" }, { type: "null" }] }, value, { Node }).length, 5000);
+  });
+
+  it("doesn't take from what others may take", () => {
+    const next = (i: number) => ({ $ref: `#/$defs/A${i + 1}` });
+    const $defs = { ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`A${i}`, { allOf: [next(i), next(i)] }])), A40: { type: "string" } };
+    const effort = { left: 1_000_000, each: 100_000 };
+    const options = { dialect: "2020-12", baseUri: "mem:///s", effort } as const;
+    const slow = compileSchema({ $ref: "#/$defs/A0", $defs }, options).validate(fromValue("x"));
+    assert.deepEqual(slow.map(isUnchecked), [true]);
+    assert.equal(effort.left, 900_000);
+    assert.deepEqual(compileSchema({ type: "string" }, options).validate(fromValue("x")), []);
+    assert.ok(effort.left > 899_000);
   });
 });

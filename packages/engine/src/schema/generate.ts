@@ -4,7 +4,7 @@
  * validated by the same validator as everything else.
  */
 import { encodePointer, fromValue, type Node, type PointerSegment } from "../model.ts";
-import { compileSchema, type CompiledSchema, type Dialect, type SchemaError } from "./compile.ts";
+import { compileSchema, isUnchecked, type CompiledSchema, type Dialect, type Effort, type SchemaError } from "./compile.ts";
 import { textFor } from "./pattern.ts";
 
 /** A schema, as the plain value at a place in a document. */
@@ -73,14 +73,29 @@ const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !
 /** Nothing can be made. */
 const NONE = Symbol("none");
 
+/** For one request: less than a second. */
+const MOST_STEPS = 20_000_000;
+
 /** Validates and generates with the schemas of one API. Validators are kept, so make one of these for each API. */
 export class Schemas {
   private readonly source: SchemaSource;
   private readonly shapes = new WeakMap<object, Shape>();
   private readonly compiled = new Map<string, CompiledSchema>();
 
+  private readonly effort: Effort = { left: MOST_STEPS, each: MOST_STEPS };
+
   constructor(source: SchemaSource) {
     this.source = source;
+  }
+
+  /** For each request: what the ones before took doesn't count. */
+  begin(): void {
+    this.effort.left = MOST_STEPS;
+  }
+
+  /** What can't be checked, as it would take too long, isn't said to be wrong. */
+  private errors(v: CompiledSchema, value: Node, direction: "input" | "output" | undefined): SchemaError[] {
+    return v.validate(value, direction === undefined ? {} : { direction }).filter((e) => !isUnchecked(e));
   }
 
   validate(schema: SchemaAt, value: unknown, direction?: "input" | "output"): SchemaError[] {
@@ -89,12 +104,12 @@ export class Schemas {
 
   /** For examples that people wrote: like the rules for examples, it doesn't look at `format`. */
   validateExample(schema: SchemaAt, value: unknown, direction?: "input" | "output"): SchemaError[] {
-    return this.validator(schema, false).validate(fromValue(value), direction === undefined ? {} : { direction });
+    return this.errors(this.validator(schema, false), fromValue(value), direction);
   }
 
   /** The same for a value that was read from text. */
   validateNode(schema: SchemaAt, value: Node, direction?: "input" | "output"): SchemaError[] {
-    return this.validator(schema).validate(value, direction === undefined ? {} : { direction });
+    return this.errors(this.validator(schema), value, direction);
   }
 
   private validator(schema: SchemaAt, assertFormats = true): CompiledSchema {
@@ -103,7 +118,7 @@ export class Schemas {
     let v = this.compiled.get(key);
     if (v === undefined) {
       const { dialect, retrieve, refer } = this.source;
-      this.compiled.set(key, (v = compileSchema({ $ref }, { dialect, baseUri: "apiward:values", retrieve, ...(refer !== undefined ? { refer } : {}), assertFormats, skipBadPatterns: true, anchor: (uri, name) => this.source.resolve(uri, `#${name}`)?.pointer })));
+      this.compiled.set(key, (v = compileSchema({ $ref }, { dialect, baseUri: "apiward:values", retrieve, ...(refer !== undefined ? { refer } : {}), assertFormats, skipBadPatterns: true, effort: this.effort, anchor: (uri, name) => this.source.resolve(uri, `#${name}`)?.pointer })));
     }
     return v;
   }
