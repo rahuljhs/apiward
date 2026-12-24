@@ -3,6 +3,7 @@ import type { MockField, MockForm } from "@apiward/engine";
 import { curlOf } from "./curl.ts";
 import { answerWith, type Data, type Turn } from "./data.ts";
 import { h } from "./dom.ts";
+import type { Remote } from "./remote.ts";
 import type { Mistake, MockAsk, MockedApi, MockSend, MockSent } from "./session.ts";
 
 /** The parts of a request, as API clients divide it. */
@@ -16,6 +17,8 @@ export interface Page {
   command?(api: string): string;
   /** Show a place in the editor. */
   show?(place: Mistake): void;
+  /** The server that answers, and not this page. */
+  readonly remote?: Pick<Remote, "base" | "mock">;
   /** The address of the real API, for a command that calls it. */
   server?(): string | undefined;
   /** The form of this operation is there, with so many fields in each part. Without them, there is none. */
@@ -82,8 +85,9 @@ export class MockPanel {
       "form",
       { class: "mock-request", novalidate: "" },
       this.inputs,
-      h("div", { class: "mock-data", role: "group", "aria-label": "Data of the answer" }, h("span", {}, "Data"), h("div", { class: "codes" }, ...this.sources)),
-      h("div", { class: "mock-go" }, h("label", { class: "mock-wants" }, h("span", {}, "Answer with"), this.wants), this.go),
+      // A real API decides itself what it answers
+      ...(page.remote?.mock === false ? [] : [h("div", { class: "mock-data", role: "group", "aria-label": "Data of the answer" }, h("span", {}, "Data"), h("div", { class: "codes" }, ...this.sources))]),
+      h("div", { class: "mock-go" }, ...(page.remote?.mock === false ? [] : [h("label", { class: "mock-wants" }, h("span", {}, "Answer with"), this.wants)]), this.go),
     );
     this.root.replaceChildren(this.note, this.request, this.command, this.result, ...(page.command === undefined ? [] : [h("p", { class: "small muted mock-cli" }, "Only this page can call the mock. For your own app, run ", this.shell)]));
     this.request.addEventListener("submit", (e) => {
@@ -146,7 +150,8 @@ export class MockPanel {
       this.wants.value = "";
       this.result.replaceChildren();
     }
-    this.sent = true;
+    // A server is only asked when somebody presses Send: the request could delete something
+    this.sent = this.page.remote === undefined;
     await this.loadForm(turn);
   }
 
@@ -268,7 +273,8 @@ export class MockPanel {
     this.sent = true;
     const turn = ++this.sending; // not `turn`: what is being loaded still counts
     const ask = (made: number | undefined) => this.ask({ send: this.filledIn(current, form, made) });
-    const { sent, error, turn: shown } = await answerWith(ask, this.data, this.shown, again);
+    if (this.page.remote !== undefined) this.go.disabled = true;
+    const { sent, error, turn: shown } = await (this.page.remote === undefined ? answerWith(ask, this.data, this.shown, again) : this.once(ask)).finally(() => (this.go.disabled = false));
     if (turn !== this.sending || this.current?.name !== current.name) return;
     this.shown = shown;
     if (sent === undefined) this.result.replaceChildren(h("div", { class: "problem err" }, error ?? "This request can't be answered."));
@@ -279,6 +285,12 @@ export class MockPanel {
     }
     // Also when the answer is the same as before, it is clear that there is one
     if (again && !matchMedia("(prefers-reduced-motion: reduce)").matches) this.result.animate([{ opacity: 0.2 }, { opacity: 1 }], 350);
+  }
+
+  /** A server gets each request once. */
+  private async once(ask: (made: number | undefined) => Promise<{ readonly sent?: MockSent; readonly error?: string }>): Promise<{ readonly sent?: MockSent; readonly error?: string; readonly turn: Turn }> {
+    const made = this.page.remote?.mock === true && this.data === "generated" ? (this.shown.made ?? 0) + 1 : undefined;
+    return { ...(await ask(made)), turn: { made } };
   }
 
   /** For a terminal, to send the request to the real API. */
@@ -316,7 +328,7 @@ export class MockPanel {
       ...(headerRows.length > 0 ? [h("details", { class: "small mono" }, h("summary", {}, `${headerRows.length} header${headerRows.length === 1 ? "" : "s"}`), ...headerRows)] : []),
       // The problems are listed above already
       body === "" ? h("p", { class: "muted small" }, "No body") : issues.length > 0 ? h("details", { class: "small" }, h("summary", {}, "Body of the answer"), shown) : shown,
-      ...(server !== undefined ? [h("details", { class: "small mock-curl" }, h("summary", {}, "Command for the real API (curl)"), ...this.curl(method, `${server}${request.target}`, request))] : []),
+      ...(server !== undefined ? [h("details", { class: "small mock-curl" }, h("summary", {}, this.page.remote === undefined ? "Command for the real API (curl)" : "The same as a command (curl)"), ...this.curl(method, `${server}${request.target}`, request))] : []),
     );
   }
 }

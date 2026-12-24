@@ -6,6 +6,7 @@ import { COLLECTIONS } from "./collection.ts";
 import { h } from "./dom.ts";
 import { PAGE, readPage, titleOf, type OwnPage } from "./pages.ts";
 import type { ApiwardDocsElement, ApiwardDocsEventMap, DocsApi, DocsExport, DocsOptions, DocsOwnPage } from "./public.ts";
+import { withRemote, type Remote } from "./remote.ts";
 import { openSession } from "./session.ts";
 import { sourceOf } from "./source.ts";
 import { DocsView } from "./view.ts";
@@ -17,8 +18,10 @@ const HERE = "mem:///openapi";
 // Pages that are first made on a server import this too, where there are no elements
 const Base = (globalThis.HTMLElement ?? class {}) as typeof HTMLElement;
 
-async function load(uri: string): Promise<string> {
-  const res = await fetch(uri).catch(() => undefined);
+async function load(uri: string, headers: Readonly<Record<string, string>> = {}): Promise<string> {
+  // A description can name files anywhere, and those servers must not get them
+  const ours = new URL(uri).origin === location.origin;
+  const res = await fetch(uri, ours ? { headers } : {}).catch(() => undefined);
   if (res === undefined) throw new HostError("io", uri, `${uri} can't be loaded: it is offline, or its server doesn't let this page read it (CORS)`);
   if (!res.ok) throw new HostError(res.status === 404 ? "not-found" : "io", uri, `${uri} answered HTTP ${res.status}`);
   return res.text();
@@ -35,12 +38,15 @@ interface Description {
   readonly name?: string;
   readonly src?: string | null;
   readonly spec?: string | object | undefined;
+  readonly server?: string | null;
+  readonly mock?: string | null;
 }
 
 export class ApiwardDocs extends Base implements ApiwardDocsElement {
-  static readonly observedAttributes = ["src", "apis", "api", "operation", "pages", "page", "layout", "theme", "theme-toggle", "export", "try-it"];
+  static readonly observedAttributes = ["src", "apis", "api", "operation", "pages", "page", "layout", "theme", "theme-toggle", "export", "try-it", "server", "mock"];
   private view: DocsView | undefined;
   private given: string | object | undefined;
+  private sentWith: Readonly<Record<string, string>> = {};
   private own: readonly DocsOwnPage[] | undefined;
   private several: readonly DocsApi[] | undefined;
   /** The one that is shown, or on its way. */
@@ -57,7 +63,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
 
   connectedCallback(): void {
     // What was set before this script was there hides the setters
-    for (const name of ["src", "spec", "apis", "api", "theme", "operation", "pages", "page", "layout", "themeToggle", "export", "tryIt"] as const) {
+    for (const name of ["src", "spec", "apis", "api", "theme", "operation", "pages", "page", "layout", "themeToggle", "export", "tryIt", "server", "mock", "headers"] as const) {
       if (!Object.hasOwn(this, name)) continue;
       const value: unknown = this[name];
       delete (this as Partial<ApiwardDocs>)[name];
@@ -205,6 +211,32 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     this.put("try-it", value ? null : "false");
   }
 
+  get server(): string | null {
+    return this.getAttribute("server");
+  }
+  set server(value: string | null) {
+    this.put("server", value);
+  }
+  get mock(): string | null {
+    return this.getAttribute("mock");
+  }
+  set mock(value: string | null) {
+    this.put("mock", value);
+  }
+  get headers(): Readonly<Record<string, string>> {
+    return this.sentWith;
+  }
+  set headers(value: Readonly<Record<string, string>> | null | undefined) {
+    this.sentWith = value ?? {};
+    if (this.isConnected) this.reload();
+  }
+  /** Where requests go, if not to the mock in the page. */
+  private get remote(): Remote | undefined {
+    const { server = null, mock = null } = this.chosen ?? this;
+    const base = server || mock;
+    return base ? { base: new URL(base, document.baseURI).href.replace(/\/+$/, ""), mock: !server, headers: this.sentWith } : undefined;
+  }
+
   private put(name: string, value: string | null | undefined): void {
     if (value === null || value === undefined) this.removeAttribute(name);
     else this.setAttribute(name, value);
@@ -312,7 +344,10 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     const choosing = root.activeElement?.matches(".apis") === true;
     this.viewed = chosen?.name;
     root.replaceChildren();
-    this.view = new DocsView(root, sourceOf(session), {
+    const { remote } = this;
+    const source = sourceOf(session);
+    this.view = new DocsView(root, remote === undefined ? source : { ...source, mock: withRemote(session, source.mock, remote) }, {
+      ...(remote !== undefined ? { remote } : {}),
       withoutTry: !this.tryIt,
       layout: this.layout,
       exports: this.export,
@@ -392,7 +427,7 @@ export class ApiwardDocs extends Base implements ApiwardDocsElement {
     return {
       entry,
       host: {
-        readText: load,
+        readText: (uri) => load(uri, this.sentWith),
       },
     };
   }
@@ -412,6 +447,9 @@ export function renderDocs(target: Element, options: DocsOptions): ApiwardDocsEl
   if (options.export !== undefined) docs.export = options.export;
   if (options.themeToggle !== undefined) docs.themeToggle = options.themeToggle;
   if (options.tryIt !== undefined) docs.tryIt = options.tryIt;
+  if (options.server !== undefined) docs.server = options.server;
+  if (options.mock !== undefined) docs.mock = options.mock;
+  if (options.headers !== undefined) docs.headers = options.headers;
   if (options.pages !== undefined) docs.pages = options.pages;
   if (options.page !== undefined) docs.page = options.page;
   if (options.operation !== undefined) docs.operation = options.operation;
