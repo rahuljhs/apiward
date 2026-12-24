@@ -61,7 +61,7 @@ jobs:
       - run: npm ci
       - run: npm run bench:fetch
       - run: npm run bench
-      - run: npm run bench:rules -- --budget 100000
+      - run: npm run bench:rules -- --budget 1200 # 299 to 631 ms on these machines, 204 to 259 on a Mac
       - run: npm run bench:ui
 
   vscode:

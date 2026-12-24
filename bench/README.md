@@ -16,7 +16,7 @@ Specs are pinned by commit and sha256 in [`specs.json`](specs.json). `JSON.parse
 
 ## Your own rules
 
-`npm run bench:rules` measures what 20 custom rules add to a check of `github`. They come from public Spectral rulesets. The budget is 300 ms on a recent Mac.
+`npm run bench:rules` measures what 20 custom rules add to a check of `github`. They come from public Spectral rulesets. The budget is 300 ms on a recent Mac, and 1,200 ms in CI, where the machines are slower and vary more.
 
 ## Documentation in a browser
 
