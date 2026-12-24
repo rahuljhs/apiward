@@ -159,8 +159,10 @@ class Operation implements MockListing {
       if (issues.length > 0) return problem(this.options.invalidStatus, "The request breaks the contract", `${issues.length} problem${issues.length === 1 ? "" : "s"} in the request for ${this.label}`, { issues });
     }
     // An invalid one was refused above, as a real service does before it does anything
-    const dropped = wanted.noAnswer === true || this.options.drops?.(this) === true;
     const answer = responses.answer(request, wanted);
-    return dropped ? { ...answer, dropped } : answer;
+    // Nor is an explanation of the mock itself dropped: something has to be corrected first
+    if (answer.reason !== undefined || answer.issues !== undefined) return answer;
+    const asked = wanted.code !== undefined && wanted.code >= 400; // that wasn't checked
+    return wanted.noAnswer === true || (!asked && this.options.drops?.(this) === true) ? { ...answer, dropped: true } : answer;
   }
 }

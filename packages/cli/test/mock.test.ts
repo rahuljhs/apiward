@@ -108,13 +108,15 @@ paths:
     post:
       operationId: create_order
       parameters: [{ name: Idempotency-Key, in: header, required: true, schema: { type: string } }]
-      responses: { "201": { description: OK } }
+      responses: { "201": { description: OK }, "503": { description: Busy } }
   /orders:pay:
     post: { responses: { "200": { description: OK } } }
 ${more}`;
     const m = await start({ "a.yaml": file() }, ["a.yaml", "--drop", "create_order", "--drop", "POST /orders:pay:2"]);
     const post = async (path: string, key?: string) => m.get(path, { method: "POST", ...(key !== undefined ? { headers: { "idempotency-key": key } } : {}) }).then((r) => r.status, () => "none");
     assert.equal(await post("/orders"), 422, "refused, so it doesn't count");
+    assert.equal((await m.get("/orders?__code=503", { method: "POST" })).status, 503, "asked for, and not checked");
+    assert.equal((await m.get("/orders?__code=204", { method: "POST", headers: { "idempotency-key": "k0" } })).status, 400, "the mock can't do that");
     assert.equal(await post("/orders", "k1"), "none");
     m.write("a.yaml", file("# changed\n"));
     await m.until(/Loaded again/);

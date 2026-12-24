@@ -71,7 +71,7 @@ POST /orders no answer 3 ms, Idempotency-Key: 7f2c
 POST /orders 201 1 ms, Idempotency-Key: 7f2c
 ```
 
-Requests that break the contract or have no credentials are refused as always, and don't count. Without a number, it is one request. The mock counts again from the start when you restart it, not when a file changes. Some HTTP clients and browsers send a request again by themselves.
+Requests that break the contract or have no credentials are refused as always, and don't count. Neither do those that ask for an error, or that the mock can't answer. Without a number, it is one request. The mock counts again from the start when you restart it, not when a file changes. Some HTTP clients and browsers send a request again by themselves.
 
 ## When something breaks the contract
 
