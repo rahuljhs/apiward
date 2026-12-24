@@ -50,6 +50,6 @@ If the API ignored unknown fields before, refusing them breaks clients that send
 
 ## `agents/argument-has-simple-name`
 
-The names of query and path parameters, form fields and fields in the request body become the names of a tool's arguments. Not every model can write every name: with some, each call of a tool with an argument such as `order.key` fails. This rule reports names with other characters than letters, digits and `_`, such as `filter[name]`, `$top` or `order-key`, also in objects inside the body.
+The names of query and path parameters, form fields and fields in the request body become the names of a tool's arguments. Not every model can write every name: with some, each call of a tool with an argument such as `order.key` fails. This rule reports names with other characters than letters, digits and `_`, such as `filter[name]`, `$top` or `order-key`, also in objects inside the body or a parameter.
 
 Headers aren't reported, and neither are fields that are `readOnly`. Many APIs can't rename a parameter any more. There, turn the rule off, and let whatever makes the tools choose simpler names.

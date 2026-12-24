@@ -205,6 +205,20 @@ describe("agents/argument-has-simple-name", () => {
     assert.deepEqual(await names(api), ["$top", "filter[name]", "order-id"]);
     assert.deepEqual(await found(RULE, { paths: { "/a": { get: { parameters: [query("$top")], responses: {} } } } }), [`info /paths/~1a/get/parameters/0: "$top" has other characters than letters, digits and '_', and not every model can write such a name for an argument`]);
   });
+  it("reports fields of parameters that are objects", async () => {
+    const schema = { type: "object", properties: { "created-at": {} } };
+    const of = (parameter: object, openapi = "3.1.0") => names({ openapi, paths: { "/a": { get: { parameters: [parameter], responses: {} } } } });
+    assert.deepEqual(await of({ name: "filter", in: "query", style: "deepObject", schema }), ["created-at"]);
+    assert.deepEqual(await of({ name: "filter", in: "query", ...json(schema) }), ["created-at"]);
+    assert.deepEqual(await of({ name: "the-query", in: "querystring", ...json(schema, "application/x-www-form-urlencoded") }, "3.2.0"), ["created-at"]);
+    assert.deepEqual(await of({ name: "X-Filter", in: "header", schema }), []);
+  });
+  it("reports fields that only some bodies have", async () => {
+    const field = (name: string) => ({ properties: { [name]: {} } });
+    const api = put({ if: field("not-this"), then: field("a-1"), else: field("a-2"), dependentSchemas: { b: field("a-3") }, patternProperties: { "^x": field("a-4") } });
+    assert.deepEqual(await names(api), ["a-1", "a-2", "a-3", "a-4"]);
+    assert.deepEqual(await names({ ...api, openapi: "3.0.3" }), []);
+  });
   it("reports a shared parameter once", async () => {
     const get = { parameters: [{ $ref: "#/components/parameters/Top" }], responses: {} };
     assert.deepEqual(await names({ paths: { "/a": { get }, "/b": { get } }, components: { parameters: { Top: query("$top") } } }), ["$top"]);

@@ -397,12 +397,18 @@ const argumentHasSimpleName = rule(
     const isAnswer = asker(api, ({ node }) => isTrue(get(node, "readOnly")));
     const isRef = (p: Place) => isString(get(p.node, "$ref"));
     const bodiesOf = bodyFinder(api, true);
+    const inContent = (p: Place) => entries(get(p.node, "content")).flatMap((e) => child(follow(api.ctx, { doc: p.doc, pointer: [...p.pointer, "content", e.key], node: e.value }), "schema") ?? []);
     const lists = new Set<Schemas>();
     for (const o of api.operations) {
       // Not headers: `Idempotency-Key` is right for one
       for (const owner of [o, o.item].filter(isNew)) for (const p of list(owner, "parameters")) {
         const at = follow(api.ctx, p);
-        if (/^(?:query|path|formData)$/.test(text(get(at.node, "in")) ?? "") && isNew(at)) tell(at, text(get(at.node, "name")) ?? "");
+        const where = text(get(at.node, "in")) ?? "";
+        if (!/^(?:query|querystring|path|formData)$/.test(where) || !isNew(at)) continue;
+        if (where !== "querystring") tell(at, text(get(at.node, "name")) ?? ""); // its fields are the parameters
+        // An object has fields too
+        const own = child(at, "schema");
+        lists.add(own !== undefined ? [own] : inContent(at));
       }
       lists.add(bodiesOf(o) ?? NONE);
     }
@@ -422,6 +428,10 @@ const argumentHasSimpleName = rule(
           open.push(field);
         }
         for (const key of ["allOf", "anyOf", "oneOf", "prefixItems"]) for (const part of list(p, key)) open.push(part);
+        if (api.family !== "2.0" && api.family !== "3.0") {
+          for (const key of ["dependentSchemas", "patternProperties"]) for (const e of entries(get(p.node, key))) open.push({ doc: p.doc, pointer: [...p.pointer, key, e.key], node: e.value });
+          for (const key of ["then", "else"]) open.push(child(p, key) ?? p);
+        }
         for (const key of ["items", "additionalProperties"]) {
           const inner = child(p, key);
           if (inner !== undefined && isObject(inner.node)) open.push(inner);
