@@ -34,6 +34,17 @@ describe("agents/create-is-repeatable", () => {
     assert.deepEqual(await found(RULE, { paths: { "/a": { ...paths["/a"], parameters: [key()] } } }), []);
     assert.deepEqual(await found(RULE, post({ requestBody: json({ allOf: [FIELDS, { required: ["clientToken"], properties: { clientToken: { type: "string" } } }] }) })), []);
   });
+  it("takes a required key in a form, or in the body next to an optional header", async () => {
+    const form = { required: ["idempotency_key"], properties: { idempotency_key: { type: "string" } } };
+    for (const type of ["application/x-www-form-urlencoded", "multipart/form-data"]) assert.deepEqual(await found(RULE, post({ requestBody: json(form, type) })), [], type);
+    const old = { ...post({ consumes: ["multipart/form-data"], parameters: [{ name: "idempotency_key", in: "formData", type: "string", required: true }] }), openapi: undefined, swagger: "2.0" };
+    assert.deepEqual(await found(RULE, old), []);
+    assert.deepEqual(await found(RULE, post({ parameters: [key({})], requestBody: json({ required: ["clientToken"], properties: { clientToken: {} } }) })), []);
+  });
+  it("says nothing when a part can't be read", async () => {
+    assert.deepEqual(await found(RULE, post({ parameters: [{ $ref: "https://example.com/common.json#/Key" }] })), []);
+    assert.deepEqual(await found(RULE, post({ requestBody: { $ref: "https://example.com/common.json#/Body" } })), []);
+  });
   it("says when the key can be left out", async () => {
     assert.match((await found(RULE, post({ parameters: [key({})] }))).join(), /"Idempotency-Key" makes this request safe to repeat, but it isn't required/);
     assert.match((await found(RULE, post({ requestBody: json({ properties: { idempotencyKey: {} } }) }))).join(), /The key in the body .* isn't required/);
@@ -55,6 +66,19 @@ describe("agents/error-has-code", () => {
   it("finds it where APIs have it", async () => {
     for (const schema of [props({ code: {} }), props({ type: { type: "string", default: "about:blank" } }), props({ error_code: {} }), props({ error: props({ code: {} }) }), props({ errors: { type: "array", items: props({ code: {} }) } }), { allOf: [props({ message: {} }), props({ code: {} })] }, { oneOf: [props({ code: {} }), props({ type: {} })] }])
       assert.deepEqual(await found(RULE, error(schema)), [], JSON.stringify(schema));
+  });
+  it("finds it in a list that can be null, and in errors of OAuth 2.0", async () => {
+    const list = { type: "array", items: props({ code: {} }) };
+    for (const schema of [props({ errors: { anyOf: [list, { type: "null" }] } }), props({ errors: { allOf: [list] } }), props({ error: { type: "string", enum: ["invalid_request", "invalid_grant"] } }), props({ error: { type: "string" }, error_description: { type: "string" } })])
+      assert.deepEqual(await found(RULE, error(schema)), [], JSON.stringify(schema));
+    assert.equal((await found(RULE, error(props({ error: { type: "string" } })))).length, 1);
+  });
+  it("knows the media types of Swagger 2.0", async () => {
+    const api = (more: object, own: object = {}) => ({ openapi: undefined, swagger: "2.0", ...more, paths: { "/a": { get: { ...own, responses: { 404: { description: "", schema: { type: "string" } } } } } } });
+    assert.deepEqual(await found(RULE, api({ produces: ["text/plain"] })), []);
+    assert.deepEqual(await found(RULE, api({ produces: ["application/json"] }, { produces: ["text/plain"] })), []);
+    assert.equal((await found(RULE, api({ produces: ["application/json"] }))).length, 1);
+    assert.equal((await found(RULE, api({}))).length, 1);
   });
   it("says nothing about other answers, errors without JSON, and what it can't read", async () => {
     assert.deepEqual(await found(RULE, error(props({ message: {} }), "200")), []);
@@ -83,6 +107,13 @@ describe("agents/list-has-limit", () => {
     assert.deepEqual(await found(RULE, get(LIST, [limit({})])), ['info /paths/~1a/get/parameters/0: "limit" has no `maximum`, so an agent can ask for any number']);
     for (const name of ["limit", "page_size", "perPage", "page[limit]", "$top"]) assert.deepEqual(await found(RULE, get(LIST, [limit({ maximum: 100 }, name)])), [], name);
   });
+  it("looks at every parameter that can be the limit", async () => {
+    const count = { name: "$count", in: "query", schema: { type: "boolean" } };
+    assert.deepEqual(await found(RULE, get(LIST, [count, limit({ maximum: 100 }, "$top")])), []);
+    assert.deepEqual(await found(RULE, get(LIST, [limit({}, "size"), limit({ maximum: 100 })])), []);
+    assert.match((await found(RULE, get(LIST, [count]))).join(), /has no `limit` parameter/);
+    assert.deepEqual(await found(RULE, get(LIST, [{ $ref: "https://example.com/common.json#/Limit" }])), []);
+  });
   it("leaves out short lists and answers that only have a list among other things", async () => {
     assert.deepEqual(await found(RULE, get({ ...LIST, maxItems: 7 })), []);
     assert.deepEqual(await found(RULE, get({ type: "object", properties: { title: {}, tags: LIST } })), []);
@@ -110,6 +141,10 @@ describe("agents/body-refuses-unknown", () => {
     assert.deepEqual(await found(RULE, post(beside, New)), []);
     assert.equal((await found(RULE, { ...post(beside, New), openapi: "3.0.3" })).length, 1);
     assert.deepEqual(await found(RULE, post({ oneOf: [{ $ref: "#/components/schemas/Closed" }, { ...FIELDS, unevaluatedProperties: false }] }, New)), []);
+  });
+  it("sees what a schema on the way says", async () => {
+    const schemas = { New: { $ref: "#/components/schemas/Task", unevaluatedProperties: false }, Task: FIELDS };
+    assert.deepEqual(await found(RULE, post({ $ref: "#/components/schemas/New" }, { components: { schemas } })), []);
   });
   it("leaves out maps, bodies without described fields, and what it can't read", async () => {
     for (const schema of [{ ...FIELDS, additionalProperties: { type: "string" } }, { type: "object" }, { type: "array", items: FIELDS }, { allOf: [FIELDS, { $ref: "https://example.com/a.json" }] }]) assert.deepEqual(await found(RULE, post(schema)), [], JSON.stringify(schema));

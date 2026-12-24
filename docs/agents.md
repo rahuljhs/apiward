@@ -22,7 +22,7 @@ To give an agent Apiward's own checks as tools, see [AI agents](mcp.md).
 
 Common limits for the name of a tool are 1 to 64 letters, digits, `_` and `-`. An `operationId` such as `things.add one/now` is valid in OpenAPI, and can't be such a name. Only the operations that `paths` leads to are checked. Webhooks and callbacks aren't, as an agent doesn't call them, and neither are path items under `components` that no path refers to.
 
-The other rules are opinions about what an agent needs. To change one, or turn it off, write for example `rules: { agents/list-has-limit: off }`. They look at the same operations. Where a `$ref` leads to a file that isn't loaded, they say nothing.
+The other rules are opinions about what an agent needs. To change one, or turn it off, write for example `rules: { agents/list-has-limit: off }`. They look at the same operations. Where a `$ref` leads to a file that isn't loaded, they say nothing, and neither do they about a schema with more than 200 parts (its `allOf`, `oneOf` and `anyOf` members and the references to them, all together).
 
 ## `agents/create-is-repeatable`
 
@@ -34,7 +34,7 @@ The [mock server](mock.md#test-retries) can leave requests without an answer, to
 
 ## `agents/error-has-code`
 
-An agent decides by the error what to do next: correct the request, wait, or ask. An error (`4xx`, `5xx` or `default`) with a JSON body needs a `code` or a `type`, by itself or inside `error` or `errors`. A `type` that is always `about:blank` says nothing. Errors without a described JSON body aren't reported.
+An agent decides by the error what to do next: correct the request, wait, or ask. An error (`4xx`, `5xx` or `default`) with a JSON body needs a `code` or a `type`, by itself or inside `error` or `errors`. An `error` with fixed values, or next to an `error_description` as in OAuth 2.0, counts too. A `type` that is always `about:blank` says nothing. Errors without a described JSON body aren't reported.
 
 ## `agents/list-has-limit`
 

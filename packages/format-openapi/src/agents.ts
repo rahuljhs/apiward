@@ -106,19 +106,38 @@ function holds(api: Api, p: Place, own: (p: Place) => Answer, budget: Budget): A
   }
   return answers.includes(true) ? true : answers.includes(undefined) ? undefined : false;
 }
-const ask = (api: Api, p: Place, own: (p: Place) => Answer) => holds(api, p, own, { left: MOST_PARTS });
-
-function list(p: Place, key: string): Place[] {
-  const node = get(p.node, key);
-  return isArray(node) ? node.items.map((item, i) => ({ doc: p.doc, pointer: [...p.pointer, key, i], node: item })) : [];
+/** `own`, asked about whole schemas. Each is only gone through once, and so are the parts that they share. */
+function asker(api: Api, own: (p: Place) => Answer): (p: Place) => Answer {
+  const known = remember(own);
+  const whole = remember((p) => holds(api, p, known, { left: MOST_PARTS }));
+  return (p) => {
+    // Many places can refer to the same schema
+    for (let i = 0; i < MOST_PARTS && isString(get(p.node, "$ref")) && entries(p.node).length === 1; i++) {
+      const target = api.ctx.resolve(p.doc, p.node);
+      if (target === undefined) return undefined;
+      p = { doc: target.doc, pointer: target.pointer, node: target.node };
+    }
+    return whole(p);
+  };
 }
 
+/** One at a time: a list can be very long, and is often left early. */
+function* list(p: Place, key: string): Generator<Place> {
+  const node = get(p.node, key);
+  if (isArray(node)) for (const [i, item] of node.items.entries()) yield { doc: p.doc, pointer: [...p.pointer, key, i], node: item };
+}
+
+const FORM = /^(?:multipart\/form-data|application\/x-www-form-urlencoded)\s*(?:;|$)/i;
 const isJson = (type: string) => /^[^/;]+\/(?:[^/;]+\+)?json\s*(?:;|$)/i.test(type);
 
-/** The JSON schemas of a response or a request body. */
-function schemas(api: Api, p: Place): Place[] {
-  if (api.family === "2.0") return [child(p, "schema")].filter((x) => x !== undefined);
-  return entries(get(p.node, "content")).flatMap((e) => (isJson(e.key) ? [child(follow(api.ctx, { doc: p.doc, pointer: [...p.pointer, "content", e.key], node: e.value }), "schema")] : [])).filter((x) => x !== undefined);
+/** The JSON schemas of a response or a request body. In Swagger 2.0, the media types are those of the operation or of the document. */
+function schemas(api: Api, o: Operation, p: Place, forms = false): Place[] {
+  if (api.family === "2.0") {
+    const types = get(o.node, p.pointer.includes("parameters") ? "consumes" : "produces") ?? get(api.ctx.graph.entry?.root, p.pointer.includes("parameters") ? "consumes" : "produces");
+    if (isArray(types) && types.items.length > 0 && !types.items.some((t) => isJson(text(t) ?? ""))) return [];
+    return [child(p, "schema")].filter((x) => x !== undefined);
+  }
+  return entries(get(p.node, "content")).flatMap((e) => (isJson(e.key) || (forms && FORM.test(e.key)) ? [child(follow(api.ctx, { doc: p.doc, pointer: [...p.pointer, "content", e.key], node: e.value }), "schema")] : [])).filter((x) => x !== undefined);
 }
 
 function responses(api: Api, o: Operation, status: RegExp): Place[] {
@@ -130,11 +149,26 @@ const simple = (name: string) => name.slice(0, 100).toLowerCase().replace(/[^a-z
 const isTrue = (n: Node | undefined) => n?.kind === "scalar" && n.value === true;
 const isFalse = (n: Node | undefined) => n?.kind === "scalar" && n.value === false;
 
-/** The first parameter that `is` accepts, of the operation or else of its path. */
-function parameterFinder(api: Api, is: (p: Node) => boolean): (o: Operation) => Place | undefined {
-  const inList = remember((owner) => list(owner, "parameters").map((p) => follow(api.ctx, p)).find((p) => is(p.node)));
-  return (o) => inList(o) ?? inList(o.item);
+interface Found {
+  readonly places: readonly Place[];
+  /** One of the parameters is in a file that wasn't loaded: it can be the one. */
+  readonly unknown: boolean;
 }
+
+/** The parameters that `is` accepts, of the operation or else of its path. */
+function parameterFinder(api: Api, is: (p: Node) => boolean): (o: Operation) => Found {
+  const inList = remember((owner): Found => {
+    const all = [...list(owner, "parameters")].map((p) => follow(api.ctx, p));
+    return { places: all.filter((p) => is(p.node)), unknown: all.some(isLost) };
+  });
+  return (o) => {
+    const [own, shared] = [inList(o), inList(o.item)];
+    return own.places.length > 0 ? own : { places: shared.places, unknown: own.unknown || shared.unknown };
+  };
+}
+
+/** After `follow`, a `$ref` is one that leads nowhere. */
+const isLost = (p: Place) => isString(get(p.node, "$ref"));
 
 // ---------------------------------------------------------------------------
 // Rules
@@ -165,38 +199,38 @@ const createIsRepeatable = rule(
   "When an answer gets lost, an agent sends the request again. Without a key by which the API recognizes the second one, that makes two orders, or two payments.",
   "Add a required header parameter `Idempotency-Key`, and answer a second request with the same key like the first one. Waive this where a second request does no harm.",
   (api) => {
-    const find = parameterFinder(api, (p) => /^(?:header|query)$/.test(text(get(p, "in")) ?? "") && isRepeatKey(text(get(p, "name")) ?? ""));
-    /** A key in the body: whether it is there, or has to be. */
-    const keyed = (required: boolean) =>
-      remember(({ node }): Answer => {
-        const needed = new Set(isArray(get(node, "required")) ? (get(node, "required") as { items: readonly Node[] }).items.map(text) : []);
-        return required ? [...needed].some((k) => k !== undefined && isRepeatKey(k)) : entries(get(node, "properties")).some((e) => isRepeatKey(e.key));
-      });
-    const bodiesOf = bodyFinder(api);
-    const [has, needs] = [keyed(false), keyed(true)];
+    const find = parameterFinder(api, (p) => /^(?:header|query|formData)$/.test(text(get(p, "in")) ?? "") && isRepeatKey(text(get(p, "name")) ?? ""));
+    const bodiesOf = bodyFinder(api, true);
+    const has = asker(api, ({ node }) => entries(get(node, "properties")).some((e) => isRepeatKey(e.key)));
+    const needs = asker(api, ({ node }) => {
+      const required = get(node, "required");
+      return isArray(required) && required.items.some((k) => isRepeatKey(text(k) ?? ""));
+    });
     for (const o of api.operations) {
       // One that only searches or calculates answers with 200
       if (o.method !== "POST" || get(get(o.node, "responses"), "201") === undefined) continue;
-      const key = find(o);
-      if (key !== undefined) {
-        if (!isTrue(get(key.node, "required"))) report(api, o, `"${text(get(key.node, "name"))}" makes this request safe to repeat, but it isn't required, so an agent can leave it out`);
-        continue;
-      }
+      const { places, unknown } = find(o);
       const bodies = bodiesOf(o);
-      const answers = bodies.map((b) => (ask(api, b, needs) === false ? false : true));
-      if (answers.length > 0 && !answers.includes(false)) continue;
-      const optional = bodies.some((b) => ask(api, b, has) !== false);
-      report(api, o, optional ? "The key in the body that makes this request safe to repeat isn't required, so an agent can leave it out" : "This creates something, and has no key such as a required `Idempotency-Key` header that makes it safe to repeat");
+      if (unknown || bodies === undefined || places.some((p) => isTrue(get(p.node, "required")))) continue;
+      if (bodies.length > 0 && bodies.every((b) => needs(b) !== false)) continue;
+      const [key] = places;
+      if (key !== undefined) report(api, o, `"${text(get(key.node, "name"))}" makes this request safe to repeat, but it isn't required, so an agent can leave it out`);
+      else if (bodies.some((b) => has(b) !== false)) report(api, o, "The key in the body that makes this request safe to repeat isn't required, so an agent can leave it out");
+      else report(api, o, "This creates something, and has no key such as a required `Idempotency-Key` header that makes it safe to repeat");
     }
   },
 );
 
-/** Finds the JSON schemas that the body of a request can have. */
-function bodyFinder(api: Api): (o: Operation) => Place[] {
+/** Finds the JSON schemas that the body of a request can have; undefined if its `$ref` leads nowhere. */
+function bodyFinder(api: Api, forms = false): (o: Operation) => Place[] | undefined {
   const find = parameterFinder(api, (p) => text(get(p, "in")) === "body");
   return (o) => {
-    const body = api.family === "2.0" ? find(o) : child(o, "requestBody");
-    return body === undefined ? [] : schemas(api, follow(api.ctx, body));
+    const at = api.family === "2.0" ? find(o) : undefined;
+    if (at?.unknown === true) return undefined;
+    const body = at === undefined ? child(o, "requestBody") : at.places[0];
+    if (body === undefined) return [];
+    const target = follow(api.ctx, body);
+    return isLost(target) ? undefined : schemas(api, o, target, forms);
   };
 }
 
@@ -210,38 +244,41 @@ const errorHasCode = rule(
   "An agent decides by the error what to do next: correct the request, wait, or ask. A text for people can change at any time, and a status such as 409 has several reasons.",
   "Describe a property `code` with a fixed value for each reason, or a `type` as in RFC 9457 that isn't always `about:blank`.",
   (api) => {
-    const named = (deep: number): ((p: Place) => Answer) =>
-      remember((p) => {
+    // Inside `error` or `errors`, and in an `error` in there
+    const levels: ((p: Place) => Answer)[] = [];
+    for (const deep of [0, 1, 2]) {
+      const inner = levels[deep - 1];
+      const inItems = inner && asker(api, (p) => { const items = child(p, "items"); return items === undefined ? false : inner(items); });
+      levels.push(asker(api, (p) => {
         let answer: Answer = false;
         for (const e of entries(get(p.node, "properties"))) {
           const name = simple(e.key);
           if (CODES.has(name) && !alwaysBlank(e.value)) return true;
-          if (deep === 0 || !ERRORS.has(name)) continue;
-          const inner: Place = { doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value };
-          const found = [ask(api, inner, levels[deep - 1] as (p: Place) => Answer), ...listsIn(api, inner).map((x) => (x === undefined ? undefined : ask(api, x, levels[deep - 1] as (p: Place) => Answer)))];
+          if (!ERRORS.has(name)) continue;
+          const at: Place = { doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value };
+          // As in OAuth 2.0: `error` is the code, and the text for people is next to it
+          const found = [isFixed(at) || (name === "error" && get(get(p.node, "properties"), "error_description") !== undefined), inner?.(at), inItems?.(at)];
           if (found.includes(true)) return true;
-          if (found.includes(undefined)) answer = undefined;
+          if (inner !== undefined && found.includes(undefined)) answer = undefined;
         }
         return answer;
-      });
-    const levels: ((p: Place) => Answer)[] = [];
-    for (const deep of [0, 1, 2]) levels.push(named(deep));
+      }));
+    }
+    const hasCode = levels[2] as (p: Place) => Answer;
     const isNew = unseen();
     for (const o of api.operations) for (const r of responses(api, o, /^(?:[45]..|default)$/i)) {
       if (!isNew(r)) continue;
-      const bad = schemas(api, r).find((s) => ask(api, s, levels[2] as (p: Place) => Answer) === false);
+      const bad = schemas(api, o, r).find((s) => hasCode(s) === false);
       if (bad !== undefined && isNew(bad)) report(api, bad, "This error has no machine-readable `code` or `type` that says what went wrong");
     }
   },
 );
 
-/** The schema of the items, if this is a list. */
-function listsIn(api: Api, p: Place): (Place | undefined)[] {
-  const at = follow(api.ctx, p);
-  if (isString(get(at.node, "$ref"))) return [undefined];
-  const items = child(at, "items");
-  return items === undefined ? [] : [items];
-}
+/** One of some fixed words, and not a text for people. */
+const isFixed = ({ node }: Place) => {
+  const values = get(node, "enum");
+  return isString(get(node, "const")) || (isArray(values) && values.items.some(isString));
+};
 
 function alwaysBlank(schema: Node): boolean {
   const only = get(schema, "enum");
@@ -261,27 +298,26 @@ const listHasLimit = rule(
   "Add a query parameter `limit` with a `maximum`, and a `default` for requests without it. If the list is always short, say so with `maxItems`.",
   (api) => {
     const find = parameterFinder(api, (p) => text(get(p, "in")) === "query" && LIMITS.has(simple(text(get(p, "name")) ?? "")));
-    const hasMaximum = remember(({ node }): Answer => ["maximum", "exclusiveMaximum", "enum", "const"].some((k) => get(node, k) !== undefined && !isFalse(get(node, k))));
-    const isList = remember(({ node }): Answer => {
+    const hasMaximum = asker(api, ({ node }) => ["maximum", "exclusiveMaximum", "enum", "const"].some((k) => get(node, k) !== undefined && !isFalse(get(node, k))));
+    // `$count` of OData asks for the total
+    const isOther = asker(api, ({ node }) => /^(?:boolean|string|array|object)$/.test(text(get(node, "type")) ?? ""));
+    const isList = asker(api, ({ node }) => {
       const type = get(node, "type");
       return text(type) === "array" || (isArray(type) && type.items.some((t) => text(t) === "array")) || (type === undefined && get(node, "items") !== undefined);
     });
-    const isShort = remember(({ node }): Answer => get(node, "maxItems") !== undefined);
+    const isShort = asker(api, ({ node }) => get(node, "maxItems") !== undefined);
     /** A list without `maxItems`, by itself or as the property that has the results. */
-    const isLong = (p: Place) => ask(api, p, isList) === true && ask(api, p, isShort) === false;
-    const hasLong = remember((p): Answer => entries(get(p.node, "properties")).some((e) => LISTS.has(simple(e.key)) && isLong({ doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value })));
-    const isEndless = remember((s) => isLong(s) || ask(api, s, hasLong) === true);
-    const endless = remember((r) => schemas(api, r).some(isEndless));
+    const isLong = (p: Place) => isList(p) === true && isShort(p) === false;
+    const hasLong = asker(api, (p) => entries(get(p.node, "properties")).some((e) => LISTS.has(simple(e.key)) && isLong({ doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value })));
     const isNew = unseen();
     for (const o of api.operations) {
-      if (o.method !== "GET" || !responses(api, o, /^2..$/).some(endless)) continue;
-      const limit = find(o);
-      if (limit === undefined) {
-        report(api, o, "This answers with a list, and has no `limit` parameter or `maxItems`");
-        continue;
-      }
-      const schema = api.family === "2.0" ? limit : child(limit, "schema");
-      if (schema !== undefined && ask(api, schema, hasMaximum) === false && isNew(limit)) report(api, limit, `"${text(get(limit.node, "name"))}" has no \`maximum\`, so an agent can ask for any number`);
+      if (o.method !== "GET" || !responses(api, o, /^2..$/).some((r) => schemas(api, o, r).some((s) => isLong(s) || hasLong(s) === true))) continue;
+      const { places, unknown } = find(o);
+      const limits = places.map((at) => ({ at, schema: api.family === "2.0" ? at : child(at, "schema") })).filter(({ schema }) => schema === undefined || hasMaximum(schema) === true || isOther(schema) !== true);
+      if (unknown || limits.some(({ schema }) => schema === undefined || hasMaximum(schema) !== false)) continue;
+      const [limit] = limits;
+      if (limit === undefined) report(api, o, "This answers with a list, and has no `limit` parameter or `maxItems`");
+      else if (isNew(limit.at)) report(api, limit.at, `"${text(get(limit.at.node, "name"))}" has no \`maximum\`, so an agent can ask for any number`);
     }
   },
 );
@@ -295,15 +331,15 @@ const bodyRefusesUnknown = rule(
   (api) => {
     const keys = api.family === "2.0" || api.family === "3.0" ? ["additionalProperties"] : ["additionalProperties", "unevaluatedProperties"];
     // With a schema, other fields are what the body is for
-    const isClosed = remember(({ node }): Answer => keys.some((k) => isFalse(get(node, k)) || (isObject(get(node, k)) && entries(get(node, k)).length > 0)));
-    const hasFields = remember(({ node }): Answer => entries(get(node, "properties")).length > 0);
+    const isClosed = asker(api, ({ node }) => keys.some((k) => isFalse(get(node, k)) || entries(get(node, k)).length > 0));
+    const hasFields = asker(api, ({ node }) => entries(get(node, "properties")).length > 0);
     const bodiesOf = bodyFinder(api);
     const isNew = unseen();
-    for (const o of api.operations) for (const body of bodiesOf(o)) {
+    for (const o of api.operations) for (const body of bodiesOf(o) ?? []) {
       // The schema itself is the place to change, and several operations can use it
-      const at = follow(api.ctx, body);
-      const schema = api.family === "2.0" || api.family === "3.0" || entries(body.node).length === 1 ? at : body;
-      if (isNew(schema) && ask(api, schema, hasFields) === true && ask(api, schema, isClosed) === false) report(api, schema, "This request body doesn't refuse unknown fields");
+      if (hasFields(body) !== true || isClosed(body) !== false) continue;
+      const schema = isLost(follow(api.ctx, body)) ? body : follow(api.ctx, body);
+      if (isNew(schema)) report(api, schema, "This request body doesn't refuse unknown fields");
     }
   },
 );
