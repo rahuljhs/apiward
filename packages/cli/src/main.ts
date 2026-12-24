@@ -365,17 +365,32 @@ function realPath(path: string): string {
   }
 }
 
+/** Undefined for what isn't a file here, such as the address of another computer. */
+function pathOf(uri: string): string | undefined {
+  try {
+    return fileURLToPath(uri);
+  } catch {
+    return undefined;
+  }
+}
+
 /** The APIs that files belong to. Files that aren't of the project are APIs of their own, in `others`. */
 async function apisOf(config: ProjectConfig, files: readonly string[]): Promise<{ config: ProjectConfig; others: ReadonlySet<string> }> {
   const cwd = process.cwd();
   const owned = await Promise.all(
-    config.apis.map(async (api) => ({ api, paths: new Set([...(api.entry !== undefined ? [api.entry] : []), ...(api.files !== undefined ? await expandGlobs(config.root, api.files) : [])].filter((uri) => uri.startsWith("file:")).map((uri) => realPath(fileURLToPath(uri)))) })),
+    config.apis.map(async (api) => {
+      const uris = [...(api.entry !== undefined ? [api.entry] : []), ...(api.files !== undefined ? await expandGlobs(config.root, api.files) : [])];
+      const paths = uris.flatMap((uri) => pathOf(uri) ?? []);
+      return { api, paths: new Set(paths), real: new Set(paths.map(realPath)) };
+    }),
   );
   const apis = new Map<string, ProjectConfig["apis"][number]>();
   const others = new Set<string>();
   for (const f of files) {
     const path = resolve(cwd, f);
-    const known = owned.filter((o) => o.paths.has(realPath(path)));
+    // One API can have a link to the file of another
+    const real = realPath(path);
+    const known = [owned.filter((o) => o.paths.has(path)), owned.filter((o) => o.paths.has(real)), owned.filter((o) => o.real.has(real))].find((found) => found.length > 0) ?? [];
     for (const { api } of known) apis.set(api.id, api);
     if (known.length > 0) continue;
     let id = relative(cwd, path).split(sep).join("/") || f;
@@ -431,7 +446,13 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
   const here = pathToFileURL(cwd).href.replace(/\/?$/, "/");
   if (others.size > 0) {
     // Places in these are relative to this folder, as without a config. Those of the project's APIs have to match their baselines
-    const part = (v: (typeof views)[number], other: boolean) => ({ ...v, config: other ? { ...v.config, root: here } : v.config, run: { ...v.run, apis: v.run.apis.filter((a) => others.has(a.id) === other) } });
+    const part = (v: (typeof views)[number], other: boolean) => {
+      const apis = v.run.apis.filter((a) => others.has(a.id) === other);
+      if (!other) return { ...v, run: { ...v.run, apis } };
+      // Files in waivers stay relative to the project
+      const waivers = v.run.waivers.map((w) => (w.file === undefined ? w : { ...w, file: resolveUri(config.root, w.file) }));
+      return { ...v, config: { ...v.config, root: here }, run: { ...v.run, apis, waivers } };
+    };
     views = views.flatMap((v) => [part(v, false), part(v, true)]).filter((v) => v.run.apis.length > 0);
   }
   const context = opts.context ?? config.context;
@@ -558,7 +579,8 @@ async function runFix(files: string[], opts: CheckFlags): Promise<{ result: Chec
   const cwd = process.cwd();
   // Reports for programs stay clean
   const say = (line: string) => void ((opts.format ?? "text") === "text" ? process.stdout : process.stderr).write(`${line}\n`);
-  const named = new Set(files.map((f) => pathToFileURL(resolve(cwd, f)).href));
+  const named = new Set(files.map((f) => realPath(resolve(cwd, f))));
+  const isNamed = (uri: string) => named.has(realPath(pathOf(uri) ?? uri));
   let last: Awaited<ReturnType<typeof runProject>> | undefined;
   let first: typeof last;
   const { fixed, files: changed, skipped } = await fixAll(
@@ -569,7 +591,7 @@ async function runFix(files: string[], opts: CheckFlags): Promise<{ result: Chec
       return last.result;
     },
     // Only the project's own files: a $ref can lead anywhere
-    (uri) => named.has(uri) || ([last?.root, last?.config?.root].some((root) => root !== undefined && uri.startsWith(root)) && !uri.includes("/node_modules/")),
+    (uri) => isNamed(uri) || ([last?.root, last?.config?.root].some((root) => root !== undefined && uri.startsWith(root)) && !uri.includes("/node_modules/")),
   );
   const { root, notes } = last as NonNullable<typeof last>;
   for (const uri of skipped) notes.push(`${displayPath(uri, cwd)} has problems that could be fixed, but it is outside the project, so it was not changed`);

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { sandboxUnsupported } from "../src/sandbox/index.ts";
 
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -87,13 +87,22 @@ describe("apiward CLI", () => {
 
     // Places are relative to this folder, and what the file refers to can be fixed
     const sarif = run("check", "clean.json", "--config", "conf/strict.yaml", "--format", "sarif").stdout;
-    assert.ok(sarif.includes('"uri": "clean.json"') || sarif.includes('"uri":"clean.json"'), sarif);
-    assert.ok(!sarif.includes(pathToFileURL(dir).href), sarif);
+    assert.deepEqual(JSON.parse(sarif).runs[0].results.map((r: { locations: { physicalLocation: { artifactLocation: { uri: string } } }[] }) => r.locations[0]?.physicalLocation.artifactLocation.uri), ["clean.json"]);
     const alone = JSON.parse(run("check", "clean.json", "--config", "conf/strict.yaml", "--format", "json").stdout).issues;
     writeFileSync(join(dir, "same.yaml"), readFileSync(join(dir, "conf/strict.yaml"), "utf8").replace("../bad.json", "bad.json").replace('"[v1]', '"conf/[v1]'));
     const near = JSON.parse(run("check", "clean.json", "--config", "same.yaml", "--format", "json").stdout).issues;
     assert.deepEqual(alone.map((i: { fingerprint: string }) => i.fingerprint), near.map((i: { fingerprint: string }) => i.fingerprint));
     rmSync(join(dir, "same.yaml"));
+
+    // Files in waivers are relative to the project, and an API that isn't here is no problem
+    mkdirSync(join(dir, "conf/.apiward"), { recursive: true });
+    const waive = (file: string) => writeFileSync(join(dir, "conf/.apiward/waivers.yaml"), `- { rule: t/title, file: ${file}, pointer: /info/title, reason: Because }\n`);
+    config(`extends: []\nrules: ${rule("error")}\napis:\n  far: { entry: //specs/api.yaml }\n`);
+    waive("clean.json");
+    assert.equal(run("check", "clean.json", "--config", "conf/strict.yaml").status, 1);
+    waive("../clean.json");
+    assert.equal(run("check", "clean.json", "--config", "conf/strict.yaml").status, 0);
+    rmSync(join(dir, "conf/.apiward"), { recursive: true });
 
     // One file of several stands for its API
     writeFileSync(join(dir, "conf/a.graphql"), "type Query { b: B }\n");
@@ -103,6 +112,22 @@ describe("apiward CLI", () => {
     assert.equal(graph.status, 0, graph.stdout + graph.stderr);
     assert.deepEqual(ids("conf/a.graphql", "conf/b.graphql"), ["graph"]);
     rmSync(join(dir, "conf"), { recursive: true });
+  });
+
+  it("knows the files of the project behind links", { skip: process.platform === "win32" ? "links need rights" : undefined }, () => {
+    mkdirSync(join(dir, "real"));
+    writeFileSync(join(dir, "real/a.yaml"), "openapi: 3.1.0\ninfo: { title: T, version: 1.0.0, sumary: S }\npaths: {}\n");
+    symlinkSync(join(dir, "real"), join(dir, "link"));
+    symlinkSync(join(dir, "real/a.yaml"), join(dir, "real/latest.yaml"));
+    mkdirSync(join(dir, "real/conf"));
+    writeFileSync(join(dir, "real/conf/c.yaml"), "extends: []\napis:\n  a: { entry: ../a.yaml }\n  latest: { entry: ../latest.yaml }\n");
+    const ids = (file: string) => JSON.parse(run("check", file, "--config", "real/conf/c.yaml", "--format", "json").stdout).apis.map((a: { api: string }) => a.api);
+    assert.deepEqual([ids("real/latest.yaml"), ids("link/a.yaml")], [["latest"], ["a"]]);
+    // In a folder that neither has the config nor this file
+    const fixed = spawnSync(process.execPath, [main, "check", "../a.yaml", "--fix", "--config", "c.yaml"], { cwd: join(dir, "real/conf"), encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+    assert.equal(fixed.status, 0, fixed.stdout + fixed.stderr);
+    assert.match(readFileSync(join(dir, "real/a.yaml"), "utf8"), /summary: S/);
+    for (const name of ["real", "link"]) rmSync(join(dir, name), { recursive: true });
   });
 
   it("tells you about a pattern in a rule that can't work", () => {
