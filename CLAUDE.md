@@ -7,6 +7,7 @@
 - Run `npm run ci` and read the result before you push, because a red pull request costs a full CI round.
 - For changes to the playground, or to anything it bundles (the engine and the format packs), also run `npm run test:web`. `npm run ci` doesn't cover it.
 - `docs/reference.md` is generated. Change the rule, then run `npm run docs:reference`.
+- `contracts/` has the OpenAPI descriptions of our own services, and is generated too. When an endpoint changes, change its `description.ts`, then run `npm run contracts`. CI fails on a breaking change; an intended one needs a waiver in `contracts/.apiward/waivers.yaml`.
 - Importing `action/src/main.ts` runs the whole Action, so put code that tests need in its own module.
 
 ## Rules

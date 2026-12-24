@@ -32,6 +32,13 @@ jobs:
       - run: npm run typecheck
       - run: npm run check:deps
       - run: npm run check:docs
+      - name: Breaking changes in the contracts of our own services
+        if: github.event_name == 'pull_request' && matrix.node == 26
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE"
+          npm run apiward -- diff --base FETCH_HEAD --config contracts
       - run: npm test
 
   platforms:

@@ -1,0 +1,511 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Apiward mocks",
+    "version": "current",
+    "description": "Takes API descriptions and serves mocks of them. The mocks are at the `urls` of each one, below `/m/<name>`, and answer as their own descriptions say. They need an `X-Mock-Token` header if the service has `APIWARD_MOCK_TOKEN`.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "contact": {
+      "name": "Apiward",
+      "url": "https://github.com/rahuljhs/apiward"
+    }
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "This service"
+    }
+  ],
+  "security": [
+    {
+      "token": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Mocks",
+      "description": "Add, replace and delete mocks"
+    },
+    {
+      "name": "Service",
+      "description": "About the service itself"
+    }
+  ],
+  "paths": {
+    "/mocks": {
+      "get": {
+        "operationId": "listMocks",
+        "tags": [
+          "Mocks"
+        ],
+        "summary": "List the mocks",
+        "description": "All mocks, by name.",
+        "responses": {
+          "200": {
+            "description": "The mocks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "description": "The mocks, by name",
+                  "items": {
+                    "$ref": "#/components/schemas/Mock"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          }
+        }
+      }
+    },
+    "/mocks/{name}": {
+      "get": {
+        "operationId": "getMock",
+        "tags": [
+          "Mocks"
+        ],
+        "summary": "Get one mock",
+        "description": "Where the mock is, and until when. Not the description that was uploaded.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "Name of the mock",
+            "schema": {
+              "$ref": "#/components/schemas/MockName"
+            },
+            "example": "orders"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The mock",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mock"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putMock",
+        "tags": [
+          "Mocks"
+        ],
+        "summary": "Add or replace a mock",
+        "description": "Takes a Swagger 2.0 or OpenAPI description in one file. The mock is there at once, and one with the same name is replaced.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "Name of the mock",
+            "schema": {
+              "$ref": "#/components/schemas/MockName"
+            },
+            "example": "orders"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The description as it is, in UTF-8. The service finds out itself whether it is YAML or JSON",
+          "content": {
+            "application/yaml": {
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              },
+              "example": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n"
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "An OpenAPI document"
+              },
+              "example": {
+                "openapi": "3.1.0",
+                "info": {
+                  "title": "Orders",
+                  "version": "1.0.0"
+                },
+                "paths": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The mock was replaced",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mock"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The mock is new",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mock"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          },
+          "507": {
+            "$ref": "#/components/responses/Problem507"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMock",
+        "tags": [
+          "Mocks"
+        ],
+        "summary": "Delete a mock",
+        "description": "The mock and its description are gone.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "Name of the mock",
+            "schema": {
+              "$ref": "#/components/schemas/MockName"
+            },
+            "example": "orders"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The mock was deleted"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "operationId": "getHealth",
+        "tags": [
+          "Service"
+        ],
+        "summary": "Ask whether it works",
+        "description": "For load balancers and containers. It needs no token.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "It works",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "getDescription",
+        "tags": [
+          "Service"
+        ],
+        "summary": "Get this description",
+        "description": "It needs no token.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The description of this service",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "An OpenAPI document"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "MockName": {
+        "type": "string",
+        "description": "Small letters, digits and dashes, with no dash at either end",
+        "minLength": 1,
+        "maxLength": 63,
+        "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+      },
+      "Mock": {
+        "type": "object",
+        "description": "A mock",
+        "required": [
+          "name",
+          "urls",
+          "operations",
+          "problems",
+          "updated",
+          "expires"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/MockName"
+          },
+          "urls": {
+            "type": "array",
+            "description": "Where the mock is: one address for each path that its servers have",
+            "items": {
+              "type": "string"
+            }
+          },
+          "operations": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many operations it answers"
+          },
+          "problems": {
+            "type": "array",
+            "description": "What in the description leads nowhere, such as references to other files",
+            "items": {
+              "type": "string"
+            }
+          },
+          "updated": {
+            "type": "string",
+            "description": "When it was uploaded last",
+            "format": "date-time"
+          },
+          "expires": {
+            "type": "string",
+            "description": "When it is deleted, unless it is uploaded again",
+            "format": "date-time"
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "description": "State of the service",
+        "required": [
+          "status",
+          "version"
+        ],
+        "properties": {
+          "status": {
+            "const": "ok",
+            "description": "The service works"
+          },
+          "version": {
+            "type": "string",
+            "description": "Version of Apiward"
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "Problem details (RFC 9457)",
+        "required": [
+          "title",
+          "status",
+          "detail"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "The kind of problem"
+          },
+          "status": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The HTTP status"
+          },
+          "detail": {
+            "type": "string",
+            "description": "What is wrong and what to do"
+          }
+        }
+      }
+    },
+    "responses": {
+      "Problem400": {
+        "description": "The name can't be used, or nothing was sent",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem401": {
+        "description": "The token is missing or wrong",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem403": {
+        "description": "Without a token, the service only answers to localhost",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem404": {
+        "description": "There is no such mock",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem408": {
+        "description": "The request didn't arrive in time",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem413": {
+        "description": "The request is too large",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem415": {
+        "description": "The request is compressed, which the service doesn't read",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem422": {
+        "description": "The text is not an OpenAPI description that can be used. A mock that was there stays as it was",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem503": {
+        "description": "There are too many requests; try again soon",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem507": {
+        "description": "The service has as many mocks as it can have",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The value of APIWARD_TOKEN"
+      }
+    }
+  }
+}
