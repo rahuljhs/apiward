@@ -1,0 +1,2254 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Apiward",
+    "version": "current",
+    "description": "Checks API descriptions against rules and finds breaking changes. Nothing that is sent is stored.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "contact": {
+      "name": "Apiward",
+      "url": "https://github.com/rahuljhs/apiward"
+    }
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "This service"
+    }
+  ],
+  "security": [
+    {
+      "token": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "API descriptions",
+      "description": "Work with the files in the request"
+    },
+    {
+      "name": "Service",
+      "description": "About the service itself"
+    }
+  ],
+  "paths": {
+    "/v1/precheck": {
+      "post": {
+        "operationId": "precheck",
+        "tags": [
+          "API descriptions"
+        ],
+        "summary": "Check before a deployment",
+        "description": "Runs the rules, and looks for breaking changes if there is a `base`. `pass` says whether to go on.",
+        "parameters": [
+          {
+            "name": "api",
+            "in": "query",
+            "required": false,
+            "description": "Name of the API, when the body is the description itself",
+            "schema": {
+              "$ref": "#/components/schemas/ApiName"
+            }
+          },
+          {
+            "name": "ruleset",
+            "in": "query",
+            "required": false,
+            "description": "Name of a rule set",
+            "schema": {
+              "$ref": "#/components/schemas/RulesetName"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON, or the description as it is if nothing else is needed",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "spec"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "spec": {
+                    "$ref": "#/components/schemas/Source"
+                  },
+                  "base": {
+                    "$ref": "#/components/schemas/Source",
+                    "description": "An earlier version of the same description, such as the last release. Not the one of a gateway: POST /v1/compare is for that"
+                  },
+                  "api": {
+                    "$ref": "#/components/schemas/ApiName"
+                  },
+                  "ruleset": {
+                    "$ref": "#/components/schemas/RulesetName"
+                  },
+                  "kong": {
+                    "$ref": "#/components/schemas/PluginFiles"
+                  },
+                  "acceptBreaking": {
+                    "type": "string",
+                    "description": "The reason for intended breaking changes. They then don't fail the check, if the config has `acceptBreaking: true` in its gate",
+                    "minLength": 1
+                  }
+                }
+              },
+              "example": {
+                "api": "orders",
+                "spec": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n",
+                "base": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n"
+              }
+            },
+            "application/yaml": {
+              "schema": {
+                "type": "string"
+              },
+              "example": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n"
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Check before a deployment: the result. It is also 200 when the description did not pass",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrecheckResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          },
+          "504": {
+            "$ref": "#/components/responses/Problem504"
+          }
+        }
+      }
+    },
+    "/v1/check": {
+      "post": {
+        "operationId": "check",
+        "tags": [
+          "API descriptions"
+        ],
+        "summary": "Check the rules",
+        "description": "Finds the places where a description breaks a rule. With `Accept: application/sarif+json` the result is SARIF.",
+        "parameters": [
+          {
+            "name": "api",
+            "in": "query",
+            "required": false,
+            "description": "Name of the API, when the body is the description itself",
+            "schema": {
+              "$ref": "#/components/schemas/ApiName"
+            }
+          },
+          {
+            "name": "ruleset",
+            "in": "query",
+            "required": false,
+            "description": "Name of a rule set",
+            "schema": {
+              "$ref": "#/components/schemas/RulesetName"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON, or the description as it is if nothing else is needed",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "spec"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "spec": {
+                    "$ref": "#/components/schemas/Source"
+                  },
+                  "api": {
+                    "$ref": "#/components/schemas/ApiName"
+                  },
+                  "ruleset": {
+                    "$ref": "#/components/schemas/RulesetName"
+                  },
+                  "kong": {
+                    "$ref": "#/components/schemas/PluginFiles"
+                  }
+                }
+              },
+              "example": {
+                "api": "orders",
+                "spec": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n"
+              }
+            },
+            "application/yaml": {
+              "schema": {
+                "type": "string"
+              },
+              "example": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n"
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Check the rules: the result. It is also 200 when the description did not pass",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResult"
+                }
+              },
+              "application/sarif+json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A SARIF 2.1.0 log"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          },
+          "504": {
+            "$ref": "#/components/responses/Problem504"
+          }
+        }
+      }
+    },
+    "/v1/diff": {
+      "post": {
+        "operationId": "diff",
+        "tags": [
+          "API descriptions"
+        ],
+        "summary": "Find breaking changes",
+        "description": "Compares two versions of an API.",
+        "requestBody": {
+          "required": true,
+          "description": "JSON, or the description as it is if nothing else is needed",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "spec",
+                  "base"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "spec": {
+                    "$ref": "#/components/schemas/Source"
+                  },
+                  "base": {
+                    "$ref": "#/components/schemas/Source",
+                    "description": "An earlier version of the same description, such as the last release. Not the one of a gateway: POST /v1/compare is for that"
+                  },
+                  "api": {
+                    "$ref": "#/components/schemas/ApiName"
+                  },
+                  "ruleset": {
+                    "$ref": "#/components/schemas/RulesetName"
+                  }
+                }
+              },
+              "example": {
+                "spec": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n",
+                "base": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Find breaking changes: the result. It is also 200 when the description did not pass",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiffResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          },
+          "504": {
+            "$ref": "#/components/responses/Problem504"
+          }
+        }
+      }
+    },
+    "/v1/compare": {
+      "post": {
+        "operationId": "compare",
+        "tags": [
+          "API descriptions"
+        ],
+        "summary": "Compare a backend with its gateway",
+        "description": "Says whether the backend does what the gateway's description promises. Extensions, servers and a path prefix don't count as differences, and security is listed apart.",
+        "requestBody": {
+          "required": true,
+          "description": "JSON, or the description as it is if nothing else is needed",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "backend",
+                  "gateway"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "backend": {
+                    "$ref": "#/components/schemas/Source",
+                    "description": "The description of the backend"
+                  },
+                  "gateway": {
+                    "$ref": "#/components/schemas/Source",
+                    "description": "The description that the gateway publishes"
+                  },
+                  "gatewayPrefix": {
+                    "type": "string",
+                    "description": "What the gateway puts in front of the paths, such as `/shop`. Found by comparing them, if left out. Other paths are then left out"
+                  },
+                  "backendPrefix": {
+                    "type": "string",
+                    "description": "What only the backend has in front of the paths, such as `/api/v1`. Found by comparing them, if left out"
+                  }
+                }
+              },
+              "example": {
+                "backend": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n",
+                "gateway": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n",
+                "gatewayPrefix": "/shop"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Compare a backend with its gateway: the result. It is also 200 when the description did not pass",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          },
+          "504": {
+            "$ref": "#/components/responses/Problem504"
+          }
+        }
+      }
+    },
+    "/v1/upgrade": {
+      "post": {
+        "operationId": "upgrade",
+        "tags": [
+          "API descriptions"
+        ],
+        "summary": "Write it in a later version",
+        "description": "Writes a Swagger 2.0 or OpenAPI description in a later version, with its comments.",
+        "parameters": [
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "The version, when the body is the description itself",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "3.0",
+                "3.1",
+                "3.2"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON, or the description as it is if nothing else is needed",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "spec"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "spec": {
+                    "$ref": "#/components/schemas/Source"
+                  },
+                  "to": {
+                    "type": "string",
+                    "enum": [
+                      "3.0",
+                      "3.1",
+                      "3.2"
+                    ],
+                    "description": "The next version, if left out"
+                  }
+                }
+              },
+              "example": {
+                "spec": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n",
+                "to": "3.2"
+              }
+            },
+            "application/yaml": {
+              "schema": {
+                "type": "string"
+              },
+              "example": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n"
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Write it in a later version: the result. It is also 200 when the description did not pass",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpgradeResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          },
+          "504": {
+            "$ref": "#/components/responses/Problem504"
+          }
+        }
+      }
+    },
+    "/v1/rules/test": {
+      "post": {
+        "operationId": "testRules",
+        "tags": [
+          "API descriptions"
+        ],
+        "summary": "Try changed rules",
+        "description": "Says which APIs would start to fail, before the changed rules are in use. They are used for this request only: it changes nothing in the service. Breaking changes aren't looked for, as rules have no part in them.",
+        "requestBody": {
+          "required": true,
+          "description": "JSON, or the description as it is if nothing else is needed",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "rules",
+                  "specs"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "rules": {
+                    "description": "The changed rules: the text of `.apiward.yaml`, or that file and the others it uses",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "The text of .apiward.yaml"
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "files"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "files": {
+                            "type": "object",
+                            "minProperties": 1,
+                            "additionalProperties": {
+                              "type": "string"
+                            },
+                            "description": "The text of each file, by its path in the folder of the rules. Waivers and baselines that are left out are those of the service"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "specs": {
+                    "type": "array",
+                    "minItems": 1,
+                    "description": "The descriptions to try them on",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "spec"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "api": {
+                          "$ref": "#/components/schemas/ApiName"
+                        },
+                        "ruleset": {
+                          "$ref": "#/components/schemas/RulesetName"
+                        },
+                        "spec": {
+                          "$ref": "#/components/schemas/Source"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "rules": "extends: [apiward:recommended]\ngate: { mandatory: [apiward/operation-description] }\n",
+                "specs": [
+                  {
+                    "api": "orders",
+                    "spec": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Try changed rules: the result. It is also 200 when the description did not pass",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesTestResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          },
+          "504": {
+            "$ref": "#/components/responses/Problem504"
+          }
+        }
+      }
+    },
+    "/v1/rules": {
+      "get": {
+        "operationId": "listRules",
+        "tags": [
+          "Service"
+        ],
+        "summary": "List the rules",
+        "description": "The rules in use. They come from files, so there is no way to change them here.",
+        "parameters": [
+          {
+            "name": "ruleset",
+            "in": "query",
+            "required": false,
+            "description": "Name of a rule set",
+            "schema": {
+              "$ref": "#/components/schemas/RulesetName"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "getHealth",
+        "tags": [
+          "Service"
+        ],
+        "summary": "Ask whether it works",
+        "description": "For load balancers and containers. It needs no token.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "It works",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "getDescription",
+        "tags": [
+          "Service"
+        ],
+        "summary": "Get this description",
+        "description": "It needs no token.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The description of this service",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "An OpenAPI document"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "PluginFiles": {
+        "description": "decK files with the plugins that are deployed with the description. Needs rules with `apiward:kong`",
+        "oneOf": [
+          {
+            "type": "string",
+            "minLength": 1,
+            "description": "The text of one file (YAML or JSON)"
+          },
+          {
+            "type": "object",
+            "required": [
+              "files"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "files": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "The text of each file, by its relative path"
+              }
+            }
+          }
+        ]
+      },
+      "Source": {
+        "description": "An API description: the text of one file, or several files by name",
+        "oneOf": [
+          {
+            "type": "string",
+            "minLength": 1,
+            "description": "The text of an OpenAPI or Swagger file (YAML or JSON), or of a GraphQL schema"
+          },
+          {
+            "type": "object",
+            "required": [
+              "files"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "files": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "The text of each file, by its relative path. `$ref`s between them work"
+              },
+              "entry": {
+                "type": "string",
+                "description": "The file to start from. Needed only if several files are API descriptions that don't refer to each other"
+              }
+            }
+          }
+        ]
+      },
+      "ApiName": {
+        "type": "string",
+        "description": "Name of the API, as in `.apiward.yaml`. Its own rules, waivers and baseline apply, if it has any",
+        "minLength": 1
+      },
+      "RulesetName": {
+        "type": "string",
+        "description": "Name of a rule set of this service, which is then used instead of its general rules. GET /v1/rules lists them. Not needed for an API that has one in `.apiward.yaml`",
+        "minLength": 1
+      },
+      "RulesUsed": {
+        "type": "object",
+        "description": "The rules that were used",
+        "required": [
+          "revision",
+          "ruleset"
+        ],
+        "properties": {
+          "revision": {
+            "type": "string",
+            "description": "Changes when the rules do; see GET /v1/rules"
+          },
+          "ruleset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rule set. Null for the general rules"
+          }
+        }
+      },
+      "Issue": {
+        "type": "object",
+        "description": "A place where the description breaks a rule",
+        "required": [
+          "rule",
+          "severity",
+          "message",
+          "why",
+          "docs",
+          "file",
+          "line",
+          "column",
+          "pointer"
+        ],
+        "properties": {
+          "rule": {
+            "type": "string",
+            "description": "ID of the rule"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "error",
+              "warn",
+              "info",
+              "hint"
+            ],
+            "description": "Without a `gate` in the config, errors make the check fail"
+          },
+          "message": {
+            "type": "string",
+            "description": "What is wrong"
+          },
+          "why": {
+            "type": "string",
+            "description": "Why it matters"
+          },
+          "howToFix": {
+            "type": "string",
+            "description": "What to do about it"
+          },
+          "docs": {
+            "type": "string",
+            "description": "Where to read more"
+          },
+          "file": {
+            "type": "string",
+            "description": "The file, by its name in the request"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Line, from 1"
+          },
+          "column": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Column, from 1"
+          },
+          "pointer": {
+            "type": "string",
+            "description": "JSON pointer to the place"
+          },
+          "accepted": {
+            "type": "object",
+            "description": "Set when it is accepted, so that it doesn't count",
+            "required": [
+              "by"
+            ],
+            "properties": {
+              "by": {
+                "type": "string",
+                "enum": [
+                  "baseline",
+                  "waiver"
+                ],
+                "description": "What accepts it"
+              },
+              "reason": {
+                "type": "string",
+                "description": "The reason that was given"
+              }
+            }
+          }
+        }
+      },
+      "CheckReport": {
+        "type": "object",
+        "description": "The result of the rules",
+        "required": [
+          "pass",
+          "api",
+          "summary",
+          "problems",
+          "issues"
+        ],
+        "properties": {
+          "pass": {
+            "type": "boolean",
+            "description": "No mandatory rule fails. Without a `gate` in the config: no errors"
+          },
+          "api": {
+            "type": "object",
+            "description": "What was checked",
+            "required": [
+              "name",
+              "format",
+              "version"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Name of the API"
+              },
+              "format": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "openapi or graphql"
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Version of the format"
+              }
+            }
+          },
+          "summary": {
+            "type": "object",
+            "description": "How many there are",
+            "required": [
+              "errors",
+              "warnings",
+              "infos",
+              "accepted"
+            ],
+            "properties": {
+              "errors": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Errors"
+              },
+              "warnings": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Warnings"
+              },
+              "infos": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Suggestions"
+              },
+              "accepted": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Issues that a baseline or waiver accepts"
+              }
+            }
+          },
+          "problems": {
+            "type": "array",
+            "description": "Reasons why something could not be checked",
+            "items": {
+              "type": "string"
+            }
+          },
+          "issues": {
+            "type": "array",
+            "description": "What was found, by place",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            }
+          }
+        }
+      },
+      "Place": {
+        "type": "object",
+        "description": "A place in a file",
+        "required": [
+          "file",
+          "line",
+          "column",
+          "pointer"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "The file, by its name in the request"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Line, from 1"
+          },
+          "column": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Column, from 1"
+          },
+          "pointer": {
+            "type": "string",
+            "description": "JSON pointer to the place"
+          }
+        }
+      },
+      "Change": {
+        "type": "object",
+        "description": "A difference between the two versions",
+        "required": [
+          "kind",
+          "class",
+          "message",
+          "why",
+          "subject",
+          "fails"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Kind of change, as in the reference"
+          },
+          "class": {
+            "type": "string",
+            "enum": [
+              "breaking",
+              "risky",
+              "safe"
+            ],
+            "description": "What it means for clients"
+          },
+          "message": {
+            "type": "string",
+            "description": "What changed"
+          },
+          "why": {
+            "type": "string",
+            "description": "What happens to clients"
+          },
+          "instead": {
+            "type": "string",
+            "description": "How to reach the same goal without breaking clients"
+          },
+          "subject": {
+            "type": "string",
+            "description": "What it is about; used to accept the change in the waivers file"
+          },
+          "fails": {
+            "type": "boolean",
+            "description": "Whether it makes the comparison fail"
+          },
+          "before": {
+            "$ref": "#/components/schemas/Place"
+          },
+          "after": {
+            "$ref": "#/components/schemas/Place"
+          },
+          "accepted": {
+            "type": "object",
+            "description": "Set when the waivers file or the request accepts the change",
+            "required": [
+              "by",
+              "reason"
+            ],
+            "properties": {
+              "by": {
+                "type": "string",
+                "enum": [
+                  "waiver",
+                  "request"
+                ],
+                "description": "Where it was accepted"
+              },
+              "reason": {
+                "type": "string",
+                "description": "The reason that was given"
+              }
+            }
+          }
+        }
+      },
+      "DiffReport": {
+        "type": "object",
+        "description": "The result of the comparison",
+        "required": [
+          "pass",
+          "from",
+          "to",
+          "summary",
+          "problems",
+          "changes"
+        ],
+        "properties": {
+          "pass": {
+            "type": "boolean",
+            "description": "No breaking changes, except accepted ones, or they aren't mandatory"
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Version of the format before"
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Version of the format after"
+          },
+          "summary": {
+            "type": "object",
+            "description": "How many there are",
+            "required": [
+              "breaking",
+              "risky",
+              "safe",
+              "accepted",
+              "failing"
+            ],
+            "properties": {
+              "breaking": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Breaking changes"
+              },
+              "risky": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Risky changes"
+              },
+              "safe": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Safe changes"
+              },
+              "accepted": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Changes that the waivers file or the request accepts"
+              },
+              "failing": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Breaking changes that aren't accepted"
+              }
+            }
+          },
+          "problems": {
+            "type": "array",
+            "description": "Reasons why the versions could not be compared",
+            "items": {
+              "type": "string"
+            }
+          },
+          "changes": {
+            "type": "array",
+            "description": "All changes, the worst first",
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            }
+          }
+        }
+      },
+      "CheckResult": {
+        "description": "The answer to a check",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CheckReport"
+          },
+          {
+            "type": "object",
+            "required": [
+              "notChecked",
+              "version",
+              "rules"
+            ],
+            "properties": {
+              "notChecked": {
+                "type": "array",
+                "description": "What could not be checked: `breaking-changes` when they are mandatory and there is no `base`, and `kong` when the config names plugin files for the API and the request doesn't have all of them",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "version": {
+                "const": 1,
+                "description": "Version of this format"
+              },
+              "rules": {
+                "$ref": "#/components/schemas/RulesUsed"
+              }
+            }
+          }
+        ]
+      },
+      "DiffResult": {
+        "description": "The answer to a comparison",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DiffReport"
+          },
+          {
+            "type": "object",
+            "required": [
+              "version",
+              "rules"
+            ],
+            "properties": {
+              "version": {
+                "const": 1,
+                "description": "Version of this format"
+              },
+              "rules": {
+                "$ref": "#/components/schemas/RulesUsed"
+              }
+            }
+          }
+        ]
+      },
+      "PrecheckResult": {
+        "type": "object",
+        "description": "Both results, and what they mean together",
+        "required": [
+          "version",
+          "pass",
+          "reasons",
+          "advice",
+          "report",
+          "notChecked",
+          "gate",
+          "check",
+          "diff",
+          "rules"
+        ],
+        "properties": {
+          "version": {
+            "const": 1,
+            "description": "Version of this format"
+          },
+          "pass": {
+            "type": "boolean",
+            "description": "Whether the API can be deployed: no mandatory rule fails. Without a `gate` in the config, that is no errors and no breaking changes"
+          },
+          "reasons": {
+            "type": "array",
+            "description": "Why it did not pass, in short",
+            "items": {
+              "type": "string"
+            }
+          },
+          "advice": {
+            "type": "array",
+            "description": "What to do about it",
+            "items": {
+              "type": "string"
+            }
+          },
+          "report": {
+            "type": "string",
+            "description": "The same as a text to print: what failed, where, and what to do"
+          },
+          "notChecked": {
+            "type": "array",
+            "description": "What could not be checked: `breaking-changes` when they are mandatory and there is no `base`, and `kong` when the config names plugin files for the API and the request doesn't have all of them",
+            "items": {
+              "type": "string"
+            }
+          },
+          "gate": {
+            "description": "What decided, from `gate` in the config. Null without one",
+            "oneOf": [
+              {
+                "type": "object",
+                "description": "The gate for this API",
+                "required": [
+                  "mandatory",
+                  "failed"
+                ],
+                "properties": {
+                  "mandatory": {
+                    "type": "array",
+                    "description": "The mandatory rules",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "failed": {
+                    "type": "array",
+                    "description": "The ones that failed",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "check": {
+            "$ref": "#/components/schemas/CheckReport"
+          },
+          "diff": {
+            "description": "Null when the request had no `base`",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiffReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rules": {
+            "$ref": "#/components/schemas/RulesUsed"
+          }
+        }
+      },
+      "Verdict": {
+        "type": "object",
+        "description": "The result of one description with one version of the rules",
+        "required": [
+          "pass",
+          "reasons"
+        ],
+        "properties": {
+          "pass": {
+            "type": "boolean",
+            "description": "Whether the description passes"
+          },
+          "reasons": {
+            "type": "array",
+            "description": "Why it doesn't, in short",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "RulesTestResult": {
+        "type": "object",
+        "description": "What changed rules would mean",
+        "required": [
+          "version",
+          "pass",
+          "report",
+          "summary",
+          "revision",
+          "rules",
+          "notes",
+          "apis"
+        ],
+        "properties": {
+          "version": {
+            "const": 1,
+            "description": "Version of this format"
+          },
+          "pass": {
+            "type": "boolean",
+            "description": "No description fails that passed before"
+          },
+          "report": {
+            "type": "string",
+            "description": "The result as a text to print"
+          },
+          "summary": {
+            "type": "object",
+            "description": "How many there are",
+            "required": [
+              "apis",
+              "newlyFailing",
+              "newlyPassing",
+              "failing"
+            ],
+            "properties": {
+              "apis": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Descriptions"
+              },
+              "newlyFailing": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Pass now, and wouldn't with the changed rules"
+              },
+              "newlyPassing": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Fail now, and wouldn't with the changed rules"
+              },
+              "failing": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "All that fail with the changed rules"
+              }
+            }
+          },
+          "revision": {
+            "type": "string",
+            "description": "The rules in use that the changed ones were compared with"
+          },
+          "rules": {
+            "type": "array",
+            "description": "What changed in the rules. A rule that only looks for something else isn't listed",
+            "items": {
+              "type": "object",
+              "description": "What changed in one set of rules",
+              "required": [
+                "ruleset",
+                "added",
+                "removed",
+                "mandatory",
+                "severity"
+              ],
+              "properties": {
+                "ruleset": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The rule set. Null for the general rules"
+                },
+                "added": {
+                  "type": "array",
+                  "description": "Rules that are new or were turned on",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "removed": {
+                  "type": "array",
+                  "description": "Rules that are gone or were turned off",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "mandatory": {
+                  "type": "object",
+                  "description": "What changed in `gate.mandatory`",
+                  "required": [
+                    "added",
+                    "removed"
+                  ],
+                  "properties": {
+                    "added": {
+                      "type": "array",
+                      "description": "Entries that are new",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "removed": {
+                      "type": "array",
+                      "description": "Entries that are gone",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "severity": {
+                  "type": "array",
+                  "description": "Rules with another severity",
+                  "items": {
+                    "type": "object",
+                    "description": "A rule with another severity",
+                    "required": [
+                      "rule",
+                      "from",
+                      "to"
+                    ],
+                    "properties": {
+                      "rule": {
+                        "type": "string",
+                        "description": "ID of the rule"
+                      },
+                      "from": {
+                        "description": "Severity now"
+                      },
+                      "to": {
+                        "description": "Severity with the changed rules"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "notes": {
+            "type": "array",
+            "description": "What could not be used of the changed rules",
+            "items": {
+              "type": "string"
+            }
+          },
+          "apis": {
+            "type": "array",
+            "description": "Each description, in the order of the request",
+            "items": {
+              "type": "object",
+              "description": "What the changed rules mean for one description",
+              "required": [
+                "api",
+                "ruleset",
+                "result",
+                "before",
+                "after",
+                "newIssueCount",
+                "newIssues"
+              ],
+              "properties": {
+                "api": {
+                  "type": "string",
+                  "description": "Name of the API, or its place in the request"
+                },
+                "ruleset": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The rule set that the request named"
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "newly-fails",
+                    "newly-passes",
+                    "still-fails",
+                    "still-passes",
+                    "fails",
+                    "passes"
+                  ],
+                  "description": "`fails` and `passes` are for a rule set that is new"
+                },
+                "before": {
+                  "description": "With the rules in use. Null for a rule set that is new",
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Verdict"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "after": {
+                  "$ref": "#/components/schemas/Verdict"
+                },
+                "newIssueCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Places that only the changed rules find"
+                },
+                "newIssues": {
+                  "type": "array",
+                  "description": "The first 100 of them",
+                  "items": {
+                    "$ref": "#/components/schemas/Issue"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "GatewayOperation": {
+        "type": "object",
+        "description": "An operation that only one of the two has",
+        "required": [
+          "operation",
+          "file",
+          "line",
+          "column",
+          "pointer"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string",
+            "description": "Method and path, as in its file"
+          },
+          "file": {
+            "type": "string",
+            "description": "The file, by its name in the request"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Line, from 1"
+          },
+          "column": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Column, from 1"
+          },
+          "pointer": {
+            "type": "string",
+            "description": "JSON pointer to the place"
+          }
+        }
+      },
+      "GatewayDifference": {
+        "type": "object",
+        "description": "Something that the gateway describes differently from the backend",
+        "required": [
+          "kind",
+          "class",
+          "message",
+          "subject"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Kind of change, as in the reference"
+          },
+          "class": {
+            "type": "string",
+            "enum": [
+              "breaking",
+              "risky",
+              "safe"
+            ],
+            "description": "What it means for a client that relies on the gateway's description"
+          },
+          "message": {
+            "type": "string",
+            "description": "What differs, read from what the gateway says to what the backend does"
+          },
+          "subject": {
+            "type": "string",
+            "description": "What it is about"
+          },
+          "gateway": {
+            "$ref": "#/components/schemas/Place"
+          },
+          "backend": {
+            "$ref": "#/components/schemas/Place"
+          }
+        }
+      },
+      "GatewayResult": {
+        "type": "object",
+        "description": "A backend and what a gateway publishes of it",
+        "required": [
+          "version",
+          "pass",
+          "gatewayPrefix",
+          "backendPrefix",
+          "summary",
+          "problems",
+          "withoutBackend",
+          "notPublished",
+          "differences",
+          "security",
+          "outsidePrefix"
+        ],
+        "properties": {
+          "version": {
+            "const": 1,
+            "description": "Version of this format"
+          },
+          "pass": {
+            "type": "boolean",
+            "description": "Whether the backend does what the gateway promises: every published operation exists, without breaking differences"
+          },
+          "gatewayPrefix": {
+            "type": "string",
+            "description": "What the gateway has in front of the paths: as given, or found by comparing them"
+          },
+          "backendPrefix": {
+            "type": "string",
+            "description": "What the backend has in front of the paths: as given, or found by comparing them"
+          },
+          "summary": {
+            "type": "object",
+            "description": "How many there are",
+            "required": [
+              "shared",
+              "withoutBackend",
+              "notPublished",
+              "breaking",
+              "outsidePrefix"
+            ],
+            "properties": {
+              "shared": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Operations that both have"
+              },
+              "withoutBackend": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Published, but not in the backend"
+              },
+              "notPublished": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "In the backend, but not published"
+              },
+              "breaking": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Breaking differences in the shared ones"
+              },
+              "outsidePrefix": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Paths of the gateway outside `gatewayPrefix`"
+              }
+            }
+          },
+          "problems": {
+            "type": "array",
+            "description": "Reasons why they could not be compared",
+            "items": {
+              "type": "string"
+            }
+          },
+          "withoutBackend": {
+            "type": "array",
+            "description": "Operations that the gateway publishes and the backend doesn't have",
+            "items": {
+              "$ref": "#/components/schemas/GatewayOperation"
+            }
+          },
+          "notPublished": {
+            "type": "array",
+            "description": "Operations of the backend that the gateway doesn't publish. They don't make it fail",
+            "items": {
+              "$ref": "#/components/schemas/GatewayOperation"
+            }
+          },
+          "differences": {
+            "type": "array",
+            "description": "Differences in the operations that both have",
+            "items": {
+              "$ref": "#/components/schemas/GatewayDifference"
+            }
+          },
+          "security": {
+            "type": "array",
+            "description": "Differences in how clients log in. They are usually intended, and don't make it fail",
+            "items": {
+              "$ref": "#/components/schemas/GatewayDifference"
+            }
+          },
+          "outsidePrefix": {
+            "type": "array",
+            "description": "Paths of the gateway that aren't below the given `gatewayPrefix`, and weren't compared",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "UpgradeResult": {
+        "type": "object",
+        "description": "The description in a later version",
+        "required": [
+          "version",
+          "from",
+          "to",
+          "files",
+          "remarks",
+          "newErrors",
+          "changesForClients"
+        ],
+        "properties": {
+          "version": {
+            "const": 1,
+            "description": "Version of this format"
+          },
+          "from": {
+            "type": "string",
+            "description": "The version it had"
+          },
+          "to": {
+            "type": "string",
+            "description": "The version it has now"
+          },
+          "files": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The text of each file that changed"
+          },
+          "remarks": {
+            "type": "array",
+            "description": "What a person should look at",
+            "items": {
+              "type": "object",
+              "required": [
+                "message",
+                "places"
+              ],
+              "properties": {
+                "message": {
+                  "type": "string",
+                  "description": "What to look at"
+                },
+                "places": {
+                  "type": "array",
+                  "description": "Where",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "file",
+                      "line"
+                    ],
+                    "properties": {
+                      "file": {
+                        "type": "string",
+                        "description": "The file"
+                      },
+                      "line": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Line, from 1"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "newErrors": {
+            "type": "array",
+            "description": "Errors that come from the stricter rules of the new version",
+            "items": {
+              "type": "object",
+              "required": [
+                "rule",
+                "message",
+                "file",
+                "line"
+              ],
+              "properties": {
+                "rule": {
+                  "type": "string",
+                  "description": "ID of the rule"
+                },
+                "message": {
+                  "type": "string",
+                  "description": "What is wrong"
+                },
+                "file": {
+                  "type": "string",
+                  "description": "The file"
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Line, from 1"
+                }
+              }
+            }
+          },
+          "changesForClients": {
+            "type": "array",
+            "description": "What differs for clients. There should be nothing",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "RuleList": {
+        "type": "object",
+        "description": "The rules that the service uses",
+        "required": [
+          "version",
+          "engine",
+          "revision",
+          "loadedAt",
+          "context",
+          "mistakes",
+          "apis",
+          "notes",
+          "rulesets",
+          "ruleset",
+          "gate",
+          "rules"
+        ],
+        "properties": {
+          "version": {
+            "const": 1,
+            "description": "Version of this format"
+          },
+          "engine": {
+            "type": "string",
+            "description": "Version of Apiward"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Changes when the rules, waivers or baselines do"
+          },
+          "loadedAt": {
+            "type": "string",
+            "description": "When they were loaded",
+            "format": "date-time"
+          },
+          "context": {
+            "type": "string",
+            "description": "The severity context, such as dev or ci"
+          },
+          "mistakes": {
+            "type": "array",
+            "description": "Mistakes in the newest rule files. While there are any, the rules from before are used",
+            "items": {
+              "type": "string"
+            }
+          },
+          "apis": {
+            "type": "array",
+            "description": "APIs that have settings of their own",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notes": {
+            "type": "array",
+            "description": "Waivers and baselines that are ignored, and why",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rulesets": {
+            "type": "array",
+            "description": "The rule sets that a request can name",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ruleset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rule set that `gate` and `rules` are about. Null for the general rules"
+          },
+          "gate": {
+            "description": "What an API must fulfil to pass. Null if the config has no gate. An API can have one of its own",
+            "oneOf": [
+              {
+                "type": "object",
+                "description": "The gate for all APIs",
+                "required": [
+                  "mandatory",
+                  "acceptBreaking",
+                  "requireBase"
+                ],
+                "properties": {
+                  "mandatory": {
+                    "type": "array",
+                    "description": "The mandatory rules",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "acceptBreaking": {
+                    "type": "boolean",
+                    "description": "Whether a request may accept breaking changes with a reason"
+                  },
+                  "requireBase": {
+                    "type": "boolean",
+                    "description": "Whether a precheck without a `base` fails"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rules": {
+            "type": "array",
+            "description": "The rules in use",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "severity",
+                "source",
+                "category",
+                "why",
+                "docs"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "ID of the rule"
+                },
+                "severity": {
+                  "description": "Severity here, or one for each context",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "built-in",
+                    "recommended",
+                    "custom"
+                  ],
+                  "description": "Where it comes from"
+                },
+                "category": {
+                  "type": "string",
+                  "description": "What it is about"
+                },
+                "why": {
+                  "type": "string",
+                  "description": "Why it exists"
+                },
+                "docs": {
+                  "type": "string",
+                  "description": "Where to read more"
+                },
+                "formats": {
+                  "type": "array",
+                  "description": "Formats that it is for; all of them if missing",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "versions": {
+                  "type": "array",
+                  "description": "Versions of the format that it is for; all of them if missing",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "description": "State of the service",
+        "required": [
+          "status",
+          "version",
+          "rules"
+        ],
+        "properties": {
+          "status": {
+            "const": "ok",
+            "description": "The service works"
+          },
+          "version": {
+            "type": "string",
+            "description": "Version of Apiward"
+          },
+          "rules": {
+            "type": "object",
+            "description": "State of the rules",
+            "required": [
+              "revision",
+              "upToDate"
+            ],
+            "properties": {
+              "revision": {
+                "type": "string",
+                "description": "The rules in use"
+              },
+              "upToDate": {
+                "type": "boolean",
+                "description": "False when the newest rule files have a mistake"
+              }
+            }
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "Problem details (RFC 9457)",
+        "required": [
+          "title",
+          "status",
+          "detail"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "The kind of problem"
+          },
+          "status": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The HTTP status"
+          },
+          "detail": {
+            "type": "string",
+            "description": "What is wrong and what to do"
+          }
+        }
+      }
+    },
+    "responses": {
+      "Problem400": {
+        "description": "The request can't be read",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem401": {
+        "description": "The token is missing or wrong",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem403": {
+        "description": "The token lacks a scope. Or no token is needed, and the service then only answers to localhost",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem404": {
+        "description": "There is no such rule set",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem413": {
+        "description": "The request is too large",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem415": {
+        "description": "Another content type is needed",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem422": {
+        "description": "The text is not an API description that can be used",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem503": {
+        "description": "There are too many requests; try again soon",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Problem504": {
+        "description": "It took too long",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The value of APIWARD_TOKEN"
+      }
+    }
+  }
+}

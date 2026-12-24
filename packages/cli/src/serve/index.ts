@@ -120,7 +120,7 @@ export async function serve(options: ServeOptions): Promise<number> {
     if (open() && LOOPBACK.test(options.host) && !LOOPBACK.test((req.headers.host ?? "").replace(/:\d+$/, ""))) {
       throw new RequestProblem(403, "this service only answers to localhost; set APIWARD_TOKEN or --host to use another name");
     }
-    if (path === "/healthz") {
+    if (path === "/health") {
       allow("GET");
       return json(200, { status: "ok", version: VERSION, rules: { revision: current.snapshot.revision, upToDate: mistakes.length === 0 } });
     }
@@ -181,7 +181,7 @@ export async function serve(options: ServeOptions): Promise<number> {
       res.end(req.method === "HEAD" ? undefined : answer.body);
     }
     const path = (req.url ?? "/").split("?")[0] as string;
-    if (path === "/healthz" && answer.status === 200) return; // asked every few seconds
+    if (path === "/health" && answer.status === 200) return; // asked every few seconds
     say(`${new Date().toISOString()} ${req.method} ${JSON.stringify(path).slice(1, -1)} ${res.destroyed && !res.writableFinished ? "cancelled" : answer.status}${answer.pass === undefined ? "" : answer.pass ? " pass" : " fail"} ${Math.round(performance.now() - start)} ms${who.client === undefined ? "" : ` ${who.client}`}`);
   });
 

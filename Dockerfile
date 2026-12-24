@@ -10,6 +10,6 @@ RUN ln -s /opt/apiward/cli/src/main.js /usr/local/bin/apiward && chmod +x /opt/a
 WORKDIR /rules
 USER node
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=3s CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1
 ENTRYPOINT ["apiward"]
 CMD ["serve", "--host", "0.0.0.0"]

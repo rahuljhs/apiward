@@ -169,7 +169,7 @@ Extensions such as `x-kong-…` or `x-amazon-apigateway-…`, and servers, don't
 | `POST /v1/upgrade` | The description in a later OpenAPI version (`to`: 3.0, 3.1 or 3.2) |
 | `POST /v1/rules/test` | [What changed rules would mean](#try-changed-rules-first), before they are in use |
 | `GET /v1/rules` | The rules in use, yours included, and their revision. `?ruleset=kong` lists those of a rule set |
-| `GET /healthz` | For load balancers and containers |
+| `GET /health` | For load balancers and containers. Until 0.43 it was `/healthz` |
 | `GET /openapi.json` | All of this in OpenAPI 3.1, to generate a client from |
 
 Problems with a request come as [problem details](https://www.rfc-editor.org/rfc/rfc9457), with a `detail` that says what to do. Unknown fields are refused, because a typo in `base` would otherwise skip the comparison.
@@ -207,7 +207,7 @@ rules:
 
 There is no endpoint to change rules: whoever can call the service could then turn off the rule that stops them. You can [try changed rules](#try-changed-rules-first) though.
 
-When a file in the folder changes, for example after `git pull`, the service loads the rules again without a restart. If there is a mistake in them, it logs it and goes on with the last good ones. `GET /v1/rules` then lists the `mistakes`, and `upToDate` in `GET /healthz` is false. Each result has the `revision` of the rules it was made with. The same files have the same revision on every machine.
+When a file in the folder changes, for example after `git pull`, the service loads the rules again without a restart. If there is a mistake in them, it logs it and goes on with the last good ones. `GET /v1/rules` then lists the `mistakes`, and `upToDate` in `GET /health` is false. Each result has the `revision` of the rules it was made with. The same files have the same revision on every machine.
 
 [Waivers](configuration.md) in the folder work too. An API description can also waive an issue in itself, with `x-apiward-waive` and a reason. Such issues are listed with `accepted`, and `summary.accepted` counts them, if you want to look at them before a deployment.
 
@@ -264,7 +264,7 @@ That is the `report`. `pass` is false if an API would start to fail, `apis` has 
 | Who has the shared token | `APIWARD_TOKEN` | `Authorization: Bearer <that token>` |
 | Who gets a token from your identity provider | `service.oauth2` in the config | `Authorization: Bearer <access token>` |
 
-`/healthz` and `/openapi.json` need no token in any case. Use one of the two: with both set, the service doesn't start.
+`/health` and `/openapi.json` need no token in any case. Use one of the two: with both set, the service doesn't start.
 
 ### OAuth 2
 

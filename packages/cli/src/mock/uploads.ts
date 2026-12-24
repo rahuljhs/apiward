@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import type { MockAnswer } from "@apiward/engine";
 import { createAnswerServer, isLocal, problem, readBytes, type MockHead } from "@apiward/mock";
 import { VERSION } from "../runner.ts";
+import { describeUploads, ROUTES, type Route } from "./description.ts";
 import { listen, say, warn } from "./listen.ts";
 import { MockProblem, type MockCommand } from "./load.ts";
 import { NotUsable, Processes } from "./processes.ts";
@@ -124,11 +125,11 @@ export async function uploads(command: UploadsCommand): Promise<number> {
       return problem(401, "A token is needed", 'send "Authorization: Bearer <token>" with the token of this service', { "www-authenticate": "Bearer", connection: "close" });
     }
     const { method, path } = head;
-    if (path === "/mocks" || path === "/mocks/") return method === "GET" || method === "HEAD" ? json(200, store.list().map((s) => describe(s, head))) : wrongMethod(path, "GET, HEAD");
+    if (path === "/mocks" || path === "/mocks/") return takes("/mocks", method) ? json(200, store.list().map((s) => describe(s, head))) : wrongMethod(path, "/mocks");
     const name = path.slice("/mocks/".length);
     if (!isName(name)) return problem(400, "This can't be a name", "names have small letters, digits and dashes, and at most 63 of them");
+    if (!takes("/mocks/{name}", method)) return wrongMethod(path, "/mocks/{name}");
     if (method === "PUT") return holding(req, uploadRoom, (body) => upload(name, body, head));
-    if (method !== "GET" && method !== "HEAD" && method !== "DELETE") return wrongMethod(path, "GET, HEAD, PUT, DELETE");
     const stored = store.get(name);
     if (stored === undefined) return problem(404, "Not found", `there is no mock ${name}`);
     if (method !== "DELETE") return json(200, describe(stored, head));
@@ -167,11 +168,12 @@ export async function uploads(command: UploadsCommand): Promise<number> {
   };
 
   const server = createAnswerServer({ localOnly: local && token === undefined, maxBody: command.maxBody, log: say, error: internal, pages: (path) => path.startsWith("/m/") }, async (req, head, res) => {
-    const { path } = head;
-    if (path === "/healthz") return json(200, { status: "ok", version: VERSION });
+    const { method, path } = head;
+    if (path === "/health") return takes(path, method) ? json(200, { status: "ok", version: VERSION }) : wrongMethod(path, path);
+    if (path === "/openapi.json") return takes(path, method) ? json(200, describeUploads(VERSION, token !== undefined)) : wrongMethod(path, path);
     if (path.startsWith("/m/")) return use(req, head, res);
     if (path === "/mocks" || path.startsWith("/mocks/")) return manage(req, head);
-    return problem(404, "Not found", "PUT /mocks/<name> takes an OpenAPI description, and its mock is at /m/<name>");
+    return problem(404, "Not found", "PUT /mocks/<name> takes an OpenAPI description, and its mock is at /m/<name>; /openapi.json describes this service");
   });
 
   await clean();
@@ -205,6 +207,12 @@ class Room {
 
 const busy = () => problem(503, "Not possible at the moment", "there are too many requests; try again soon", { "retry-after": "2" });
 const json = (status: number, value: unknown): MockAnswer => ({ status, headers: { "content-type": "application/json" }, body: `${JSON.stringify(value, null, 2)}\n` });
-const wrongMethod = (path: string, allow: string) => problem(405, "Method not allowed", `${path} takes ${allow}`, { allow });
+/** GET includes HEAD. */
+const methodsOf = (route: Route): string[] => ROUTES[route].flatMap((m) => (m === "GET" ? ["GET", "HEAD"] : [m]));
+const takes = (route: Route, method: string) => methodsOf(route).includes(method);
+const wrongMethod = (path: string, route: Route) => {
+  const allow = methodsOf(route).join(", ");
+  return problem(405, "Method not allowed", `${path} takes ${allow}`, { allow });
+};
 const digest = (text: string) => createHash("sha256").update(text).digest();
 const same = (given: string | undefined, secret: Buffer) => given !== undefined && timingSafeEqual(digest(given), secret);

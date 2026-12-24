@@ -8,6 +8,9 @@ import { fileURLToPath } from "node:url";
 import { compileSchema, parseJson } from "@apiward/engine";
 import { describeService } from "../src/serve/description.ts";
 import { sandboxUnsupported } from "../src/sandbox/index.ts";
+import { contractOf } from "./contract.ts";
+
+const contract = contractOf(describeService("x", true));
 
 /** POST /v1/rules/test: what changed rules would mean, before they are in use. */
 
@@ -38,7 +41,9 @@ async function serve(files: Record<string, string>, ...args: string[]) {
   assert.ok(url !== undefined, out);
   return async (path: string, body?: unknown): Promise<{ status: number; body: Json }> => {
     const res = await fetch(url + path, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    return { status: res.status, body: await res.json() };
+    const text = await res.text();
+    contract.check({ method: body === undefined ? "GET" : "POST", target: path, ...(body === undefined ? {} : { request: { type: "application/json", body: JSON.stringify(body) } }), status: res.status, type: res.headers.get("content-type"), body: text });
+    return { status: res.status, body: JSON.parse(text) };
   };
 }
 

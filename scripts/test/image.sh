@@ -22,7 +22,7 @@ R
 printf 'rules:\n  acme/short-summary: { module: ./summary.ts }\n' >> "$work/rules/.apiward.yaml"
 docker run -d --name "$name" --read-only --tmpfs /tmp -p 127.0.0.1::8080 -e APIWARD_TOKEN=secret -v "$work/rules:/rules:ro" apiward:dev > /dev/null
 export APIWARD_TOKEN=secret APIWARD_URL="http://$(docker port "$name" 8080/tcp | head -1)"
-curl -sS --retry 30 --retry-all-errors --retry-delay 1 -o /dev/null "$APIWARD_URL/healthz" || { docker logs "$name"; exit 1; }
+curl -sS --retry 30 --retry-all-errors --retry-delay 1 -o /dev/null "$APIWARD_URL/health" || { docker logs "$name"; exit 1; }
 export DECK="docker run --rm --user $(id -u):$(id -g) -v $work:/work -w /work kong/deck:v1.71.0 --analytics=false"
 
 "$work/deploy.sh"
