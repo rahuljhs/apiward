@@ -369,7 +369,8 @@ paths:
   const tall = await evaluate<number>("document.querySelector('.main > .pane').getBoundingClientRect().height");
   expect(tall < 1100, "many files don't push the editor away on a phone", String(tall));
   await evaluate("(() => { const li = document.querySelectorAll('#tree li')[200]; li.scrollIntoView(); li.click(); })()");
-  expect((await evaluate<boolean>(inView)) && (await evaluate<number>("document.getElementById('tree').scrollTop")) > 1000, "a tap on a file shows the editor, and the list stays where it is");
+  await waitFor(`${inView} && document.getElementById('tree').scrollTop > 1000`, "the editor after a tap on a file, with the list where it was");
+  expect(true, "a tap on a file shows the editor, and the list stays where it is");
   await evaluate("document.querySelector('[data-sample=petstore]').click()");
   await waitFor(`document.getElementById('editor-title').textContent === 'petstore-3.0.yaml' && ${checked} && document.querySelector('.issue')`, "the pet store sample after the phone");
   await s("Emulation.clearDeviceMetricsOverride");
