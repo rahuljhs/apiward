@@ -17,6 +17,7 @@ jobs:
   check:
     name: Typecheck, dependency rules, tests (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15 # they take 3 to 5; without a limit, one that hangs blocks the merge for 6 hours
     strategy:
       fail-fast: false
       matrix:
@@ -36,6 +37,7 @@ jobs:
   platforms:
     name: Tests on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15 # they take 3 to 5; without a limit, one that hangs blocks the merge for 6 hours
     strategy:
       fail-fast: false
       matrix:
@@ -61,6 +63,7 @@ jobs:
       - run: npm ci
       - run: npm run bench:fetch
       - run: npm run bench
+      - run: npm run bench:rules -- --budget 1200 # 299 to 631 ms on these machines, 204 to 259 on a Mac
       - run: npm run bench:ui
 
   vscode:
