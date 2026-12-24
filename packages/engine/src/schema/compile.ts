@@ -780,6 +780,7 @@ class Compiler {
       checks.push((inst, st, ann) => {
         if (inst.kind !== "array") return true;
         const quiet = quietState(st);
+        const start = st.guesses.count;
         let count = 0;
         let unsure = 0;
         for (let i = 0; i < inst.items.length; i++) {
@@ -791,7 +792,7 @@ class Compiler {
             count++;
             if (st.guesses.count > before) unsure++;
             if (ann !== null) (ann.contained ??= new Set()).add(i);
-          }
+          } else st.guesses.count = before;
         }
         if (count < minC) {
           return fail(st, inst, loc, "contains", `must contain at least ${minC} item${minC === 1 ? "" : "s"} matching the "contains" schema (found ${count})`);
@@ -799,6 +800,8 @@ class Compiler {
         if (maxC !== undefined && count - unsure > maxC) {
           return fail(st, inst, loc, "maxContains", `must contain at most ${maxC} item${maxC === 1 ? "" : "s"} matching the "contains" schema (found ${count})`);
         }
+        // Those that match for certain are enough, and there can't be too many
+        if (ann === null && count - unsure >= minC && (maxC === undefined || count <= maxC)) st.guesses.count = start;
         return true;
       });
     }
@@ -1044,15 +1047,21 @@ class Compiler {
       const subs = (s["anyOf"] as unknown[]).map((x, i) => this.sub(info, x, "anyOf", i));
       checks.push((inst, st, ann) => {
         const quiet = quietState(st);
+        const start = st.guesses.count;
         let any = false;
+        let sure = false;
         for (const v of subs) {
           const a = ann !== null ? newAnn() : null;
+          const before = st.guesses.count;
           if (v(inst, quiet, a)) {
             any = true;
+            sure ||= st.guesses.count === before;
             if (ann !== null && a !== null) mergeAnn(ann, a);
-            else break;
-          }
+            else if (sure) break;
+          } else st.guesses.count = before;
         }
+        // With `ann`, a guess can still decide which properties are evaluated
+        if (sure && ann === null) st.guesses.count = start;
         if (any) return true;
         return reportBest(st, inst, subs, loc, "anyOf");
       });
@@ -1103,8 +1112,14 @@ class Compiler {
         const before = st.guesses.count;
         const met = cond(inst, quietState(st), a);
         if (met && st.guesses.count > before) {
-          // Neither `then` nor `else` is known to count, nor which properties they are about
-          if (ann !== null) ann.allProps = ann.allItems = true;
+          // One of `then` and `else` counts, and it isn't known which
+          const quiet = quietState(st);
+          const [t, e] = [then, els].map((v) => {
+            const own = ann !== null ? newAnn() : null;
+            return { good: v === undefined || v(inst, quiet, own), own };
+          }) as [{ good: boolean; own: Ann | null }, { good: boolean; own: Ann | null }];
+          if (!t.good && !e.good) return st.errs !== null && (then as Validator)(inst, st, null); // again for its errors, but not at each level
+          if (ann !== null) for (const x of [a, t.good ? t.own : null, e.good ? e.own : null]) if (x !== null) mergeAnn(ann, x);
           return true;
         }
         st.guesses.count = before;

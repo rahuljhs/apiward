@@ -37,6 +37,12 @@ describe("patterns that aren't regular expressions", () => {
       ["maxContains with others", { contains: { anyOf: [{ type: "number" }, { type: "string", ...bad }] }, maxContains: 1 }, ["a", 1], [1, 2]],
       ["patternProperties in not", { type: "object", not: { required: ["a"], patternProperties: { "(": {} } } }, { a: 1 }, 1],
       ["unevaluatedProperties", { type: "object", if: { properties: { a: bad } }, then: { properties: { b: {} } }, unevaluatedProperties: false }, { a: "x", b: 1 }, 1],
+      ["unevaluatedProperties that no branch has", { type: "object", properties: { a: {} }, if: { properties: { a: bad } }, then: { properties: { b: {} } }, else: { properties: { c: {} } }, unevaluatedProperties: false }, { a: "x", c: 1 }, { a: "x", typo: 1 }],
+      ["then and else that both fail", { if: { properties: { a: bad } }, then: { required: ["id", "a"] }, else: { required: ["id", "b"] } }, { a: "x", id: 1 }, { a: "x" }],
+      ["anyOf with one that matches for certain", { not: { anyOf: [bad, { type: "string", minLength: 2 }] } }, "a", "ab"],
+      ["anyOf with one that guesses and fails", { not: { anyOf: [{ ...bad, minLength: 2 }, { type: "string", maxLength: 1 }] } }, "ab", "a"],
+      ["contains with one that matches for certain", { not: { contains: { anyOf: [{ type: "number" }, { type: "string", ...bad }] } } }, ["a"], ["a", 1]],
+      ["contains with one that guesses and fails", { not: { contains: { minLength: 3, ...bad } } }, ["abc"], ["a", 1]],
       ["reference in not", { not: { $ref: "#/$defs/A" }, $defs: { A: { type: "string", ...bad } } }, "a", undefined],
     ] as [string, object, unknown, unknown][]) {
       assert.equal(valid(schema, fine), true, what);
