@@ -90,30 +90,44 @@ interface State {
 }
 
 /**
- * What references led to, in one validation. Schemas that refer to the next one twice would double the work at each
- * level, so that a small file could keep Apiward busy for hours. Results are only kept once there are many.
+ * What references led to, in one validation. Schemas that refer to the next one twice double the work at each level, so
+ * a small file could keep Apiward busy for hours. They meet the same value with the same schema again and again, which
+ * others don't: only then results are kept.
  */
 interface Work {
   refs: number;
-  readonly known: Map<Validator, Map<Node, Result>>;
+  /** How often references were nested too deeply. */
+  tooDeep: number;
+  /** How often a schema met a value, or what is kept of that. */
+  readonly met: Map<Validator, Map<Node, number | Kept>>;
+}
+
+interface Kept {
+  count: number;
+  /** One for each of: with and without errors, with and without annotations. */
+  readonly results: (Result | undefined)[];
 }
 
 interface Result {
   readonly ok: boolean;
   readonly guesses: number;
   readonly ann: Ann | null;
-  /** Null if nobody asked for them. */
-  readonly errs: readonly SchemaError[] | null;
+  readonly errs: readonly SchemaError[];
   /** What else it depends on. */
   readonly path: string;
+  /** Only here or deeper it is the same, as it was nested too deeply. */
+  readonly depth: number;
   readonly dyn: readonly Resource[];
   readonly whole: readonly Obj[];
 }
 
-/** So many references are followed before results are kept. */
-const KEEP_AFTER = 5_000;
-/** After so many, a result also counts for other surroundings. Only schemas that are made to be slow get here with one. */
-const REUSE_AFTER = 100_000;
+/** Most validations end before they have so many references, and don't have to count. */
+const COUNT_AFTER = 200;
+/** A schema can meet a value a few times, in different branches. */
+const KEEP_AFTER = 32;
+/** From then on, a result also counts for other surroundings: there can be twice as many at each level, too. */
+const REUSE_AFTER = 1_000;
+const MAX_KEPT_ERRORS = 100;
 
 interface Whole {
   readonly inst: Node;
@@ -306,36 +320,42 @@ const same = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a
 /** Validates with what a reference leads to, or takes the result from before. */
 function visit(target: Validator, inst: Node, st: State, ann: Ann | null): boolean {
   const { work } = st;
-  if (++work.refs <= KEEP_AFTER) return target(inst, st, ann);
-  let results = work.known.get(target);
-  if (results === undefined) work.known.set(target, (results = new Map()));
-  const before = results.get(inst);
-  const path = st.path.join("\u0000");
+  if (++work.refs <= COUNT_AFTER) return target(inst, st, ann);
+  let met = work.met.get(target);
+  if (met === undefined) work.met.set(target, (met = new Map()));
+  let kept = met.get(inst) ?? 0;
+  if (typeof kept === "number") {
+    if (kept < KEEP_AFTER) {
+      met.set(inst, kept + 1);
+      return target(inst, st, ann);
+    }
+    met.set(inst, (kept = { count: kept, results: [] }));
+  }
+  kept.count++;
+  const kind = (st.errs === null ? 0 : 1) + (ann === null ? 0 : 2);
+  const path = st.errs === null ? "" : st.path.join("\u0000");
   const whole: Obj[] = [];
   for (let w = st.whole; w !== undefined && w.inst === inst; w = w.up) whole.push(w.schema);
-  let result = before;
-  if (
-    result === undefined ||
-    (result.ok ? ann !== null && result.ann === null : st.errs !== null && (result.errs === null || result.path !== path)) ||
-    (work.refs <= REUSE_AFTER && !(same(result.dyn, st.dyn) && same(result.whole, whole)))
-  ) {
+  let result = kept.results[kind];
+  if (result === undefined || result.path !== path || st.depth < result.depth || (kept.count <= REUSE_AFTER && !(same(result.dyn, st.dyn) && same(result.whole, whole)))) {
     const outer = st.errs;
-    const errs: SchemaError[] | null = outer === null ? null : [];
-    const own = ann !== null || (before?.ann ?? null) !== null ? newAnn() : null;
-    const dyn = st.dyn.slice();
+    const errs: SchemaError[] = [];
+    const own = ann === null ? null : newAnn();
+    const { tooDeep } = work;
     const guesses = st.guesses.count;
-    st.errs = errs;
+    const dyn = st.dyn.slice();
+    if (outer !== null) st.errs = errs;
     let ok: boolean;
     try {
       ok = target(inst, st, own);
     } finally {
       st.errs = outer;
     }
-    result = { ok, guesses: st.guesses.count - guesses, ann: own, errs: errs && dedupe(errs), path, dyn, whole };
-    results.set(inst, result);
+    result = { ok, guesses: st.guesses.count - guesses, ann: own, errs: dedupe(errs).slice(0, MAX_KEPT_ERRORS), path, depth: work.tooDeep > tooDeep ? st.depth : 0, dyn, whole };
+    kept.results[kind] = result;
   } else st.guesses.count += result.guesses;
   if (ann !== null && result.ann !== null) mergeAnn(ann, result.ann);
-  if (st.errs !== null && result.errs !== null) for (const e of result.errs) st.errs.push(e);
+  if (st.errs !== null) for (const e of result.errs) st.errs.push(e);
   return result.ok;
 }
 
@@ -366,7 +386,7 @@ class Compiler {
   }
 
   state(errs: SchemaError[] | null, opts: ValidateOptions | undefined): State {
-    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0, guesses: { count: 0 }, work: { refs: 0, known: new Map() } };
+    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0, guesses: { count: 0 }, work: { refs: 0, tooDeep: 0, met: new Map() } };
   }
 
   addRoot(schema: unknown): Validator {
@@ -631,6 +651,7 @@ class Compiler {
       if (target === undefined) return fail(st, inst, loc, "$ref", `cannot resolve reference ${quote(ref)}`);
       if (++st.depth > MAX_DEPTH) {
         st.depth--;
+        st.work.tooDeep++;
         return fail(st, inst, loc, "$ref", "schema references are nested too deeply (possible infinite loop)");
       }
       try {
@@ -668,6 +689,7 @@ class Compiler {
       }
       if (++st.depth > MAX_DEPTH) {
         st.depth--;
+        st.work.tooDeep++;
         return fail(st, inst, loc, "$dynamicRef", "schema references are nested too deeply (possible infinite loop)");
       }
       try {

@@ -52,18 +52,56 @@ describe("patterns that aren't regular expressions", () => {
 });
 
 describe("many references", () => {
-  it("give the same errors, at their own places, as few do", () => {
+  /** Each item alone has few references, so nothing is kept. All together have many. */
+  function same(schema: object, items: readonly unknown[], $defs: object, direction?: "input" | "output") {
+    const compiled = compileSchema({ type: "array", items: schema, $defs }, { dialect: "2020-12", baseUri: "mem:///s", skipBadPatterns: true });
+    const options = direction !== undefined ? { direction } : {};
+    const text = (e: { instancePointer: readonly (string | number)[]; message: string }, i = Number(e.instancePointer[0])) => `${[i, ...e.instancePointer.slice(1)].join("/")} ${e.message}`;
+    const alone = new Map<string, string[]>();
+    const expected = items.flatMap((v, i) => {
+      const key = JSON.stringify(v);
+      let errors = alone.get(key);
+      if (errors === undefined) alone.set(key, (errors = compiled.validate(fromValue([v]), options).map((e) => text(e, 0).slice(1))));
+      return errors.map((e) => `${i}${e}`);
+    });
+    assert.deepEqual(compiled.validate(fromValue(items), options).map((e) => text(e)), expected);
+    return expected.length;
+  }
+  const times = (n: number, ...values: unknown[]) => Array.from({ length: n }, (_, i) => values[i % values.length]);
+  const Base = { properties: { id: { type: "string" }, name: { type: "string" } } };
+
+  it("give the same errors as few do", () => {
     const $defs = {
       Item: { type: "object", required: ["id"], properties: { id: { $ref: "#/$defs/Id" }, tags: { type: "array", items: { $ref: "#/$defs/Id" } } }, allOf: [{ $ref: "#/$defs/Named" }], unevaluatedProperties: false },
       Named: { properties: { name: { $ref: "#/$defs/Id" } } },
       Id: { anyOf: [{ type: "string", minLength: 2 }, { type: "integer" }] },
     };
-    const compiled = compileSchema({ type: "array", items: { $ref: "#/$defs/Item" }, $defs }, { dialect: "2020-12", baseUri: "mem:///s" });
-    const item = (i: number) => (i % 7 === 0 ? { id: "a", name: true, more: 1 } : i % 5 === 0 ? { tags: ["ab", null] } : { id: i, name: "ab", tags: ["cd", 1] });
-    const all = Array.from({ length: 6000 }, (_, i) => item(i));
-    const text = (e: { instancePointer: readonly (string | number)[]; message: string }) => `${e.instancePointer.join("/")} ${e.message}`;
-    const alone = all.flatMap((v, i) => compiled.validate(fromValue([v])).map((e) => text({ ...e, instancePointer: [i, ...e.instancePointer.slice(1)] })));
-    assert.ok(alone.length > 1000);
-    assert.deepEqual(compiled.validate(fromValue(all)).map(text), alone);
+    assert.ok(same({ $ref: "#/$defs/Item" }, times(6000, { id: "a", name: true, more: 1 }, { tags: ["ab", null] }, { id: 1, name: "ab", tags: ["cd", 1] }), $defs) > 1000);
+  });
+
+  it("count for the surroundings that they are in", () => {
+    const Needs = { required: ["id"] };
+    const ref = { $ref: "#/$defs/Needs" };
+    const excused = { anyOf: [{ allOf: [ref, { required: ["kind"] }] }, { allOf: [ref, { properties: { id: { readOnly: true } } }] }] };
+    assert.equal(same(excused, times(60_000, {}), { Needs }, "input"), 0);
+    const other = { anyOf: [{ allOf: [ref, { properties: { id: { readOnly: true } } }, { required: ["kind"] }] }, { allOf: [ref] }] };
+    assert.ok(same(other, times(60_000, {}), { Needs }, "input") > 0);
+  });
+
+  it("keep which properties are evaluated, and what is a guess", () => {
+    const base = { $ref: "#/$defs/Base" };
+    assert.equal(same({ allOf: [base, { ...base, unevaluatedProperties: false }] }, times(8000, { id: 1, name: "x" }), { Base }), 8000);
+    const B = { anyOf: [{ properties: { a: { pattern: "(" } } }, { required: ["a"] }] };
+    const b = { $ref: "#/$defs/B" };
+    assert.equal(same({ ...b, not: b, unevaluatedProperties: false }, times(8000, { a: "x" }), { B }), 8000);
+  });
+
+  it("aren't wrong because they were nested too deeply somewhere else", () => {
+    const chain = (name: string, n: number, end: object) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${name}${i}`, i === n - 1 ? end : { $ref: `#/$defs/${name}${i + 1}` }]));
+    const $defs = { ...chain("D", 500, { $ref: "#/$defs/B0" }), ...chain("B", 20, { type: "string" }) };
+    assert.equal(same({ anyOf: [{ $ref: "#/$defs/D0" }, { $ref: "#/$defs/B0" }] }, times(100, "x"), $defs), 0);
+    // The same value again and again, too
+    const many = { allOf: Array.from({ length: 60 }, () => ({ anyOf: [{ $ref: "#/$defs/D0" }, { $ref: "#/$defs/B0" }] })) };
+    assert.equal(same(many, ["x", "x"], $defs), 0);
   });
 });

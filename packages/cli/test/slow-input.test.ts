@@ -487,6 +487,21 @@ describe("text made to be slow", () => {
     }
   });
 
+  it("a schema that refers to itself twice, and many errors in a deep value", () => {
+    const options = { dialect: "2020-12", baseUri: "mem:///s" } as const;
+    const loop = compileSchema({ $ref: "#/$defs/A", $defs: { A: { allOf: [{ $ref: "#/$defs/A" }, { $ref: "#/$defs/A" }] } } }, options);
+    assert.ok(quick("loop", () => loop.validate(fromValue("x"))).length > 0);
+    const Node = { properties: { c: { $ref: "#/$defs/Node" }, v: { type: "array", items: { type: "string" } } } };
+    let deep: object = { v: Array.from({ length: 5000 }, (_, i) => i) };
+    for (let i = 0; i < 400; i++) deep = { c: deep };
+    const tree = compileSchema({ type: "array", items: { $ref: "#/$defs/Node" }, $defs: { Node } }, options);
+    assert.equal(quick("deep", () => tree.validate(fromValue([...Array.from({ length: 6000 }, () => ({})), deep]))).length, 5000);
+    const N = 60;
+    const chain = Object.fromEntries(Array.from({ length: N }, (_, i) => [`A${i}`, { allOf: [{ $ref: `#/$defs/A${i + 1}` }, { $ref: `#/$defs/A${i + 1}` }] }]));
+    const twice = compileSchema({ $ref: "#/$defs/A0", $defs: { ...chain, [`A${N}`]: { items: { type: "string" } } } }, options);
+    assert.ok(quick("errors", () => twice.validate(fromValue(Array.from({ length: 5000 }, (_, i) => i)))).length >= 100);
+  });
+
   it("conditions inside each other, with a pattern that can't be read", () => {
     let schema: object = { required: ["b"] };
     for (let i = 0; i < 200; i++) schema = { if: { properties: { a: { pattern: "(" } } }, then: schema, else: false };
