@@ -472,6 +472,27 @@ it("follows references that are relative to an $id", async () => {
   assert.deepEqual([post({ age: 7, parent: { name: "Ada" } }), post({ age: 8, parent: { name: "Ada" } })], [200, 422]);
 });
 
+it("tells two schemas apart that are one in YAML", async () => {
+  const text = `openapi: 3.1.0
+info: { title: A, version: "1" }
+paths:
+  /cats: { get: { responses: { 200: { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Cat" } } } } } } }
+  /dogs: { get: { responses: { 200: { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Dog" } } } } } } }
+components:
+  schemas:
+    Cat: &pet { type: object, required: [petType], discriminator: { propertyName: petType }, properties: { petType: { type: string } } }
+    Dog: *pet
+`;
+  const graph = await openapiPack.assemble("mem:///a.yaml", new MemoryHost({ "mem:///a.yaml": text }));
+  const mock = openapiPack.mock!(graph, "3.1.0", { seed: 1, invalidStatus: 422 });
+  const get = (path: string) => {
+    const found = mock.find("GET", path);
+    assert.ok(found !== undefined && "answer" in found);
+    return JSON.parse(found.answer({ path, query: "", headers: {}, body: "" }).body);
+  };
+  assert.deepEqual([get("/cats"), get("/dogs")], [{ petType: "Cat" }, { petType: "Dog" }]);
+});
+
 it("doesn't mix up schemas that have the same $id", async () => {
   const part = (value: unknown) => ({ $id: "https://x.example/pet", type: "object", required: ["size"], properties: { size: { $ref: "#/$defs/size" } }, $defs: { size: { const: value } } });
   const to = (name: string) => answering({ "application/json": { schema: { $ref: `#/components/schemas/${name}` } } });
