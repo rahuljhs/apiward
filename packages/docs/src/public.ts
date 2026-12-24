@@ -25,12 +25,18 @@ export interface DocsOptions {
   export?: readonly DocsExport[] | boolean;
   /** `false` leaves out the form that tries an operation. */
   tryIt?: boolean;
+  /** The address of the real API. "Try it" sends requests there, and not to the mock in the page. */
+  server?: string;
+  /** The address of the API in `apiward mock`, to send requests there. */
+  mock?: string;
+  /** Sent with requests to `server` or `mock`, and for descriptions on this site. */
+  headers?: Readonly<Record<string, string>>;
 }
 
 export type DocsExport = "postman" | "bruno";
 
 /** Without a name, it is what tells the addresses apart: "v1" and "v2" for "v1/openapi.yaml" and "v2/openapi.yaml". */
-export type DocsApi = string | { readonly src: string; readonly name?: string } | { readonly spec: string | object; readonly name: string };
+export type DocsApi = string | (({ readonly src: string; readonly name?: string } | { readonly spec: string | object; readonly name: string }) & { readonly server?: string; readonly mock?: string });
 
 /** Without a title, a file has the one in its first heading. */
 export type DocsOwnPage = string | { readonly src: string; readonly title?: string } | { readonly title: string; readonly text: string };
@@ -50,6 +56,9 @@ export interface ApiwardDocsElement extends HTMLElement {
   set export(value: readonly DocsExport[] | boolean | string | null | undefined);
   themeToggle: boolean;
   tryIt: boolean;
+  server: string | null;
+  mock: string | null;
+  headers: Readonly<Record<string, string>>;
 }
 
 export interface ApiwardDocsEventMap {

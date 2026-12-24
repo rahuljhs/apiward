@@ -78,7 +78,7 @@ export interface Session {
 }
 
 /** A 500 can also be what was asked for. */
-const works = (answer: MockAnswer) => answer.source !== undefined && answer.issues === undefined;
+export const works = (answer: Pick<MockAnswer, "source" | "issues">): boolean => answer.source !== undefined && answer.issues === undefined;
 
 const sentOf = ({ path, query, headers, body, parts }: MockRequest): MockSent["request"] => ({
   target: `${path}${query === "" ? "" : `?${query}`}`,

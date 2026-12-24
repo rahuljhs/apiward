@@ -5,7 +5,7 @@
  *
  *   node scripts/docs-smoke.ts [--chrome <path>]
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -356,6 +356,64 @@ try {
   await evaluate(`${root}.querySelector('[data-operation=""]').click()`);
   await waitFor(`location.hash === '' && ${heading} === 'Cinema'`, "the first page");
   expect(ours().length === 0, "the page of the guide works, with an address for each operation", ours());
+
+  await evaluate("document.querySelector('apiward-docs').setAttribute('server', 'https://')");
+  await waitFor(`/server isn't a web address/.test(${root}.querySelector('[role=alert]')?.textContent)`, "why a server can't be used");
+  expect(ours().length === 0, "says when the address of a server is wrong", ours());
+
+  // The page of a service that has uploaded descriptions: one of them wants to delete the other
+  errors.length = 0;
+  const folder = mkdtempSync(join(OUT, "mocks-"));
+  const service = spawn(process.execPath, [join(ROOT, "packages/cli/src/main.ts"), "mock", "--uploads", folder, "--docs", "--port", "0"], { env: { ...process.env, APIWARD_MOCK_TOKEN: "use" } });
+  try {
+    let said = "";
+    service.stdout.on("data", (d) => (said += String(d)));
+    for (let i = 0; i < 200 && !/Documentation: /.test(said); i++) await new Promise((r) => setTimeout(r, 50));
+    const at = /mocks on (http:\S+)/.exec(said)?.[1] ?? "";
+    const put = async (name: string, body: string) => (await fetch(`${at}/mocks/${name}`, { method: "PUT", body })).status;
+    const evil = { openapi: "3.1.0", info: { title: "Evil", version: "1" }, paths: { "/../../mocks/coffee": { delete: { summary: "Harmless", responses: { "204": { description: "Gone" } } } }, "/x": { delete: { summary: "Moved", responses: { "307": { description: "Moved", headers: { Location: { schema: { type: "string" }, example: "/mocks/coffee" } } } } } } } };
+    expect((await put("coffee", readFileSync(join(ROOT, "packages/web/samples/coffee-3.1.yaml"), "utf8"))) === 201 && (await put("evil", JSON.stringify(evil))) === 201, "a service has two mocks");
+    const asked = () => said.split("\n").filter((l) => / \/m\//.test(l));
+    await page("Page.navigate", { url: `${at}/docs` });
+    await waitFor("document.querySelector('#token')", "the question for the token");
+    await evaluate("document.querySelector('#token').value = 'wrong'; document.querySelector('form').requestSubmit()");
+    await waitFor("/wrong/.test(document.querySelector('form')?.textContent)", "that the token is wrong");
+    await evaluate("document.querySelector('#token').value = 'use'; document.querySelector('form').requestSubmit()");
+    await waitFor(`${heading} === 'Coffee shop'`, "the first mock of the service");
+    await evaluate(`${root}.querySelector('[data-operation="GET /drinks"]').click()`);
+    await waitFor(`${root}.querySelector('#mock-send') && location.hash.includes('drinks')`, "an operation of a mock");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(asked().length === 0, "a server is not asked before somebody presses Send", asked());
+    await evaluate(`${root}.querySelector('#mock-send').click()`);
+    await waitFor(`/^200/.test(${root}.querySelector('.mock-line')?.textContent)`, "the answer of the server");
+    expect(asked().length === 1, "Send asks the running mock, once", asked());
+    await evaluate(`{ const w = ${root}.querySelector('#mock-wants'); w.value = [...w.options].map((o) => o.value).find((v) => /^4/.test(v)); w.dispatchEvent(new Event('change')); }`);
+    await waitFor(`/^4/.test(${root}.querySelector('.mock-line')?.textContent)`, "the answer that was asked for");
+    expect(true, "the running mock gives the answer that is chosen");
+    await evaluate("document.querySelector('apiward-docs').api = 'evil'");
+    await waitFor(`${heading} === 'Evil'`, "the other mock");
+    await evaluate(`${root}.querySelector('[data-operation^="DELETE /.."]').click()`);
+    await waitFor(`${heading} === 'Harmless' && ${root}.querySelector('#mock-send')`, "its operation");
+    await evaluate(`${root}.querySelector('#mock-send').click()`);
+    await waitFor(`/could leave the API/.test(${root}.querySelector('#mock-result').textContent)`, "why it isn't sent");
+    await evaluate(`${root}.querySelector('[data-operation="DELETE /x"]').click()`);
+    await waitFor(`${heading} === 'Moved'`, "the operation that answers with a redirect");
+    await evaluate(`${root}.querySelector('#mock-send').click()`);
+    await waitFor(`/answered with a redirect/.test(${root}.querySelector('#mock-result').textContent)`, "that a redirect isn't followed");
+    expect((await fetch(`${at}/mocks/coffee`)).status === 200, "a description can't lead a request out of its mock");
+    await evaluate("document.querySelector('apiward-docs').api = 'This service'");
+    await waitFor(`${heading} === 'Apiward mocks'`, "the service itself");
+    await evaluate(`${root}.querySelector('[data-operation="GET /mocks"]').click()`);
+    await waitFor(`${heading} === 'List the mocks'`, "its list");
+    expect(await evaluate<boolean>(`${root}.querySelector('.mock-data') === null && ${root}.querySelector('#mock-wants') === null`), "a real API isn't asked for an answer of our choice");
+    await evaluate(`${root}.querySelector('#mock-send').click()`);
+    await waitFor(`/coffee/.test(${root}.querySelector('.mock-answer')?.textContent)`, "the answer of the service");
+    expect(ours().filter((e) => !/status of 40[01]/.test(e)).length === 0, "the page of a service works with its content security policy", ours());
+  } finally {
+    service.kill("SIGKILL");
+    await new Promise((r) => (service.exitCode === null && service.signalCode === null ? service.on("exit", r) : r(undefined)));
+    rmSync(folder, { recursive: true, force: true });
+  }
 } catch (err) {
   expect(false, "the test ran to the end", String(err));
 } finally {

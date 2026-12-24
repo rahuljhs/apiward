@@ -323,6 +323,9 @@ To publish it on GitHub Pages, set **Settings → Pages** to the branch and fold
 | `layout` | `layout` | `docs`, or `client` for [the look of an API client](#two-layouts) |
 | `export` | `export` | The tools to [export for](#a-collection-for-postman-or-bruno): `postman`, `bruno` or `none`. Without it, both. In JavaScript, a list such as `["bruno"]`, or `false` |
 | `tryIt` | `try-it` | `false` leaves out the form |
+| `server` | `server` | The address of the real API, such as `https://api.example.com/v1`. **Try it** then [sends requests there](#requests-to-a-server) |
+| `mock` | `mock` | The address of the API in [`apiward mock`](mock.md), to send requests there |
+| `headers` | (property only) | Headers for the requests to `server` or `mock`, and for loading descriptions from your own site |
 
 | Event | `detail` |
 |---|---|
@@ -336,6 +339,21 @@ A button for light and dark is one word in the tag:
 ```html
 <apiward-docs src="openapi.yaml" theme-toggle></apiward-docs>
 ```
+
+## Requests to a server
+
+Without `server` or `mock`, the form is answered in the page. With one of them, **Send** makes a real request:
+
+```html
+<apiward-docs src="openapi.yaml" server="https://api.example.com/v1"></apiward-docs>
+```
+
+- Nothing is sent before a reader presses **Send**. With `server`, a request does what it says, also if it deletes something.
+- If the API is on another site, it has to allow your page (CORS).
+- A description can't lead a request to another place than below that address. Redirects aren't followed for the same reason.
+- A browser can't send everything: files, multipart bodies, cookies and bodies with `GET`. The page then says so, and the `curl` command below it can.
+- An answer has 60 seconds.
+- In a list of `apis`, each one has its own: `{ src: "/v2/openapi.yaml", name: "v2", server: "https://api.example.com/v2" }`.
 
 ## Size and colours
 
@@ -355,7 +373,7 @@ There are also `--apiward-background`, `--apiward-background-2` (the panels at t
 
 ## What it does with a description
 
-- **Try it** sends nothing. The [mock](mock.md) runs in the page, and answers with new data that fits the schema each time, or, with **Spec example**, with the example in the description. A `curl` command for the real API is below the answer.
+- **Try it** sends nothing, unless you name [a server](#requests-to-a-server). The [mock](mock.md) runs in the page, and answers with new data that fits the schema each time, or, with **Spec example**, with the example in the description. A `curl` command for the real API is below the answer.
 - Descriptions can have Markdown. HTML in them appears as text, pictures aren't loaded, and links lead only to web pages and mail addresses. So you can show a description that you didn't write.
 - It works with a strict content security policy: `script-src` for the file and `connect-src` for the description are enough, and `img-src` for pictures in your own pages.
 - It needs a browser from the middle of 2024 or later (for `light-dark()`).

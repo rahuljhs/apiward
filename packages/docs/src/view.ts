@@ -10,7 +10,7 @@ import type { DocumentedApi, MockedApi } from "./session.ts";
 import type { DocsSource } from "./source.ts";
 import { DOCS_CSS } from "./styles.ts";
 
-export interface DocsPage extends Pick<Page, "show" | "fixes" | "command"> {
+export interface DocsPage extends Pick<Page, "show" | "fixes" | "command" | "remote"> {
   /** Another operation was opened, such as "GET /pets", or the first page. */
   opened?(operation: string | undefined, api: string): void;
   /** An address for an operation, if the page has one. */
@@ -111,11 +111,12 @@ export class DocsView {
     css.replaceSync(DOCS_CSS);
     root.adoptedStyleSheets = [css];
     const form = h("div", { class: "mock" });
-    this.aside.append(h("h2", {}, "Try it"), h("p", { class: "small muted" }, "A mock answers, made from the description. Nothing leaves this page."), form);
+    this.aside.append(h("h2", {}, "Try it"), h("p", { class: "small muted" }, page.remote === undefined ? "A mock answers, made from the description. Nothing leaves this page." : page.remote.mock ? `The mock at ${page.remote.base} answers.` : `Requests go to ${page.remote.base}, and do there what they say.`), form);
     this.panel = new MockPanel(form, source.mock, {
       ...(page.show ? { show: page.show } : {}),
       ...(page.command ? { command: page.command } : {}),
       ...(page.fixes ? { fixes: page.fixes } : {}),
+      ...(page.remote ? { remote: page.remote } : {}),
       server: () => this.server,
       filled: (operation, parts) => this.divide(operation, parts),
       target: (target) => {
@@ -403,7 +404,7 @@ export class DocsView {
     } else {
       const operation = await this.source.operation(this.api, index);
       if (turn !== this.turn || operation === undefined) return;
-      this.server = (operation.servers ?? overview.servers).map((s) => s.url.replace(/\/$/, "")).find((url) => /^https?:\/\//i.test(url));
+      this.server = this.page.remote?.base ?? (operation.servers ?? overview.servers).map((s) => s.url.replace(/\/$/, "")).find((url) => /^https?:\/\//i.test(url));
       this.article.replaceChildren(...this.operationPage(operation));
     }
     this.sheet.classList.toggle("wide", !tryIt);

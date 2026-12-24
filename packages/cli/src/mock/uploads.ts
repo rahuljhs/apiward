@@ -5,13 +5,15 @@ import { resolve } from "node:path";
 import type { MockAnswer } from "@apiward/engine";
 import { createAnswerServer, isLocal, problem, readBytes, type MockHead } from "@apiward/mock";
 import { VERSION } from "../runner.ts";
+import { DocsPage } from "../docs-page.ts";
+import { onlyGet, openPage } from "./index.ts";
 import { describeUploads, ROUTES, type Route } from "./description.ts";
 import { listen, say, warn } from "./listen.ts";
 import { MockProblem, type MockCommand } from "./load.ts";
 import { NotUsable, Processes } from "./processes.ts";
 import { isName, Store, type Stored } from "./store.ts";
 
-export interface UploadsCommand extends Pick<MockCommand, "port" | "host" | "seed" | "invalidStatus" | "maxBody"> {
+export interface UploadsCommand extends Pick<MockCommand, "port" | "host" | "seed" | "invalidStatus" | "maxBody" | "docs"> {
   readonly folder: string;
   readonly days: number;
   readonly timeoutMs: number;
@@ -33,6 +35,7 @@ const HOUR = 60 * 60 * 1000;
 export async function uploads(command: UploadsCommand): Promise<number> {
   const local = isLocal(command.host.includes(":") ? `[${command.host}]` : command.host);
   if (!local && command.token === undefined) throw new MockProblem("other computers could upload to this mock: set APIWARD_TOKEN to a secret that uploads need");
+  const page = command.docs === true ? openPage() : undefined;
   const internal = (text: string) => warn(`internal error: ${text}`);
   let store: Store;
   try {
@@ -167,10 +170,25 @@ export async function uploads(command: UploadsCommand): Promise<number> {
     });
   };
 
+  /** Who can use the mocks can read what they are made of. */
+  const show = async (documentation: DocsPage, head: MockHead): Promise<MockAnswer> => {
+    const known = onlyGet(head) ?? documentation.file(head.path);
+    if (known !== undefined) return known;
+    if (mockToken !== undefined && !same(head.headers["x-mock-token"], mockToken)) return problem(401, "A token is needed", 'send "X-Mock-Token: <token>" with the token for the mocks of this service');
+    if (head.path === "/docs/apis.json") {
+      const mocks = store.list().map(({ name, bases }) => ({ name, src: `api/${name}`, mock: `../m/${name}${bases[0] ?? ""}` }));
+      // No mock can have this name. With it, a page can upload too
+      return documentation.list([...mocks, { name: "This service", src: "../openapi.json", server: ".." }]);
+    }
+    const name = /^\/docs\/api\/([^/]+)$/.exec(head.path)?.[1] ?? "";
+    return store.get(name) === undefined ? problem(404, "Not found", "there is no such mock") : documentation.description(await store.text(name));
+  };
+
   const server = createAnswerServer({ localOnly: local && token === undefined, maxBody: command.maxBody, log: say, error: internal, pages: (path) => path.startsWith("/m/") }, async (req, head, res) => {
     const { method, path } = head;
     if (path === "/health") return takes(path, method) ? json(200, { status: "ok", version: VERSION }) : wrongMethod(path, path);
     if (path === "/openapi.json") return takes(path, method) ? json(200, describeUploads(VERSION, token !== undefined)) : wrongMethod(path, path);
+    if (page !== undefined && DocsPage.has(path)) return show(page, head);
     if (path.startsWith("/m/")) return use(req, head, res);
     if (path === "/mocks" || path.startsWith("/mocks/")) return manage(req, head);
     return problem(404, "Not found", "PUT /mocks/<name> takes an OpenAPI description, and its mock is at /m/<name>; /openapi.json describes this service");
@@ -181,6 +199,7 @@ export async function uploads(command: UploadsCommand): Promise<number> {
   try {
     const { address, stopped } = await listen(server, command);
     say(`  ${store.size} mock${store.size === 1 ? "" : "s"} in ${command.folder}; upload with: curl -T openapi.yaml ${token === undefined ? "" : '-H "Authorization: Bearer $APIWARD_TOKEN" '}${address}/mocks/<name>`);
+    if (page !== undefined) say(`  Documentation: ${address}/docs/`);
     await stopped(() => undefined);
     return 0;
   } finally {

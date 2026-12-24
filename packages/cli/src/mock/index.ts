@@ -2,12 +2,14 @@
 import { existsSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createMockServer, isLocal, type MockApi } from "@apiward/mock";
+import { createMockServer, isLocal, problem, type MockHead, type Mount } from "@apiward/mock";
+import type { MockAnswer } from "@apiward/engine";
+import { decoded, DocsPage, filesOf } from "../docs-page.ts";
 import { ConfigProblem, displayPath, readConfig } from "../project.ts";
 import { host as disk } from "../runner.ts";
 import { Inputs, nextChange } from "../watch.ts";
 import { listen, say, warn } from "./listen.ts";
-import { loadApi, MockProblem, type MockCommand, type Source } from "./load.ts";
+import { loadApi, MockProblem, type LoadedApi, type MockCommand, type Source } from "./load.ts";
 
 export { MockProblem };
 
@@ -15,17 +17,22 @@ export { MockProblem };
 export async function mock(command: MockCommand): Promise<number> {
   const cwd = process.cwd();
   const stop = new AbortController();
-  const { server, use } = createMockServer({ localOnly: isLocal(command.host.includes(":") ? `[${command.host}]` : command.host), maxBody: command.maxBody, log: say, error: (text) => warn(`internal error: ${text}`) });
+  let described = new Map<string, ReturnType<typeof filesOf>>();
+  const page = command.docs === true ? openPage() : undefined;
+  const own = page && ((head: MockHead, mounts: readonly Mount[]) => (DocsPage.has(head.path) ? pageFile(page, head, mounts, described) : undefined));
+  const { server, use } = createMockServer({ ...(own !== undefined ? { own } : {}), localOnly: isLocal(command.host.includes(":") ? `[${command.host}]` : command.host), maxBody: command.maxBody, log: say, error: (text) => warn(`internal error: ${text}`) });
   let address = "";
   let shown = "";
 
   const load = async (inputs: Inputs) => {
     const { apis, notes } = await loadApis(command, inputs, cwd);
     const mounts = use(apis);
+    if (page !== undefined) described = new Map(apis.map((a) => [a.id, filesOf(a.entry, a.texts)]));
     return () => {
       const lines = [
         ...notes.map((n) => `apiward: ${n}`),
         ...mounts.map(({ api, base }) => `  ${api.id}: ${address}${base} (${api.mock.operations.length} operation${api.mock.operations.length === 1 ? "" : "s"}${api.deprecated ? ", deprecated" : ""})`),
+        ...(page !== undefined ? [`  Documentation: ${address}/docs/`] : []),
       ].join("\n");
       if (lines !== shown) say(lines);
       shown = lines;
@@ -63,12 +70,36 @@ export async function mock(command: MockCommand): Promise<number> {
   return 0;
 }
 
+export function openPage(): DocsPage {
+  try {
+    return new DocsPage();
+  } catch (err) {
+    throw new MockProblem(err instanceof Error ? err.message : String(err));
+  }
+}
+
+/** Methods other than GET don't get this far in a browser, except by mistake. */
+export const onlyGet = ({ method, path }: MockHead): MockAnswer | undefined => (method === "GET" || method === "HEAD" ? undefined : problem(405, "Method not allowed", `${path} takes GET, HEAD`, { allow: "GET, HEAD" }));
+
+function pageFile(page: DocsPage, head: MockHead, mounts: readonly Mount[], described: ReadonlyMap<string, ReturnType<typeof filesOf>>): MockAnswer {
+  const refused = onlyGet(head) ?? page.file(head.path);
+  if (refused !== undefined) return refused;
+  if (head.path === "/docs/apis.json") {
+    const apis = [...described].map(([id, { entry }]) => ({ name: id, src: `api/${encodeURIComponent(id)}/${entry}`, mock: `..${mounts.find((m) => m.api.id === id)?.base ?? ""}` }));
+    return page.list(apis);
+  }
+  const [, id = "", file = ""] = /^\/docs\/api\/([^/]+)\/(.+)$/s.exec(head.path) ?? [];
+  // Only what the descriptions were made of
+  const text = described.get(decoded(id))?.files.get(decoded(file));
+  return text === undefined ? problem(404, "Not found", "the documentation has no such file") : page.description(text);
+}
+
 function explain(err: unknown, cwd: string): string {
   if (err instanceof ConfigProblem) return err.errors.map((e) => `  ${displayPath(e.uri, cwd)}${e.start ? `:${e.start.line}:${e.start.column}` : ""}: ${e.message}`).join("\n");
   return `  ${err instanceof Error ? err.message : String(err)}`;
 }
 
-async function loadApis(command: MockCommand, inputs: Inputs, cwd: string): Promise<{ readonly apis: MockApi[]; readonly notes: string[] }> {
+async function loadApis(command: MockCommand, inputs: Inputs, cwd: string): Promise<{ readonly apis: LoadedApi[]; readonly notes: string[] }> {
   const host = inputs.noting(disk);
   const notes: string[] = [];
   if (command.config !== undefined) inputs.addFile(pathToFileURL(command.config).href);
@@ -89,7 +120,7 @@ async function loadApis(command: MockCommand, inputs: Inputs, cwd: string): Prom
       return { id: id || "api", entry: pathToFileURL(path).href, status: "active" };
     });
   }
-  const apis: MockApi[] = [];
+  const apis: LoadedApi[] = [];
   const ids = new Set<string>();
   for (const named of sources) {
     let source = named;
