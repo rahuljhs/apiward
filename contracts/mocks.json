@@ -338,7 +338,7 @@
           },
           "problems": {
             "type": "array",
-            "description": "What in the description leads nowhere, such as references to other files",
+            "description": "What the mock can't use of the description: what leads nowhere, such as references to other files, and patterns that aren't regular expressions",
             "items": {
               "type": "string"
             }
