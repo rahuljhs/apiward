@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { sandboxUnsupported } from "../src/sandbox/index.ts";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const temp = realpathSync(mkdtempSync(join(tmpdir(), "apiward-explain-")));
@@ -75,7 +76,17 @@ describe("apiward explain", () => {
 
   it("knows those in TypeScript", () => {
     const rule = 'export default { id: "team/code", why: "Because.", message: "x", given: { type: "Info" }, check: () => {} };\n';
-    const r = project({ ...files, "rules/code.ts": rule, ".apiward.yaml": "extends: []\nrules:\n  team/code: { module: ./rules/code.ts }\napis: { a: { entry: a.yaml } }\n" }).explain("team/code");
+    const { explain } = project({ ...files, "rules/code.ts": rule, ".apiward.yaml": "extends: []\nrules:\n  team/code: { module: ./rules/code.ts }\napis: { a: { entry: a.yaml } }\n" });
+    const r = explain("team/code");
+    const all = explain();
+    assert.equal(all.status, 0, all.err);
+    if (sandboxUnsupported() !== undefined) {
+      // Such as Node 24: the others are still there
+      assert.equal(r.status, 3);
+      for (const { err } of [r, all]) assert.match(err, /rules in TypeScript or JavaScript are left out: .*Node/);
+      return;
+    }
+    assert.ok(all.out.includes("team/code\n"));
     assert.equal(r.status, 0, r.err);
     assert.match(r.out, /Defined in: rules\/code\.ts\n/);
     assert.match(r.out, /Why it matters: Because\./);

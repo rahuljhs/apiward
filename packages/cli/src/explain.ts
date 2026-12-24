@@ -2,6 +2,7 @@
 import { closest, type Rule, type RuleMeta, type SeveritySetting } from "@apiward/engine";
 import { displayPath, readConfig } from "./project.ts";
 import { builtInRules, prepare, withProjectRules } from "./runner.ts";
+import { sandboxUnsupported } from "./sandbox/index.ts";
 
 /** A rule of the project or its packs. */
 interface Own {
@@ -61,8 +62,10 @@ async function projectRules(path: string, only: string | undefined): Promise<Map
     forApis();
     return found;
   }
+  const unsupported = views.some((v) => v.run.modules.length > 0) ? sandboxUnsupported() : undefined;
+  if (unsupported !== undefined) process.stderr.write(`apiward: the project's rules in TypeScript or JavaScript are left out: ${unsupported}\n`);
   for (const { run } of views) {
-    if (run.modules.length === 0) continue;
+    if (run.modules.length === 0 || unsupported !== undefined) continue;
     await withProjectRules(run, async (rules) => {
       for (const rule of rules.slice(run.rules.length)) add(rule, rule.source, run.overrides.get(rule.meta.id) ?? rule.meta.severity);
     });
