@@ -345,7 +345,7 @@ async function diffSources(base: Source, spec: Source, name: string | undefined,
   const before = await loadGraph(base.pack, base.host, base.entry, base.files);
   const after = await loadGraph(spec.pack, spec.host, spec.entry, spec.files);
   const acknowledgements = rules.run.acceptedChanges.filter((w) => w.api === undefined || w.api === name);
-  return diffApis(before, after, spec.pack, { today: today(), root: ROOT, acknowledgements });
+  return diffApis(before, after, spec.pack, { today: today(), root: ROOT, acknowledgements, descriptions: rules.run.optional.includes("agents") });
 }
 
 type Place = NonNullable<DiffResult["changes"][number]["after"]>;
@@ -370,6 +370,7 @@ function diffReport(result: DiffResult, found: DiffResult = result) {
       fails: c.fails,
       ...(c.before !== undefined ? { before: at(c.before) } : {}),
       ...(c.after !== undefined ? { after: at(c.after) } : {}),
+      ...(c.text !== undefined ? { text: c.text } : {}),
       ...(c.acknowledged !== undefined ? { accepted: { by: found.changes[i]?.acknowledged === undefined ? "request" : "waiver", reason: c.acknowledged.reason } } : {}),
     })),
   };

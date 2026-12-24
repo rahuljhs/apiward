@@ -219,7 +219,7 @@ function oldLine(before: ApiGraph, where: NonNullable<Change["before"]>): number
 type Graphs = ReadonlyMap<string, { readonly pack: FormatPack; readonly graph: ApiGraph }>;
 const sourceKey = (a: Pick<ApiSpec, "entry" | "files">) => a.files?.join("\n") ?? a.entry ?? "";
 
-async function compare(old: PreparedOld, apis: readonly ApiSpec[], graphs: Graphs, accepted: readonly ChangeWaiver[], configUsed: boolean, today: string): Promise<{ changes: PlainChange[]; notes: string[] }> {
+async function compare(old: PreparedOld, apis: readonly ApiSpec[], graphs: Graphs, accepted: readonly ChangeWaiver[], configUsed: boolean, today: string, forAgents: ReadonlySet<ApiSpec>): Promise<{ changes: PlainChange[]; notes: string[] }> {
   const changes: PlainChange[] = [];
   const notes: string[] = [];
   const used = new Set<PreparedOld["apis"][number]>();
@@ -243,7 +243,7 @@ async function compare(old: PreparedOld, apis: readonly ApiSpec[], graphs: Graph
       notes.push(`${api.id} is compared again once its files have no errors: what follows a syntax error can look removed.`);
       continue;
     }
-    const result = diffApis(before, now.graph, now.pack, { today, acknowledgements: accepted.filter((w) => w.api === undefined || w.api === api.id) });
+    const result = diffApis(before, now.graph, now.pack, { today, acknowledgements: accepted.filter((w) => w.api === undefined || w.api === api.id), descriptions: forAgents.has(api) });
     for (const e of result.toolErrors) notes.push(`${api.id}: ${e}`);
     const seen = new Set<string>();
     for (const c of result.changes) {
@@ -474,7 +474,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
     const results: CheckResult[] = [];
     for (const { apis: mine, ...settings } of groups) results.push(await check(mine, { host, packs: old === undefined ? packs : noting, ...settings, waivers, context, root: ROOT, today: input.today }));
     result = mergeResults(results, apis.map((a) => a.id));
-    if (old !== undefined) comparison = await compare(old, apis, graphs, accepted, configUsed, input.today);
+    if (old !== undefined) comparison = await compare(old, apis, graphs, accepted, configUsed, input.today, new Set(groups.flatMap((g) => (g.optional.includes("agents") ? g.apis : []))));
   }
 
   const fixesOf = (i: Issue) => (i.suppressed === undefined && i.location.uri.startsWith(ROOT) ? fixesFor(i) : []);

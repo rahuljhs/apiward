@@ -14,6 +14,8 @@ To see them at work, open the sample **Tasks** in the [playground](https://rahul
 - [`apiward/operation-id`](../packages/format-openapi/src/recommended/README.md#apiwardoperation-id): without an `operationId`, a tool gets a made-up name.
 - [`apiward/pattern-portable`](../packages/format-openapi/src/recommended/README.md#apiwardpattern-portable): one pattern with a lookahead can make an agent refuse all tools of an API. It is a warning. To let it fail, write `rules: { apiward/pattern-portable: error }`.
 
+`apiward diff` then also lists every changed `summary` and `description` with the old and the new text, because agents go by them. See [Changed descriptions](breaking-changes.md#changed-descriptions).
+
 To give an agent Apiward's own checks as tools, see [AI agents](mcp.md).
 
 ## `agents/operation-id-is-tool-name`

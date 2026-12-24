@@ -261,6 +261,13 @@ describe("playground: breaking changes", () => {
     assert.ok(out.issues.every((i) => i.severity === "info"));
   });
 
+  it("lists changed descriptions for a project that extends apiward:agents", async () => {
+    const changed = before.replace(/summary: .*/, "summary: Something else");
+    const kinds = async (config: string) => (await compare({ files: { "openapi.yaml": before } }, { "openapi.yaml": changed, ".apiward.yaml": `${config}apis:\n  a: { entry: openapi.yaml }\n` })).changes?.map((c) => c.kind);
+    assert.deepEqual(await kinds(""), []);
+    assert.deepEqual(await kinds("extends: [apiward:agents]\n"), ["description-changed"]);
+  });
+
   it("compares files with other names, GraphQL, and an old version by URL", async () => {
     const renamed = await compare({ files: { "bookshop-v1.yaml": before } }, { "bookshop-v2.yaml": after });
     assert.ok(shown(renamed)?.some((c) => c.startsWith("breaking type-changed bookshop-v2.yaml:")));

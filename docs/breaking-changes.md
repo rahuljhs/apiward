@@ -36,7 +36,7 @@ Direction matters. **Requests** may accept more than before, and **responses** m
 
 **Servers:** when an address is removed or changed (`/v1` to `/v2`), that is risky and not breaking: the old one can still work, for example with a redirect, and a description can't say that. Variables count with each value in their `enum`; without one, they can have any value.
 
-The [reference](reference.md#openapi-breaking-change-kinds-98) lists every kind of change, for OpenAPI and GraphQL.
+The [reference](reference.md#openapi-breaking-change-kinds-99) lists every kind of change, for OpenAPI and GraphQL.
 
 An API can be split into several files. Moving a part to another file, or renaming a file together with the references to it, isn't a change. When a `$ref` no longer leads anywhere, nobody can tell what changed behind it, so that is reported as breaking (`reference-lost`). One that was broken before too is listed once as risky (`reference-unresolved`) when anything in the files changed, because what is behind it wasn't compared. A remote file that isn't loaded is only mentioned when its address changes.
 
@@ -45,6 +45,18 @@ The two versions of the API don't need the same version of OpenAPI. Only what cl
 ```bash
 npx apiward diff swagger.yaml openapi.yaml
 ```
+
+## Changed descriptions
+
+An AI agent chooses an operation, and fills in its fields, by their `summary` and `description`. A changed text can change what it does, although nothing in the API changed. Most teams don't want to see these, so they are only listed when you ask for them:
+
+```bash
+npx apiward diff --base origin/main --descriptions
+```
+
+If an API in `.apiward.yaml` extends [`apiward:agents`](agents.md), its changed descriptions are always listed, also in the pull request comment.
+
+They are **risky** (`description-changed`), so they never fail the command. The texts of operations, parameters, request bodies, responses and fields are compared, and a shared one is listed once. The message shows where the old and the new text differ; `--format json` has both texts under `text`, up to 10,000 characters each. Other line breaks and spaces don't count. This works for OpenAPI, not for GraphQL, and editors don't show it.
 
 ## Very large schemas
 
