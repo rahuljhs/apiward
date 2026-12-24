@@ -17,6 +17,7 @@ jobs:
   check:
     name: Typecheck, dependency rules, tests (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15 # they take 3 to 5; without a limit, one that hangs blocks the merge for 6 hours
     strategy:
       fail-fast: false
       matrix:
@@ -36,6 +37,7 @@ jobs:
   platforms:
     name: Tests on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15 # they take 3 to 5; without a limit, one that hangs blocks the merge for 6 hours
     strategy:
       fail-fast: false
       matrix:
