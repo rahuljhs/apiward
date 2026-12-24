@@ -63,9 +63,9 @@ class Converter {
     const view: ApiGraph = {
       ...graph,
       entry,
-      resolve: (from, ref) => {
+      resolve: (from, ref, node) => {
         if (ref.startsWith(CONVERTED)) return this.converted.get(ref);
-        const target = graph.resolve(real(from), ref);
+        const target = graph.resolve(real(from), ref, node);
         if (target?.doc !== this.entry || target.pointer[0] !== "definitions") return target;
         return { doc: entry, node: target.node, pointer: ["components", "schemas", ...target.pointer.slice(1)] };
       },
@@ -153,7 +153,7 @@ class Converter {
       if (passed.has(l.node)) l = undefined;
       else {
         passed.add(l.node);
-        l = this.graph.resolve(l.doc, ref);
+        l = this.graph.resolve(l.doc, ref, l.node);
       }
     }
     for (const node of passed) this.followed.set(node, l);

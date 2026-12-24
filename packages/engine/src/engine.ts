@@ -321,7 +321,7 @@ function walk(
       reportAt: (doc, pointer, node, message, keyOf, fixes, detail) => reporter.rule(rule, severity, doc, pointer, node, message, keyOf, fixes, detail),
       resolve: (doc, node) => {
         const ref = pack.refOf(node);
-        return ref === undefined ? undefined : graph.resolve(doc, ref);
+        return ref === undefined ? undefined : graph.resolve(doc, ref, node);
       },
       resolveName: (name) => pack.resolveName?.(graph, name),
     };
@@ -397,7 +397,7 @@ function walk(
     types.add(type);
 
     const refer = (ref: string, key?: string): Target | undefined => {
-      const target = graph.resolve(doc, ref);
+      const target = graph.resolve(doc, ref, node);
       if (refListeners.length > 0) {
         const v = makeVisit(doc, node, type);
         for (const l of refListeners) l(node, ref, v, target, key);

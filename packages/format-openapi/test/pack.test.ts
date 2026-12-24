@@ -62,6 +62,74 @@ describe("openapi pack: compliance rules", () => {
     assert.deepEqual(apis.map((x) => x.entry), ["a.json"]);
   });
 
+  describe("references that are relative to an $id", () => {
+    type Files = Record<string, object>;
+    const document = (schemas: object, openapi = "3.1.0") => ({ openapi, info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: { $ref: "#/components/schemas/Pet" } } } } } } } }, components: { schemas } });
+    const files = (schemas: object, more: Files = {}, openapi?: string) => new MemoryHost(Object.fromEntries(Object.entries({ "a.json": document(schemas, openapi), ...more }).map(([k, v]) => [`mem:///${k}`, JSON.stringify(v)])));
+    const problems = async (...args: Parameters<typeof files>) =>
+      (await check([{ id: "a", entry: "mem:///a.json" }], { host: files(...args), packs: [openapiPack], root: "mem:///" })).issues.filter((i) => /ref-/.test(i.ruleId)).map((i) => `${i.ruleId.split("/")[1]}: ${i.message}`);
+    const refers = ($id: string | undefined, key: string, ref: string, more: object = {}) => ({ ...($id === undefined ? {} : { $id }), type: "object", properties: { child: { [key]: ref } }, ...more });
+
+    for (const key of ["$ref", "$dynamicRef"]) {
+      it(`${key}: finds the schema with the address, its anchors and what is in it`, async () => {
+        const Tree = { $id: "https://x.example/schemas/tree", $anchor: "top", type: "object", properties: { leaf: { $anchor: "leaf", type: "string" } } };
+        for (const ref of ["tree", "tree#", "tree#top", "tree#leaf", "tree#/properties/leaf", "/schemas/tree", "https://x.example/schemas/tree#leaf"]) {
+          assert.deepEqual(await problems({ Tree, Pet: refers("https://x.example/schemas/pet", key, ref) }), [], ref);
+        }
+        assert.deepEqual(await problems({ Tree, Pet: refers(undefined, key, "https://x.example/schemas/tree#leaf") }), [], "without an $id around it");
+        assert.deepEqual(await problems({ Pet: refers("tree", key, "#/properties/child") }), [], "in the schema itself");
+        assert.deepEqual(await problems({ Tree, Pet: refers("https://x.example/schemas/pet", key, "tree#typo") }), [`ref-resolvable: Cannot resolve ${key} "tree#typo": "#typo" does not exist in "tree"`]);
+        assert.deepEqual(await problems({ Tree, Pet: refers(undefined, key, "https://x.example/schemas/tree#typo") }), [`ref-resolvable: Cannot resolve ${key} "https://x.example/schemas/tree#typo": "#typo" does not exist in "https://x.example/schemas/tree"`]);
+      });
+
+      it(`${key}: reads the file at the address, or the one next to this file`, async () => {
+        const node = { type: "string", $anchor: "n" };
+        assert.deepEqual(await problems({ Pet: refers("schemas/pet.json", key, "node.json#n") }, { "schemas/node.json": node }), [], "at the address");
+        assert.deepEqual(await problems({ Pet: refers("https://x.example/pet.json", key, "node.json#n") }, { "node.json": node }), [], "next to this file");
+        assert.deepEqual(await problems({ Pet: { $ref: "pet.json" } }, { "pet.json": refers("https://x.example/schemas/pet.json", key, "node.json#n"), "node.json": { $id: "https://x.example/schemas/node.json", ...node } }), [], "files with an $id");
+        assert.deepEqual(await problems({ Pet: refers("schemas/pet.json", key, "gone.json") }), [`ref-resolvable: Cannot resolve ${key} "gone.json": file "gone.json" not found`]);
+      });
+
+      it(`${key}: says that one wasn't checked when its address is remote`, async () => {
+        assert.deepEqual(await problems({ Pet: refers("https://x.example/schemas/pet", key, "gone.json#n") }), [`remote-ref-unchecked: ${key} "gone.json#n" was not checked: the $id around it makes it "https://x.example/schemas/gone.json", which is remote`]);
+        assert.deepEqual(await problems({ Pet: refers("a".repeat(3000), key, "gone.json") }), [`remote-ref-unchecked: ${key} "gone.json" was not checked: the $id around it is not a usable address`]);
+      });
+    }
+
+    it("still finds what is in the file: most mean that with #/components", async () => {
+      assert.deepEqual(await problems({ Name: { type: "string" }, Pet: refers("https://x.example/pet", "$ref", "#/components/schemas/Name") }), []);
+      assert.deepEqual(await problems({ Pet: refers("https://x.example/pet", "$ref", "#/components/schemas/Nmae") }), ['ref-resolvable: Cannot resolve $ref "#/components/schemas/Nmae": "#/components/schemas/Nmae" does not exist in this document']);
+    });
+
+    it("takes the closest $id, and only one that is a keyword of a schema", async () => {
+      const inner = { $id: "/deep/inner", properties: { child: { $ref: "node" } } };
+      assert.deepEqual(await problems({ Node: { $id: "https://x.example/deep/node" }, Pet: { $id: "https://x.example/pet", properties: { inner } } }), []);
+      const named = { type: "object", properties: { $id: { type: "string" }, child: { $ref: "#/components/schemas/Pet" } } };
+      assert.deepEqual(await problems({ Pet: named }), [], "a property called $id");
+      assert.deepEqual(await problems({ Pet: { example: { $id: "https://x.example/pet" }, properties: { child: { $ref: "gone.json" } } } }), ['ref-resolvable: Cannot resolve $ref "gone.json": file "gone.json" not found'], "in an example");
+      assert.deepEqual(await problems({ Pet: refers("tree", "$ref", "#/properties/child") }, {}, "3.0.3").then((x) => x.length), 1, "OpenAPI 3.0 has no $id");
+    });
+
+    it("checks examples against the schema that is meant", async () => {
+      const found = async (schemas: object, more: Files = {}) => (await check([{ id: "a", entry: "mem:///a.json" }], { host: files(schemas, more), packs: [openapiPack], root: "mem:///" })).issues.filter((i) => i.ruleId.endsWith("/examples-valid")).map((i) => i.message);
+      const Pet = (child: object) => ({ $id: "https://x.example/pet", type: "object", properties: { child, name: { type: "string" } } });
+      const withExample = async (child: object, value: unknown, more: object = {}, extra: Files = {}) => {
+        const spec = document({ Pet: Pet(child), ...more }) as any;
+        spec.paths["/a"].get.responses[200].content["application/json"].example = { child: value };
+        return (await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": JSON.stringify(spec), ...Object.fromEntries(Object.entries(extra).map(([k, v]) => [`mem:///${k}`, JSON.stringify(v)])) }), packs: [openapiPack], root: "mem:///" })).issues.filter((i) => i.ruleId.endsWith("/examples-valid")).map((i) => i.message);
+      };
+      assert.deepEqual(await found({ Pet: Pet({}) }), []);
+      const Age = { $id: "https://x.example/age", type: "integer" };
+      assert.deepEqual(await withExample({ $ref: "age" }, 3, { Age }), []);
+      assert.equal((await withExample({ $ref: "age" }, "x", { Age })).length, 1);
+      assert.match((await withExample({ $ref: "age" }, "x", { Age }))[0]!, /child: .*integer/);
+      assert.deepEqual(await withExample({ $ref: "#" }, { child: { name: "a" } }), [], "# is the schema with the $id");
+      assert.match((await withExample({ $ref: "#" }, { name: 1 }))[0]!, /child\.name: .*string/);
+      const extra = { "age.json": { $id: "https://x.example/files/age.json", properties: { n: { $ref: "n.json" } } }, "n.json": { type: "integer" } };
+      assert.match((await withExample({ $ref: "age.json" }, { n: "x" }, {}, extra))[0]!, /child\.n: .*integer/, "through a file with an $id");
+    });
+  });
+
   it("a $ref can lead to an $anchor from OpenAPI 3.1", async () => {
     const api = (openapi: string, schemas: object, ref = "#pet") =>
       JSON.stringify({ openapi, info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: { $ref: ref } } } } } } } }, components: { schemas } });
@@ -95,14 +163,14 @@ describe("openapi pack: compliance rules", () => {
       return (await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], root: "mem:///" })).issues.map((i) => i.ruleId).filter((id) => id.includes("ref-"));
     };
     const pointer = (to: string) => info({ Tree: { $id: "tree", type: "object", properties: { a: {} } }, Pet: { type: "object", properties: { child: { $dynamicRef: `tree#/properties/${to}` } } } });
-    assert.deepEqual([await pointer("a"), await pointer("typo")], [[], ["apiward/remote-ref-unchecked"]], "a pointer below an $id");
+    assert.deepEqual([await pointer("a"), await pointer("typo")], [[], ["oas3.1/ref-resolvable"]], "a pointer below an $id");
     const embedded = { B: { $id: "https://x.example/b.json", $dynamicAnchor: "n" }, Pet: { $id: "https://x.example/a", properties: { child: { $dynamicRef: "b.json#n" } } } };
     assert.deepEqual(await info(embedded, { "mem:///b.json": "{}" }), [], "a file with the same name as an $id");
     const below = ($id: string, $dynamicRef: string) => refs(api("3.1.0", { Pet: { $id, type: "object", properties: { child: { $dynamicRef } } } }, "#/components/schemas/Pet"));
     assert.equal(await below("a.json", "gone.json#n"), 1, "the $id says what the file is called anyway");
     assert.equal(await below("tree", "b.json#typo"), 1, "the file was read");
     assert.equal(await below("tree", "b.json#dog"), 0);
-    assert.equal(await refs(api("3.1.0", { Pet: { $id: "pets/tree", type: "object", properties: missing$ } }, "#/components/schemas/Pet")), 0, "relative to an $id: that is said, and is no error");
+    assert.equal(await refs(api("3.1.0", { Pet: { $id: "pets/tree", type: "object", properties: missing$ } }, "#/components/schemas/Pet")), 1, "neither relative to the $id nor to the file");
     const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": api("3.1.0", { Pet: { ...own, properties: missing$ } }, "#/components/schemas/Pet") }), packs: [openapiPack], root: "mem:///" });
     assert.deepEqual(issues.filter((i) => /ref-/.test(i.ruleId)).map((i) => i.ruleId), ["apiward/remote-ref-unchecked"], "it is somewhere else");
     const sample = { get: { responses: { 200: { description: "OK" }, "x-samples": [{ source: { $ref: "list.sh" } }] } } };

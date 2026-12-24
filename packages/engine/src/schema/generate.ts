@@ -19,7 +19,9 @@ export interface SchemaSource {
   /** The plain value of a document. */
   readonly retrieve: (uri: string) => unknown;
   /** What a `$ref` in a document leads to. */
-  readonly resolve: (uri: string, ref: string) => SchemaAt | undefined;
+  readonly resolve: (uri: string, ref: string, pointer?: readonly PointerSegment[]) => SchemaAt | undefined;
+  /** See `CompileOptions`. */
+  readonly refer?: (uri: string, pointer: string, ref: string) => string | undefined;
 }
 
 export interface GenerateOptions {
@@ -100,8 +102,8 @@ export class Schemas {
     const key = `${assertFormats} ${$ref}`;
     let v = this.compiled.get(key);
     if (v === undefined) {
-      const { dialect, retrieve } = this.source;
-      this.compiled.set(key, (v = compileSchema({ $ref }, { dialect, baseUri: "apiward:values", retrieve, assertFormats, anchor: (uri, name) => this.source.resolve(uri, `#${name}`)?.pointer })));
+      const { dialect, retrieve, refer } = this.source;
+      this.compiled.set(key, (v = compileSchema({ $ref }, { dialect, baseUri: "apiward:values", retrieve, ...(refer !== undefined ? { refer } : {}), assertFormats, anchor: (uri, name) => this.source.resolve(uri, `#${name}`)?.pointer })));
     }
     return v;
   }
@@ -157,7 +159,7 @@ export class Schemas {
       seen.add(at.value);
       const ref = at.value["$ref"];
       if (typeof ref === "string") {
-        const to = this.source.resolve(at.uri, ref);
+        const to = this.source.resolve(at.uri, ref, at.pointer);
         if (name === undefined && to !== undefined) [name, named] = [to.pointer.at(-1)?.toString(), to];
         if (to !== undefined) left.push({ at: to, name, named });
         if (this.source.dialect === "oas3.0") continue; // what is next to it doesn't count
@@ -175,7 +177,7 @@ export class Schemas {
         const options = useful.length > 0 ? useful : [0];
         if (options.length > 1) chose?.();
         const chosen = below(part, key, options[variant % options.length] as number);
-        const to = isObj(chosen.value) && typeof chosen.value["$ref"] === "string" ? this.source.resolve(at.uri, chosen.value["$ref"]) : undefined;
+        const to = isObj(chosen.value) && typeof chosen.value["$ref"] === "string" ? this.source.resolve(at.uri, chosen.value["$ref"], chosen.pointer) : undefined;
         const variantName = to?.pointer.at(-1)?.toString();
         if (property !== undefined && variantName !== undefined) tag = [property, nameOf(to, variantName)];
         left.push({ at: chosen });

@@ -154,7 +154,7 @@ export class SchemaDocs {
       const inside: Place[] = [];
       const ref = value["$ref"];
       if (typeof ref === "string") {
-        const target = this.places.resolve(place.uri, ref);
+        const target = this.places.resolve(place.uri, ref, place.pointer);
         if (target === undefined) lost ??= ref;
         else inside.push(target);
       }

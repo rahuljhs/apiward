@@ -1,6 +1,6 @@
 import { at, DiffProblem, encodePointer, get, matchBy, PairGuard, PairMemo, toValue, type ApiGraph, type ArrayNode, type Located, type Node, type ObjectNode } from "@apiward/engine";
 
-import { dynamicRefById, isOpenApiGraph, isUnchecked, splitRef } from "../assemble.ts";
+import { isOpenApiGraph, isUnchecked, splitRef } from "../assemble.ts";
 
 /** `answer`: what receivers of a webhook or callback answer. The API accepts it like a request, but it is a response. */
 export type Dir = "input" | "output" | "answer";
@@ -74,16 +74,14 @@ export function refOf(node: Node | undefined): string | undefined {
 }
 
 /** The `$ref` of `loc` if it leads nowhere, or to a remote file that wasn't loaded. What is behind it can't be compared. */
-export function lostRef(graph: ApiGraph, loc: Located): { loc: Located; detail: string; unread?: boolean } | undefined {
+export function lostRef(graph: ApiGraph, loc: Located): { loc: Located; detail: string } | undefined {
   const ref = refOf(loc.node);
-  const key = ref !== undefined && graph.resolve(loc.doc, ref) === undefined ? "$ref" : dynamicOf(graph, loc)?.targets.length === 0 ? "$dynamicRef" : undefined;
+  const key = ref !== undefined && graph.resolve(loc.doc, ref, loc.node) === undefined ? "$ref" : dynamicOf(graph, loc)?.targets.length === 0 ? "$dynamicRef" : undefined;
   if (key === undefined) return undefined;
   const node = get(loc.node, key) as Node;
   const text = String(toValue(node));
-  const remote = isUnchecked(graph, loc.doc, splitRef(text).uriPart);
-  // It can lead somewhere: only references to files are followed
-  const unread = key === "$dynamicRef" && dynamicRefById(graph, node) !== undefined;
-  return { loc: child(loc, [key], node), unread, detail: `can't be compared: its ${key} "${text}" ${remote ? "is remote and wasn't loaded" : "doesn't lead anywhere"}` };
+  const remote = isUnchecked(graph, loc.doc, splitRef(text).uriPart, node);
+  return { loc: child(loc, [key], node), detail: `can't be compared: its ${key} "${text}" ${remote ? "is remote and wasn't loaded" : "doesn't lead anywhere"}` };
 }
 
 interface Dynamic {
@@ -106,11 +104,11 @@ function dynamicOf(graph: ApiGraph, loc: Located): Dynamic | undefined {
   state.dynamic = true;
   const other = state.other !== undefined && isOpenApiGraph(state.other) ? state.other.dynamicAnchors(name) : undefined;
   const several = anchors.length > 1 || (other !== undefined && other.length > 1);
-  const target = graph.resolve(loc.doc, ref.value);
+  const target = graph.resolve(loc.doc, ref.value, ref);
   // To a pointer or an `$anchor` it is the same as `$ref`
   const dynamic = target === undefined ? splitRef(ref.value).uriPart === "" : toValue(get(target.node, "$dynamicAnchor") ?? target.node) === name;
   if (dynamic && anchors.length > 0) return { key: name, targets: anchors, several };
-  return { key: `${loc.doc.uri} ${ref.value}`, targets: target === undefined ? [] : [target], several };
+  return { key: `${graph.byId(loc.doc, "", ref)?.address ?? loc.doc.uri} ${ref.value}`, targets: target === undefined ? [] : [target], several };
 }
 
 const followed = new WeakMap<ApiGraph, WeakMap<Node, Located>>();
@@ -130,7 +128,7 @@ export function derefPure(graph: ApiGraph, loc: Located): Located {
     }
     const ref = refOf(node);
     if (ref === undefined || node.kind !== "object" || node.entries.some((e) => !ANNOTATION_KEYS.has(e.key))) break;
-    const target = graph.resolve(current.doc, ref);
+    const target = graph.resolve(current.doc, ref, node);
     if (target === undefined) break;
     passed.add(node);
     current = target;
@@ -239,7 +237,7 @@ function layersOf(graph: ApiGraph, start: Located): Located[] {
       const own: Located = orNull?.rest ?? loc;
       out.push(own);
       const ref = refOf(own.node);
-      const target = ref === undefined ? undefined : graph.resolve(own.doc, ref);
+      const target = ref === undefined ? undefined : graph.resolve(own.doc, ref, own.node);
       if (target !== undefined) next.push(target);
       const dynamic = dynamicOf(graph, own);
       if (dynamic?.several === false) next.push(...dynamic.targets);
@@ -400,7 +398,7 @@ function nullParts(graph: ApiGraph, loc: Located): NullParts {
   const own = names.length > 0 ? names.some((t) => t.kind === "scalar" && t.value === "null") : undefined;
   if (own === false) return only(false);
   const ref = refOf(node);
-  const target = ref === undefined ? undefined : graph.resolve(loc.doc, ref);
+  const target = ref === undefined ? undefined : graph.resolve(loc.doc, ref, node);
   const allOf = get(node, "allOf");
   const members = allOf?.kind === "array" ? allOf.items.map((item, i) => child(loc, ["allOf", i], item)) : [];
   if (members.some((m) => saysNullable(m.node) && ["type", "$ref", "allOf", "oneOf", "anyOf"].every((k) => get(m.node, k) === undefined))) return only(true);
@@ -966,8 +964,7 @@ export class SchemaDiffer {
     const av = viewOf(this.after, a);
     if ((bv.lost === undefined) !== (av.lost === undefined)) {
       // Comparing would report everything behind the reference as removed, or as new once it is repaired
-      if (av.lost?.unread === true || bv.lost?.unread === true) result.lost = { before: bv.lost?.loc ?? b, after: av.lost?.loc ?? a };
-      else if (av.lost !== undefined) local.push({ kind: "reference-lost", path: [], detail: av.lost.detail, before: b, after: av.lost.loc });
+      if (av.lost !== undefined) local.push({ kind: "reference-lost", path: [], detail: av.lost.detail, before: b, after: av.lost.loc });
       return;
     }
     if (bv.lost !== undefined && av.lost !== undefined) result.lost = { before: bv.lost.loc, after: av.lost.loc };

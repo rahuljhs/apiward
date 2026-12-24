@@ -221,7 +221,7 @@ class OpenApiDiff {
     const [was, is] = [text(b), text(at) ?? ""];
     // A remote file that is still the same one: `apiward check` says that it isn't read
     const { uriPart } = splitRef(is);
-    if (was === is && isUnchecked(at === a ? this.after : this.before, at.doc, uriPart)) return;
+    if (was === is && isUnchecked(at === a ? this.after : this.before, at.doc, uriPart, at.node)) return;
     if (this.sameFiles()) return;
     const key = `${at.doc.uri} ${is}`;
     if (this.told.has(key)) return;

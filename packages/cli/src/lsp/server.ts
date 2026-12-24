@@ -463,8 +463,8 @@ export class Server {
   private async definition(clientUri: string, position: LspPosition): Promise<unknown> {
     const found = await this.refTarget(clientUri, position);
     if (found === undefined) return null;
-    const { ref, target } = found;
-    const pointer = pointerOf(ref);
+    const { target } = found;
+    const { pointer } = target;
     const key = pointer.length > 0 ? getEntry(at(target.doc.root, pointer.slice(0, -1)), pointer.at(-1) as string)?.keyRange : undefined;
     const range = key ?? { start: target.node.range.start, end: target.node.range.start };
     return { uri: this.clientUri(target.doc.uri), range: rangeOf(positionAt(target.doc, range.start), positionAt(target.doc, range.end)) };
@@ -475,7 +475,7 @@ export class Server {
     const found = doc === undefined ? undefined : refAt(doc.root, offsetAt(doc.text, position));
     if (doc === undefined || found === undefined) return undefined;
     const graph = await openapiPack.assemble(doc.uri, this.host(new Set()));
-    const target = graph.entry === undefined ? undefined : graph.resolve(graph.entry, found.ref);
+    const target = graph.entry === undefined ? undefined : graph.resolve(graph.entry, found.ref, refAt(graph.entry.root, found.node.range.start)?.node);
     return target === undefined ? undefined : { ...found, doc, target };
   }
 

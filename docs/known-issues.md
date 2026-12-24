@@ -9,14 +9,15 @@ the fix probably goes.
 
 ## Open
 
-- **References that are relative to an `$id` aren't followed (OpenAPI 3.1).** Only addresses of files are. For a
-  `$dynamicRef`, `apiward check` says that it wasn't checked and `apiward diff` that it wasn't compared (risky). Found by the
-  review of 0.42.0. Rare. Fix: `dynamicRefById` in `assemble.ts` knows the address; the loader and `resolve` have to use it
+None at the moment.
 
 ## Fixed
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.43.0 | OpenAPI 3.1: references that are relative to an `$id` weren't followed, and `$ref: "#"` below one meant the whole file | Review of 0.42.0 |
+| 0.43.0 | `ctx.resolve` in a TypeScript rule found other files only if another rule had selected something in them | [#108](https://github.com/rahuljhs/apiward/issues/108) |
+| 0.43.0 | A rule whose `match()` or `search()` pattern can't work selected nothing, without saying why | [#109](https://github.com/rahuljhs/apiward/issues/109) |
 | 0.42.0 | OpenAPI: `apiward diff` reported a new `anyOf` of `required` lists as breaking when the schema already required one of them (`label` that becomes `subject` or `label`) | A test with real agents: they weakened a correct schema because of it |
 | 0.42.0 | OpenAPI: `apiward diff` didn't compare the responses of webhooks and callbacks | Adding callbacks |
 | 0.42.0 | OpenAPI: `apiward diff` took `oneOf: [{ type: integer }, { type: number }]` for a list of types, although it refuses integers | A test of 0.41.0 |

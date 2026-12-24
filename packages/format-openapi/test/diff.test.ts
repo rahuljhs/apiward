@@ -951,7 +951,13 @@ describe("openapi diff: anchors and references that can't be followed", () => {
   const items = (key: string, n: Spec) => with$({ type: "array", items: { [key]: "#n" } }, { N: { $dynamicAnchor: "n", ...n } });
   const several = (name: string, type: string) => with$({ type: "array", items: { $dynamicRef: "#n" } }, { [name]: { $dynamicAnchor: "n", type }, [`${name}2`]: { $dynamicAnchor: "n", type } });
   const places = (all: Spec) => with$({ type: "array", items: { $dynamicRef: "#n" } }, Object.fromEntries(Object.entries(all).map(([k, s]) => [k, { ...(s as Spec), $dynamicAnchor: "n" }])));
-  const tree$ = ($dynamicRef: string | undefined, more: Spec | true = {}) => with$({ $ref: "#/components/schemas/T" }, { T: { $id: "https://x.example/tree", $dynamicAnchor: "node", type: "object", properties: { c: more === true ? true : { ...($dynamicRef !== undefined ? { $dynamicRef } : {}), ...more } } } });
+  const tree$ = ($dynamicRef: string | undefined, more: Spec | true = {}, others: Spec = {}) => with$({ $ref: "#/components/schemas/T" }, { ...others, T: { $id: "https://x.example/tree", $dynamicAnchor: "node", type: "object", properties: { c: more === true ? true : { ...($dynamicRef !== undefined ? { $dynamicRef } : {}), ...more } } } });
+  const twoIds = (a: string, b: string) => {
+    const part = (id: string) => ({ $id: `https://x.example/${id}/`, ...object({ x: { $ref: "leaf" } }) });
+    const leaf = (id: string, type: string) => ({ $id: `https://x.example/${id}/leaf`, type });
+    return with$(object({ a: part("1"), b: part("2") }), { A: leaf("1", a), B: leaf("2", b) });
+  };
+  const moved = (id: string) => with$({ $id: `https://x.example/${id}/`, $ref: "leaf" }, { A: { $id: "https://x.example/a/leaf", type: "string" }, B: { $id: "https://x.example/b/leaf", type: "integer" } });
   const far = (name: string) => object({ x: { $ref: `https://x.example/${name}.json` } });
   const tree = (type: string, more: Spec = {}) => with$({ $ref: "#/components/schemas/Tree" }, { ...more, Tree: { $dynamicAnchor: "node", type: "object", properties: { value: { type }, children: { type: "array", items: { $dynamicRef: "#node" } } } } });
   const generic = (type: string) => with$({ $ref: "#/components/schemas/Pets" }, { List: { type: "array", items: { $dynamicRef: "#item" }, $defs: { any: { $dynamicAnchor: "item" } } }, Pets: { $ref: "#/components/schemas/List", $defs: { pet: { $dynamicAnchor: "item", type } } } });
@@ -971,11 +977,17 @@ describe("openapi diff: anchors and references that can't be followed", () => {
     ["a $dynamicRef instead of the $ref", items("$ref", { type: ["string", "null"] }), items("$dynamicRef", { type: ["string", "null"] }), []],
     ["a $dynamicRef to an $anchor", with$({ $dynamicRef: "#n" }, { N: { $anchor: "n", type: "string" } }), with$({ $dynamicRef: "#n" }, { N: { $anchor: "n", type: "integer" } }), ["breaking type-changed POST /p response 200 application/json"]],
     ["a $dynamicRef to a pointer", with$({ $dynamicRef: "#/components/schemas/N" }, { N: string }), with$({ $dynamicRef: "#/components/schemas/N" }, { N: integer }), ["breaking type-changed POST /p response 200 application/json"]],
-    ["a $dynamicRef that is relative to an $id", tree$("#node"), tree$("tree#node"), ["risky reference-unresolved tree#node"]],
-    ["one that was relative to an $id, and is anything now", tree$("tree#node"), tree$(undefined, true), ["risky reference-unresolved tree#node"]],
-    ["one that is relative to an $id, instead of a schema with an odd key", tree$(undefined, { type: "object", toString: 1 }), tree$("tree#node"), ["risky reference-unresolved tree#node"]],
-    ["a $dynamicRef that was relative to an $id", tree$("tree#node"), tree$("#node"), ["risky reference-unresolved tree#node"]],
-    ["one that is relative to an $id, or null", tree$("#node", { anyOf: [{ type: "object" }, { type: "null" }] }), tree$("tree#node", { anyOf: [{ type: "object" }, { type: "null" }] }), ["risky reference-unresolved tree#node"]],
+    ["a $dynamicRef that is relative to an $id", tree$("#node"), tree$("tree#node"), []],
+    ["the other way round", tree$("tree#node"), tree$("#node"), []],
+    ["a $ref that is relative to an $id", tree$("#node"), tree$(undefined, { $ref: "tree" }), []],
+    ["# is the schema with the $id", tree$(undefined, { $ref: "#" }), tree$(undefined, { $ref: "#/components/schemas/T" }), []],
+    ["a change behind one that is relative to an $id", tree$(undefined, { $ref: "leaf" }, { L: { $id: "https://x.example/leaf", type: "string" } }), tree$(undefined, { $ref: "leaf" }, { L: { $id: "https://x.example/leaf", type: "integer" } }), ["breaking type-changed response schema L"]],
+    ["the same text below two $ids", twoIds("string", "string"), twoIds("string", "integer"), ["breaking type-changed response schema B"]],
+    ["another $id, and with it another schema", moved("a"), moved("b"), ["breaking type-changed POST /p response 200 application/json"]],
+    ["one that leads nowhere now", tree$("tree#node"), tree$("tree#typo"), ["breaking reference-lost POST /p response 200 application/json c"]],
+    ["one that is remote in both", tree$("gone#a"), tree$("gone#b"), ["risky reference-unresolved gone#b"]],
+    ["one that is still the same remote one", tree$("gone#a"), tree$("gone#a"), []],
+    ["one that is relative to an $id, or null", tree$("#node", { anyOf: [{ type: "object" }, { type: "null" }] }), tree$("tree#node", { anyOf: [{ type: "object" }, { type: "null" }] }), []],
     ["a $dynamicRef that is lost", with$({ $dynamicRef: "#n" }, { N: { $anchor: "n", type: "string" } }), with$({ $dynamicRef: "#n" }, {}), ["breaking reference-lost POST /p response 200 application/json"]],
     ["a $dynamicRef that is broken in both", with$({ $dynamicRef: "#n" }, {}), with$({ $dynamicRef: "#n" }, { New: string }), ["risky reference-unresolved #n"]],
     ["remote files in variants that changed places", with$({ oneOf: [far("a"), far("b")] }, {}), with$({ oneOf: [far("b"), far("a")] }, {}), []],

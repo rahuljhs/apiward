@@ -225,6 +225,37 @@ describe("text made to be slow", () => {
     }
   });
 
+  it("thousands of references that are relative to an $id", async () => {
+    const each = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));
+    const props = (n: number, make: (i: number) => object) => Object.fromEntries(each(n, (i) => [`p${i}`, make(i)]));
+    const long = `https://x.example/${"a/".repeat(900)}`;
+    const shapes: Record<string, (type: string) => object> = {
+      "below a long one": (type) => ({ S: { $id: long, properties: props(20_000, () => ({ $ref: "t" })) }, T: { $id: `${long}t`, type } }),
+      "each with its own": (type) => props(5000, (i) => ({ $id: `https://x.example/${i}`, type: "object", properties: { next: { $ref: String((i + 1) % 5000) }, self: { $ref: "#" }, v: { type } } })),
+      "to one that is deep": (type) => ({ S: each(400, () => 0).reduce<object>((x, _, i) => ({ $id: `https://x.example/${i}`, type: "object", properties: { x } }), { $id: "https://x.example/deep", type }), T: { $id: "https://x.example/t", properties: props(10_000, () => ({ $ref: "deep" })) } }),
+      "to files that don't exist": () => ({ S: { $id: "x/", properties: props(5000, (i) => ({ $ref: `gone${i}.json` })) } }),
+    };
+    for (const [what, make] of Object.entries(shapes)) {
+      const names = Object.keys(make("string")).slice(0, 50);
+      const text = (type: string) => JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: Object.fromEntries(names.map((n) => [`/${n}`, { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: { $ref: `#/components/schemas/${n}` }, example: {} } } } } } }])), components: { schemas: make(type) } });
+      const host = new MemoryHost({ "mem:///a.json": text("string"), "mem:///b.json": text("integer") });
+      const start = performance.now();
+      const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], root: "mem:///" });
+      const checked = performance.now();
+      assert.ok(!issues.some((i) => i.ruleId === "apiward/rule-crashed"), what);
+      const [before, after] = [await openapiPack.assemble("mem:///a.json", host), await openapiPack.assemble("mem:///b.json", host)];
+      diffApis(before, after, openapiPack);
+      const compared = performance.now();
+      const mock = openapiPack.mock!(before, "3.1.0", { seed: 1, invalidStatus: 422 });
+      const found = mock.find("GET", `/${names[0]}`);
+      assert.ok(found !== undefined && "answer" in found);
+      found.answer({ path: `/${names[0]}`, query: "", headers: {}, body: "" });
+      const answered = performance.now();
+      if (process.env["SHOW"]) console.log("$id", what, Math.round(checked - start), Math.round(compared - checked), Math.round(answered - compared));
+      assert.ok(answered - start < 10_000, `${what}: ${(answered - start).toFixed(0)} ms`);
+    }
+  });
+
   it("schemas that are deep below thousands of $ids", async () => {
     const each = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));
     const shapes: Record<string, object> = {

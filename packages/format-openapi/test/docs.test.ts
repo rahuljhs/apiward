@@ -151,3 +151,9 @@ describe("documentation of an API", () => {
     assert.match((await shown(deep))?.type ?? "", /^array of array/);
   });
 });
+
+it("shows what a reference relative to an $id leads to", async () => {
+  const Pet = { $id: "https://x.example/schemas/pet", type: "object", properties: { size: { $ref: "size" } } };
+  const schema = await shown({ $ref: "#/components/schemas/Pet" }, { Pet, Size: { $id: "https://x.example/schemas/size", type: "integer", description: "In centimetres" } });
+  assert.match(JSON.stringify(schema), /In centimetres/);
+});

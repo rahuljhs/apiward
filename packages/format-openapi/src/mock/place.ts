@@ -1,5 +1,5 @@
-import { encodePointer, Schemas, toValue, type ApiGraph, type Document, type PointerSegment, type SchemaAt } from "@apiward/engine";
-import { isOpenApiGraph } from "../assemble.ts";
+import { at, encodePointer, Schemas, toValue, type ApiGraph, type Document, type PointerSegment, type SchemaAt } from "@apiward/engine";
+import { isOpenApiGraph, referById, splitRef } from "../assemble.ts";
 import { asThree, NAMED } from "../rules/util.ts";
 import type { Family } from "../types.ts";
 
@@ -27,7 +27,13 @@ export class Places {
     };
     const uri = graph.entry?.uri ?? "";
     this.root = { uri, pointer: [], value: retrieve(uri) };
-    this.schemas = new Schemas({ dialect: family === "2.0" || family === "3.0" ? "oas3.0" : "2020-12", retrieve, resolve: (from, ref) => this.resolve(from, ref) });
+    const refer = referById(graph);
+    this.schemas = new Schemas({ dialect: family === "2.0" || family === "3.0" ? "oas3.0" : "2020-12", retrieve, resolve: (from, ref, pointer) => this.resolve(from, ref, pointer), ...(refer !== undefined ? { refer } : {}) });
+  }
+
+  /** Only then it matters where a reference is. */
+  private get withIds(): boolean {
+    return isOpenApiGraph(this.graph) && this.graph.ids;
   }
 
   private document(uri: string): Document | undefined {
@@ -39,11 +45,14 @@ export class Places {
     return this.values.get(doc.uri);
   }
 
-  resolve(from: string, ref: string): Place | undefined {
-    const key = `${from} ${ref}`;
-    if (this.targets.has(key)) return this.targets.get(key);
+  /** `pointer` is the place of the object with the `$ref`: there can be an `$id` around it. */
+  resolve(from: string, ref: string, pointer?: readonly PointerSegment[]): Place | undefined {
     const doc = this.document(from);
-    const target = doc === undefined ? undefined : this.graph.resolve(doc, ref);
+    const node = doc === undefined || pointer === undefined || !this.withIds ? undefined : at(doc.root, pointer);
+    const id = doc !== undefined && node !== undefined && isOpenApiGraph(this.graph) ? this.graph.byId(doc, splitRef(ref).uriPart, node)?.address : undefined;
+    const key = `${from} ${ref} ${id ?? ""}`;
+    if (this.targets.has(key)) return this.targets.get(key);
+    const target = doc === undefined ? undefined : this.graph.resolve(doc, ref, node);
     let place: Place | undefined = target === undefined ? undefined : { uri: target.doc.uri, pointer: [], value: this.valueOf(target.doc) };
     for (const key of target?.pointer ?? []) place = place && step(place, key);
     this.targets.set(key, place);
@@ -57,7 +66,7 @@ export class Places {
     for (let hops = 0; place !== undefined && hops < 32; hops++) {
       const ref = isObj(place.value) ? place.value["$ref"] : undefined;
       if (typeof ref !== "string") return place;
-      place = this.resolve(place.uri, ref);
+      place = this.resolve(place.uri, ref, place.pointer);
     }
     return undefined;
   }
@@ -66,17 +75,24 @@ export class Places {
   lost(): { readonly uri: string; readonly message: string }[] {
     const out = new Map<string, { uri: string; message: string }>();
     const data = new Set(["example", "default", "enum", "const", "value", "dataValue"]);
-    const left = [...this.graph.documents.values()].map((doc) => ({ uri: doc.uri, value: this.valueOf(doc), named: false }));
+    /** `up` is the way back, so that deep documents don't need a pointer for each value. */
+    interface Step { readonly uri: string; readonly value: unknown; readonly named: boolean; readonly key?: PointerSegment; readonly up?: Step }
+    const pointerOf = (step: Step) => {
+      const path: PointerSegment[] = [];
+      for (let s: Step | undefined = step; s?.key !== undefined; s = s.up) path.push(s.key);
+      return path.reverse();
+    };
+    const left: Step[] = [...this.graph.documents.values()].map((doc) => ({ uri: doc.uri, value: this.valueOf(doc), named: false }));
     for (let next = left.pop(); next !== undefined; next = left.pop()) {
       const { uri, value, named } = next;
-      if (Array.isArray(value)) for (const v of value) left.push({ uri, value: v, named: false });
+      if (Array.isArray(value)) value.forEach((v, key) => left.push({ uri, value: v, named: false, key, up: next as Step }));
       if (!isObj(value)) continue;
       const ref = named ? undefined : value["$ref"];
-      if (typeof ref === "string" && this.resolve(uri, ref) === undefined) out.set(`${uri} ${ref}`, { uri, message: `"$ref": ${JSON.stringify(ref)} leads nowhere, so the mock doesn't have what it stands for` });
+      if (typeof ref === "string" && this.resolve(uri, ref, this.withIds ? pointerOf(next) : undefined) === undefined) out.set(`${uri} ${ref}`, { uri, message: `"$ref": ${JSON.stringify(ref)} leads nowhere, so the mock doesn't have what it stands for` });
       for (const [key, v] of Object.entries(value)) {
         if (typeof v !== "object" || v === null) continue;
         if (!named && (data.has(key) || key.startsWith("x-") || (key === "examples" && (this.family === "2.0" || Array.isArray(v))))) continue;
-        left.push({ uri, value: v, named: !named && NAMED.has(key) });
+        left.push({ uri, value: v, named: !named && NAMED.has(key), key, up: next });
       }
     }
     return [...out.values()].reverse();

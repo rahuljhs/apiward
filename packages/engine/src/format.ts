@@ -48,8 +48,9 @@ export interface ApiGraph {
   readonly roots?: readonly Document[];
   /** Other files that are deployed with the API, such as Kong's plugins. Only optional packs look at them. */
   readonly companions?: readonly Document[];
-  /** Resolve a reference string found in `from`. Undefined if it can't be resolved. */
-  resolve(from: Document, ref: string): Target | undefined;
+  /** Resolve a reference string found in `from`. Undefined if it can't be resolved. `node` is the reference, or the
+   * object that has it: where it is can change what it means (below an `$id`). */
+  resolve(from: Document, ref: string, node?: Node): Target | undefined;
 }
 
 /**
