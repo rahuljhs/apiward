@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { check, MemoryHost } from "@apiward/engine";
 import { openapiPack } from "../src/index.ts";
+import { unportable } from "../src/rules/patterns.ts";
 
 const BAD = "^([0-9]+$";
 /** What rules say about an API, as "rule pointer: message". */
@@ -50,5 +51,49 @@ describe("patterns that aren't regular expressions", () => {
   it("aren't a problem when they are fine, or are no patterns", async () => {
     const fine = { type: "object", properties: { pattern: { type: "string" }, code: { type: "string", pattern: "^\\Z\\-[a-z]{2}$" } }, example: { pattern: "(" }, "x-more": { pattern: "(" } };
     assert.deepEqual(await found(three("3.1.0", fine), all), []);
+  });
+});
+
+describe("patterns that not every language has", () => {
+  it("are recognised", () => {
+    for (const [pattern, what] of [
+      ["^(?!0+$)[0-9]{1,5}$", "a lookahead"], ["a(?=b)", "a lookahead"], ["(?<=a)b", "a lookbehind"], ["(?<!a)b", "a lookbehind"], ["(a)\\1", "a back reference"], ["(?<n>a)\\k<n>", "a back reference"], ["[(](?=a)", "a lookahead"], ["\\\\(?!a)", "a lookahead"],
+      ["^[a-z]+$", undefined], ["(?:a|b)", undefined], ["(?<name>a)", undefined], ["[(?=]", undefined], ["\\(?=a", undefined], ["[\\]\\1(?!]", undefined], ["\\\\1", undefined], ["\\d{1,2}\\0", undefined], ["(", undefined], ["\\", undefined], ["(?", undefined],
+    ] as const) assert.equal(unportable(pattern), what, pattern);
+  });
+
+  it("are a recommendation, once for each", async () => {
+    const only = /pattern/;
+    const api = three("3.1.0", { type: "object", properties: { a: { type: "string", pattern: "^(?!0+$)[0-9]+$" }, b: { type: "string", pattern: "(?!a" } } });
+    assert.deepEqual(await found(api, only, { recommended: true }), [
+      "apiward/pattern-portable /components/schemas/New/properties/a/pattern: pattern uses a lookahead, which not every language has",
+      "oas3.1/pattern-valid /components/schemas/New/properties/b/pattern: pattern isn't a valid regular expression: Unterminated group",
+    ]);
+    assert.deepEqual((await found(api, only)).length, 1);
+  });
+
+  it("are read in linear time", () => {
+    const start = performance.now();
+    for (const part of ["(", "[", "\\", "(?", "(?<", "\\k", "[]"]) unportable(part.repeat(500_000));
+    assert.ok(performance.now() - start < 1000);
+  });
+});
+
+describe("apiward:agents", () => {
+  const op = (operationId?: string) => ({ ...(operationId !== undefined ? { operationId } : {}), responses: { 200: { description: "OK" } } });
+  const names = async (more: object, optional = ["agents"]) => (await found({ ...three("3.1.0", {}), ...more }, /^agents\//, { optional })).map((i) => i.replace("agents/operation-id-is-tool-name ", ""));
+
+  it("finds operationIds that can't be the name of a tool, if it is asked to", async () => {
+    const paths = { "/a": { get: op("things.add one/now"), post: op("add_Thing-2"), put: op("a".repeat(64)), patch: op("a".repeat(65)), delete: op() } };
+    assert.deepEqual(await names({ paths }), [
+      "/paths/~1a/get/operationId: operationId \"things.add one/now\" can't be the name of a tool: it has other characters than letters, digits, '_' and '-'",
+      `/paths/~1a/patch/operationId: operationId "${"a".repeat(65)}" can't be the name of a tool: it has 65 characters, and 64 is a common limit`,
+    ]);
+    assert.deepEqual(await names({ paths }, []), []);
+  });
+
+  it("leaves out what the API calls itself", async () => {
+    const callbacks = { done: { "{$request.body#/url}": { post: op("a.b") } } };
+    assert.deepEqual(await names({ webhooks: { new: { post: op("c.d") } }, paths: { "/a": { get: { ...op("fine"), callbacks } } } }), []);
   });
 });

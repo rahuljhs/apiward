@@ -123,7 +123,7 @@ Locked rules check the specification itself: they can be waived one issue at a t
 | [`oas3.2/server-variables-valid`](https://spec.openapis.org/oas/v3.2.1#server-variable-object) | error (locked) | compliance | Clients build the server URL by substituting variables; an undefined variable or a default outside the allowed values gives them a URL that doesn't work. | Declare every {variable} of the URL under `variables` with a `default`. If it has an `enum`, the default must be one of its values. |
 | [`oas3.2/tag-parent-valid`](https://spec.openapis.org/oas/v3.2.1#tag-parent) | error (locked) | compliance | Docs build their menu from tag parents; a parent that doesn't exist, or a circle of parents, leaves tags without a place in it. | Correct the `parent` to a tag that is in the list, or add that tag. Break a circle by removing one `parent`. |
 
-## `apiward:recommended` for OpenAPI (24 rules)
+## `apiward:recommended` for OpenAPI (25 rules)
 
 | Rule | Severity | Category | Why it matters | How to fix |
 |---|---|---|---|---|
@@ -141,6 +141,7 @@ Locked rules check the specification itself: they can be waived one issue at a t
 | [`apiward/parameter-description`](https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardparameter-description) | info | docs | A parameter name alone rarely says what values are accepted or what they change; the description is what client developers read. | Add a `description` that says what it changes, which values it accepts and what happens without it. |
 | [`apiward/path-duplicate`](https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardpath-duplicate) | warn | design | Paths that differ only in a trailing slash (or also in parameter names) match the same requests, so servers and clients can't tell which one applies. Paths that differ only in parameter names are reported by the compliance rule path-templates-unique. | Keep one path, and move the operations of the other into it. |
 | [`apiward/path-trailing-slash`](https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardpath-trailing-slash) | warn | naming | Many servers and gateways treat /orders and /orders/ as different routes; a trailing slash usually causes 404s or redirects for clients. | Remove the slash at the end. If clients already use it, let the server accept both. |
+| [`apiward/pattern-portable`](https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardpattern-portable) | warn | design | Go and Rust have no lookaheads, lookbehinds or back references in regular expressions, so servers, generated clients and tools of AI agents in these languages refuse such a pattern, sometimes with the whole API. JSON Schema advises against them too. | Write it without. What must not match can go into `not: { pattern: … }`, and several conditions into a list of patterns under `allOf`. Or describe the condition in the `description`, and let the server check it. |
 | [`apiward/property-description`](https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardproperty-description) | off | docs | Property descriptions are the field-level documentation in docs and SDK comments; without them readers guess meaning and units from the name. | Add a `description` with the meaning, and the unit or format where there is one, such as "Price in cents". |
 | [`apiward/request-body-content`](https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardrequest-body-content) | warn | design | A request body with no media types tells clients nothing about what to send. | Add the media type that it accepts with its schema, such as `application/json`. Remove `requestBody` if the operation takes none. |
 | [`apiward/schema-example`](https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardschema-example) | info | docs | An example shows the shape of real data at a glance, and mocks and docs use it instead of generating placeholder values. | Add an `example` with realistic values, or `examples` in OpenAPI 3.1 and later. |
@@ -177,6 +178,14 @@ For APIs that go to Kong, with `extends: [apiward:kong]`. See [Kong](kong.md).
 | [`kong/settings`](https://github.com/rahuljhs/apiward/blob/main/docs/kong.md#kongsettings) | error | design | Kong refuses the whole configuration when a plugin, or the defaults of a service, route or upstream, has a field that it doesn't know. | Correct the field. A plugin's own settings go inside `config`. What is in `config` is checked by `deck gateway validate`, which asks your Kong. |
 | [`kong/strip-path`](https://github.com/rahuljhs/apiward/blob/main/docs/kong.md#kongstrip-path) | warn | design | decK's routes have the whole path, so with `strip_path` Kong removes all of it: every request arrives at the base path of the server. | Remove `strip_path`. If the backend has another base path, put that in the URL of `servers`. |
 | [`kong/tags`](https://github.com/rahuljhs/apiward/blob/main/docs/kong.md#kongtags) | error | design | The tags say which parts of Kong belong to this API: `deck gateway sync --select-tag` goes by them. decK skips a single text without a message, and Kong refuses a tag with a comma or a slash. | Write a list of texts, such as `x-kong-tags: [orders]`. |
+
+## `apiward:agents` (1 rule)
+
+For APIs whose operations become the tools of AI agents, with `extends: [apiward:agents]`. See [APIs that AI agents use](agents.md).
+
+| Rule | Severity | Category | Why it matters | How to fix |
+|---|---|---|---|---|
+| [`agents/operation-id-is-tool-name`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentsoperation-id-is-tool-name) | error | naming | Tools for AI agents take the operationId as the name of the tool. Most allow 1 to 64 letters, digits, '_' and '-', and refuse a tool with another name, or all tools of the API. | Use only letters, digits, '_' and '-', at most 64 of them, such as `addThing`. If generated clients already use the old name, their method is renamed too. |
 
 ## GraphQL compliance (13 rules)
 

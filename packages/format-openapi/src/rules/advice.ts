@@ -52,6 +52,7 @@ export const HOW_TO_FIX: Readonly<Record<string, string>> = {
   "info-license": "Add a `license` to `info` with its `name`, such as Apache-2.0. For an internal API, turn this rule off.",
   "parameter-description": "Add a `description` that says what it changes, which values it accepts and what happens without it.",
   "property-description": "Add a `description` with the meaning, and the unit or format where there is one, such as \"Price in cents\".",
+  "pattern-portable": "Write it without. What must not match can go into `not: { pattern: … }`, and several conditions into a list of patterns under `allOf`. Or describe the condition in the `description`, and let the server check it.",
   "schema-example": "Add an `example` with realistic values, or `examples` in OpenAPI 3.1 and later.",
   "success-response": "Add the response that the operation gives when it works, such as \"200\", or \"204\" when it has no body.",
   "error-responses": "Add the errors that clients can cause, such as \"400\" for input that isn't valid, \"401\" without access and \"404\" for something that doesn't exist. Share one response in `components/responses`.",

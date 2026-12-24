@@ -37,3 +37,21 @@ export function patternValid(family: Family): Rule {
     }),
   };
 }
+
+/** What a pattern has that engines without backtracking lack, such as RE2 (Go) and Rust's `regex`. */
+export function unportable(pattern: string): string | undefined {
+  let inClass = false;
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === "\\") {
+      const next = pattern[++i] ?? "";
+      if (!inClass && (/[1-9]/.test(next) || (next === "k" && pattern[i + 1] === "<"))) return "a back reference";
+    } else if (inClass) inClass = c !== "]";
+    else if (c === "[") inClass = true;
+    else if (c === "(" && pattern[i + 1] === "?") {
+      if (/[=!]/.test(pattern[i + 2] ?? "")) return "a lookahead";
+      if (pattern[i + 2] === "<" && /[=!]/.test(pattern[i + 3] ?? "")) return "a lookbehind";
+    }
+  }
+  return undefined;
+}

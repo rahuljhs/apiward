@@ -23,6 +23,7 @@ The same rules run on OpenAPI 3.0, 3.1 and 3.2. Swagger 2.0 has them too, except
 | [`apiward/media-type-schema`](#apiwardmedia-type-schema) | warn | design | Structured media type without `schema` |
 | [`apiward/unused-components`](#apiwardunused-components) | warn | design | Component no operation reaches |
 | [`apiward/likely-typo`](#apiwardlikely-typo) | warn | design | Word that is allowed, but one slip away from one with a meaning |
+| [`apiward/pattern-portable`](#apiwardpattern-portable) | warn | design | Pattern with a lookahead, a lookbehind or a back reference |
 | [`apiward/path-trailing-slash`](#apiwardpath-trailing-slash) | warn | naming | Path ending in `/` |
 | [`apiward/path-duplicate`](#apiwardpath-duplicate) | warn | design | Paths that match the same requests |
 | [`apiward/servers-defined`](#apiwardservers-defined) | warn | design | No top-level `servers` |
@@ -98,6 +99,18 @@ Reports components (`schemas`, `responses`, `parameters`, `examples`, `requestBo
 ## `apiward/likely-typo`
 
 OpenAPI allows any word in some places, so a misspelled one is valid and does nothing: `propreties` in a 3.1 schema, `with_upload` in `required` when the property is `with_uploads`, `format: datetime`, or `scheme: baerer`. This rule reports such a word only when it is a clear typo of exactly one known word.
+
+## `apiward/pattern-portable`
+
+`pattern` is a JavaScript regular expression, but many tools that read it are written in other languages. RE2 (Go) and Rust's `regex` have no lookaheads (`(?=…)`, `(?!…)`), lookbehinds (`(?<=…)`, `(?<!…)`) or back references (`\1`), and refuse the pattern, or everything that uses it.
+
+Most can be written in another way. This is `^(?!0+$)[0-9]{1,5}$`, a number of up to 5 digits that isn't 0, without the lookahead:
+
+```yaml
+type: string
+pattern: '^[0-9]{1,5}$'
+not: { pattern: '^0+$' }
+```
 
 ## `apiward/path-trailing-slash`
 
