@@ -96,6 +96,12 @@ describe("agents/error-has-code", () => {
     const shared = { openapi: undefined, swagger: "2.0", paths: Object.fromEntries([["/a", "text/plain"], ["/b", "application/json"]].map(([p, type]) => [p, { get: { produces: [type], responses: { 404: E } } }])), responses: { E: { description: "", schema: props({ message: {} }) } } };
     assert.equal((await found(RULE, shared)).length, 1);
   });
+  it("reports a schema that several errors share once, at the schema", async () => {
+    const Err = props({ message: {} });
+    const { get } = error({ $ref: "#/components/schemas/Err" }).paths["/a"];
+    const wrapped = { get: { responses: { 500: { description: "", ...json({ $ref: "#/components/schemas/Same" }) } } } };
+    assert.deepEqual(await found(RULE, { paths: { "/a": { get }, "/b": { get }, "/c": wrapped }, components: { schemas: { Err, Same: { $ref: "#/components/schemas/Err" } } } }), ["info /components/schemas/Err: This error has no machine-readable `code` or `type` that says what went wrong"]);
+  });
   it("says nothing about other answers, errors without JSON, and what it can't read", async () => {
     assert.deepEqual(await found(RULE, error(props({ message: {} }), "200")), []);
     assert.deepEqual(await found(RULE, error({ type: "string" }, "404", "text/html")), []);

@@ -304,7 +304,11 @@ const errorHasCode = rule(
     const isNew = unseen();
     for (const o of api.operations) for (const r of responses(api, o, /^(?:[45]..|default)$/i)) {
       const bad = firstBad(schemas(o, r));
-      if (bad !== undefined && isNew(bad)) report(api, bad, "This error has no machine-readable `code` or `type` that says what went wrong");
+      if (bad === undefined) continue;
+      // As for request bodies, the schema itself is the place to change
+      const end = follow(api.ctx, bad);
+      const schema = isLost(end) ? bad : end;
+      if (isNew(schema)) report(api, schema, "This error has no machine-readable `code` or `type` that says what went wrong");
     }
   },
 );
