@@ -43,6 +43,8 @@ export interface RuleCompileResult {
   /** Severity-only entries (`id: warn`, `id: { severity: … }`): same shape as `severityOverrides` in project/config.ts. */
   readonly overrides: Map<string, SeveritySetting>;
   readonly errors: RuleDefinitionError[];
+  /** Rules that work, but probably don't do what was meant. */
+  readonly warnings: RuleDefinitionError[];
 }
 
 /** What a rule function looks at: one selected (and possibly missing) value. */

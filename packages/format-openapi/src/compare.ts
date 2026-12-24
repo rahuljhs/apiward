@@ -143,8 +143,8 @@ function withoutPrefix(graph: ApiGraph, prefix: string, only: boolean): Stripped
       ...graph,
       entry,
       documents,
-      resolve(from, ref) {
-        const target = graph.resolve(from === entry ? doc : from, ref);
+      resolve(from, ref, node) {
+        const target = graph.resolve(from === entry ? doc : from, ref, node);
         return target?.doc === doc ? { ...target, doc: entry } : target;
       },
     },

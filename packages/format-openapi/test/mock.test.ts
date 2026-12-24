@@ -457,3 +457,29 @@ it("mock: a schema behind an $anchor under components", async () => {
   const { status, json, issues } = call("GET", "/a");
   assert.deepEqual([status, typeof json[0].a, issues ?? []], [200, "number", []]);
 });
+
+it("follows references that are relative to an $id", async () => {
+  const Pet = { $id: "https://x.example/schemas/pet", type: "object", required: ["age", "parent"], properties: { age: { $ref: "age" }, parent: { $ref: "#/$defs/parent" } }, $defs: { parent: { type: "object", required: ["name"], properties: { name: { const: "Ada" } } } } };
+  // The same text means another schema below another $id
+  const Car = { $id: "https://x.example/cars/car", type: "object", required: ["age"], properties: { age: { $ref: "age" } } };
+  const schemas = { Pet, Car, Age: { $id: "https://x.example/schemas/age", const: 7 }, CarAge: { $id: "https://x.example/cars/age", const: "new" } };
+  const to = (name: string) => answering({ "application/json": { schema: { $ref: `#/components/schemas/${name}` } } });
+  const { mock, call } = await mockOf(api({ "/pet": { get: to("Pet"), post: { requestBody: { content: { "application/json": { schema: { $ref: "#/components/schemas/Pet" } } } }, ...OK } }, "/car": { get: to("Car") } }, { components: { schemas } }));
+  assert.deepEqual(mock.problems, []);
+  assert.deepEqual(call("GET", "/pet").json, { age: 7, parent: { name: "Ada" } });
+  assert.deepEqual(call("GET", "/car").json, { age: "new" });
+  const post = (body: object) => call("POST", "/pet", { "content-type": "application/json" }, JSON.stringify(body)).status;
+  assert.deepEqual([post({ age: 7, parent: { name: "Ada" } }), post({ age: 8, parent: { name: "Ada" } })], [200, 422]);
+});
+
+it("doesn't mix up schemas that have the same $id", async () => {
+  const part = (value: unknown) => ({ $id: "https://x.example/pet", type: "object", required: ["size"], properties: { size: { $ref: "#/$defs/size" } }, $defs: { size: { const: value } } });
+  const to = (name: string) => answering({ "application/json": { schema: { $ref: `#/components/schemas/${name}` } } });
+  const { call } = await mockOf(api({ "/a": { get: to("A") }, "/b": { get: to("B") } }, { components: { schemas: { A: part(1), B: part("b") } } }));
+  assert.deepEqual([call("GET", "/a").json, call("GET", "/b").json], [{ size: 1 }, { size: "b" }]);
+});
+
+it("says that a reference below an $id leads nowhere", async () => {
+  const { mock } = await mockOf(api({ "/a": { get: OK } }, { components: { schemas: { A: { $id: "https://x.example/a", properties: { b: { $ref: "gone" } } } } } }));
+  assert.deepEqual(mock.problems.map((p) => p.message), ['"$ref": "gone" leads nowhere, so the mock doesn\'t have what it stands for']);
+});

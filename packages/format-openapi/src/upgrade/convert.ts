@@ -129,7 +129,7 @@ export class Conversion {
       if (passed.has(at) || doc === undefined) at = undefined;
       else {
         passed.add(at);
-        const t = this.graph.resolve(doc, ref.value);
+        const t = this.graph.resolve(doc, ref.value, ref);
         at = t?.node;
         doc = t?.doc;
       }
@@ -155,8 +155,9 @@ export class Conversion {
     if (from === undefined) return value;
     const { uriPart, fragment } = splitRef(value.value);
     const pointer = fragmentToPointer(fragment);
-    const target = this.graph.resolve(from, value.value);
+    const target = this.graph.resolve(from, value.value, value);
     if (pointer === undefined || target === undefined || !this.isOwn(target.doc)) return value;
+    if (pointer.length !== target.pointer.length) return value; // it starts at an `$id`, which moves with it
     const path = this.relocate(target.doc, target.pointer);
     if (path.length === target.pointer.length && path.every((s, i) => s === target.pointer[i])) return value;
     return made(`${uriPart}#${path.map((s) => `/${encodeURIComponent(String(s).replaceAll("~", "~0").replaceAll("/", "~1")).replace(/%(24|2B|40|7B|7D|3A|2C)/g, (m) => (m === "%7B" || m === "%7D" ? m : decodeURIComponent(m)))}`).join("")}`);
@@ -179,9 +180,9 @@ export class Conversion {
       const ref = get(node, "$ref");
       if (isString(ref)) {
         this.refs.set(ref, doc);
-        const target = this.graph.resolve(doc, ref.value);
+        const target = this.graph.resolve(doc, ref.value, ref);
         if (target !== undefined) next.push([target.doc, target.node, type, target.pointer]);
-        else if (isUnchecked(this.graph, doc, splitRef(ref.value).uriPart)) this.remote.push(node);
+        else if (isUnchecked(this.graph, doc, splitRef(ref.value).uriPart, ref)) this.remote.push(node);
         // What is beside it is visited as well: in a later version it counts
       }
       if (def !== undefined && node.kind === "array") {

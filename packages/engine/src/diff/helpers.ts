@@ -64,7 +64,7 @@ export function deref(
   for (let hops = 0; hops < 64; hops++) {
     const ref = refOf(current.node);
     if (ref === undefined) return current;
-    const target = graph.resolve(current.doc, ref);
+    const target = graph.resolve(current.doc, ref, current.node);
     if (target === undefined) return current;
     current = target;
   }

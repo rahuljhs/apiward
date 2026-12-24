@@ -1,6 +1,6 @@
 import { HOW_TO_FIX } from "./advice.ts";
 import { at, closest, encodePointer, decodePointer, get, isObject, type Document, type Fix, type PointerSegment, type Rule } from "@apiward/engine";
-import { dynamicRefById, isOpenApiGraph, isUnchecked, refDocumentUri, splitRef } from "../assemble.ts";
+import { isOpenApiGraph, lacksFile, isUnchecked, refDocumentUri, splitRef } from "../assemble.ts";
 import type { Family } from "../types.ts";
 import { complianceMeta } from "./meta.ts";
 
@@ -17,15 +17,13 @@ export function refResolvable(family: Family): Rule {
       reference: (node, ref, visit, target, key = "$ref") => {
         if (target !== undefined) return;
         const { uriPart, fragment } = splitRef(ref);
-        // Its `$id` says where the reference starts, and it can be the name of a schema instead of a file
         const value = get(node, key);
-        if (key === "$dynamicRef" && value !== undefined && dynamicRefById(ctx.graph, value) !== undefined) return;
         const docUri = refDocumentUri(visit.doc.uri, uriPart);
         const graph = ctx.graph;
         let reason: string;
         if (docUri === undefined) reason = "it is not a valid URI reference";
-        else if (isUnchecked(graph, visit.doc, uriPart)) return; // not an error: reported as info by apiward/remote-ref-unchecked
-        else if (isOpenApiGraph(graph) && graph.missing.has(docUri)) reason = `file "${uriPart}" not found`;
+        else if (isUnchecked(graph, visit.doc, uriPart, value) && !(key === "$ref" && lacksFile(graph, visit.doc, uriPart))) return; // not an error: reported as info by apiward/remote-ref-unchecked
+        else if (isOpenApiGraph(graph) && graph.missing.has(docUri) && graph.byId(visit.doc, uriPart, value)?.known !== true) reason = `file "${uriPart}" not found`;
         else if (isOpenApiGraph(graph) && graph.failed.has(docUri)) reason = `file "${uriPart}" could not be read or parsed`;
         else reason = `"#${fragment}" does not exist in ${uriPart === "" ? "this document" : `"${uriPart}"`}`;
         ctx.report(visit, { message: `Cannot resolve ${key} "${ref}": ${reason}`, ...(value && { node: value, path: [key] }), fixes: () => similarTargets(ctx.graph.documents.get(docUri ?? ""), ref, visit.doc, [...visit.pointer, key]) });
@@ -70,9 +68,10 @@ export const remoteRefUnchecked: Rule = {
     reference: (node, ref, visit, target, key = "$ref") => {
       if (target !== undefined) return;
       const value = get(node, key);
-      const byId = key === "$dynamicRef" && value !== undefined ? dynamicRefById(ctx.graph, value) : undefined;
-      if (byId === "schema" || (byId === undefined && !isUnchecked(ctx.graph, visit.doc, splitRef(ref).uriPart))) return;
-      ctx.report(visit, { message: byId === undefined ? `Remote ${key} "${ref}" was not checked (remote references are disabled)` : `${key} "${ref}" was not checked: it is relative to an $id, and nothing here has that address`, ...(value && { node: value, path: [key] }) });
+      const { uriPart } = splitRef(ref);
+      if (!isUnchecked(ctx.graph, visit.doc, uriPart, value) || (key === "$ref" && lacksFile(ctx.graph, visit.doc, uriPart))) return;
+      const id = isOpenApiGraph(ctx.graph) ? ctx.graph.byId(visit.doc, uriPart, value) : undefined;
+      ctx.report(visit, { message: id === undefined ? `Remote ${key} "${ref}" was not checked (remote references are disabled)` : `${key} "${ref}" was not checked: ${id.address === undefined ? "the $id around it is not a usable address" : `the $id around it makes it "${id.address}", which is remote`}`, ...(value && { node: value, path: [key] }) });
     },
   }),
 };

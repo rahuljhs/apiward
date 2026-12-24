@@ -23,6 +23,8 @@ export interface CompileOptions {
   readonly baseUri: string;
   /** Load another schema document by URI (no fragment). Return undefined if unknown. Results are cached per compile. */
   readonly retrieve?: (uri: string) => unknown | undefined;
+  /** Where a reference leads that isn't relative to its document, as `uri#/pointer`. Undefined for all others. */
+  readonly refer?: (uri: string, pointer: string, ref: string) => string | undefined; // both the place in the file, whatever its `$id` says
   /** Where an `$anchor` is that no schema of the document leads to, such as one under `components` of an OpenAPI document. */
   readonly anchor?: (uri: string, name: string) => readonly PointerSegment[] | undefined;
   /** Treat `format` as an assertion instead of an annotation. */
@@ -50,6 +52,8 @@ interface Resource {
   readonly vocab: ReadonlySet<string> | null;
   readonly root: unknown;
   readonly anchors: Map<string, unknown>;
+  /** Where it is: the document and the place in it. */
+  readonly place: { readonly uri: string; readonly pointer: string };
   readonly dynamicAnchors: Map<string, unknown>;
 }
 
@@ -80,7 +84,7 @@ interface State {
 interface Whole {
   readonly inst: Node;
   readonly schema: Obj;
-  readonly res: Resource;
+  readonly info: Info;
   readonly up: Whole | undefined;
 }
 
@@ -265,6 +269,8 @@ function dedupe(errs: SchemaError[]): SchemaError[] {
 class Compiler {
   private readonly options: CompileOptions;
   private readonly resources = new Map<string, Resource>();
+  /** By where they were retrieved from: two can have the same `$id`. */
+  private readonly documents = new Map<string, Resource>();
   private readonly infos = new Map<Obj, Info>();
   private readonly compiled = new Map<unknown, Validator>();
   private readonly retrieved = new Map<string, unknown>();
@@ -287,7 +293,8 @@ class Compiler {
   }
 
   /** Register a schema document (or embedded resource) and scan it for ids and anchors. */
-  private addResource(schema: unknown, retrievalUri: string, inherited: Dialect, inheritedVocab: ReadonlySet<string> | null, embedded = false): Resource {
+  private addResource(schema: unknown, retrievalUri: string, inherited: Dialect, inheritedVocab: ReadonlySet<string> | null, inside?: Resource["place"]): Resource {
+    const embedded = inside !== undefined;
     let dialect = inherited;
     let vocab = inheritedVocab;
     let uri = retrievalUri;
@@ -307,8 +314,9 @@ class Compiler {
         if (r !== undefined) uri = r[0];
       }
     }
-    const res: Resource = { uri, dialect, vocab, root: schema, anchors: new Map(), dynamicAnchors: new Map() };
+    const res: Resource = { uri, dialect, vocab, root: schema, anchors: new Map(), dynamicAnchors: new Map(), place: inside ?? { uri: retrievalUri, pointer: "" } };
     this.resources.set(uri, res);
+    if (!embedded) this.documents.set(retrievalUri, res);
     this.scan(schema, res, "", true);
     return res;
   }
@@ -337,7 +345,7 @@ class Compiler {
         if (id.startsWith("#")) {
           if (d === "draft-04") res.anchors.set(id.slice(1), s);
         } else {
-          const embedded = this.addResource(s, resolveRef(res.uri, id)?.[0] ?? res.uri, d, res.vocab, true);
+          const embedded = this.addResource(s, resolveRef(res.uri, id)?.[0] ?? res.uri, d, res.vocab, { uri: res.place.uri, pointer: res.place.pointer + pointer });
           if (d === "draft-04") {
             const frag = id.indexOf("#");
             if (frag >= 0 && frag < id.length - 1) embedded.anchors.set(id.slice(frag + 1), s);
@@ -374,15 +382,17 @@ class Compiler {
   }
 
   /** Resolve a reference to a schema and the info to compile it with. */
-  private lookup(base: string, ref: string, from: Resource): { schema: unknown; info: Info } | undefined {
-    const r = resolveRef(base, ref);
+  private lookup(ref: string, { resource: from, pointer: place }: Info): { schema: unknown; info: Info } | undefined {
+    const known = this.options.refer?.(from.place.uri, from.place.pointer + place, ref);
+    const r = resolveRef(from.uri, known ?? ref);
     if (r === undefined) return undefined;
     const [uri, rawFragment] = r;
-    let res = this.resources.get(uri);
+    let res = known === undefined ? this.resources.get(uri) : this.documents.get(uri);
     if (res === undefined) {
       const doc = this.load(uri);
       if (doc === undefined) return undefined;
       res = this.addResource(doc, uri, from.dialect === "oas3.0" ? "oas3.0" : from.dialect, null);
+      if (!this.resources.has(uri)) this.resources.set(uri, res); // it can have an `$id`
     }
     let fragment = rawFragment;
     try {
@@ -441,9 +451,12 @@ class Compiler {
   }
 
   private sub(parent: Info, value: unknown, ...path: (string | number)[]): Validator {
-    const pointer = parent.pointer + path.map((p) => "/" + escapePtr(String(p))).join("");
-    const info = (isObj(value) && this.infos.get(value)) || { resource: parent.resource, pointer };
-    return this.compile(value, info);
+    return this.compile(value, this.below(parent, value, ...path));
+  }
+
+  /** Where a schema inside another one is. */
+  private below(parent: Info, value: unknown, ...path: (string | number)[]): Info {
+    return (isObj(value) && this.infos.get(value)) || { resource: parent.resource, pointer: parent.pointer + path.map((p) => "/" + escapePtr(String(p))).join("") };
   }
 
   private build(s: Obj, info: Info): Validator {
@@ -456,12 +469,12 @@ class Compiler {
 
     // $ref: in draft-04 and OAS 3.0, a $ref replaces the whole schema.
     if (typeof s["$ref"] === "string" && (legacy || has("$ref"))) {
-      const ref = this.refValidator(s["$ref"], res, loc);
+      const ref = this.refValidator(s["$ref"], info, loc);
       if (legacy) return this.wrapResource(res, ref);
       checks.push(ref);
     }
     if (d === "2020-12" && has("$dynamicRef") && typeof s["$dynamicRef"] === "string") {
-      checks.push(this.dynamicRefValidator(s["$dynamicRef"], res, loc));
+      checks.push(this.dynamicRefValidator(s["$dynamicRef"], info, loc));
     }
 
     this.addTypeChecks(s, d, has, loc, checks);
@@ -512,13 +525,13 @@ class Compiler {
     };
   }
 
-  private refValidator(ref: string, res: Resource, loc: string): Validator {
+  private refValidator(ref: string, info: Info, loc: string): Validator {
     let target: Validator | undefined;
     let resolved = false;
     return (inst, st, ann) => {
       if (!resolved) {
         resolved = true;
-        const found = this.lookup(res.uri, ref, res);
+        const found = this.lookup(ref, info);
         if (found !== undefined) target = this.compile(found.schema, found.info);
       }
       if (target === undefined) return fail(st, inst, loc, "$ref", `cannot resolve reference ${quote(ref)}`);
@@ -534,8 +547,8 @@ class Compiler {
     };
   }
 
-  private dynamicRefValidator(ref: string, res: Resource, loc: string): Validator {
-    const r = resolveRef(res.uri, ref);
+  private dynamicRefValidator(ref: string, from: Info, loc: string): Validator {
+    const r = resolveRef(from.resource.uri, ref);
     const fragment = r?.[1] ?? "";
     const isAnchor = fragment !== "" && !fragment.startsWith("/");
     let initial: { schema: unknown; info: Info } | undefined;
@@ -543,7 +556,7 @@ class Compiler {
     return (inst, st, ann) => {
       if (!looked) {
         looked = true;
-        initial = this.lookup(res.uri, ref, res);
+        initial = this.lookup(ref, from);
       }
       if (initial === undefined) return fail(st, inst, loc, "$dynamicRef", `cannot resolve reference ${quote(ref)}`);
       let schema = initial.schema;
@@ -833,7 +846,7 @@ class Compiler {
       const writeOnly = new Set<string>();
       if (d !== "draft-04" && props !== undefined) {
         for (const r of required) {
-          const p = this.flagSource(props[r], info.resource);
+          const p = this.flagSource(props[r], this.below(info, props[r], "properties", r));
           if (p?.["readOnly"] === true) readOnly.add(r);
           if (p?.["writeOnly"] === true) writeOnly.add(r);
         }
@@ -845,7 +858,7 @@ class Compiler {
           if (getEntry(inst, r) !== undefined) continue;
           if (st.direction === "input" && readOnly.has(r)) continue;
           if (st.direction === "output" && writeOnly.has(r)) continue;
-          if (d !== "draft-04" && this.excused(r, inst, s, info.resource, st)) continue;
+          if (d !== "draft-04" && this.excused(r, inst, s, info, st)) continue;
           ok = fail(st, inst, loc, "required", `missing required property ${quote(r)}`) && ok;
           if (!ok && st.errs === null) return false;
         }
@@ -924,38 +937,38 @@ class Compiler {
   }
 
   /** Whether another member of an `allOf` says that a required property doesn't belong in this direction. */
-  private excused(name: string, inst: Node, schema: Obj, res: Resource, st: State): boolean {
+  private excused(name: string, inst: Node, schema: Obj, info: Info, st: State): boolean {
     if (st.direction === undefined) return false;
     const flag = st.direction === "input" ? "readOnly" : "writeOnly";
-    if (this.flagsOf(schema, res)[flag].has(name)) return true;
-    for (let w = st.whole; w !== undefined && w.inst === inst; w = w.up) if (this.flagsOf(w.schema, w.res)[flag].has(name)) return true;
+    if (this.flagsOf(schema, info)[flag].has(name)) return true;
+    for (let w = st.whole; w !== undefined && w.inst === inst; w = w.up) if (this.flagsOf(w.schema, w.info)[flag].has(name)) return true;
     return false;
   }
 
   private readonly flags = new WeakMap<object, { readonly readOnly: Set<string>; readonly writeOnly: Set<string> }>();
 
   /** The properties with these flags, in a schema and what it takes over with `allOf` and `$ref`. */
-  private flagsOf(schema: Obj, res: Resource): { readonly readOnly: Set<string>; readonly writeOnly: Set<string> } {
+  private flagsOf(schema: Obj, info: Info): { readonly readOnly: Set<string>; readonly writeOnly: Set<string> } {
     const known = this.flags.get(schema);
     if (known !== undefined) return known;
     const out = { readOnly: new Set<string>(), writeOnly: new Set<string>() };
     const seen = new Set<unknown>();
-    const left: { schema: unknown; res: Resource }[] = [{ schema, res }];
+    const left: { schema: unknown; info: Info }[] = [{ schema, info }];
     for (let next = left.pop(); next !== undefined && seen.size < 1000; next = left.pop()) {
-      const { schema: s, res } = next;
+      const { schema: s, info } = next;
       if (!isObj(s) || seen.has(s)) continue;
       seen.add(s);
       if (isObj(s["properties"])) {
         for (const [name, p] of Object.entries(s["properties"])) {
-          const source = this.flagSource(p, res);
+          const source = this.flagSource(p, this.below(info, p, "properties", name));
           if (source?.["readOnly"] === true) out.readOnly.add(name);
           if (source?.["writeOnly"] === true) out.writeOnly.add(name);
         }
       }
-      if (Array.isArray(s["allOf"])) for (const x of s["allOf"]) left.push({ schema: x, res });
+      if (Array.isArray(s["allOf"])) s["allOf"].forEach((x, i) => left.push({ schema: x, info: this.below(info, x, "allOf", i) }));
       if (typeof s["$ref"] === "string") {
-        const found = this.lookup(res.uri, s["$ref"], res);
-        if (found !== undefined) left.push({ schema: found.schema, res: found.info.resource });
+        const found = this.lookup(s["$ref"], info);
+        if (found !== undefined) left.push(found);
       }
     }
     this.flags.set(schema, out);
@@ -963,10 +976,10 @@ class Compiler {
   }
 
   /** Follow a $ref (one level) to read readOnly/writeOnly flags of a property schema. */
-  private flagSource(prop: unknown, res: Resource): Obj | undefined {
+  private flagSource(prop: unknown, info: Info): Obj | undefined {
     if (!isObj(prop)) return undefined;
     if (typeof prop["$ref"] === "string" && !("readOnly" in prop) && !("writeOnly" in prop)) {
-      const found = this.lookup(res.uri, prop["$ref"], res);
+      const found = this.lookup(prop["$ref"], info);
       return isObj(found?.schema) ? found.schema : undefined;
     }
     return prop;
@@ -978,7 +991,7 @@ class Compiler {
       checks.push((inst, st, ann) => {
         let ok = true;
         const up = st.whole;
-        st.whole = { inst, schema: s, res: info.resource, up };
+        st.whole = { inst, schema: s, info, up };
         for (const v of subs) {
           if (!v(inst, st, ann)) {
             ok = false;

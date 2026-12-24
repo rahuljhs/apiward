@@ -503,3 +503,27 @@ test("accepting a breaking change: a new waivers file, and one that is open with
   assert.deepEqual(await ask(), [], "it's there already");
   await e.stop();
 });
+
+test("go to the definition of a $ref that is relative to an $id", async () => {
+  const text = `openapi: 3.1.0
+info: { title: A, version: "1" }
+paths: {}
+components:
+  schemas:
+    Pet:
+      $id: https://x.example/pet
+      properties:
+        size: { $ref: "size" }
+    Size: { $id: "https://x.example/size", type: integer }
+`;
+  const dir = folder({ "api.yaml": text });
+  const e = new Editor();
+  await e.start();
+  const uri = url(dir, "api.yaml");
+  e.open(uri, text);
+  const lines = text.split("\n");
+  const line = lines.findIndex((l) => l.includes("$ref"));
+  const found = await e.request("textDocument/definition", { textDocument: { uri }, position: { line, character: lines[line]!.indexOf('"size"') + 2 } });
+  assert.deepEqual([found.uri, found.range.start], [uri, { line: lines.findIndex((l) => l.startsWith("    Size:")), character: 4 }]);
+  await e.stop();
+});

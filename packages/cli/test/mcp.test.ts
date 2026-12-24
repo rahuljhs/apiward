@@ -196,7 +196,7 @@ describe("apiward mcp", () => {
   it("stops what is cancelled or takes too long, and what still runs at the end", async () => {
     const slow = join(folder, "slow.mjs");
     const mark = join(folder, "mark");
-    writeFileSync(slow, `import { writeFileSync } from "node:fs"; setTimeout(() => writeFileSync(${JSON.stringify(mark)}, ""), 1500);`);
+    writeFileSync(slow, 'import { writeFileSync } from "node:fs"; setTimeout(() => writeFileSync(new URL("mark", import.meta.url), ""), 1500);');
     const s = connect(join(folder, "project"), { main: slow });
     s.write({ jsonrpc: "2.0", id: "x", method: "tools/call", params: { name: "check", _meta: META } });
     await new Promise((r) => setTimeout(r, 200));

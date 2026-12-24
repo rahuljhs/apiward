@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
 import { check, HostError, positionAt, type Host } from "../src/index.ts";
 import { parseYaml } from "../src/syntax/yaml/index.ts";
-import { compileRules, runRuleTests } from "../src/custom/index.ts";
+import { compileRules, runRuleTests, tier3Warnings, validateTier3Definition } from "../src/custom/index.ts";
 import { openapiPack } from "../../format-openapi/src/index.ts";
 
 const DIR = new URL("./fixtures/custom/", import.meta.url).href;
@@ -179,5 +179,35 @@ describe("custom rules: rule tests", () => {
       ["unexpected issue at /paths/~1Orders_Old: /Orders_Old is not kebab-case"],
       ["expected an issue at /paths/~1orders, got none there", "unexpected issue at /paths/~1Orders_Old: /Orders_Old is not kebab-case"],
     ]);
+  });
+});
+
+describe("custom rules: patterns in a JSONPath", () => {
+  const rule = (given: unknown, field?: string) => ({ "acme/a": { given, then: { function: "truthy", ...(field === undefined ? {} : { field }) }, message: "M" } });
+  const compiled = (...args: Parameters<typeof rule>) => {
+    const { rules, errors, warnings } = compileRules(rule(...args), { baseUri: DIR });
+    return [rules.length, errors.map((e) => [e.pointer.join("/"), e.message]), warnings.map((w) => [w.pointer.join("/"), w.message])] as const;
+  };
+  it("refuses one that can never match, in given and in field", () => {
+    const [rules, errors, warnings] = compiled("$..properties[?search(key(@), '\\\\w+')]");
+    assert.deepEqual([rules, errors.length, warnings], [0, 1, []]);
+    assert.equal(errors[0]![0], "rules/acme/a/given");
+    assert.match(errors[0]![1]!, /^acme\/a: "\$\.\.properties.*search\(\) can never match with the pattern '\\w\+': it isn't a valid I-Regexp/);
+    assert.match(compiled("$", "$.a[?match(@, '(?i)a')]")[1][0]![1]!, /^acme\/a: then|"field": match\(\) can never match/);
+  });
+  it("warns about anchors, and the rule still works", () => {
+    const [rules, errors, warnings] = compiled(["$.info", "$..properties[?search(key(@), '^am')]"]);
+    assert.deepEqual([rules, errors, warnings.length], [1, [], 1]);
+    assert.equal(warnings[0]![0], "rules/acme/a/given");
+    assert.match(warnings[0]![1]!, /"\^" in the pattern '\^am' is an ordinary character here.*match\(key\(@\), 'am\.\*'\)/);
+    assert.equal(compiled("$", "$.a[?match(@, 'a$')]")[2][0]![0], "rules/acme/a/then/field");
+    assert.deepEqual(compiled("$..properties[?match(key(@), 'am.*')]"), [1, [], []]);
+  });
+  it("says the same about rules in TypeScript", () => {
+    const definition = (given: unknown) => ({ id: "acme/a", given });
+    assert.match(validateTier3Definition(definition("$[?match(@, '\\\\d')]")) ?? "", /can never match/);
+    assert.equal(validateTier3Definition(definition("$[?match(@, '^a')]")), undefined);
+    assert.match(tier3Warnings(definition("$[?match(@, '^a')]")).join(), /^acme\/a: .*ordinary character/);
+    assert.deepEqual(tier3Warnings(definition({ type: "Operation" })), []);
   });
 });

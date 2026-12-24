@@ -201,3 +201,20 @@ describe("upgrade from 2.0 to 3.0", () => {
     assert.equal(r.text("openapi.yaml"), 'openapi: "3.1.0" # v\ninfo: { title: T, version: "1" }\npaths: {}\ncomponents:\n  schemas:\n    A: { type: [string, "null"], examples: [a] }\n');
   });
 });
+
+it("leaves references alone that are relative to an $id", async () => {
+  const text = (version: string) => `openapi: ${version}
+info: { title: T, version: "1" }
+paths: {}
+components:
+  schemas:
+    Tree:
+      $id: https://x.example/tree
+      type: object
+      properties:
+        child: { $ref: "#/properties/name" }
+        name: { type: string }
+`;
+  const r = await upgrade({ "openapi.yaml": text("3.1.0") }, "3.2");
+  assert.equal(r.text("openapi.yaml"), text("3.2.0"));
+});

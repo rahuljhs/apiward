@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { sandboxUnsupported } from "../src/sandbox/index.ts";
 
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
@@ -53,6 +54,29 @@ describe("apiward CLI", () => {
     assert.equal(project.stderr, "apiward: mock in .apiward.yaml does nothing yet\napiward: apis.a.generated in .apiward.yaml does nothing yet\n");
     assert.match(project.stdout, /No problems in 1 API/);
     assert.equal(run("check", "--no-recommended").status, 3);
+    rmSync(join(dir, ".apiward.yaml"));
+  });
+
+  it("tells you about a pattern in a rule that can't work", () => {
+    const rules = (pattern: string) => writeFileSync(join(dir, ".apiward.yaml"), `extends: []\napis: { a: { entry: clean.json } }\nrules:\n  t/a:\n    message: M\n    given: "$..properties[?search(key(@), '${pattern}')]"\n    then: { function: truthy }\n`);
+    rules("^am");
+    const warned = run("check");
+    assert.equal(warned.status, 0, warned.stderr);
+    assert.match(warned.stderr, /^apiward: t\/a: .*"\^" in the pattern '\^am' is an ordinary character here/);
+    rules("\\\\\\\\w+");
+    const refused = run("check");
+    assert.equal(refused.status, 3);
+    assert.match(refused.stderr, /\.apiward\.yaml:6.*t\/a: .*can never match/);
+    rmSync(join(dir, ".apiward.yaml"));
+  });
+
+  it("does so for a rule in JavaScript", { skip: sandboxUnsupported() }, () => {
+    writeFileSync(join(dir, ".apiward.yaml"), "extends: []\napis: { a: { entry: clean.json } }\nrules:\n  t/a: { module: ./a.js }\n");
+    writeFileSync(join(dir, "a.js"), `export default { id: "t/a", given: "$..properties[?search(key(@), '^am')]", check() {} };`);
+    const r = run("check");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /^apiward: t\/a: .*ordinary character/);
+    assert.equal(r.stderr.trim().split("\n").length, 1, "once");
     rmSync(join(dir, ".apiward.yaml"));
   });
 

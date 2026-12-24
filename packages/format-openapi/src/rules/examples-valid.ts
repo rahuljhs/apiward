@@ -12,7 +12,7 @@ import {
   type Visit,
 } from "@apiward/engine";
 import type { Family } from "../types.ts";
-import { isOpenApiGraph } from "../assemble.ts";
+import { referById, isOpenApiGraph } from "../assemble.ts";
 import { complianceMeta } from "./meta.ts";
 import { readablePath } from "./schema-valid.ts";
 import { asThree, isJson, mediaTypeName } from "./util.ts";
@@ -45,6 +45,7 @@ export function examplesValid(family: Family): Rule {
         const doc = documentAt(uri);
         return doc && ctx.graph.resolve(doc, `#${name}`)?.pointer;
       };
+      const refer = referById(ctx.graph);
       const retrieve = (uri: string): unknown => {
         if (!docValues.has(uri)) {
           const doc = documentAt(uri);
@@ -58,7 +59,7 @@ export function examplesValid(family: Family): Rule {
         const key = `${doc.uri}#${encodePointer(pointer)}`;
         let v = validators.get(key);
         if (v === undefined) {
-          v = compileSchema({ $ref: key }, { dialect, baseUri: "apiward:examples", retrieve, anchor });
+          v = compileSchema({ $ref: key }, { dialect, baseUri: "apiward:examples", retrieve, anchor, ...(refer !== undefined ? { refer } : {}) });
           validators.set(key, v);
         }
         return v;
