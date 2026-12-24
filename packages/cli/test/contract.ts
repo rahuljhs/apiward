@@ -14,7 +14,11 @@ export interface Exchange {
 }
 
 export function contractOf(doc: Json) {
-  const templates = Object.keys(doc.paths).map((path) => ({ path, pattern: new RegExp(`^${path.replace(/[.]/g, "\\.").replace(/\{\w+\}/g, "[^/]+")}$`) }));
+  const templates = Object.keys(doc.paths).map((path) => ({ path, parts: path.split("/") }));
+  const matches = (parts: readonly string[], path: string) => {
+    const given = path.split("/");
+    return given.length === parts.length && parts.every((p, i) => (p.startsWith("{") ? given[i] !== "" : p === given[i]));
+  };
   const missing = new Set<string>(Object.entries<Json>(doc.paths).flatMap(([path, item]) => Object.keys(item).map((m) => `${m.toUpperCase()} ${path}`)));
   const deref = (x: Json): Json => (x?.$ref === undefined ? x : deref(x.$ref.split("/").slice(1).reduce((at: Json, key: string) => at[key], doc)));
   const compiled = new Map<string, ReturnType<typeof compileSchema>>();
@@ -50,7 +54,7 @@ export function contractOf(doc: Json) {
     check({ method, target, request, status, type, body }: Exchange): void {
       const [path = "", query = ""] = target.split("?");
       const what = `${method} ${path} ${status}`;
-      const at = templates.find((t) => t.path === path) ?? templates.find((t) => t.pattern.test(path));
+      const at = templates.find((t) => t.path === path) ?? templates.find((t) => matches(t.parts, path));
       const operation = at === undefined ? undefined : doc.paths[at.path][(method === "HEAD" ? "GET" : method).toLowerCase()];
       if (operation === undefined) {
         assert.ok(status >= 400 && status < 500, `${what}: the service has this, and its contract doesn't`);
