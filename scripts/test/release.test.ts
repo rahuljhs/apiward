@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { checkOptions, nextVersion, setVersion } from "../release.ts";
 
@@ -26,6 +27,16 @@ describe("release script", () => {
     const gitlab = '# .../apiward/v0.2/gitlab/apiward.yml\n    APIWARD_VERSION: "0.2"\n';
     assert.equal(setVersion("gitlab/apiward.yml", gitlab, "0.2.2", "0.3.0"), gitlab.replaceAll("0.2", "0.3"));
     assert.equal(setVersion("README.md", readme, "0.2.2", "0.3.0"), "**Status: 0.3.** uses: rahuljhs/apiward/action@v0.3");
+  });
+
+  it("keeps the listing for the MCP registry at the version of the package", () => {
+    const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+    const { version } = JSON.parse(read("packages/cli/package.json")) as { version: string };
+    const listing = JSON.parse(read("server.json")) as { version: string; description: string; packages: { version: string }[] };
+    assert.deepEqual([listing.version, ...listing.packages.map((p) => p.version)], [version, version]);
+    assert.ok(listing.description.length <= 100, "the registry takes at most 100 characters");
+    const next = JSON.parse(setVersion("server.json", read("server.json"), version, "99.0.0")) as typeof listing;
+    assert.deepEqual([next.version, next.packages[0]?.version], ["99.0.0", "99.0.0"]);
   });
 
   it("releases nothing with an option that it doesn't know", () => {

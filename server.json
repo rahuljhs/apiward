@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.rahuljhs/apiward",
+  "title": "Apiward",
+  "description": "Checks OpenAPI and GraphQL files: mistakes, your own rules, and changes that break clients.",
+  "repository": { "url": "https://github.com/rahuljhs/apiward", "source": "github" },
+  "version": "0.43.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "apiward",
+      "version": "0.43.0",
+      "runtimeHint": "npx",
+      "transport": { "type": "stdio" },
+      "packageArguments": [
+        { "type": "positional", "value": "mcp" },
+        { "type": "positional", "valueHint": "project_folder", "description": "The folder of your project. Without it, the folder that the client starts the server in", "format": "filepath", "isRequired": false }
+      ]
+    }
+  ]
+}

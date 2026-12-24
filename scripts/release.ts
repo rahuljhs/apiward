@@ -31,7 +31,7 @@ export function nextVersion(current: string, step: string): string {
 export function setVersion(path: string, text: string, from: string, to: string): string {
   const line = (v: string) => v.split(".").slice(0, 2).join(".");
   let out = text;
-  if (path.endsWith("package.json")) out = text.replaceAll(`"${from}"`, `"${to}"`);
+  if (path.endsWith("package.json") || path === "server.json") out = text.replaceAll(`"${from}"`, `"${to}"`);
   else if (path === "action/action.yml") out = text.replace(`default: "${from}"`, `default: "${to}"`);
   else {
     // Documents name the release line (0.2), which a patch doesn't change
@@ -61,7 +61,7 @@ function main(args: readonly string[]): void {
 
   const current = (JSON.parse(read("packages/cli/package.json")) as { version: string }).version;
   const version = nextVersion(current, step);
-  const files = [...readdirSync(`${ROOT}packages`).map((p) => `packages/${p}/package.json`), "action/action.yml", "action/README.md", "README.md", "docs/getting-started.md", "docs/gateways.md", "docs/ci.md", "docs/embed.md", "gitlab/apiward.yml"];
+  const files = [...readdirSync(`${ROOT}packages`).map((p) => `packages/${p}/package.json`), "server.json", "action/action.yml", "action/README.md", "README.md", "docs/getting-started.md", "docs/gateways.md", "docs/ci.md", "docs/embed.md", "gitlab/apiward.yml"];
   const changed = files.map((path) => ({ path, before: read(path) })).map((f) => ({ ...f, after: setVersion(f.path, f.before, current, version) })).filter((f) => f.after !== f.before);
 
   console.log(`Release ${current} → ${version}\n${changed.map((f) => `  ${f.path}`).join("\n")}\n  package-lock.json`);

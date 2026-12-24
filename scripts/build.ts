@@ -77,15 +77,17 @@ const docs = buildDocs(join(OUT, "docs"));
 // 3. Manifests. cli/package.json lets main.js read its version from "../package.json".
 const cli = JSON.parse(readFileSync(join(ROOT, "packages/cli/package.json"), "utf8")) as { version: string; description: string };
 const root = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { engines?: Record<string, string> };
+const listing = JSON.parse(readFileSync(join(ROOT, "server.json"), "utf8")) as { name: string };
 const manifest = {
   name: "apiward",
+  mcpName: listing.name, // proves to the MCP registry that the listing in server.json is ours
   version: cli.version,
   description: cli.description,
   license: "Apache-2.0",
   type: "module",
   repository: { type: "git", url: "git+https://github.com/rahuljhs/apiward.git" },
   homepage: "https://github.com/rahuljhs/apiward#readme",
-  keywords: ["openapi", "graphql", "api", "lint", "validator", "breaking-changes", "contract", "swagger"],
+  keywords: ["openapi", "graphql", "api", "lint", "validator", "breaking-changes", "contract", "swagger", "mcp"],
   engines: root.engines ?? { node: ">=24" },
   bin: { apiward: "./cli/src/main.js" },
   exports: {
