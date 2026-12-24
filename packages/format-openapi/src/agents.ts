@@ -411,8 +411,8 @@ const argumentHasSimpleName = rule(
       for (let p = open.pop(); p !== undefined; p = open.pop()) {
         if (!isNew(p)) continue;
         if (isRef(p)) {
-          const target = follow(api.ctx, p);
-          if (!isLost(target)) open.push(target);
+          const target = api.ctx.resolve(p.doc, p.node); // one step: what is next to each reference counts
+          if (target !== undefined) open.push({ doc: target.doc, pointer: target.pointer, node: target.node });
           if (api.family === "2.0" || api.family === "3.0") continue; // nothing next to it counts
         }
         for (const e of entries(get(p.node, "properties"))) {

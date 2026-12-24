@@ -224,6 +224,8 @@ describe("agents/argument-has-simple-name", () => {
     const api = put({ $ref: "#/components/schemas/S", properties: { "a.b": {} } }, { components: { schemas: { S: FIELDS } } });
     assert.deepEqual(await names(api), ["a.b"]);
     assert.deepEqual(await names({ ...api, openapi: "3.0.3" }), []);
+    const chain = put({ $ref: "#/components/schemas/A" }, { components: { schemas: { A: { $ref: "#/components/schemas/B", properties: { "order.key": {} } }, B: FIELDS } } });
+    assert.deepEqual(await names(chain), ["order.key"]);
   });
   it("reads Swagger 2.0", async () => {
     const parameters = [{ name: "a-b", in: "formData", type: "string" }];
