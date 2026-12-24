@@ -216,6 +216,8 @@ class Converter {
     const own = this.parameters(op);
     return this.object(op, [
       ["operationId", this.keep(child(op, "operationId"))],
+      ["summary", this.keep(child(op, "summary"))],
+      ["description", this.keep(child(op, "description"))],
       ["deprecated", this.keep(child(op, "deprecated"))],
       ["security", this.keep(child(op, "security"))],
       ["servers", this.servers({ doc: this.entry, pointer: [], node: this.entry.root }, op)],
@@ -270,6 +272,7 @@ class Converter {
     return this.object(p, [
       ["name", this.keep(child(p, "name"))],
       ["in", this.keep(child(p, "in"))],
+      ["description", this.keep(child(p, "description"))],
       ["required", this.keep(child(p, "required"))],
       ["deprecated", this.keep(child(p, "deprecated"))],
       ...this.listStyle(p, getString(p.node, "in") === "query" ? "form" : "simple"),
@@ -282,6 +285,13 @@ class Converter {
     if (getString(p.node, "type") === "file") return this.file(p);
     const entries = p.node.kind === "object" ? p.node.entries.filter((e) => !NOT_SCHEMA.has(e.key)) : [];
     return this.object(p, entries.map((e) => [e.key, this.keep(child(p, e.key))]));
+  }
+
+  /** In OpenAPI 3, the description of a form field is that of its schema. */
+  private formField(p: Located): Node {
+    const schema = this.valueSchema(p);
+    const description = child(p, "description");
+    return description === undefined || schema.kind !== "object" ? schema : this.from(p, { ...schema, entries: [...schema.entries, { key: "description", keyRange: description.node.range, value: this.keep(description) as Node }] });
   }
 
   private file(l: Located): Node {
@@ -305,6 +315,7 @@ class Converter {
       const types = consumes.length > 0 ? consumes : [{ name: UNKNOWN_MEDIA_TYPE, at: target }];
       const schema = child(target, "schema");
       const node = this.object(target, [
+        ["description", this.keep(child(target, "description"))],
         ["required", this.keep(child(target, "required"))],
         ["content", this.object(target, types.map((t) => [t.name, this.object(t.at, [["schema", schema && this.schema(schema)]])]))],
       ]);
@@ -319,7 +330,7 @@ class Converter {
     const schema = this.object(origin, [
       ["type", this.scalar(origin, "object")],
       ["required", required.length > 0 ? this.list(origin, required.map((p) => this.scalar(p.use, name(p)))) : undefined],
-      ["properties", this.object(origin, form.map((p) => [name(p), p.target && this.valueSchema(p.target)]))],
+      ["properties", this.object(origin, form.map((p) => [name(p), p.target && this.formField(p.target)]))],
     ]);
     const encoding = this.object(origin, form.map((p) => {
       const style = p.target === undefined ? [] : this.listStyle(p.target, "form");
@@ -340,7 +351,8 @@ class Converter {
     const produces = this.mediaTypes(op, "produces");
     const types = produces.length > 0 ? produces : [{ name: UNKNOWN_MEDIA_TYPE, at: schema ?? r }];
     const node = this.object(r, [
-      ["headers", this.entries(child(r, "headers"), (h) => this.object(h, [["schema", this.valueSchema(h)]]))],
+      ["description", this.keep(child(r, "description"))],
+      ["headers", this.entries(child(r, "headers"), (h) => this.object(h, [["description", this.keep(child(h, "description"))], ["schema", this.valueSchema(h)]]))],
       // Without a schema, "no content is returned"
       ["content", schema && this.object(schema, types.map((t) => [t.name, this.object(t.at, [["schema", this.schema(schema)]])]))],
     ]);

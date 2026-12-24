@@ -99,7 +99,7 @@ const diff: Tool = {
     const all = diffs.flatMap((d) => (d.result?.changes ?? []).map((change) => ({ api: d.api, change })));
     const wanted = all.filter(({ change }) => args["includeSafe"] === true || change.class !== "safe");
     const order = { breaking: 0, risky: 1, safe: 2 };
-    const shown = wanted.toSorted((a, b) => Number(b.change.fails) - Number(a.change.fails) || order[a.change.class] - order[b.change.class]).slice(0, most(args));
+    const shown = wanted.toSorted((a, b) => Number(b.change.fails) - Number(a.change.fails) || order[a.change.class] - order[b.change.class] || Number(a.change.text !== undefined) - Number(b.change.text !== undefined)).slice(0, most(args));
     const count = (name: string) => all.filter(({ change }) => change.class === name).length;
     const problems = diffs.flatMap((d) => [...(d.result?.toolErrors ?? []), ...(d.failed ? [d.note ?? "can't be read"] : [])].map((e) => `${d.api}: ${e}`));
     return answer(run, problems, {

@@ -223,6 +223,15 @@ describe("rule sets in the service", () => {
     assert.equal((await call("/v1/diff", { spec: without, base: SPEC(LIMIT), ruleset: "kong" })).body.pass, true);
   });
 
+  it("lists changed descriptions with a rule set for agents", async () => {
+    const call = await serve({ ".apiward.yaml": "rulesets:\n  agents: { extends: [apiward:agents] }\n" });
+    const spec = (summary: string) => JSON.stringify({ openapi: "3.1.0", info: { title: "T", version: "1" }, paths: { "/a": { get: { summary, responses: { 200: { description: "ok" } } } } } });
+    assert.deepEqual((await call("/v1/diff", { base: spec("Old"), spec: spec("New") })).body.changes, []);
+    const { body } = await call("/v1/diff", { base: spec("Old"), spec: spec("New"), ruleset: "agents" });
+    assert.deepEqual([body.pass, body.changes.map((c: Json) => [c.kind, c.text])], [true, [["description-changed", { before: "Old", after: "New" }]]]);
+    follows("DiffReport", body);
+  });
+
   it("refuses what it doesn't know, and what the config decided otherwise", async () => {
     const call = await serve({ ".apiward.yaml": `${CONFIG}apis:\n  orders-gateway: { ruleset: kong }\n` });
     const detail = async (body: Json, path = "/v1/check") => {

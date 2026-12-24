@@ -167,7 +167,8 @@ try {
     expect(true, "Back goes to the operation of the other API");
     // Something is opened while other files are on their way
     await load(["three"]);
-    await press("In one");
+    // On a fast computer they are there already, and the button isn't
+    await evaluate(`[...${docs}.querySelectorAll('button, a, summary')].find(b => b.textContent.includes("In one"))?.click()`);
     await waitFor(`${heading} === 'three' || ${heading} === 'In three'`, "the new files");
     expect(true, "opening something doesn't stop new files from being shown");
     await s("Page.navigate", { url: both });
@@ -298,7 +299,7 @@ paths:
   const title = `${D}.querySelector('h1')?.textContent`;
   for (const [name, heading] of [["trains", "Train tickets"], ["versions", "Coffee shop"], ["coffee", "Coffee shop"]]) {
     await evaluate(`${D}.querySelector('[data-example=${name}]').click()`);
-    await waitFor(`${title} === '${heading}' && ${D}.querySelector('[data-example=${name}]').getAttribute('aria-pressed') === 'true'`, heading as string);
+    await waitFor(`${title} === '${heading}' && ${D}.querySelector('[data-example=${name}]').getAttribute('aria-pressed') === 'true' && ${D}.querySelector('.apis').hidden === ${name !== "versions"}`, heading as string); // two have the same title
     if (name === "versions") {
       const versions = await evaluate<string>(`[...${D}.querySelectorAll('.apis option')].map((o) => o.value).join()`);
       expect(versions === "v1,v2", "a sample with two versions", versions);
@@ -368,7 +369,8 @@ paths:
   const tall = await evaluate<number>("document.querySelector('.main > .pane').getBoundingClientRect().height");
   expect(tall < 1100, "many files don't push the editor away on a phone", String(tall));
   await evaluate("(() => { const li = document.querySelectorAll('#tree li')[200]; li.scrollIntoView(); li.click(); })()");
-  expect((await evaluate<boolean>(inView)) && (await evaluate<number>("document.getElementById('tree').scrollTop")) > 1000, "a tap on a file shows the editor, and the list stays where it is");
+  await waitFor(`${inView} && document.getElementById('tree').scrollTop > 1000`, "the editor after a tap on a file, with the list where it was");
+  expect(true, "a tap on a file shows the editor, and the list stays where it is");
   await evaluate("document.querySelector('[data-sample=petstore]').click()");
   await waitFor(`document.getElementById('editor-title').textContent === 'petstore-3.0.yaml' && ${checked} && document.querySelector('.issue')`, "the pet store sample after the phone");
   await s("Emulation.clearDeviceMetricsOverride");

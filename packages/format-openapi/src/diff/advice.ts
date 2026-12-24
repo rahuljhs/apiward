@@ -16,6 +16,7 @@ export const INSTEAD: Readonly<Record<string, string>> = {
   "receiver-header-required": "Keep the header optional, and document what happens without it.",
   "receiver-header-removed": "Mark the header `deprecated: true` and keep reading it until receivers no longer send it.",
   "server-removed": "Keep the old address working, for example with a redirect, and list both until clients have moved.",
+  "description-changed": "Read the old and the new text, and run the tests of agents that use the API again.",
   "operation-id-changed": "Keep the old operationId, unless you publish the clients generated from it as a new major version.",
   "request-parameter-required-added": "Add it as optional, and let the server choose a value when it is missing.",
   "request-parameter-removed": "Mark it `deprecated: true` and keep accepting it, even if the server ignores it.",

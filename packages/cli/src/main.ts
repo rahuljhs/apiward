@@ -83,6 +83,8 @@ Options for diff:
   --api <id>                   Only this API (repeatable)
   --successor                  Two files are different API versions: report breaks, don't fail
   --format <text|json|markdown|junit>  Output format (markdown: a changelog)
+  --descriptions               Also list changed summaries and descriptions of an OpenAPI file,
+                               which AI agents go by (always, if the project extends apiward:agents)
   --show-safe                  Also list safe changes in text output
 
 Options for upgrade:
@@ -169,6 +171,7 @@ async function main(argv: string[]): Promise<number> {
         keep: { type: "string" },
         successor: { type: "boolean" },
         "show-safe": { type: "boolean" },
+        descriptions: { type: "boolean" },
         color: { type: "boolean" },
         "no-color": { type: "boolean" },
         help: { type: "boolean", short: "h" },
@@ -263,6 +266,7 @@ interface CheckFlags {
   keep?: string;
   successor?: boolean;
   "show-safe"?: boolean;
+  descriptions?: boolean;
 }
 
 /** The config that `--config` names (a file, or the folder it is in), or the closest one. */
@@ -739,6 +743,22 @@ async function runLock(opts: CheckFlags): Promise<number> {
 }
 
 /** FR-BC-1..3: semantic diff of each API against a git revision, or of two files. */
+/** The APIs whose rules include `apiward:agents`. A rule pack that can't be read doesn't stop the comparison. */
+async function apisForAgents(config: ProjectConfig): Promise<string[]> {
+  const found: string[] = [];
+  let problem: string | undefined;
+  try {
+    for (const v of await resolveViews(config)) {
+      if (v.packSet.optional.includes("agents")) found.push(...v.config.apis.map((a) => a.id));
+      else problem ??= v.packSet.errors[0]?.message;
+    }
+  } catch (err) {
+    problem = err instanceof Error ? err.message : String(err);
+  }
+  if (problem !== undefined) process.stderr.write(`apiward: a rule pack can't be read, so changed descriptions may only be listed with --descriptions: ${problem}\n`);
+  return found;
+}
+
 async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
   const format = opts.format ?? "text";
   if (!["text", "json", "markdown", "junit"].includes(format)) throw new UsageError(`unknown format for diff: ${format}`);
@@ -750,7 +770,7 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
     if (opts.base !== undefined) throw new UsageError("use either two files or --base, not both");
     const [a, b] = files.map((f) => pathToFileURL(resolve(cwd, f)).href) as [string, string];
     const root = pathToFileURL(cwd).href.replace(/\/?$/, "/");
-    diffs = [await diffFiles(packs, host, a, b, opts.successor ? "successor" : "same-version", today(), root)];
+    diffs = [await diffFiles(packs, host, a, b, opts.successor ? "successor" : "same-version", today(), root, opts.descriptions === true)];
   } else {
     if (opts.base === undefined) throw new UsageError("diff needs --base <git-ref> (e.g. origin/main), or two files");
     const config = await loadProject(opts);
@@ -765,7 +785,9 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
     } catch {
       // no waivers file
     }
-    diffs = await diffProject(config, packs, host, base, opts.api ?? [], today(), acknowledgements);
+    // An API for agents, by its own rule set
+    const forAgents = new Set(opts.descriptions === true ? [] : await apisForAgents(config));
+    diffs = await diffProject(config, packs, host, base, opts.api ?? [], today(), acknowledgements, (id) => opts.descriptions === true || forAgents.has(id));
   }
 
   diffs = diffs.map((d) => (d.result !== undefined && !comparesMandatory(gateFor(gates, d.api)) ? { ...d, result: allowBreaking(d.result) } : d));

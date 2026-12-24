@@ -131,6 +131,7 @@ export async function diffProject(
   only: readonly string[],
   today: string,
   acknowledgements: readonly ChangeWaiver[] = [],
+  descriptions: (api: string) => boolean = () => false,
 ): Promise<ApiDiff[]> {
   const out: ApiDiff[] = [];
   const selected = (a: ApiConfig) => only.length === 0 || only.includes(a.id);
@@ -156,7 +157,7 @@ export async function diffProject(
     const before = await loadGraph(pack, base, source.entry, baseFiles);
     const after = await loadGraph(pack, head, api.entry, headFiles);
     const acks = acknowledgements.filter((a) => a.api === undefined || a.api === api.id);
-    const result = diffApis(before, after, pack, { lineage, today, root: config.root, acknowledgements: acks });
+    const result = diffApis(before, after, pack, { lineage, today, root: config.root, acknowledgements: acks, descriptions: descriptions(api.id) });
     out.push({ api: api.id, ...(lineage === "successor" ? { against: source.id } : {}), result });
   }
 
@@ -226,10 +227,10 @@ async function unreadable(host: Host, api: ApiConfig): Promise<string> {
   return (await exists(host, api.entry)) ? "not a recognized API description" : "its entry file can't be read; if the API is gone, remove it from the config";
 }
 
-export async function diffFiles(packs: readonly FormatPack[], host: Host, a: string, b: string, lineage: Lineage, today: string, root: string): Promise<ApiDiff> {
+export async function diffFiles(packs: readonly FormatPack[], host: Host, a: string, b: string, lineage: Lineage, today: string, root: string, descriptions = false): Promise<ApiDiff> {
   const pack = await pickPack(packs, host, undefined, b);
   if (pack === undefined) return { api: b, note: "not a recognized API description", failed: true };
-  const result = diffApis(await pack.assemble(a, host), await pack.assemble(b, host), pack, { lineage, today, root });
+  const result = diffApis(await pack.assemble(a, host), await pack.assemble(b, host), pack, { lineage, today, root, descriptions });
   return { api: relative(fileURLToPath(root), fileURLToPath(b)).split(sep).join("/") || b, result };
 }
 

@@ -12,11 +12,11 @@ import { textFor } from "../../engine/src/schema/pattern.ts";
 
 /** Text built to make regular expressions backtrack. Each is read in about the time it takes to read it (code scanning alerts). */
 const MB = 1_000_000;
-const quick = <T>(what: string, run: () => T): T => {
+const quick = <T>(what: string, run: () => T, most = 1000): T => {
   const start = performance.now();
   const result = run();
   const ms = performance.now() - start;
-  assert.ok(ms < 1000, `${what}: ${ms.toFixed(0)} ms`);
+  assert.ok(ms < most, `${what}: ${ms.toFixed(0)} ms`);
   return result;
 };
 
@@ -458,6 +458,36 @@ describe("text made to be slow", () => {
     const { ms, found } = await time(["agents"]);
     assert.ok(found > 0);
     assert.ok(ms - without.ms < 1000, `${(ms - without.ms).toFixed(0)} ms more than without the pack`);
+  });
+
+  it("changed descriptions: a long one that became thousands, and schemas that all meet each other", async () => {
+    const load = (api: object) => openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, ...api }) }));
+    const paths = (response: (i: number) => object) => Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [`/a${i}`, { get: { responses: { 200: response(i) } } }]));
+    const [was, is] = [await load({ paths: paths(() => ({ $ref: "#/components/responses/r" })), components: { responses: { r: { description: "x ".repeat(MB / 2) } } } }), await load({ paths: paths((i) => ({ description: `${i}` })) })];
+    const { changes } = quick("long", () => diffApis(was, is, openapiPack, { descriptions: true }));
+    const texts = changes.filter((c) => c.text !== undefined);
+    assert.equal(texts.length, 3000);
+    assert.ok(texts.every((c) => (c.text?.before?.length ?? 0) <= 10_001 && c.message.length < 500));
+
+    // Each level refers twice to the next one, by other names in the two versions
+    const levels = (n: number, text: string) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`s${i}`, { description: text, properties: { a: { $ref: `#/components/schemas/s${(i + 1) % n}` }, b: { $ref: `#/components/schemas/s${(i + 2) % n}` } } }]));
+    const api = (n: number, text: string) => load({ paths: { "/a": { get: { responses: { 200: { description: "", content: { "application/json": { schema: { $ref: "#/components/schemas/s0" } } } } } } } }, components: { schemas: levels(n, text) } });
+    const [b, a] = [await api(101, "x"), await api(100, "x")];
+    quick("pairs", () => diffApis(b, a, openapiPack, { descriptions: true }));
+    const [d, c] = [await api(161, "x".repeat(5000)), await api(160, "y".repeat(5000))];
+    const found = quick("texts", () => diffApis(d, c, openapiPack, { descriptions: true }), 3000); // up to the limit, which takes a while
+    assert.deepEqual([found.toolErrors, found.changes.map((x) => x.message)], [[], ["Too many summaries and descriptions changed, or can be compared with each other, so none of them are listed"]]);
+    // Long texts that only differ at their end, and in each schema
+    const ends = (n: number, text: string) => load({ paths: { "/a": { get: { responses: { 200: { description: "", content: { "application/json": { schema: { $ref: "#/components/schemas/s0" } } } } } } } }, components: { schemas: Object.fromEntries(Object.entries(levels(n, "")).map(([k, v]) => [k, { ...v, description: `${"x".repeat(40_000)}${text}${k}` }])) } });
+    const [g, h] = [await ends(101, "a"), await ends(100, "b")];
+    quick("ends", () => diffApis(g, h, openapiPack, { descriptions: true }));
+
+    // A long chain of schemas that aren't components
+    const chain = (n: number, t: string) => load({ paths: { "/a": { get: { responses: { 200: { description: "", content: { "application/json": { schema: { $ref: "#/x-s/s0" } } } } } } } }, "x-s": Object.fromEntries(Array.from({ length: n }, (_, i) => [`s${i}`, { description: t, properties: { next: i + 1 < n ? { $ref: `#/x-s/s${i + 1}` } : {} } }])) });
+    const [e, f] = [await chain(6000, "x"), await chain(6000, "y")];
+    const { changes: all } = quick("chain", () => diffApis(e, f, openapiPack, { descriptions: true }));
+    assert.equal(all.length, 6000);
+    assert.ok(all.every((x) => x.message.length < 200));
   });
 
   it("conditions inside each other, with a pattern that can't be read", () => {

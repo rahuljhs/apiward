@@ -29,6 +29,7 @@ export const OPENAPI_CHANGE_KINDS: readonly ChangeKind[] = [
   k("operation-deprecated", "safe", "An operation was marked deprecated", "Nothing breaks yet; clients are told to move away."),
   k("operation-undeprecated", "safe", "An operation is no longer deprecated", "Existing clients are unaffected."),
   k("operation-id-changed", "risky", "An operationId changed", "Generated SDKs name methods after operationIds; regenerating renames them."),
+  k("description-changed", "risky", "A summary or description changed (only with `--descriptions` or `apiward:agents`)", "AI agents choose an operation and fill in its fields by these texts, so they may call another one, or call it in another way."),
   k("path-parameter-renamed", "safe", "A path parameter was renamed (same position)", "The URL clients send is unchanged."),
 
   k("deprecated-callback-removed", "risky", "A deprecated callback was removed from an operation", "Clients were warned, but any that still wait for its requests won't get them."),

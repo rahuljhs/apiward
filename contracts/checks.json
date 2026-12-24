@@ -1083,6 +1083,21 @@
             "type": "string",
             "description": "How to reach the same goal without breaking clients"
           },
+          "text": {
+            "type": "object",
+            "description": "For a changed summary or description, which are listed for an API that uses `apiward:agents`: up to 10,000 characters of each",
+            "required": [],
+            "properties": {
+              "before": {
+                "type": "string",
+                "description": "The old text; missing if there was none"
+              },
+              "after": {
+                "type": "string",
+                "description": "The new text; missing if there is none any more"
+              }
+            }
+          },
           "subject": {
             "type": "string",
             "description": "What it is about; used to accept the change in the waivers file"

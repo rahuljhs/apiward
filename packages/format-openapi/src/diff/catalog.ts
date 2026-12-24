@@ -16,6 +16,7 @@ import {
 } from "@apiward/engine";
 import { isOpenApiGraph, isUnchecked, refDocumentUri, splitRef } from "../assemble.ts";
 import { operationsOf } from "../types.ts";
+import { DescriptionDiffer } from "./descriptions.ts";
 import { OPENAPI_CHANGE_KINDS } from "./kinds.ts";
 import { canHaveText, derefPure, json, lostRef, plainProperties, propertiesOf, SchemaDiffer, shapeOf, typesAt, type Dir as Side, type SchemaChange } from "./schema.ts";
 import { asOpenApi3, UNKNOWN_MEDIA_TYPE } from "./swagger.ts";
@@ -34,7 +35,7 @@ function catalog(sends: boolean): ChangeCatalog {
   const diff: ChangeCatalog["diff"] = (input) => {
     const before = input.beforeVersion === "2.0" ? asOpenApi3(input.before) : undefined;
     const after = input.afterVersion === "2.0" ? asOpenApi3(input.after) : undefined;
-    const changes = new OpenApiDiff({ ...input, before: before?.graph ?? input.before, after: after?.graph ?? input.after }, sends).run();
+    const changes = new OpenApiDiff({ ...input, before: before?.graph ?? input.before, after: after?.graph ?? input.after }, sends).run(input.descriptions === true ? [input.beforeVersion, input.afterVersion] : undefined);
     if (before === undefined && after === undefined) return changes;
     return changes.map((c) => ({
       ...c,
@@ -152,10 +153,17 @@ class OpenApiDiff {
     this.schemas = new SchemaDiffer(input.before, input.after);
   }
 
-  run(): RawChange[] {
+  private texts: DescriptionDiffer | undefined;
+
+  /** With versions, also finds changed descriptions. */
+  run(versions?: readonly [string, string]): RawChange[] {
     const b = this.before.entry;
     const a = this.after.entry;
     if (b === undefined || a === undefined) return [];
+    if (versions !== undefined) {
+      const [was, is] = versions.map((v) => /^3\.[1-9]/.test(v)) as [boolean, boolean];
+      this.texts = new DescriptionDiffer({ graph: this.before, besideRef: was }, { graph: this.after, besideRef: is });
+    }
     const operations = (graph: ApiGraph) => [...this.operations(graph, "paths"), ...(this.sends ? this.operations(graph, "webhooks") : [])];
     const [bOps, aOps] = [operations(this.before), operations(this.after)];
     const m = matchBy(bOps, aOps, (o) => `${o.method} ${o.key}`);
@@ -191,6 +199,7 @@ class OpenApiDiff {
     }
     for (const [bo, ao] of m.matched) this.operation(bo, ao);
     for (const { dir, changes } of this.schemas.extensions()) this.schemaChanges(changes, dir, "", "", "", ""); // all about a named schema
+    for (const c of this.texts?.changes() ?? []) this.push(c);
     this.securitySchemes();
     for (const { before, after } of this.schemas.unresolved) this.unresolved(before, after);
     return this.out;
@@ -470,7 +479,9 @@ class OpenApiDiff {
       this.push({ kind: removed ? "payload-removed" : "payload-added", direction: "output", message: `The ${what} payload of ${group} was ${removed ? "removed" : "added"}`, subject: `${subject} request`, group, before: bb ?? bo, after: ab ?? ao });
       return;
     }
-    if (!this.lost(bb, ab, "output", `The ${what} payload`, group, `${subject} request`)) this.content(bb, ab, "output", `${what} payload`, group, `${subject} request`);
+    if (this.lost(bb, ab, "output", `The ${what} payload`, group, `${subject} request`)) return;
+    this.bodyTexts(bo, ao, `the ${what} payload of ${group}`, group, `${subject} request`);
+    this.content(bb, ab, "output", `${what} payload`, group, `${subject} request`);
   }
 
   /** Callbacks without a change, so that thousands of operations can share one. */
@@ -532,6 +543,8 @@ class OpenApiDiff {
       for (const o of r.removed) if (!is.lost.has(o.expression)) removed(y.name, ` (${o.key})`, [o], o.loc, y.loc);
       for (const o of r.added) if (!was.lost.has(o.expression)) added(y.name, ` (${o.key})`, x.loc, o.loc);
       for (const [p, q] of r.matched) {
+        this.parameterTexts({ template: "", loc: p.loc, pathItem: p.loc }, { template: "", loc: q.loc, pathItem: q.loc }, `${group} callback "${y.name}"`, `${subject} ${q.key}`);
+        this.texts?.operation(p.loc, q.loc, { what: `${group} callback "${y.name}"`, subject: `${subject} ${q.key}`, group });
         this.payload(p.loc, q.loc, "callback", `${group} callback "${y.name}"`, `${subject} ${q.key}`);
         this.answers(p.loc, q.loc, "callback", `${group} callback "${y.name}"`, `${subject} ${q.key}`);
       }
@@ -587,6 +600,7 @@ class OpenApiDiff {
     const group = label(ao);
     const subject = subjectOf(ao);
     const both = { group, before: bo.loc, after: ao.loc };
+    this.texts?.operation(bo.loc, ao.loc, { what: group, subject, group });
 
     const bDep = get(bo.loc.node, "deprecated");
     const aDep = get(ao.loc.node, "deprecated");
@@ -600,6 +614,7 @@ class OpenApiDiff {
     }
 
     if (ao.webhook) {
+      this.parameterTexts(bo, ao, group, subject);
       this.payload(bo.loc, ao.loc, "webhook", group, subject);
       this.answers(bo.loc, ao.loc, "webhook", group, subject);
       return;
@@ -615,7 +630,18 @@ class OpenApiDiff {
   // -------------------------------------------------------------------------
   // Parameters
 
-  private params(graph: ApiGraph, op: Operation): Param[] {
+  /** Of a request that the API sends. Its parameters aren't compared otherwise. */
+  private parameterTexts(b: Pick<Operation, "template" | "loc" | "pathItem">, a: Pick<Operation, "template" | "loc" | "pathItem">, group: string, opSubject: string): void {
+    if (this.texts === undefined || this.texts.stopped) return;
+    for (const [x, y] of matchBy(this.params(this.before, b), this.params(this.after, a), (p) => p.key).matched) {
+      const named = { what: `${y.in} parameter "${y.name}" of ${group}`, subject: `${opSubject} ${y.in} ${y.name}`, group };
+      this.texts.part(x.use, y.use, named);
+      const [bs, as] = [paramSchema(this.before, x.loc), paramSchema(this.after, y.loc)];
+      if (bs !== undefined && as !== undefined) this.texts.schema(bs, as, { ...named, what: `the schema of ${named.what}` });
+    }
+  }
+
+  private params(graph: ApiGraph, op: Pick<Operation, "template" | "loc" | "pathItem">): Param[] {
     const positions = templateParams(op.template);
     const byKey = new Map<string, Param>();
     for (const [owner, ownerLoc] of [
@@ -715,6 +741,8 @@ class OpenApiDiff {
       if (bp.in === "path" && bp.name !== ap.name) {
         this.push({ kind: "path-parameter-renamed", direction: "input", message: `Path parameter "${bp.name}" was renamed to "${ap.name}" in ${group}`, ...sides });
       }
+      const what = `${desc(ap)} of ${group}`;
+      this.texts?.part(bp.use, ap.use, { what, subject: subj(ap), group });
       const br = required(bp);
       const ar = required(ap);
       if (!br && ar) this.push({ kind: "request-parameter-became-required", direction: "input", message: `${cap(desc(ap))} became required in ${group}`, ...sides });
@@ -726,6 +754,7 @@ class OpenApiDiff {
       const as = ap.property?.schema ?? paramSchema(this.after, ap.loc);
       if (bs !== undefined && as !== undefined) {
         this.schemaChanges(this.schemas.compare(bs, as, "input"), "input", desc(ap), "", group, subj(ap));
+        this.texts?.schema(bs, as, { what: `the schema of ${what}`, subject: subj(ap), group }, bp.property !== undefined || ap.property !== undefined);
         const was = bp.property === undefined && bp.in === ap.in ? sentAs(this.before, bp, bs) : undefined;
         const is = ap.property === undefined ? sentAs(this.after, ap, as) : undefined;
         if (was !== undefined && is !== undefined && was.shape === is.shape && was.text !== is.text) {
@@ -756,11 +785,17 @@ class OpenApiDiff {
       return;
     }
     if (bb === undefined || ab === undefined || this.lost(bb, ab, "input", "The request body", group, subject)) return;
+    this.bodyTexts(bo.loc, ao.loc, `the request body of ${group}`, group, subject);
     const br = isTrue(get(bb.node, "required"));
     const ar = isTrue(get(ab.node, "required"));
     if (!br && ar) this.push({ kind: "request-body-became-required", direction: "input", message: `The request body of ${group} became required`, subject, group, before: bb, after: ab });
     if (br && !ar) this.push({ kind: "request-body-became-optional", direction: "input", message: `The request body of ${group} became optional`, subject, group, before: bb, after: ab });
     this.content(bb, ab, "input", "request body", group, subject);
+  }
+
+  private bodyTexts(b: Located, a: Located, what: string, group: string, subject: string): void {
+    const use = (op: Located) => { const n = get(op.node, "requestBody"); return n && loc(op, ["requestBody"], n); };
+    this.texts?.part(use(b), use(a), { what, subject, group });
   }
 
   private body(graph: ApiGraph, op: Located): Located | undefined {
@@ -853,6 +888,7 @@ class OpenApiDiff {
       this.schemaChanges([change], dir, label, "", group, subject);
       return;
     }
+    this.texts?.schema(bs, as, { what: `the schema of the ${label} of ${group}`, subject, group });
     const side = prop === undefined ? dir : "answer";
     this.schemaChanges(this.schemas.compare(bs, as, side), side, label, prop ?? `${dir === "input" ? "request" : "response"} property`, group, subject);
   }
@@ -866,12 +902,12 @@ class OpenApiDiff {
   }
 
   /** The headers of a response. The content type is in `content`. */
-  private headersOf(graph: ApiGraph, r: Located): { readonly key: string; readonly label: string; readonly loc: Located }[] {
+  private headersOf(graph: ApiGraph, r: Located): { readonly key: string; readonly label: string; readonly use: Located; readonly loc: Located }[] {
     const h = get(r.node, "headers");
     return h?.kind === "object"
       ? h.entries
           .filter((e) => e.key.toLowerCase() !== "content-type")
-          .map((e) => ({ key: e.key.toLowerCase(), label: e.key, loc: derefPure(graph, loc(r, ["headers", e.key], e.value)) }))
+          .map((e) => ({ key: e.key.toLowerCase(), label: e.key, use: loc(r, ["headers", e.key], e.value), loc: derefPure(graph, loc(r, ["headers", e.key], e.value)) }))
       : [];
   }
 
@@ -905,6 +941,7 @@ class OpenApiDiff {
     for (const [x, y] of pairs) {
       const subject = `${opSubject} response ${y.key}`;
       if (this.lost(x.loc, y.loc, "output", `The ${y.label} response`, group, subject)) continue;
+      this.texts?.part(x.use, y.use, { what: `the ${y.label} response of ${group}`, subject, group });
       this.headers(x.loc, y.loc, y.label, group, subject);
       this.content(x.loc, y.loc, "output", `${y.label} response`, group, subject);
     }
@@ -933,10 +970,13 @@ class OpenApiDiff {
       if (isTrue(get(x.loc.node, "required")) && !isTrue(get(y.loc.node, "required"))) {
         this.push({ kind: "response-header-became-optional", direction: "output", message: `Response header ${y.label} of the ${status} response of ${group} is no longer required`, subject: hs, group, before: x.loc, after: y.loc });
       }
+      const what = `response header ${y.label} of the ${status} response of ${group}`;
+      this.texts?.part(x.use, y.use, { what, subject: hs, group });
       const bs = paramSchema(this.before, x.loc);
       const as = paramSchema(this.after, y.loc);
       if (bs !== undefined && as !== undefined) {
         this.schemaChanges(this.schemas.compare(bs, as, "output"), "output", `response header ${y.label}`, "", group, hs);
+        this.texts?.schema(bs, as, { what: `the schema of ${what}`, subject: hs, group });
       }
     }
   }

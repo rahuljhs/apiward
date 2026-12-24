@@ -50,6 +50,41 @@ describe("apiward diff", () => {
   });
   after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 
+  it("lists changed descriptions with --descriptions, and always for APIs that extend apiward:agents", () => {
+    const text = (summary: string) => JSON.stringify({ openapi: "3.1.0", info: { title: "T", version: "1" }, paths: { "/a": { get: { summary, responses: { "200": { description: "ok" } } } } } });
+    const root = mkdtempSync(join(tmpdir(), "apiward-texts-"));
+    const cli = (...args: string[]) => spawnSync(process.execPath, [main, "diff", ...args], { cwd: root, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+    const commit = (...args: string[]) => execFileSync("git", ["-c", "user.email=test@example.invalid", "-c", "user.name=test", ...args], { cwd: root, stdio: "ignore" });
+    try {
+      for (const f of ["one.json", "two.json"]) writeFileSync(join(root, f), text("Old"));
+      writeFileSync(join(root, ".apiward.yaml"), "apis:\n  one: { entry: one.json }\n  two: { entry: two.json }\n");
+      commit("init", "-q");
+      commit("add", "-A");
+      commit("commit", "-qm", "base");
+      writeFileSync(join(root, "old.json"), text("Old"));
+      for (const f of ["one.json", "two.json"]) writeFileSync(join(root, f), text("New"));
+      const count = (r: { status: number | null; stdout: string; stderr: string }) => {
+        assert.equal(r.status, 0, r.stdout + r.stderr);
+        return r.stdout.match(/risky +The summary of GET \/a changed from "Old" to "New"/g)?.length ?? 0;
+      };
+      assert.equal(count(cli("--base", "HEAD")), 0);
+      assert.equal(count(cli("--base", "HEAD", "--descriptions")), 2);
+      assert.equal(count(cli("old.json", "one.json")), 0);
+      assert.equal(count(cli("old.json", "one.json", "--descriptions")), 1);
+      writeFileSync(join(root, ".apiward.yaml"), "extends: [apiward:agents]\napis:\n  one: { entry: one.json }\n  two: { entry: two.json }\n");
+      assert.equal(count(cli("--base", "HEAD")), 2);
+      assert.match(cli("--base", "HEAD", "--format", "markdown").stdout, /changed from "Old" to "New"/);
+      // A pack that isn't installed could extend it too
+      writeFileSync(join(root, ".apiward.yaml"), "extends: ['npm:missing-rules']\napis:\n  one: { entry: one.json }\n  two: { entry: two.json }\n");
+      const missing = cli("--base", "HEAD");
+      assert.equal(count(missing), 0);
+      assert.match(missing.stderr, /a rule pack can't be read, so changed descriptions may only be listed with --descriptions: .*missing-rules/);
+      assert.equal(cli("--base", "HEAD", "--descriptions").stderr, "");
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    }
+  });
+
   it("--base finds breaking changes in the same API version and exits 2", () => {
     writeFileSync(join(dir, "specs/v1.json"), spec({ withList: false, requiredParam: true }));
     const r = run("diff", "--base", "HEAD");
