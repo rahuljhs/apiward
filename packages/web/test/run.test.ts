@@ -120,6 +120,15 @@ apis: { gateway: { entry: g.yaml, ruleset: gw }, pets: { entry: p.yaml } }
     assert.match((await check(without)).apis[0]?.toolErrors.join() ?? "", /file not found: .*kong\/plugins\.yaml/);
   });
 
+  it("says when a severity is for a rule that isn't there", async () => {
+    const files = (extend: string) => ({ "a.yaml": "openapi: 3.1.0\ninfo: { title: A, version: '1' }\npaths: {}\n", ".apiward.yaml": `extends: [${extend}]\nrules: { apiward/pattern-portabel: error, kong/tags: error }\napis: { a: { entry: a.yaml } }\n` });
+    assert.deepEqual((await check(files("apiward:recommended"))).notes, [
+      'rules in .apiward.yaml: there is no rule "apiward/pattern-portabel", so this does nothing; did you mean apiward/pattern-portable?',
+      'rules in .apiward.yaml: "kong/tags" does nothing without apiward:kong in extends',
+    ]);
+    assert.ok(!(await check(files("./pack"))).notes.some((n) => n.includes("there is no rule")), "a pack that is skipped can have it");
+  });
+
   const OWNER = "rules:\n  must-have-owner: { given: $.info, severity: error, then: { field: x-owner, function: truthy } }\n";
 
   it("uses the Spectral ruleset next to the specs", async () => {

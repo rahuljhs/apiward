@@ -19,7 +19,10 @@ import {
   HostError,
   decodePointer,
   loadConfig,
+  builtInIds,
+  severityOverrides,
   unusedCompanions,
+  unusedRules,
   unusedFields,
   mergeResults,
   viewPointer,
@@ -44,6 +47,7 @@ import {
   type Host,
   type Issue,
   type PointerSegment,
+  type ProjectConfig,
   type Rule,
   type SeveritySetting,
   type Waiver,
@@ -52,6 +56,7 @@ import { hasApiwardRules, namespaceOf, openapiPack, planUpgrade, RulesetError, u
 
 /** Files are addressed by these URIs; paths shown to people are relative to it. */
 export const ROOT = "mem:///project/";
+const VERSIONS = ["2.0", "3.0.0", "3.1.0", "3.2.0", "2025"];
 const CONFIG_NAMES = [".apiward.yaml", ".apiward.yml", ".apiward.json"];
 /** Such as .spectral.yaml and payments.spectral.yaml, next to the specs. */
 const SPECTRAL_FILE = /^(?:[^/]*[.-])?spectral\.(?:ya?ml|json)$/i;
@@ -292,6 +297,9 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
   let waivers: Waiver[] = [];
   let accepted: ChangeWaiver[] = [];
   // One for the project's rules, and one for each rule set
+  let views: { view: ProjectConfig; group: (typeof groups)[number] }[] = [];
+  let skipped = false;
+  const modules: string[] = [];
   let groups: { rules: Rule[]; overrides: Map<string, SeveritySetting>; recommended: boolean; optional: string[]; apis: ApiSpec[] }[] = [{ rules: [], overrides: new Map(), recommended: input.recommended, optional: [], apis: [] }];
   let context = "dev";
   let configUsed = false;
@@ -320,14 +328,16 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
       context = config.context;
       notes.push(...unusedFields(config));
       const builtIn = new Map(Object.keys(openapiPack.optional ?? {}).map((name) => [`apiward:${name}`, name]));
-      const views = viewsOf(config);
-      for (const e of [...new Set(views.flatMap((v) => v.extends))].filter((x) => x !== "apiward:recommended" && !builtIn.has(x) && !isSpectral(x))) {
+      const all = viewsOf(config);
+      for (const e of [...new Set(all.flatMap((v) => v.extends))].filter((x) => x !== "apiward:recommended" && !builtIn.has(x) && !isSpectral(x))) {
+        skipped = true;
         notes.push(`extends: ${e} is skipped: the playground only has ${["apiward:recommended", ...builtIn.keys()].join(" and ")}, and Spectral files that are loaded too (other rule packs work in the CLI)`);
       }
       const compileLayer = (defs: Readonly<Record<string, unknown>>, pointer: PointerSegment[]) => {
         const plain: Record<string, unknown> = {};
         for (const [id, value] of Object.entries(defs)) {
           if (typeof value === "object" && value !== null && "module" in value) {
+            modules.push(id);
             notes.push(`${id} is skipped: TypeScript rules run in the CLI's sandbox, not in the browser`);
           } else plain[id] = value;
         }
@@ -336,7 +346,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
         for (const w of r.warnings) if (!notes.includes(w.message)) notes.push(w.message);
         return r;
       };
-      groups = views.map((v) => {
+      groups = all.map((v) => {
         const optional = v.extends.flatMap((x) => builtIn.get(x) ?? []);
         notes.push(...unusedCompanions(v, optional));
         let recommended = v.extends.includes("apiward:recommended");
@@ -390,8 +400,9 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
           else notes.push(`${pathOf(api.baseline)} is ignored: ${b.error}`);
         }
         apis.push(spec);
-        groups[views.findIndex((v) => v.apis.includes(api))]?.apis.push(spec);
+        groups[all.findIndex((v) => v.apis.includes(api))]?.apis.push(spec);
       }
+      views = groups.flatMap((group, i) => { const view = all[i]; return view === undefined ? [] : [{ view, group }]; });
       const waiverText = memory.get(config.waivers);
       if (waiverText !== undefined) {
         const parsed = parseWaivers(waiverText, config.waivers);
@@ -418,6 +429,20 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
         configErrors.push({ path: ruleset, message: err.message });
       }
     }
+  }
+
+  // Severities for rules that don't exist. With packs that are skipped here, it isn't known which do
+  const builtInRules = builtInIds(packs, VERSIONS);
+  const ownIds = () => new Set(groups.flatMap((g) => [...g.rules, ...g.apis.flatMap((a) => a.rules ?? [])].map((r) => r.meta.id)));
+  const tellUnused = (settings: ReadonlyMap<string, SeveritySetting>, where: string, own: ReadonlySet<string>, extended: ReadonlySet<string> = new Set(), extendIn?: string) => {
+    if (!skipped) notes.push(...unusedRules(settings, { builtIn: builtInRules, own, extended, where, ...(extendIn !== undefined ? { extendIn } : {}) }).map((u) => u.note));
+  };
+  for (const { view, group } of views) {
+    const own = new Set([...group.rules, ...group.apis.flatMap((a) => a.rules ?? [])].map((r) => r.meta.id).concat(modules));
+    const extended = new Set([...(group.recommended ? ["apiward:recommended"] : []), ...group.optional.map((n) => `apiward:${n}`)]);
+    const inSet = view.ruleset === undefined ? "" : `rulesets.${view.ruleset}.`;
+    tellUnused(severityOverrides(view.rules), `${inSet}rules in ${configPath}`, own, extended, `${inSet}extends`);
+    for (const a of view.apis) tellUnused(severityOverrides(a.rules ?? {}), `apis.${a.id}.rules in ${configPath}`, own, extended, `${inSet}extends`);
   }
 
   // The playground's rules box: compiled last, so its definitions win.
@@ -450,6 +475,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
         for (const e of own.errors) ruleErrors.push(problemAt(parsed.doc, "rules", e.pointer, e.message));
         for (const w of own.warnings) if (!notes.includes(w.message)) notes.push(w.message);
         r = own;
+        tellUnused(own.overrides, "Your rules", new Set([...ownIds(), ...modules, ...own.rules.map((x) => x.meta.id)]));
       }
       const ids = new Set(r.rules.map((x) => x.meta.id));
       for (const g of groups) {
