@@ -501,7 +501,11 @@ describe("text made to be slow", () => {
     quick("pairs", () => diffApis(b, a, openapiPack, { descriptions: true }));
     const [d, c] = [await api(201, "x".repeat(5000)), await api(200, "y".repeat(5000))];
     const found = quick("texts", () => diffApis(d, c, openapiPack, { descriptions: true }));
-    assert.match(found.toolErrors.join(), /too many descriptions changed/);
+    assert.deepEqual([found.toolErrors, found.changes.map((x) => x.message)], [[], ["Too many summaries and descriptions changed, or can be compared with each other, so none of them are listed"]]);
+    // Long texts that only differ at their end, and in each schema
+    const ends = (n: number, text: string) => load({ paths: { "/a": { get: { responses: { 200: { description: "", content: { "application/json": { schema: { $ref: "#/components/schemas/s0" } } } } } } } }, components: { schemas: Object.fromEntries(Object.entries(levels(n, "")).map(([k, v]) => [k, { ...v, description: `${"x".repeat(40_000)}${text}${k}` }])) } });
+    const [g, h] = [await ends(101, "a"), await ends(100, "b")];
+    quick("ends", () => diffApis(g, h, openapiPack, { descriptions: true }));
 
     // A long chain of schemas that aren't components
     const chain = (n: number, t: string) => load({ paths: { "/a": { get: { responses: { 200: { description: "", content: { "application/json": { schema: { $ref: "#/x-s/s0" } } } } } } } }, "x-s": Object.fromEntries(Array.from({ length: n }, (_, i) => [`s${i}`, { description: t, properties: { next: i + 1 < n ? { $ref: `#/x-s/s${i + 1}` } : {} } }])) });

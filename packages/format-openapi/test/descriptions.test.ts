@@ -149,6 +149,57 @@ describe("changed descriptions", () => {
     assert.equal((await texts(two("a"), two("b"))).length, 8);
   });
 
+  it("don't hide the other changes when there are too many", async () => {
+    const make = (summary: string, more: object) => ({ ...api({}), paths: Object.fromEntries(Array.from({ length: 26_000 }, (_, i) => [`/a${i}`, { get: { summary, responses: {}, ...(i === 0 ? more : {}) } }])) });
+    const found = await changes(make("a", {}), make("b", { parameters: [{ name: "q", in: "query", required: true, schema: {} }] }));
+    assert.deepEqual(found.map((c) => c.kind), ["request-parameter-required-added", "description-changed"]);
+  });
+
+  it("are compared when a schema can be null now", async () => {
+    for (const [wrap, version] of [[(s: object) => ({ anyOf: [s, { type: "null" }] }), "3.1.0"], [(s: object) => ({ allOf: [s], nullable: true }), "3.0.3"]] as const) {
+      const make = (t: string, wrapped: boolean) => api(answer({ properties: { t: wrapped ? wrap(TASK) : TASK } }), { schemas: { Task: task({ description: t }, { description: "A task" }) } }, version);
+      const texts = async (a: object, b: object) => (await changes(a, b)).filter((c) => c.text !== undefined).map((c) => c.subject);
+      assert.deepEqual(await texts(make("a", false), make("a", true)), [], version);
+      assert.deepEqual(await texts(make("a", false), make("b", true)), ["schema Task due"], version);
+      assert.deepEqual(await texts(make("a", true), make("b", false)), ["schema Task due"], version);
+    }
+  });
+
+  it("of members with other types aren't mixed up", async () => {
+    const make = (...members: string[][]) => api(answer({ oneOf: members.map(([type, description]) => ({ type, description })) }));
+    const found = await changes(make(["string", "A name"], ["integer", "A number"]), make(["boolean", "All"], ["string", "A name"], ["integer", "A whole number"]));
+    assert.deepEqual(found.flatMap((c) => c.text ?? []), [{ before: "A number", after: "A whole number" }]);
+  });
+
+  it("next to a $ref count for headers, and for a schema on one side only", async () => {
+    const header = (t: string) => api({ responses: { "200": { description: "ok", headers: { "X-A": { $ref: "#/components/headers/H", description: t } } } } }, { headers: { H: { schema: { type: "string" } } } });
+    assert.equal((await told(header("a"), header("b"))).length, 1);
+    const Plain = { schemas: { Plain: { type: "object" } } };
+    const found = await changes(api(answer({ $ref: "#/components/schemas/Plain", properties: { x: { description: "a" } } }), Plain), api(answer({ type: "object", properties: { x: { description: "b" } } }), Plain));
+    assert.equal(found.filter((c) => c.text !== undefined).length, 1);
+  });
+
+  it("added to a shared part of Swagger 2.0 are told once", async () => {
+    const make = (more: object) => ({ swagger: "2.0", info: { title: "T", version: "1" }, paths: Object.fromEntries(["/a", "/b", "/c"].map((p) => [p, { post: { parameters: [{ $ref: "#/parameters/B" }], responses: { 400: { $ref: "#/responses/E" } } } }])), parameters: { B: { name: "b", in: "body", schema: { type: "object" }, ...more } }, responses: { E: { description: "", ...more } } });
+    assert.equal((await changes(make({}), make({ description: "New" }))).length, 2);
+  });
+
+  it("are the same when query parameters become one form", async () => {
+    const limit = (as: object) => api(as, {}, "3.2.0");
+    const make = (t: string) => limit({ parameters: [{ name: "limit", in: "query", description: t, schema: { type: "integer" } }] });
+    const form = (t: string) => limit({ parameters: [{ name: "q", in: "querystring", content: { "application/x-www-form-urlencoded": { schema: { type: "object", properties: { limit: { type: "integer", description: t } } } } } }] });
+    assert.deepEqual(await told(make("How many"), form("How many")), []);
+    assert.equal((await told(make("How many"), form("At most"))).length, 1);
+  });
+
+  it("are found in the parameters of webhooks and callbacks, and in contentSchema", async () => {
+    const make = (t: string) => {
+      const sent = { post: { parameters: [{ name: "X-Sig", in: "header", description: t, schema: { type: "string", description: t } }], responses: {} } };
+      return { ...api({ ...answer({ type: "string", contentSchema: { description: t } }), callbacks: { done: { "{$request.body#/url}": sent } } }), webhooks: { made: sent } };
+    };
+    assert.equal((await told(make("a"), make("b"))).length, 5);
+  });
+
   it("are found in Swagger 2.0, with their place in the file", async () => {
     const make = (t: string) => ({ swagger: "2.0", info: { title: "T", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "ok", schema: { $ref: "#/definitions/A" } } } } } }, definitions: { A: { type: "object", properties: { x: { type: "string", description: t } } } } });
     const [found, ...others] = await changes(make("a"), make("b"));
