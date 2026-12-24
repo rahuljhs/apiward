@@ -86,7 +86,7 @@ curl -T openapi.yaml -H "Authorization: Bearer $APIWARD_TOKEN" http://mocks.exam
 | `GET /mocks`, `GET /mocks/<name>` | What is there |
 | `DELETE /mocks/<name>` | Delete a mock |
 | `/m/<name>/…` | The mock itself. It answers as described above |
-| `GET /healthz` | Whether the service is up |
+| `GET /healthz` | Whether the service is up. `HEAD` works too; other methods, such as the `OPTIONS` that HAProxy sends unless told otherwise, get `405` |
 | `GET /openapi.json` | All of this in OpenAPI 3.1, to generate a client from. It needs no token |
 
 - **One file.** A description can't refer to other files; `problems` lists the references that lead nowhere (the first 20, and how many more there are). Bundle it first if it has several.

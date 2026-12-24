@@ -24,6 +24,8 @@ jobs:
         node: [24, 26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # and the commit that the pull request was merged onto
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
@@ -34,11 +36,8 @@ jobs:
       - run: npm run check:docs
       - name: Breaking changes in the contracts of our own services
         if: github.event_name == 'pull_request' && matrix.node == 26
-        env:
-          BASE: ${{ github.base_ref }}
-        run: |
-          git fetch --no-tags --depth=1 origin "$BASE"
-          npm run apiward -- diff --base FETCH_HEAD --config contracts
+        # Not the newest main: what others merged since then would look removed
+        run: npm run apiward -- diff --base HEAD^1 --config contracts
       - run: npm test
 
   platforms:
