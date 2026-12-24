@@ -2,6 +2,26 @@
 
 **Catches API changes that break your clients, before you merge them.** Apiward checks OpenAPI and GraphQL descriptions on every pull request: what a change would break, what is wrong or missing, and whether your team's own rules are kept.
 
+## Quick start
+
+With [Node.js](https://nodejs.org) 24 or later there is nothing to install. Fetch two versions of a sample API and compare them:
+
+```bash
+curl -sSfO "https://raw.githubusercontent.com/rahuljhs/apiward/main/packages/web/samples/changes/{old/bookshop-1.4,new/bookshop-1.5}.yaml"
+npx apiward diff bookshop-1.4.yaml bookshop-1.5.yaml
+```
+
+```
+✖ breaking GET /books/{id}/reviews was removed  operation-removed  bookshop-1.4.yaml:41:5
+    instead:   Keep it, mark it `deprecated: true` and say what replaces it. …
+…
+✖ 4 breaking changes fail this check
+```
+
+Then check your own: `npx apiward check openapi.yaml` says what is wrong and what is missing. [Getting started](docs/getting-started.md) takes it from there.
+
+## What it does
+
 - **The same answer every time.** Fixed rules decide, not an AI model: the same files, config and version give the same result on your machine, in CI and in the browser.
 - **CI fails until someone decides.** A breaking change is fixed, or accepted with a written reason, and an owner and expiry date if you want. Old problems go in a baseline, so only new ones fail.
 - **It says what to do.** Each issue names its line, why it matters and the rule behind it. Each breaking change comes with a way to avoid it.
@@ -16,16 +36,9 @@
 
 *What would break your clients? [Open this example](https://rahuljhs.github.io/apiward/?sample=changes).*
 
-```bash
-npx apiward diff old.yaml new.yaml   # what would break your clients
-npx apiward check openapi.yaml       # what is wrong, and what is missing
-```
-
-On GitHub, [the Action](action/README.md) does both and [comments on the pull request](https://github.com/rahuljhs/apiward-demo/pull/1). For [other CI systems](docs/ci.md), it is two commands.
+On GitHub, [the Action](action/README.md) runs both checks and [comments on the pull request](https://github.com/rahuljhs/apiward-demo/pull/1). For [other CI systems](docs/ci.md), it is two commands.
 
 **Do you write APIs with an AI agent?** Give it the same checks that CI will run, so that it can correct its work first: `claude mcp add apiward -- npx -y apiward mcp`, or [set up another client](docs/mcp.md).
-
-**New here? Follow [Getting started](docs/getting-started.md).**
 
 > **Status: 0.43.** Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2 compliance, `apiward:recommended`, custom rules, rule packs, baselines, waivers and breaking-change detection work today, for OpenAPI and GraphQL SDL. Mocks and documentation are for Swagger 2.0 and OpenAPI. Node 24 or later; TypeScript custom rules need Node 26. See [ROADMAP.md](ROADMAP.md).
 
