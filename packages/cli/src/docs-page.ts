@@ -119,7 +119,10 @@ export class DocsPage {
   }
 }
 
-/** The files of one description, by their paths from the folder that has all of them. */
+/**
+ * The files of one description, by their paths from the folder that has all of them. A browser resolves
+ * "../specs/a.yaml" from there, so as many folders above it are kept as the references climb.
+ */
 export function filesOf(entry: string, texts: ReadonlyMap<string, string>): { readonly entry: string; readonly files: ReadonlyMap<string, string> } {
   const folders = [...texts.keys()].map((uri) => uri.split("/").slice(0, -1));
   let shared = folders[0] ?? [];
@@ -128,7 +131,13 @@ export function filesOf(entry: string, texts: ReadonlyMap<string, string>): { re
     while (n < shared.length && n < f.length && shared[n] === f[n]) n++;
     shared = shared.slice(0, n);
   }
-  const root = `${shared.join("/")}/`;
+  let climb = 0;
+  for (const [uri, text] of texts) {
+    const depth = uri.split("/").length - 1 - shared.length;
+    for (const [up] of text.matchAll(/(?:\.\.\/)+/g)) climb = Math.max(climb, up.length / 3 - depth);
+  }
+  // Not above the root: "file:///" has three parts
+  const root = `${shared.slice(0, Math.max(Math.min(3, shared.length), shared.length - climb)).join("/")}/`;
   return { entry: entry.slice(root.length), files: new Map([...texts].map(([uri, text]) => [decoded(uri.slice(root.length)), text])) };
 }
 

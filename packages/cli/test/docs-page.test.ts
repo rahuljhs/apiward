@@ -77,6 +77,14 @@ describe("--docs", { concurrency: 3 }, () => {
     assert.equal((await m.get("/one/v1/n")).status, 200);
   });
 
+  it("has the files of references that leave the folder and come back", async () => {
+    const m = await start(["mock", "specs/api.yaml", "--docs"], { "specs/api.yaml": spec("One", "/v1", '"200": { $ref: "../specs/ok.yaml" }'), "specs/ok.yaml": "description: OK\n" });
+    const [{ src }] = (await m.apis()) as [{ src: string }];
+    const entry = new URL(src, "http://a/docs/");
+    assert.match(await (await m.get(entry.pathname)).text(), /title: One/);
+    assert.equal(await (await m.get(new URL("../specs/ok.yaml", entry).pathname)).text(), "description: OK\n");
+  });
+
   it("shows uploaded APIs to those who can use the mocks", async () => {
     const m = await start(["mock", "--uploads", "up", "--docs"], {}, { APIWARD_TOKEN: "up", APIWARD_MOCK_TOKEN: "use" });
     const headers = { "x-mock-token": "use" };
