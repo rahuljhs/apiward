@@ -289,6 +289,7 @@ function locate(side: ChangeSide, root: string | undefined): ChangeLocation {
 function compareChanges(a: Change, b: Change): number {
   return (
     CLASS_ORDER[a.class] - CLASS_ORDER[b.class] ||
+    Number(a.text !== undefined) - Number(b.text !== undefined) || // there can be many, and they aren't about the API itself
     cmp(a.group ?? "", b.group ?? "") ||
     cmp(a.subject, b.subject) ||
     cmp(a.kind, b.kind) ||

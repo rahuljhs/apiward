@@ -36,6 +36,8 @@ export interface Change {
   readonly acknowledged?: { readonly reason: string };
   /** Where an edited shared schema is used (CLI 0.2.3 and later). */
   readonly usedBy?: readonly string[];
+  /** Set for a changed summary or description (CLI 0.46 and later). */
+  readonly text?: unknown;
   readonly fails: boolean;
 }
 
@@ -156,9 +158,15 @@ export function renderReport(input: ReportInput): string {
   const errors = activeIssues(input.check, "error");
   if (errors.length > 0) out.push(`#### Errors (${errors.length})`, "", ...limit(errors.map((i) => issueLine(i, input, true))), "");
 
-  const risky = all.filter((c) => c.change.class === "risky");
+  const isText = (c: Found) => c.change.text !== undefined;
+  const risky = all.filter((c) => c.change.class === "risky" && !isText(c));
   if (risky.length > 0) {
     out.push(`#### Changes that may affect clients (${risky.length})`, "", ...limit(risky.map((c) => changeLine(c, input, true, explained))), "");
+  }
+
+  const texts = all.filter(isText);
+  if (texts.length > 0) {
+    out.push(`#### Changed descriptions (${texts.length})`, "", ...limit(texts.map((c) => changeLine(c, input, true, explained))), "");
   }
 
   const allowed = all.filter((c) => c.change.class === "breaking" && !c.change.fails);

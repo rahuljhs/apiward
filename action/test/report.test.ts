@@ -73,6 +73,14 @@ describe("action report", () => {
     assert.match(md, /\(used by GET \/a, GET \/b, GET \/c, GET \/d, GET \/e and 1 more\)/);
   });
 
+  it("doesn't let changed descriptions push out other changes", () => {
+    const risky = (over: Partial<Change>) => change({ class: "risky", fails: false, ...over });
+    const texts = Array.from({ length: 80 }, (_, i) => risky({ kind: "description-changed", message: `The summary of GET /a${i} changed`, subject: `GET /a${i}`, text: { before: "a", after: "b" } }));
+    const md = renderReport(input([...texts, risky({ kind: "operation-id-changed", message: "operationId of GET /z changed", subject: "GET /z" })], []));
+    assert.match(md, /#### Changes that may affect clients \(1\)\n\n.*GET \/z/);
+    assert.match(md, /#### Changed descriptions \(80\)/);
+  });
+
   it("lists acknowledged and new-version breaks as allowed", () => {
     const md = renderReport(input([change({ fails: false, acknowledged: { reason: "planned" } })], []));
     assert.match(md, /^### ✅/);
