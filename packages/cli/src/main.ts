@@ -356,11 +356,24 @@ function revision(ref: string): GitRevisionHost {
   }
 }
 
-/** Run the project's APIs (from config) or ad-hoc files. */
+/** The config for the files that are named. One that is an API of the project is checked as that API. */
+function forFiles(config: ProjectConfig, files: readonly string[]): ProjectConfig {
+  const cwd = process.cwd();
+  const apis = files.flatMap((f): ProjectConfig["apis"] => {
+    const abs = resolve(cwd, f);
+    const entry = pathToFileURL(abs).href;
+    const known = config.apis.filter((a) => a.entry === entry);
+    const id = relative(cwd, abs).split(sep).join("/") || f;
+    return known.length > 0 ? known : [{ id, entry, status: "active", baseline: resolveUri(config.root, `.apiward/baselines/${encodeURIComponent(id)}.json`), generated: false }];
+  });
+  return { ...config, apis: [...new Map(apis.map((a) => [a.id, a])).values()] };
+}
+
+/** Run the project's APIs (from config) or ad-hoc files, which only use a config that is named too. */
 async function runProject(files: string[], opts: CheckFlags, from: Host = host, inputs?: Inputs): Promise<{ result: CheckResult; root: string; notes: string[]; config?: ProjectConfig }> {
   const cwd = process.cwd();
-  if (files.length > 0) {
-    if (opts.api !== undefined) throw new UsageError("--api selects APIs from .apiward.yaml; don't combine it with file arguments");
+  if (files.length > 0 && opts.api !== undefined) throw new UsageError("--api selects APIs from .apiward.yaml; don't combine it with file arguments");
+  if (files.length > 0 && opts.config === undefined) {
     const root = pathToFileURL(cwd).href.replace(/\/?$/, "/");
     const apis: ApiSpec[] = files.map((f) => {
       const abs = resolve(cwd, f);
@@ -375,12 +388,13 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
       recommended: opts["no-recommended"] !== true,
     };
     const project = configPath(opts);
-    const notes = project === undefined ? [] : [`${displayPath(pathToFileURL(project).href, cwd)} isn't used when files are named; run "apiward check" without them for the rules of the project`];
+    const notes = project === undefined ? [] : [`${displayPath(pathToFileURL(project).href, cwd)} isn't used when files are named; run "apiward check" without them for the rules of the project, or name the config with --config`];
     return { result: await check(apis, options), root, notes };
   }
 
-  if (opts["no-recommended"]) throw new UsageError("--no-recommended is for files named here; in a project, remove apiward:recommended from extends");
-  const config = await loadProject(opts);
+  if (opts["no-recommended"]) throw new UsageError("--no-recommended is for files named here without a config; in a project, remove apiward:recommended from extends");
+  const project = await loadProject(opts);
+  const config = project !== undefined && files.length > 0 ? forFiles(project, files) : project;
   if (config === undefined) {
     throw new UsageError('no .apiward.yaml found here or in a parent folder; pass files to check, or run "apiward init"');
   }
@@ -472,7 +486,7 @@ function textReport(result: CheckResult, opts: CheckFlags): string {
 /** FR-SF-2: check, then check again each time a file it used changes. Runs until it is stopped. */
 async function runWatch(files: string[], opts: CheckFlags): Promise<never> {
   const cwd = process.cwd();
-  const config = files.length > 0 ? undefined : configPath(opts);
+  const config = files.length > 0 && opts.config === undefined ? undefined : configPath(opts);
   let before = new Inputs();
   let known: Set<string> | undefined;
   let changed: string[] = [];

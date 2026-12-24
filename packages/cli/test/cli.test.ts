@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -55,6 +55,28 @@ describe("apiward CLI", () => {
     assert.match(project.stdout, /No problems in 1 API/);
     assert.equal(run("check", "--no-recommended").status, 3);
     rmSync(join(dir, ".apiward.yaml"));
+  });
+
+  it("uses a config that is named for the files that are named", () => {
+    mkdirSync(join(dir, "conf"), { recursive: true });
+    const config = (text: string) => writeFileSync(join(dir, "conf/strict.yaml"), text);
+    const rule = (severity: string) => `{ t/title: { message: No, severity: ${severity}, given: "$.info.title", then: { function: pattern, match: "^Z" } } }`;
+    config(`extends: []\nrules: ${rule("error")}\napis:\n  other: { entry: ../bad.json }\n`);
+    const named = run("check", "clean.json", "--config", "conf/strict.yaml");
+    assert.deepEqual([named.status, named.stderr], [1, ""], named.stdout);
+    assert.match(named.stdout, /t\/title/);
+    assert.ok(!named.stdout.includes("apiward/") && !named.stdout.includes("bad.json"), named.stdout);
+    assert.deepEqual(JSON.parse(run("check", "clean.json", "--config", "conf/strict.yaml", "--format", "json").stdout).apis.map((a: { api: string }) => a.api), ["clean.json"]);
+
+    // The same as without the file, if it is an API of the project
+    config(`extends: []\nrules: ${rule("error")}\napis:\n  mine: { entry: ../clean.json, rules: { t/title: warn } }\n  other: { entry: ../bad.json }\n`);
+    const mine = run("check", "clean.json", "--config", "conf/strict.yaml");
+    assert.equal(mine.status, 0, mine.stdout + mine.stderr);
+    assert.equal(mine.stdout, run("check", "--api", "mine", "--config", "conf/strict.yaml").stdout);
+
+    assert.equal(run("check", "clean.json", "--config", "nowhere.yaml").status, 3);
+    assert.equal(run("check", "clean.json", "--config", "conf/strict.yaml", "--no-recommended").status, 3);
+    rmSync(join(dir, "conf"), { recursive: true });
   });
 
   it("tells you about a pattern in a rule that can't work", () => {
