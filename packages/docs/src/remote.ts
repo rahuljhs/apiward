@@ -1,4 +1,5 @@
 /** "Try it" with a server: the request that the form makes goes there, and not to the mock in the page. */
+import { refusalOf } from "./refusal.ts";
 import { works, type MockAsk, type MockSend, type MockSent, type Session } from "./session.ts";
 
 export interface Remote {
@@ -12,24 +13,6 @@ export interface Remote {
 
 type Request = MockSent["request"];
 const PATIENCE = 60_000;
-
-const stepsOf = (target: string): string[] => (target.split(/[?#]/, 1)[0] ?? "").split("/");
-
-/**
- * Why a request isn't sent, and no command for it is shown either. A description that somebody else wrote
- * can have a path such as "/../../admin". And without its value, "/pets/{id}" would be all pets.
- */
-export function refusalOf(base: string, path: string, target: string): string | undefined {
-  const root = base.replace(/\/+$/, "");
-  const { origin, pathname } = new URL(`${root}/`);
-  const url = URL.canParse(`${root}${target}`) ? new URL(`${root}${target}`) : undefined;
-  // Some servers decode a slash before they look at the dots
-  const dots = stepsOf(target).some((s) => s.split(/\\|%2f|%5c/i).some((part) => /^(?:\.|%2e){1,2}$/i.test(part)));
-  if (url === undefined || url.origin !== origin || !url.pathname.startsWith(pathname) || dots) return 'This request isn\'t sent: with "." or ".." in its path, it could leave the API.';
-  const steps = stepsOf(target);
-  const without = stepsOf(path).find((s, i) => s.includes("{") && s.replace(/\{[^{}]*\}/g, "") === steps[i]);
-  return without === undefined ? undefined : `Fill in ${without} first: without it, this would be another request.`;
-}
 
 /** In the query, as names of examples can have commas. */
 function wishes({ code, example, made }: MockSend["prefer"]): string {
@@ -54,7 +37,7 @@ function payloadOf(remote: Remote, method: string, what: MockSend, { headers, bo
 }
 
 async function send(remote: Remote, { method, path }: { readonly method: string; readonly path: string }, what: MockSend, request: Request, local: () => MockSent["answer"] | undefined, cancelled: AbortSignal, patience: number): Promise<MockSent> {
-  const refusal = refusalOf(remote.base, path, request.target);
+  const refusal = refusalOf(remote.base, path, request.target, what.fields);
   if (refusal !== undefined) throw new Error(refusal);
   const url = `${remote.base}${request.target}`;
   const { headers, body } = payloadOf(remote, method, what, request);
@@ -97,7 +80,7 @@ export function withRemote(session: Session, ask: MockAsk, remote: Remote, patie
     const request = session.request(what);
     if (request === undefined) return undefined;
     const typed = Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value]));
-    if (what.body?.value.trim() !== "") return { ...request, headers: { ...typed, ...ours } };
+    if (what.body?.value !== "") return { ...request, headers: { ...typed, ...ours } };
     // Who empties the body wants none, also not the example of a file
     delete typed["content-type"];
     return { target: request.target, headers: { ...typed, ...ours }, body: "" };

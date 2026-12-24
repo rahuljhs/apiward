@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { reading } from "@apiward/format-openapi/reading";
-import { refusalOf, withRemote } from "../src/remote.ts";
+import { curlOf } from "../src/curl.ts";
+import { refusalOf } from "../src/refusal.ts";
+import { withRemote } from "../src/remote.ts";
 import { openSession, type MockAsk, type MockSend } from "../src/session.ts";
 
 const real = globalThis.fetch;
@@ -39,6 +41,8 @@ describe("requests to a server", () => {
       ["https://a.test/m/evil", "/%2e%2E/orders"],
       ["https://a.test/m/evil", "/..%2f..%2Fmocks"],
       ["https://a.test/m/evil", "/x%5c..%5Cmocks"],
+      ["https://a.test/app/v1", "/..;/..;x=1/manager"],
+      ["https://a.test/app/v1", "/%2e.%3Bx/manager"],
       ["https://a.test/m/evil", "\\..\\..\\mocks"],
       ["https://a.test/m/evil", "x"],
       ["https://a.test/v1", "/pets/.."],
@@ -51,6 +55,18 @@ describe("requests to a server", () => {
 
   it("aren't others because a value in the path is nothing", () => {
     for (const [path, target] of [["/pets/{id}", "/pets/"], ["/pets/{id}/toys", "/pets//toys?a=1"], ["/pets/x{id}", "/pets/x"]] as const) assert.match(refusalOf("https://a.test", path, target) ?? "", /Fill in/, target);
+    // One of two in the same part
+    const fields = (repo: string) => [{ in: "path", name: "owner", value: "acme" }, { in: "path", name: "repo", value: repo }];
+    for (const nothing of ["", " ", "{}", "[ ]"]) assert.match(refusalOf("https://a.test", "/repos/{owner}:{repo}", "/repos/acme:", fields(nothing)) ?? "", /Fill in repo/);
+    assert.equal(refusalOf("https://a.test", "/repos/{owner}:{repo}", "/repos/acme:x", fields("x")), undefined);
+  });
+
+  it("are checked in linear time", () => {
+    const n = 200_000;
+    const start = performance.now();
+    for (const value of [`${" ".repeat(n)}x`, `{${" ".repeat(n)}x`]) assert.equal(refusalOf("https://a.test", "/a/{b}", "/a/x", [{ in: "path", name: "b", value }]), undefined);
+    refusalOf("https://a.test", `/${"{".repeat(n)}`, "/a");
+    assert.ok(performance.now() - start < 2000);
   });
 
   it("don't follow a redirect", async () => {
@@ -75,6 +91,17 @@ describe("requests to a server", () => {
     }
   });
 
+  it("have a body of spaces as it was typed", async () => {
+    const s = await sending(doc("/a", "post", { requestBody: { content: { "text/plain": {} } } }), { edit: (w) => ({ ...w, body: { type: "text/plain", value: " \n" } }) });
+    await s.send();
+    assert.deepEqual([s.requests[0]?.init.body, s.requests[0]?.init.headers["content-type"]], [" \n", "text/plain"]);
+  });
+
+  it("are one address in the command, whatever the path has", () => {
+    assert.match(curlOf("DELETE", "https://a.test/{x1,..}/admin", {}, ""), /^curl --globoff -X 'DELETE' --url /);
+    assert.doesNotMatch(curlOf("GET", "https://a.test/a", {}, ""), /globoff/);
+  });
+
   it("don't wait forever", async () => {
     const s = await sending(doc("/a", "get", {}), { patience: 20, answer: ({ signal }) => new Promise((_, no) => signal!.addEventListener("abort", () => no(signal!.reason))) });
     // The timer alone doesn't keep Node running
@@ -85,7 +112,7 @@ describe("requests to a server", () => {
 
   it("aren't sent without a value in the path, as they would be others", async () => {
     const pet = doc("/pets/{id}", "delete", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] });
-    for (const [value, why] of [["", /Fill in \{id\}/], ["..", /leave the API/], [".", /leave the API/]] as const) {
+    for (const [value, why] of [["", /Fill in id/], ["..", /leave the API/], [".", /leave the API/]] as const) {
       const s = await sending(pet, { edit: (w) => ({ ...w, fields: w.fields.map((f) => ({ ...f, value })) }) });
       await assert.rejects(s.send(), why);
       assert.equal(s.requests.length, 0);

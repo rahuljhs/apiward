@@ -3,7 +3,8 @@ import type { MockField, MockForm } from "@apiward/engine";
 import { curlOf } from "./curl.ts";
 import { answerWith, type Data, type Turn } from "./data.ts";
 import { h } from "./dom.ts";
-import { refusalOf, type Remote } from "./remote.ts";
+import { refusalOf } from "./refusal.ts";
+import type { Remote } from "./remote.ts";
 import type { Mistake, MockAsk, MockedApi, MockSend, MockSent } from "./session.ts";
 
 /** The parts of a request, as API clients divide it. */
@@ -268,8 +269,9 @@ export class MockPanel {
   /** A command would do what the page doesn't. */
   private refuses({ target }: MockSent["request"]): boolean {
     const { remote } = this.page;
-    const { name = "" } = this.current ?? {};
-    return remote !== undefined && refusalOf(remote.base, name.slice(name.indexOf(" ") + 1), target) !== undefined;
+    const { current, form } = this;
+    if (remote === undefined || current === undefined || form === undefined) return false;
+    return refusalOf(remote.base, current.name.slice(current.name.indexOf(" ") + 1), target, this.filledIn(current, form).fields) !== undefined;
   }
 
   private renderCommand(method: string, request: MockSent["request"]): void {

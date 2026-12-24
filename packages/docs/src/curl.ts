@@ -10,5 +10,7 @@ export function curlOf(method: string, url: string, headers: Readonly<Record<str
   const data = head ? [] : file ? ["--data-binary '@file'"] : parts !== undefined ? parts.map((p) => (p.value === undefined ? `-F ${quoted(`${p.name}=@file`)}` : `--form-string ${quoted(`${p.name}=${p.value}`)}`)) : body === "" ? [] : [`--data-raw ${quoted(body)}`];
   // With data, curl would make a POST of it. And with -X HEAD, it would wait for a body
   const how = head ? "--head " : method === "GET" && data.length === 0 ? "" : `-X ${quoted(method)} `;
-  return [`curl ${how}--url ${quoted(url)}`, ...sent.map(([name, value]) => `-H ${quoted(`${name}: ${value}`)}`), ...data].join(" \\\n  ");
+  // curl makes several addresses of "{a,b}" and "[1-3]", which could lead anywhere
+  const plain = /[{}[\]]/.test(url) ? "--globoff " : "";
+  return [`curl ${plain}${how}--url ${quoted(url)}`, ...sent.map(([name, value]) => `-H ${quoted(`${name}: ${value}`)}`), ...data].join(" \\\n  ");
 }
