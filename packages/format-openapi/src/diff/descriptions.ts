@@ -2,7 +2,7 @@
  * Changed texts: what an AI agent chooses an operation by, and fills it in by. Only on request, as most teams don't
  * review them. The comparison says which parts belong together; schemas are followed here, as it leaves their texts out.
  */
-import { DiffProblem, get, getString, isArray, isObject, isString, toValue, type ApiGraph, type Located, type Node, type RawChange } from "@apiward/engine";
+import { get, getString, isArray, isObject, isString, toValue, type ApiGraph, type Located, type Node, type RawChange } from "@apiward/engine";
 import { refOf } from "./schema.ts";
 
 /** One version. In OpenAPI 3.1 and later, a description next to a `$ref` counts instead of the one it leads to. */
@@ -24,6 +24,8 @@ interface Pair {
   readonly named: Named;
   /** From the named part to this one. References start anew, so it is no longer than the schemas are deep. */
   readonly path: readonly string[];
+  /** Only what is in them: their own description was compared elsewhere. */
+  readonly inside?: boolean;
 }
 
 /** Schemas, what is in them, and changes, all together. */
@@ -40,7 +42,7 @@ const SHOWN = 120;
 /** The keywords with schemas in them, and how. */
 const KEYWORDS: ReadonlyMap<string, "map" | "one" | "list" | "places"> = new Map([
   ...["properties", "patternProperties", "dependentSchemas"].map((k) => [k, "map"] as const),
-  ...["items", "additionalProperties", "additionalItems", "unevaluatedItems", "unevaluatedProperties", "contains", "propertyNames", "not", "if", "then", "else"].map((k) => [k, "one"] as const),
+  ...["items", "additionalProperties", "additionalItems", "unevaluatedItems", "unevaluatedProperties", "contains", "propertyNames", "contentSchema", "not", "if", "then", "else"].map((k) => [k, "one"] as const),
   ...["allOf", "oneOf", "anyOf"].map((k) => [k, "list"] as const),
   ["prefixItems", "places"],
 ]);
@@ -81,24 +83,32 @@ export class DescriptionDiffer {
 
   /** A parameter, body, response or header, as it is written where it is used: that can be a `$ref`. */
   part(b: Located | undefined, a: Located | undefined, named: Named): void {
-    if (b === undefined || a === undefined) return; // added or removed: there is another change for that
+    if (b === undefined || a === undefined || this.stopped) return; // added or removed: there is another change for that
+    this.spend(1);
     this.text("description", b, a, named);
     const [x, y] = [this.end(this.before, b), this.end(this.after, a)];
     if (x.node !== b.node || y.node !== a.node) this.text("description", x, y, y.node === a.node ? named : (nameOf(y, false) ?? named));
   }
 
-  schema(b: Located, a: Located, named: Named): void {
-    this.left.push({ b, a, named, path: [] });
+  /** `inside`: its own description was compared as that of the parameter. */
+  schema(b: Located, a: Located, named: Named, inside = false): void {
+    this.left.push({ b, a, named, path: [], inside });
   }
 
   changes(): readonly RawChange[] {
-    for (let pair = this.left.pop(); pair !== undefined; pair = this.left.pop()) this.compare(pair);
-    return this.out;
+    for (let pair = this.left.pop(); pair !== undefined && !this.stopped; pair = this.left.pop()) this.compare(pair);
+    if (!this.stopped) return this.out;
+    // The other changes are still told
+    const message = "Too many summaries and descriptions changed, or can be compared with each other, so none of them are listed";
+    return [{ kind: "description-changed", direction: "none", message, subject: "descriptions", text: {} }];
+  }
+
+  get stopped(): boolean {
+    return this.steps > MOST_STEPS || this.messages > MOST_MESSAGES;
   }
 
   private spend(n: number): void {
     this.steps += n;
-    if (this.steps > MOST_STEPS || this.messages > MOST_MESSAGES) throw new DiffProblem("too many descriptions changed, or too many schemas have to be compared with each other to find them; compare the API without `--descriptions` and `apiward:agents`");
   }
 
   private isNew(known: Map<Node, Set<Node>>, b: Node, a: Node): boolean {
@@ -146,10 +156,12 @@ export class DescriptionDiffer {
     const own = (v: Version, l: Located) => refOf(l.node) === undefined || (v.besideRef && isString(get(l.node, key)));
     if (!own(this.before, b) && !own(this.after, a)) return; // that of what it refers to is looked at there
     const [was, is] = [this.textAt(this.before, b, key), this.textAt(this.after, a, key)];
-    if (was === undefined && is === undefined) return;
-    if (!this.isNew(this.told, (was ?? this.end(this.before, b)).node, (is ?? this.end(this.after, a)).node)) return;
+    if (this.stopped || (was === undefined && is === undefined)) return;
+    // One that was added or removed is told once: what had none can be another part each time
+    if (!this.isNew(this.told, (was ?? NONE).node, (is ?? NONE).node)) return;
     const [x, y] = [this.plain(was), this.plain(is)];
     if (x === y) return;
+    this.spend(Math.min(x.length, y.length) / 1000);
     const [from, to] = excerpts(x, y);
     const how = x === "" ? `was added: ${to}` : y === "" ? `was removed. It was ${from}` : `changed from ${from} to ${to}`;
     const { group } = named;
@@ -168,18 +180,28 @@ export class DescriptionDiffer {
     return value.length > most ? `${value.slice(0, most).toWellFormed()}…` : value;
   }
 
-  private compare({ b, a, named, path }: Pair): void {
+  private compare({ b, a, named, path, inside }: Pair): void {
     if (!isObject(b.node) || !isObject(a.node)) return;
-    this.text("description", b, a, named, path);
     const [x, y] = [this.end(this.before, b), this.end(this.after, a)];
-    if (x.node !== b.node || y.node !== a.node) {
-      const at = y.node === a.node ? { named, path } : { named: nameOf(y) ?? named, path: nameOf(y) === undefined ? path : [] };
-      if (isObject(x.node) && isObject(y.node)) {
-        this.text("description", x, y, at.named, at.path);
-        this.inside(x, y, at.named, at.path);
+    if (inside === true) return this.inside(x, y, named, path);
+    // `anyOf: [{ $ref }, { type: "null" }]` is the same schema, which can be null
+    const [bm, am] = [onlyMember(b), onlyMember(a)];
+    if ((bm === undefined) !== (am === undefined)) {
+      const [p, q] = [bm ?? b, am ?? a];
+      const wrapper = bm === undefined ? a : b;
+      if (getString(wrapper.node, "description") === undefined) this.left.push({ b: p, a: q, named, path });
+      else {
+        this.text("description", b, a, named, path);
+        this.left.push({ b: p, a: q, named, path, inside: true });
       }
+      return;
+    }
+    this.text("description", b, a, named, path);
+    if (x.node !== b.node || y.node !== a.node) {
+      const name = y.node === a.node ? undefined : nameOf(y);
+      this.compare({ b: x, a: y, named: name ?? named, path: name === undefined ? path : [] });
       // What is next to a `$ref` counts too since OpenAPI 3.1
-      if (!this.before.besideRef || !this.after.besideRef || refOf(b.node) === undefined || refOf(a.node) === undefined) return;
+      if ((!this.before.besideRef && refOf(b.node) !== undefined) || (!this.after.besideRef && refOf(a.node) !== undefined)) return;
     }
     this.inside(b, a, named, path);
   }
@@ -249,13 +271,31 @@ export class DescriptionDiffer {
       const base = [ref === undefined ? null : ref.slice(ref.lastIndexOf("/") + 1), getString(node, "title") ?? null, fields];
       const type = get(node, "type");
       const exact = [...base, type === undefined ? null : toValue(type), getString(node, "description") ?? null];
-      this.signatures.set(node, (known = [JSON.stringify(exact), JSON.stringify(base), ""]));
+      this.signatures.set(node, (known = [JSON.stringify(exact), JSON.stringify(exact.slice(0, -1)), JSON.stringify(base), ""]));
     }
     return known;
   }
 }
 
-const WAYS = 3;
+const WAYS = 4;
+const NONE = { node: { kind: "scalar", value: null, range: { start: { line: 1, column: 1 }, end: { line: 1, column: 1 } } } as unknown as Node };
+
+/** The schema in an `allOf`, `anyOf` or `oneOf` that has no other, except for null. */
+function onlyMember(l: Located): Located | undefined {
+  if (refOf(l.node) !== undefined || get(l.node, "properties") !== undefined) return undefined;
+  let found: Located | undefined;
+  for (const key of ["allOf", "anyOf", "oneOf"]) {
+    const list = get(l.node, key);
+    if (!isArray(list)) continue;
+    if (list.items.length > 2) return undefined;
+    for (const member of members(l, key)) {
+      if (getString(member.node, "type") === "null") continue;
+      if (found !== undefined) return undefined;
+      found = member;
+    }
+  }
+  return found;
+}
 
 const SHARED: Readonly<Record<string, string>> = { schemas: "schema", parameters: "shared parameter", requestBodies: "shared request body", responses: "shared response", headers: "shared header" };
 
@@ -275,6 +315,8 @@ function nameOf({ doc, pointer }: Located, isSchema = true): Named | undefined {
 /** The part of long texts in which they differ. */
 function excerpts(was: string, is: string): [string, string] {
   let same = 0;
+  // In large steps first: texts can be very long, and the same up to their end
+  while (same < was.length && was.slice(same, same + 1000) === is.slice(same, same + 1000)) same += 1000;
   while (same < was.length && was[same] === is[same]) same++;
   const start = Math.max(was.length, is.length) <= SHOWN ? 0 : Math.max(0, same - 30);
   const cut = (s: string) => JSON.stringify(`${start > 0 ? "…" : ""}${s.slice(start, start + SHOWN).toWellFormed()}${s.length > start + SHOWN ? "…" : ""}`);
