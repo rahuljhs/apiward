@@ -460,6 +460,28 @@ describe("text made to be slow", () => {
     assert.ok(ms - without.ms < 1000, `${(ms - without.ms).toFixed(0)} ms more than without the pack`);
   });
 
+  it("schemas that share very large parts, for apiward:agents", async () => {
+    const many = 3000;
+    const each = (make: (i: number) => object, name = "s") => Object.fromEntries(Array.from({ length: many }, (_, i) => [`${name}${i}`, make(i)]));
+    const all = { properties: each(() => ({ type: "string" }), "p") };
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+    // Each has the large one in its own oneOf, and leads to the next two
+    const schemas = { All: all, Wide: { oneOf: Array.from({ length: many }, () => ref("All")) }, ...each((i) => ({ allOf: [ref("All"), ref(`s${(i + 1) % many}`), ref(`s${(i + 2) % many}`), ref("Wide")], properties: { error: ref(`s${(i + 3) % many}`), data: ref(`s${(i + 5) % many}`) } })) };
+    const json = (i: number) => ({ content: { "application/json": { schema: ref(`s${i}`) } } });
+    const parameters = Array.from({ length: many }, (_, i) => ({ name: `q${i}`, in: "query", schema: ref(`s${i}`) }));
+    const operation = (i: number) => ({ requestBody: json(i), responses: { 201: json(i), 200: json(i), 409: json(i) } });
+    const paths = Object.fromEntries(Array.from({ length: many }, (_, i) => [`/a${i}`, { parameters: i === 0 ? parameters : [], get: operation(i), post: operation(i) }]));
+    const graph = JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } });
+    const time = async (optional: string[]) => {
+      const start = performance.now();
+      await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": graph }), packs, optional });
+      return performance.now() - start;
+    };
+    const without = await time([]);
+    const more = (await time(["agents"])) - without;
+    assert.ok(more < 3000, `${more.toFixed(0)} ms more than without the pack (${without.toFixed(0)} ms)`);
+  });
+
   it("changed descriptions: a long one that became thousands, and schemas that all meet each other", async () => {
     const load = (api: object) => openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, ...api }) }));
     const paths = (response: (i: number) => object) => Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [`/a${i}`, { get: { responses: { 200: response(i) } } }]));

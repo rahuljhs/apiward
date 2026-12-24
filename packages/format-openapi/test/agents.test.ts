@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { check, MemoryHost } from "@apiward/engine";
+import { openapiPack } from "../src/index.ts";
+
+async function found(rule: string, api: object, files: Record<string, object> = {}): Promise<string[]> {
+  const host = new MemoryHost(Object.fromEntries(Object.entries({ "a.json": { openapi: "3.1.0", info: { title: "A", version: "1" }, ...api }, ...files }).map(([k, v]) => [`mem:///${k}`, JSON.stringify(v)])));
+  const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], optional: ["agents"] });
+  return issues.filter((i) => i.ruleId === `agents/${rule}`).map((i) => `${i.severity} ${i.location.pointer}: ${i.message}`);
+}
+const json = (schema: object, type = "application/json") => ({ content: { [type]: { schema } } });
+const FIELDS = { type: "object", properties: { a: { type: "string" } } };
+
+describe("agents/create-is-repeatable", () => {
+  const RULE = "create-is-repeatable";
+  const key = (more: object = { required: true }, name = "Idempotency-Key") => ({ name, in: "header", schema: { type: "string" }, ...more });
+  const post = (more: object = {}, status = "201") => ({ paths: { "/a": { post: { responses: { [status]: { description: "" } }, ...more } } } });
+  const NONE = "warn /paths/~1a/post: This creates something, and has no key such as a required `Idempotency-Key` header that makes it safe to repeat";
+
+  it("wants a key where something is created", async () => {
+    assert.deepEqual(await found(RULE, post()), [NONE]);
+    assert.deepEqual(await found(RULE, post({ parameters: [key({ required: true }, "X-Request-ID")] })), [NONE]);
+    assert.deepEqual(await found(RULE, { ...post(), openapi: undefined, swagger: "2.0" }), [NONE]);
+  });
+  it("leaves out searches, previews and other methods", async () => {
+    assert.deepEqual(await found(RULE, post({}, "200")), []);
+    assert.deepEqual(await found(RULE, { paths: { "/a": { put: { responses: { 201: { description: "" } } } } } }), []);
+  });
+  it("takes a required key of the operation, of its path, or in the body", async () => {
+    for (const name of ["Idempotency-Key", "idempotency_key", "X-Idempotency-Key", "Repeatability-Request-ID"]) assert.deepEqual(await found(RULE, post({ parameters: [key({ required: true }, name)] })), [], name);
+    const shared = { components: { parameters: { Key: key() } } };
+    assert.deepEqual(await found(RULE, { ...post({ parameters: [{ $ref: "#/components/parameters/Key" }] }), ...shared }), []);
+    const { paths } = post();
+    assert.deepEqual(await found(RULE, { paths: { "/a": { ...paths["/a"], parameters: [key()] } } }), []);
+    assert.deepEqual(await found(RULE, post({ requestBody: json({ allOf: [FIELDS, { required: ["clientToken"], properties: { clientToken: { type: "string" } } }] }) })), []);
+  });
+  it("says when the key can be left out", async () => {
+    assert.match((await found(RULE, post({ parameters: [key({})] }))).join(), /"Idempotency-Key" makes this request safe to repeat, but it isn't required/);
+    assert.match((await found(RULE, post({ requestBody: json({ properties: { idempotencyKey: {} } }) }))).join(), /The key in the body .* isn't required/);
+  });
+});
+
+describe("agents/error-has-code", () => {
+  const RULE = "error-has-code";
+  const error = (schema: object, status = "409", type?: string) => ({ paths: { "/a": { get: { responses: { [status]: { description: "", ...json(schema, type) } } } } } });
+  const props = (properties: object) => ({ type: "object", properties });
+
+  it("wants a code or a type", async () => {
+    const at = "/paths/~1a/get/responses/409/content/application~1json/schema";
+    assert.deepEqual(await found(RULE, error(props({ message: {} }))), [`info ${at}: This error has no machine-readable \`code\` or \`type\` that says what went wrong`]);
+    assert.equal((await found(RULE, error(props({ type: { const: "about:blank" }, title: {} }), "default", "application/problem+json"))).length, 1);
+    assert.equal((await found(RULE, error({ type: "string" }, "5XX"))).length, 1);
+    assert.equal((await found(RULE, error({ oneOf: [props({ code: {} }), props({ message: {} })] }))).length, 1);
+  });
+  it("finds it where APIs have it", async () => {
+    for (const schema of [props({ code: {} }), props({ type: { type: "string", default: "about:blank" } }), props({ error_code: {} }), props({ error: props({ code: {} }) }), props({ errors: { type: "array", items: props({ code: {} }) } }), { allOf: [props({ message: {} }), props({ code: {} })] }, { oneOf: [props({ code: {} }), props({ type: {} })] }])
+      assert.deepEqual(await found(RULE, error(schema)), [], JSON.stringify(schema));
+  });
+  it("says nothing about other answers, errors without JSON, and what it can't read", async () => {
+    assert.deepEqual(await found(RULE, error(props({ message: {} }), "200")), []);
+    assert.deepEqual(await found(RULE, error({ type: "string" }, "404", "text/html")), []);
+    assert.deepEqual(await found(RULE, error({ $ref: "https://example.com/error.json" })), []);
+    assert.deepEqual(await found(RULE, { paths: { "/a": { get: { responses: { 401: { description: "" } } } } } }), []);
+  });
+  it("reports a shared error once", async () => {
+    const op = { responses: { 404: { $ref: "#/components/responses/E" }, 409: { $ref: "#/components/responses/E" } } };
+    assert.equal((await found(RULE, { paths: { "/a": { get: op }, "/b": { get: op } }, components: { responses: { E: { description: "", ...json(props({ message: {} })) } } } })).length, 1);
+  });
+});
+
+describe("agents/list-has-limit", () => {
+  const RULE = "list-has-limit";
+  const LIST = { type: "array", items: { type: "object" } };
+  const get = (schema: object, parameters: object[] = [], more: object = {}) => ({ paths: { "/a": { get: { parameters, responses: { 200: { description: "", ...json(schema) } }, ...more } } } });
+  const limit = (schema: object, name = "limit") => ({ name, in: "query", schema: { type: "integer", ...schema } });
+
+  it("wants a limit for a list, also inside a page", async () => {
+    const message = ["info /paths/~1a/get: This answers with a list, and has no `limit` parameter or `maxItems`"];
+    assert.deepEqual(await found(RULE, get(LIST)), message);
+    assert.deepEqual(await found(RULE, get({ type: "object", properties: { data: LIST, next: { type: "string" } } })), message);
+  });
+  it("wants a maximum for the parameter", async () => {
+    assert.deepEqual(await found(RULE, get(LIST, [limit({})])), ['info /paths/~1a/get/parameters/0: "limit" has no `maximum`, so an agent can ask for any number']);
+    for (const name of ["limit", "page_size", "perPage", "page[limit]", "$top"]) assert.deepEqual(await found(RULE, get(LIST, [limit({ maximum: 100 }, name)])), [], name);
+  });
+  it("leaves out short lists and answers that only have a list among other things", async () => {
+    assert.deepEqual(await found(RULE, get({ ...LIST, maxItems: 7 })), []);
+    assert.deepEqual(await found(RULE, get({ type: "object", properties: { title: {}, tags: LIST } })), []);
+    assert.deepEqual(await found(RULE, { paths: { "/a": { post: { responses: { 200: { description: "", ...json(LIST) } } } } } }), []);
+  });
+  it("reads Swagger 2.0", async () => {
+    const api = (more: object) => ({ openapi: undefined, swagger: "2.0", paths: { "/a": { get: { parameters: [{ name: "limit", in: "query", type: "integer", ...more }], responses: { 200: { description: "", schema: LIST } } } } } });
+    assert.equal((await found(RULE, api({}))).length, 1);
+    assert.deepEqual(await found(RULE, api({ maximum: 50 })), []);
+  });
+});
+
+describe("agents/body-refuses-unknown", () => {
+  const RULE = "body-refuses-unknown";
+  const post = (schema: object, more: object = {}) => ({ paths: { "/a": { post: { requestBody: json(schema), responses: {} } }, "/b": { put: { requestBody: json(schema), responses: {} } } }, ...more });
+  const New = { components: { schemas: { New: FIELDS, Closed: { ...FIELDS, additionalProperties: false } } } };
+
+  it("reports the schema, once", async () => {
+    assert.deepEqual(await found(RULE, post({ $ref: "#/components/schemas/New" }, New)), ["info /components/schemas/New: This request body doesn't refuse unknown fields"]);
+    assert.equal((await found(RULE, post({ ...FIELDS, additionalProperties: true }))).length, 2);
+  });
+  it("takes additionalProperties, and unevaluatedProperties where it exists", async () => {
+    assert.deepEqual(await found(RULE, post({ $ref: "#/components/schemas/Closed" }, New)), []);
+    const beside = { $ref: "#/components/schemas/New", unevaluatedProperties: false };
+    assert.deepEqual(await found(RULE, post(beside, New)), []);
+    assert.equal((await found(RULE, { ...post(beside, New), openapi: "3.0.3" })).length, 1);
+    assert.deepEqual(await found(RULE, post({ oneOf: [{ $ref: "#/components/schemas/Closed" }, { ...FIELDS, unevaluatedProperties: false }] }, New)), []);
+  });
+  it("leaves out maps, bodies without described fields, and what it can't read", async () => {
+    for (const schema of [{ ...FIELDS, additionalProperties: { type: "string" } }, { type: "object" }, { type: "array", items: FIELDS }, { allOf: [FIELDS, { $ref: "https://example.com/a.json" }] }]) assert.deepEqual(await found(RULE, post(schema)), [], JSON.stringify(schema));
+  });
+  it("reads Swagger 2.0", async () => {
+    assert.equal((await found(RULE, { openapi: undefined, swagger: "2.0", paths: { "/a": { post: { parameters: [{ name: "b", in: "body", schema: FIELDS }], responses: {} } } } })).length, 1);
+  });
+});

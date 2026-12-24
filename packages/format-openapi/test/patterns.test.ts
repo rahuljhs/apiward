@@ -81,7 +81,7 @@ describe("patterns that not every language has", () => {
 
 describe("apiward:agents", () => {
   const op = (operationId?: string) => ({ ...(operationId !== undefined ? { operationId } : {}), responses: { 200: { description: "OK" } } });
-  const names = async (more: object, optional = ["agents"]) => (await found({ ...three("3.1.0", {}), ...more }, /^agents\//, { optional })).map((i) => i.replace("agents/operation-id-is-tool-name ", ""));
+  const names = async (more: object, optional = ["agents"]) => (await found({ ...three("3.1.0", {}), ...more }, /^agents\/operation-id/, { optional })).map((i) => i.replace("agents/operation-id-is-tool-name ", ""));
 
   it("finds operationIds that can't be the name of a tool, if it is asked to", async () => {
     const paths = { "/a": { get: op("things.add one/now"), post: op("add_Thing-2"), put: op("a".repeat(64)), patch: op("a".repeat(65)), delete: op() } };

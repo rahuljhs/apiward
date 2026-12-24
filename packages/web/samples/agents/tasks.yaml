@@ -2,7 +2,7 @@ openapi: 3.1.1
 info:
   title: Tasks
   version: 1.0.0
-  description: A list of tasks that an AI agent can use. Three things would stop it.
+  description: A list of tasks that an AI agent can use. Three things would stop it, and four can make it do the wrong thing.
   contact: { name: Tasks team, url: https://tasks.example.com/help }
   license: { name: MIT, identifier: MIT }
 servers:
@@ -14,6 +14,7 @@ tags:
 paths:
   /tasks:
     get:
+      # All tasks at once can be too much for an agent: a "limit" with a "maximum" is missing
       operationId: listTasks
       tags: [Tasks]
       summary: List the open tasks
@@ -23,7 +24,8 @@ paths:
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/Task" } }
-        "401": { description: The token is missing or not valid }
+        "401": { $ref: "#/components/responses/Refused" }
+    # After a lost answer, an agent adds the task again: a required "Idempotency-Key" is missing
     post:
       # A tool can't have this name: only letters, digits, "_" and "-"
       operationId: tasks.add one/now
@@ -36,13 +38,25 @@ paths:
             schema: { $ref: "#/components/schemas/Task" }
       responses:
         "201": { description: The task was added }
-        "401": { description: The token is missing or not valid }
+        "401": { $ref: "#/components/responses/Refused" }
 components:
+  responses:
+    Refused:
+      description: The token is missing or not valid
+      content:
+        application/json:
+          # Only a text for people. A "code" would tell an agent what to do next
+          schema:
+            type: object
+            properties:
+              message: { type: string, description: What went wrong }
+            example: { message: The token has expired }
   schemas:
     Task:
       type: object
       description: Something to do
       required: [title, code]
+      # "additionalProperties: false" is missing: a field that an agent makes up is ignored
       properties:
         title: { type: string, description: What to do }
         code:

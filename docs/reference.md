@@ -179,12 +179,16 @@ For APIs that go to Kong, with `extends: [apiward:kong]`. See [Kong](kong.md).
 | [`kong/strip-path`](https://github.com/rahuljhs/apiward/blob/main/docs/kong.md#kongstrip-path) | warn | design | decK's routes have the whole path, so with `strip_path` Kong removes all of it: every request arrives at the base path of the server. | Remove `strip_path`. If the backend has another base path, put that in the URL of `servers`. |
 | [`kong/tags`](https://github.com/rahuljhs/apiward/blob/main/docs/kong.md#kongtags) | error | design | The tags say which parts of Kong belong to this API: `deck gateway sync --select-tag` goes by them. decK skips a single text without a message, and Kong refuses a tag with a comma or a slash. | Write a list of texts, such as `x-kong-tags: [orders]`. |
 
-## `apiward:agents` (1 rule)
+## `apiward:agents` (5 rules)
 
 For APIs whose operations become the tools of AI agents, with `extends: [apiward:agents]`. See [APIs that AI agents use](agents.md).
 
 | Rule | Severity | Category | Why it matters | How to fix |
 |---|---|---|---|---|
+| [`agents/body-refuses-unknown`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentsbody-refuses-unknown) | info | design | Agents sometimes make up a field, or misspell one. An API that ignores it answers as if all went well, and the agent never learns that a part of its request was lost. | Write `additionalProperties: false`, or `unevaluatedProperties: false` next to `allOf` from OpenAPI 3.1 on, and answer unknown fields with an error. |
+| [`agents/create-is-repeatable`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentscreate-is-repeatable) | warn | design | When an answer gets lost, an agent sends the request again. Without a key by which the API recognizes the second one, that makes two orders, or two payments. | Add a required header parameter `Idempotency-Key`, and answer a second request with the same key like the first one. Waive this where a second request does no harm. |
+| [`agents/error-has-code`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentserror-has-code) | info | design | An agent decides by the error what to do next: correct the request, wait, or ask. A text for people can change at any time, and a status such as 409 has several reasons. | Describe a property `code` with a fixed value for each reason, or a `type` as in RFC 9457 that isn't always `about:blank`. |
+| [`agents/list-has-limit`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentslist-has-limit) | info | design | Everything that an operation answers goes into the context of an agent. A list without a limit can fill it, which is slow and expensive, or fails. | Add a query parameter `limit` with a `maximum`, and a `default` for requests without it. If the list is always short, say so with `maxItems`. |
 | [`agents/operation-id-is-tool-name`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentsoperation-id-is-tool-name) | error | naming | Tools for AI agents take the operationId as the name of the tool. Most allow 1 to 64 letters, digits, '_' and '-', and refuse a tool with another name, or all tools of the API. | Use only letters, digits, '_' and '-', at most 64 of them, such as `addThing`. If generated clients already use the old name, their method is renamed too. |
 
 ## GraphQL compliance (13 rules)
