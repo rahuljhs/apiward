@@ -68,7 +68,8 @@ export function child(p: Place, ...keys: PointerSegment[]): Place | undefined {
   return node === undefined ? undefined : { doc: p.doc, pointer: [...p.pointer, ...keys], node };
 }
 
-function operations(ctx: RuleContext, root: Place): Operation[] {
+/** What `paths` leads to. A path item that is used twice comes twice. */
+export function operations(ctx: RuleContext, root: Place): Operation[] {
   const paths = get(root.node, "paths");
   if (!isObject(paths)) return [];
   return paths.entries

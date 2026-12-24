@@ -96,4 +96,15 @@ describe("apiward:agents", () => {
     const callbacks = { done: { "{$request.body#/url}": { post: op("a.b") } } };
     assert.deepEqual(await names({ webhooks: { new: { post: op("c.d") } }, paths: { "/a": { get: { ...op("fine"), callbacks } } } }), []);
   });
+
+  it("looks at what paths lead to, in any order", async () => {
+    const parts = { components: { pathItems: { New: { post: op("thing.created") } } }, webhooks: { new: { $ref: "#/components/pathItems/New" } } };
+    const paths = { "/new": { $ref: "#/components/pathItems/New" }, "/again": { $ref: "#/components/pathItems/New" } };
+    for (const order of [["components", "webhooks", "paths"], ["webhooks", "paths", "components"], ["paths", "components", "webhooks"]]) {
+      const of = (all: object) => Object.fromEntries(order.map((k) => [k, (all as Record<string, unknown>)[k]]));
+      const host = (api: object) => found({ openapi: "3.1.0", info: { title: "A", version: "1" }, ...api }, /^agents\//, { optional: ["agents"] });
+      assert.deepEqual(await host(of({ ...parts, paths: {} })), [], order.join());
+      assert.equal((await host(of({ ...parts, paths }))).length, 1, order.join());
+    }
+  });
 });
