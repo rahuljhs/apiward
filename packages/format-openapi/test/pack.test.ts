@@ -91,10 +91,35 @@ describe("openapi pack: compliance rules", () => {
       });
 
       it(`${key}: says that one wasn't checked when its address is remote`, async () => {
+        if (key === "$ref") {
+          // A mistyped file name has to fail
+          for (const $id of ["https://x.example/schemas/pet", "urn:example:pet", "a".repeat(3000)]) {
+            assert.deepEqual(await problems({ Pet: refers($id, key, "gone.json") }), ['ref-resolvable: Cannot resolve $ref "gone.json": file "gone.json" not found'], $id.slice(0, 40));
+          }
+          assert.deepEqual(await problems({ Pet: refers("https://x.example/schemas/pet", key, "https://x.example/other") }), ['remote-ref-unchecked: $ref "https://x.example/other" was not checked: the $id around it makes it "https://x.example/other", which is remote']);
+          return;
+        }
         assert.deepEqual(await problems({ Pet: refers("https://x.example/schemas/pet", key, "gone.json#n") }), [`remote-ref-unchecked: ${key} "gone.json#n" was not checked: the $id around it makes it "https://x.example/schemas/gone.json", which is remote`]);
         assert.deepEqual(await problems({ Pet: refers("a".repeat(3000), key, "gone.json") }), [`remote-ref-unchecked: ${key} "gone.json" was not checked: the $id around it is not a usable address`]);
       });
     }
+
+    it("doesn't mix up files that have the same $id", async () => {
+      // As in v1/ and v2/ of an API: the $id wasn't changed in the copy
+      const pet = (size: object) => ({ $id: "https://x.example/pet.json", type: "object", properties: { size: { $ref: "#/$defs/size" }, far: { $ref: "size.json" }, same: { $ref: "pet.json#/$defs/size" } }, $defs: { size } });
+      const size = (type: string) => ({ $id: "https://x.example/size.json", type });
+      const more = { "v1/pet.json": pet({ type: "integer" }), "v2/pet.json": pet({ type: "string" }), "v1/size.json": size("integer"), "v2/size.json": size("string") };
+      const example = async (v: string, value: unknown) => {
+        const spec = document({ Pet: { type: "object", properties: { one: { $ref: "v1/pet.json" }, two: { $ref: "v2/pet.json" } } } }) as any;
+        spec.paths["/a"].get.responses[200].content["application/json"].example = { [v]: value };
+        const host = new MemoryHost(Object.fromEntries(Object.entries({ "a.json": spec, ...more }).map(([k, x]) => [`mem:///${k}`, JSON.stringify(x)])));
+        return (await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], root: "mem:///" })).issues.filter((i) => /examples-valid|ref-|crashed/.test(i.ruleId)).map((i) => i.message.replace(/^.* at /, ""));
+      };
+      for (const key of ["size", "far", "same"]) {
+        assert.deepEqual([await example("one", { [key]: 1 }), await example("two", { [key]: "a" })], [[], []], key);
+        assert.deepEqual([(await example("one", { [key]: "a" })).length, (await example("two", { [key]: 1 })).length], [1, 1], key);
+      }
+    });
 
     it("still finds what is in the file: most mean that with #/components", async () => {
       assert.deepEqual(await problems({ Name: { type: "string" }, Pet: refers("https://x.example/pet", "$ref", "#/components/schemas/Name") }), []);

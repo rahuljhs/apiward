@@ -32,8 +32,6 @@ export interface OpenApiGraph extends ApiGraph {
    * says that something here has it. Undefined for all others, which only depend on where the file is.
    */
   byId(from: Document, uriPart: string, node?: Node): { readonly address: string | undefined; readonly known: boolean } | undefined;
-  /** The schema with this `$id`, resolved. */
-  schemaWithId(address: string): Target | undefined;
   /** Every schema with this `$dynamicAnchor`: a `$dynamicRef` can lead to each of them. Undefined before OAS 3.1, which has none. */
   dynamicAnchors(name: string): readonly Target[] | undefined;
 }
@@ -118,19 +116,24 @@ export function fragmentToPointer(fragment: string): string[] | undefined {
   return decodePointer(decoded);
 }
 
+/** Whether a `$ref` names a file that was looked for and isn't there. An `$id` around it doesn't excuse that: most write one that says nothing about where the files are. */
+export function lacksFile(graph: ApiGraph, from: Document, uriPart: string): boolean {
+  const uri = refDocumentUri(from.uri, uriPart);
+  return uri !== undefined && isOpenApiGraph(graph) && (graph.missing.has(uri) || graph.failed.has(uri));
+}
+
 /**
  * Where a reference leads that an `$id` has a part in, as `uri#/pointer`: for the validator, which only has plain values.
- * `uri` is the address of a file, or of a schema with an `$id`, and `pointer` the place in it.
+ * `uri` and `pointer` are the place of the schema with the reference.
  */
 export function referById(graph: ApiGraph): ((uri: string, pointer: string, ref: string) => string | undefined) | undefined {
   if (!isOpenApiGraph(graph) || !graph.ids) return undefined;
   return (uri, pointer, ref) => {
     const doc = graph.documents.get(uri) ?? graph.bySelf.get(uri);
-    const start = doc === undefined ? graph.schemaWithId(uri) : { doc, node: doc.root };
     const path = decodePointer(pointer);
-    const node = start === undefined || path === undefined ? undefined : at(start.node, path);
-    if (start === undefined || node === undefined || graph.byId(start.doc, splitRef(ref).uriPart, node) === undefined) return undefined;
-    const target = graph.resolve(start.doc, ref, node);
+    const node = doc === undefined || path === undefined ? undefined : at(doc.root, path);
+    if (doc === undefined || node === undefined || graph.byId(doc, splitRef(ref).uriPart, node) === undefined) return undefined;
+    const target = graph.resolve(doc, ref, node);
     return target === undefined ? undefined : `${target.doc.uri}#${encodePointer(target.pointer).replaceAll("%", "%25")}`;
   };
 }
@@ -147,8 +150,8 @@ interface Anchors {
   readonly dynamic: ReadonlyMap<string, readonly Target[]>;
   /** By their address. */
   readonly ids: ReadonlyMap<string, Identified>;
-  /** The address that the references below an `$id` start from. */
-  readonly bases: ReadonlyMap<Node, Base>;
+  /** For the references below an `$id`: the address that they start from, and the schema that has it. */
+  readonly bases: ReadonlyMap<Node, { readonly address: Base; readonly inside: Identified }>;
 }
 
 /** Longer than any real address: below thousands of `$id`s, each could be longer than the one around it. */
@@ -173,7 +176,7 @@ const NAMES = new Set(["webhooks", "properties", "patternProperties", "dependent
 /** The names that schemas of a document give themselves. The first one counts. `address` is that of the document. */
 function anchorsOf(doc: Document, address: string): Anchors {
   const ids = new Map<string, Identified>();
-  const bases = new Map<Node, Base>();
+  const bases = new Map<Node, { readonly address: Base; readonly inside: Identified }>();
   const named = new Map<string, Target>();
   const dynamic = new Map<string, Target[]>();
   /** `up` is the way back, so that deep documents don't need a pointer for each node. */
@@ -197,9 +200,9 @@ function anchorsOf(doc: Document, address: string): Anchors {
         inside = { schema: { doc, node, get pointer() { return pointerOf(place); } }, named: new Map() };
         if (own !== null && !ids.has(own)) ids.set(own, inside);
       }
-      for (const key of names || base === undefined ? [] : ["$ref", "$dynamicRef"]) {
-        const ref = get(node, key);
-        if (ref !== undefined) bases.set(ref, base as Base);
+      if (!names && base !== undefined && inside !== undefined) {
+        const start = { address: base, inside };
+        for (const ref of [get(node, "$ref"), get(node, "$dynamicRef")]) if (ref !== undefined) bases.set(ref, start);
       }
       for (const key of names ? [] : ["$anchor", "$dynamicAnchor"]) {
         const name = get(node, key);
@@ -399,16 +402,22 @@ export async function assemble(
     if (known === undefined) anchors.set(doc, (known = anchorsOf(doc, selfOf.get(doc) ?? doc.uri)));
     return known;
   };
-  let identified: Map<string, Identified> | undefined;
-  const withId = (address: string): Identified | undefined => {
+  let identified: Map<string, { readonly first: Identified; readonly files: number }> | undefined;
+  /** The schemas with an address. Copies of a file, such as those of an older version, can have the same. */
+  const withId = (address: string): { readonly first: Identified; readonly files: number } | undefined => {
     if (identified === undefined) {
       identified = new Map();
-      for (const doc of documents.values()) for (const [address, x] of anchorsIn(doc).ids) if (!identified.has(address)) identified.set(address, x);
+      for (const doc of documents.values()) {
+        for (const [address, x] of anchorsIn(doc).ids) {
+          const known = identified.get(address);
+          identified.set(address, { first: known?.first ?? x, files: (known?.files ?? 0) + 1 });
+        }
+      }
     }
     return identified.get(address);
   };
   /** The parts of a schema can be in a copy of it, but the references are the same nodes. */
-  const baseOf = (doc: Document, node: Node | undefined): Base | undefined => {
+  const baseOf = (doc: Document, node: Node | undefined): { readonly address: Base; readonly inside: Identified } | undefined => {
     if (node === undefined) return undefined;
     const { bases } = anchorsIn(doc);
     for (const n of [node, get(node, "$ref"), get(node, "$dynamicRef")]) {
@@ -421,7 +430,7 @@ export async function assemble(
   const addressOf = (from: Document, uriPart: string, node: Node | undefined): Base | undefined => {
     if (!withIds) return undefined;
     const base = baseOf(from, node);
-    if (base !== undefined) return uriPart === "" ? base : addressFrom(base, uriPart);
+    if (base !== undefined) return uriPart === "" ? base.address : addressFrom(base.address, uriPart);
     const address = uriPart === "" ? null : addressFrom(selfOf.get(from) ?? from.uri, uriPart);
     return address !== null && withId(address) !== undefined ? address : undefined;
   };
@@ -432,20 +441,14 @@ export async function assemble(
     const node = at(doc.root, pointer);
     return node === undefined ? undefined : { doc, node, pointer };
   };
-  const atAddress = (address: string, fragment: string): Target | undefined => {
-    const found = withId(address);
-    if (found !== undefined) {
-      const pointer = fragmentToPointer(fragment);
-      if (pointer === undefined) {
-        const target = isAnchor(fragment) ? found.named.get(fragment) : undefined;
-        if (target !== undefined) return target;
-      } else {
-        const { schema } = found;
-        const node = at(schema.node, pointer);
-        if (node !== undefined) return pointer.length === 0 ? schema : { doc: schema.doc, node, pointer: [...schema.pointer, ...pointer] };
-      }
-    }
-    const doc = bySelf.get(address) ?? documents.get(address);
+  const inSchema = ({ schema, named }: Identified, fragment: string): Target | undefined => {
+    const pointer = fragmentToPointer(fragment);
+    if (pointer === undefined) return isAnchor(fragment) ? named.get(fragment) : undefined;
+    const node = at(schema.node, pointer);
+    return node === undefined || pointer.length === 0 ? node && schema : { doc: schema.doc, node, pointer: [...schema.pointer, ...pointer] };
+  };
+  const inFile = (from: Document, uriPart: string, fragment: string): Target | undefined => {
+    const doc = documentFor(from, uriPart);
     return doc === undefined ? undefined : inDocument(doc, fragment);
   };
   return {
@@ -462,15 +465,27 @@ export async function assemble(
       if (address === undefined) return undefined;
       return address === null ? { address: undefined, known: false } : { address, known: withId(address) !== undefined || bySelf.has(address) || documents.has(address) };
     },
-    schemaWithId: (address) => withId(address)?.schema,
     resolve(from, ref, node): Target | undefined {
       const { uriPart, fragment } = splitRef(ref);
+      if (!withIds) return inFile(from, uriPart, fragment);
       // The `$id` first. Then the file, as if there were none: `#/components/schemas/Pet` below one means the file to most
+      if (uriPart === "") {
+        const base = baseOf(from, node);
+        return (base && inSchema(base.inside, fragment)) ?? inFile(from, uriPart, fragment);
+      }
       const address = addressOf(from, uriPart, node);
-      const target = typeof address === "string" ? atAddress(address, fragment) : undefined;
-      if (target !== undefined) return target;
-      const doc = documentFor(from, uriPart);
-      return doc === undefined ? undefined : inDocument(doc, fragment);
+      if (typeof address !== "string") return inFile(from, uriPart, fragment);
+      const own = anchorsIn(from).ids.get(address);
+      const others = withId(address);
+      const doc = bySelf.get(address) ?? documents.get(address);
+      return (
+        (own && inSchema(own, fragment)) ??
+        // When several files have it, the one that the reference names as a file is meant
+        (others?.files === 1 ? inSchema(others.first, fragment) : undefined) ??
+        (doc && inDocument(doc, fragment)) ??
+        inFile(from, uriPart, fragment) ??
+        (others && inSchema(others.first, fragment))
+      );
     },
     dynamicAnchors(name) {
       if (!withAnchors) return undefined;

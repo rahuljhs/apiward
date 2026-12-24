@@ -957,6 +957,11 @@ describe("openapi diff: anchors and references that can't be followed", () => {
     const leaf = (id: string, type: string) => ({ $id: `https://x.example/${id}/leaf`, type });
     return with$(object({ a: part("1"), b: part("2") }), { A: leaf("1", a), B: leaf("2", b) });
   };
+  const elsewhere = (id: string) => with$(object({ c: { $id: `https://x.example/${id}/`, $ref: "leaf" } }), {});
+  const sameId = (type: string) => {
+    const part = (size: string) => ({ $id: "https://x.example/pet", ...object({ size: { $ref: "#/$defs/size" } }), $defs: { size: { type: size } } });
+    return with$(object({ b: { $ref: "#/components/schemas/B" }, a: { $ref: "#/components/schemas/A" } }), { B: part("string"), A: part(type) });
+  };
   const moved = (id: string) => with$({ $id: `https://x.example/${id}/`, $ref: "leaf" }, { A: { $id: "https://x.example/a/leaf", type: "string" }, B: { $id: "https://x.example/b/leaf", type: "integer" } });
   const far = (name: string) => object({ x: { $ref: `https://x.example/${name}.json` } });
   const tree = (type: string, more: Spec = {}) => with$({ $ref: "#/components/schemas/Tree" }, { ...more, Tree: { $dynamicAnchor: "node", type: "object", properties: { value: { type }, children: { type: "array", items: { $dynamicRef: "#node" } } } } });
@@ -987,6 +992,9 @@ describe("openapi diff: anchors and references that can't be followed", () => {
     ["one that leads nowhere now", tree$("tree#node"), tree$("tree#typo"), ["breaking reference-lost POST /p response 200 application/json c"]],
     ["one that is remote in both", tree$("gone#a"), tree$("gone#b"), ["risky reference-unresolved gone#b"]],
     ["one that is still the same remote one", tree$("gone#a"), tree$("gone#a"), []],
+    ["the same text, but the $id makes it another remote one", elsewhere("a"), elsewhere("b"), ["risky reference-unresolved leaf"]],
+    ["the same text below the same $id", elsewhere("a"), elsewhere("a"), []],
+    ["one of two schemas with the same $id", sameId("integer"), sameId("boolean"), ["breaking type-changed response schema A size"]],
     ["one that is relative to an $id, or null", tree$("#node", { anyOf: [{ type: "object" }, { type: "null" }] }), tree$("tree#node", { anyOf: [{ type: "object" }, { type: "null" }] }), []],
     ["a $dynamicRef that is lost", with$({ $dynamicRef: "#n" }, { N: { $anchor: "n", type: "string" } }), with$({ $dynamicRef: "#n" }, {}), ["breaking reference-lost POST /p response 200 application/json"]],
     ["a $dynamicRef that is broken in both", with$({ $dynamicRef: "#n" }, {}), with$({ $dynamicRef: "#n" }, { New: string }), ["risky reference-unresolved #n"]],

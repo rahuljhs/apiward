@@ -14,7 +14,7 @@ import {
   type Node,
   type RawChange,
 } from "@apiward/engine";
-import { isUnchecked, splitRef } from "../assemble.ts";
+import { isOpenApiGraph, isUnchecked, splitRef } from "../assemble.ts";
 import { operationsOf } from "../types.ts";
 import { OPENAPI_CHANGE_KINDS } from "./kinds.ts";
 import { canHaveText, derefPure, json, lostRef, plainProperties, propertiesOf, SchemaDiffer, shapeOf, typesAt, type Dir as Side, type SchemaChange } from "./schema.ts";
@@ -221,7 +221,8 @@ class OpenApiDiff {
     const [was, is] = [text(b), text(at) ?? ""];
     // A remote file that is still the same one: `apiward check` says that it isn't read
     const { uriPart } = splitRef(is);
-    if (was === is && isUnchecked(at === a ? this.after : this.before, at.doc, uriPart, at.node)) return;
+    const address = (graph: ApiGraph, l: Located) => (isOpenApiGraph(graph) && text(l) !== undefined ? graph.byId(l.doc, uriPart, l.node)?.address : undefined);
+    if (was === is && address(this.before, b) === address(this.after, a) && isUnchecked(at === a ? this.after : this.before, at.doc, uriPart, at.node)) return;
     if (this.sameFiles()) return;
     const key = `${at.doc.uri} ${is}`;
     if (this.told.has(key)) return;

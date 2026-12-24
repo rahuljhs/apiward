@@ -24,7 +24,7 @@ export interface CompileOptions {
   /** Load another schema document by URI (no fragment). Return undefined if unknown. Results are cached per compile. */
   readonly retrieve?: (uri: string) => unknown | undefined;
   /** Where a reference leads that isn't relative to its document, as `uri#/pointer`. Undefined for all others. */
-  readonly refer?: (uri: string, pointer: string, ref: string) => string | undefined;
+  readonly refer?: (uri: string, pointer: string, ref: string) => string | undefined; // both the place in the file, whatever its `$id` says
   /** Where an `$anchor` is that no schema of the document leads to, such as one under `components` of an OpenAPI document. */
   readonly anchor?: (uri: string, name: string) => readonly PointerSegment[] | undefined;
   /** Treat `format` as an assertion instead of an annotation. */
@@ -52,6 +52,8 @@ interface Resource {
   readonly vocab: ReadonlySet<string> | null;
   readonly root: unknown;
   readonly anchors: Map<string, unknown>;
+  /** Where it is: the document and the place in it. */
+  readonly place: { readonly uri: string; readonly pointer: string };
   readonly dynamicAnchors: Map<string, unknown>;
 }
 
@@ -267,6 +269,8 @@ function dedupe(errs: SchemaError[]): SchemaError[] {
 class Compiler {
   private readonly options: CompileOptions;
   private readonly resources = new Map<string, Resource>();
+  /** By where they were retrieved from: two can have the same `$id`. */
+  private readonly documents = new Map<string, Resource>();
   private readonly infos = new Map<Obj, Info>();
   private readonly compiled = new Map<unknown, Validator>();
   private readonly retrieved = new Map<string, unknown>();
@@ -289,7 +293,8 @@ class Compiler {
   }
 
   /** Register a schema document (or embedded resource) and scan it for ids and anchors. */
-  private addResource(schema: unknown, retrievalUri: string, inherited: Dialect, inheritedVocab: ReadonlySet<string> | null, embedded = false): Resource {
+  private addResource(schema: unknown, retrievalUri: string, inherited: Dialect, inheritedVocab: ReadonlySet<string> | null, inside?: Resource["place"]): Resource {
+    const embedded = inside !== undefined;
     let dialect = inherited;
     let vocab = inheritedVocab;
     let uri = retrievalUri;
@@ -309,8 +314,9 @@ class Compiler {
         if (r !== undefined) uri = r[0];
       }
     }
-    const res: Resource = { uri, dialect, vocab, root: schema, anchors: new Map(), dynamicAnchors: new Map() };
+    const res: Resource = { uri, dialect, vocab, root: schema, anchors: new Map(), dynamicAnchors: new Map(), place: inside ?? { uri: retrievalUri, pointer: "" } };
     this.resources.set(uri, res);
+    if (!embedded) this.documents.set(retrievalUri, res);
     this.scan(schema, res, "", true);
     return res;
   }
@@ -339,7 +345,7 @@ class Compiler {
         if (id.startsWith("#")) {
           if (d === "draft-04") res.anchors.set(id.slice(1), s);
         } else {
-          const embedded = this.addResource(s, resolveRef(res.uri, id)?.[0] ?? res.uri, d, res.vocab, true);
+          const embedded = this.addResource(s, resolveRef(res.uri, id)?.[0] ?? res.uri, d, res.vocab, { uri: res.place.uri, pointer: res.place.pointer + pointer });
           if (d === "draft-04") {
             const frag = id.indexOf("#");
             if (frag >= 0 && frag < id.length - 1) embedded.anchors.set(id.slice(frag + 1), s);
@@ -377,15 +383,16 @@ class Compiler {
 
   /** Resolve a reference to a schema and the info to compile it with. */
   private lookup(ref: string, { resource: from, pointer: place }: Info): { schema: unknown; info: Info } | undefined {
-    const r = resolveRef(from.uri, this.options.refer?.(from.uri, place, ref) ?? ref);
+    const known = this.options.refer?.(from.place.uri, from.place.pointer + place, ref);
+    const r = resolveRef(from.uri, known ?? ref);
     if (r === undefined) return undefined;
     const [uri, rawFragment] = r;
-    let res = this.resources.get(uri);
+    let res = known === undefined ? this.resources.get(uri) : this.documents.get(uri);
     if (res === undefined) {
       const doc = this.load(uri);
       if (doc === undefined) return undefined;
       res = this.addResource(doc, uri, from.dialect === "oas3.0" ? "oas3.0" : from.dialect, null);
-      this.resources.set(uri, res); // it can have an `$id`
+      if (!this.resources.has(uri)) this.resources.set(uri, res); // it can have an `$id`
     }
     let fragment = rawFragment;
     try {
