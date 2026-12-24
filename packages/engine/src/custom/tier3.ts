@@ -156,7 +156,7 @@ export function tier3Rules(modules: readonly Tier3Module[], runner: Tier3Runner)
       ...(d.versions ? { versions: d.versions } : {}),
     };
     options[d.id] = m.options ?? {};
-    rules.push({ meta, create: (ctx) => collector(ctx, d.id, given) });
+    rules.push({ meta, source: m.module, create: (ctx) => collector(ctx, d.id, given) });
   }
 
   const collector = (ctx: RuleContext, id: string, given: Given): RuleVisitors => {

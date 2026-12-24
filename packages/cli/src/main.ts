@@ -38,6 +38,7 @@ import { convertFile, displaySource, findRuleset } from "./spectral.ts";
 import { affectedApis } from "./affected.ts";
 import { checkLock, LOCK_FILE } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffJunit, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
+import { explainRule } from "./explain.ts";
 import { writeFixed } from "./fix.ts";
 import { canMove, formatUpgrade } from "./upgrade.ts";
 import { Inputs, nextChange } from "./watch.ts";
@@ -55,7 +56,7 @@ Usage:
   apiward diff --base <git-ref>        Breaking changes in the project's APIs since a git revision
   apiward diff <old> <new>             Breaking changes between two files
   apiward upgrade [files...]           Write APIs in a later OpenAPI version, with their comments
-  apiward explain <rule-id>            Show what a rule checks and why
+  apiward explain [rule-id]            Show what a rule checks and why, or list all rules
   apiward serve                        HTTP service: the checks for other systems, with your rules
   apiward mock [apis or files...]      HTTP server that answers as the OpenAPI descriptions say
   apiward lsp                          Language server for editors (LSP over stdin and stdout)
@@ -207,7 +208,8 @@ async function main(argv: string[]): Promise<number> {
       if (rest[0] !== "test") throw new UsageError('unknown rules command; did you mean "apiward rules test"?');
       return runRulesTest(values);
     case "explain":
-      return runExplain(rest);
+      if (rest.length > 1) throw new UsageError("explain takes one rule ID, or none to list all rules");
+      return explainRule(rest[0], configPath(values));
     case "serve":
       if (rest.length > 0) throw new UsageError("serve takes no files; they come with each request");
       return runServe(values);
@@ -808,34 +810,6 @@ async function runImport(file: string | undefined, opts: CheckFlags): Promise<nu
     out.push(`Next: add the pack to extends: in ${displayPath(pathToFileURL(config).href, cwd)}, then run "apiward check"`, "  extends:", `    - ${from.startsWith("..") ? from : `./${from}`}`);
   }
   process.stdout.write(`${out.join("\n")}\n`);
-  return 0;
-}
-
-function runExplain(args: string[]): number {
-  const [id] = args;
-  if (id === undefined) throw new UsageError("explain needs a rule ID, e.g. apiward explain oas3.1/path-params-declared");
-  const metas = builtInRules();
-  const meta = metas.get(id);
-  if (meta === undefined) {
-    process.stderr.write(`Unknown rule: ${id}\nKnown rules:\n${[...metas.keys()].sort().map((k) => `  ${k}`).join("\n")}\n`);
-    return 3;
-  }
-  const severity = typeof meta.severity === "string" ? meta.severity : JSON.stringify(meta.severity);
-  process.stdout.write(
-    [
-      meta.id,
-      "",
-      `  Category:  ${meta.category}${meta.locked ? " (locked: can be waived, not turned off)" : ""}`,
-      `  Severity:  ${severity}`,
-      ...(meta.formats ? [`  Formats:   ${meta.formats.join(", ")}`] : []),
-      ...(meta.versions ? [`  Versions:  ${meta.versions.join(", ")}`] : []),
-      "",
-      `  Why it matters: ${meta.why}`,
-      ...(meta.howToFix !== undefined ? ["", `  How to fix: ${meta.howToFix}`] : []),
-      ...(meta.docs ? ["", `  Docs: ${meta.docs}`] : []),
-      "",
-    ].join("\n"),
-  );
   return 0;
 }
 
