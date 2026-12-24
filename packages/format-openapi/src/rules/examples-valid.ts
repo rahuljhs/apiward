@@ -39,6 +39,7 @@ export function examplesValid(family: Family): Rule {
       const dialect = family === "2.0" || family === "3.0" ? "oas3.0" : "2020-12"; // 2.0 differs only in what `asThree` changes
       const docValues = new Map<string, unknown>();
       const validators = new Map<string, CompiledSchema>();
+      const effort = { stopped: 0 };
 
       const documentAt = (uri: string) => ctx.graph.documents.get(uri) ?? (isOpenApiGraph(ctx.graph) ? ctx.graph.bySelf.get(uri) : undefined);
       const anchor = (uri: string, name: string) => {
@@ -59,7 +60,7 @@ export function examplesValid(family: Family): Rule {
         const key = `${doc.uri}#${encodePointer(pointer)}`;
         let v = validators.get(key);
         if (v === undefined) {
-          v = compileSchema({ $ref: key }, { dialect, baseUri: "apiward:examples", retrieve, anchor, skipBadPatterns: true, ...(refer !== undefined ? { refer } : {}) });
+          v = compileSchema({ $ref: key }, { dialect, baseUri: "apiward:examples", retrieve, anchor, skipBadPatterns: true, effort, ...(refer !== undefined ? { refer } : {}) });
           validators.set(key, v);
         }
         return v;

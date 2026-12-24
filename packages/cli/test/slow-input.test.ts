@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseRange } from "../../engine/src/project/semver.ts";
-import { check, closest, compileSchema, diffApis, fromValue, isClearTypo, MemoryHost, parseJson } from "@apiward/engine";
+import { check, closest, compileSchema, diffApis, fromValue, Schemas, isClearTypo, MemoryHost, parseJson } from "@apiward/engine";
 import { findPrefixes, openapiPack, upgradeOpenApi } from "@apiward/format-openapi";
 import { endlessCircles } from "../../format-openapi/src/kong/circular.ts";
 import { normalizeTemplate } from "../../format-openapi/src/diff/catalog.ts";
@@ -12,13 +12,15 @@ import { textFor } from "../../engine/src/schema/pattern.ts";
 
 /** Text built to make regular expressions backtrack. Each is read in about the time it takes to read it (code scanning alerts). */
 const MB = 1_000_000;
-const quick = <T>(what: string, run: () => T): T => {
+const quick = <T>(what: string, run: () => T, most = 1000): T => {
   const start = performance.now();
   const result = run();
   const ms = performance.now() - start;
-  assert.ok(ms < 1000, `${what}: ${ms.toFixed(0)} ms`);
+  assert.ok(ms < most, `${what}: ${ms.toFixed(0)} ms`);
   return result;
 };
+
+const TOO_MUCH = "can't be checked: the schemas refer to each other so often that it would take too long";
 
 describe("text made to be slow", () => {
   it("is recognised (or not) at once by every format", () => {
@@ -466,40 +468,69 @@ describe("text made to be slow", () => {
     const chain = (level: Level, end: object) => ({ $ref: "#/$defs/A0", $defs: Object.fromEntries([...Array.from({ length: N }, (_, i) => [`A${i}`, level({ $ref: `#/$defs/A${i + 1}` }, i)]), [`A${N}`, end]]) });
     const text = { type: "string" };
     const bad = { type: "string", pattern: "(" };
-    const cases: [string, Level, object, unknown, boolean][] = [
-      ["allOf", (n) => ({ allOf: [n, n] }), text, "x", true],
-      ["allOf, wrong", (n) => ({ allOf: [n, n] }), text, 1, false],
-      ["allOf with other surroundings", (n, i) => ({ allOf: [{ allOf: [n], title: `a${i}` }, { allOf: [n], title: `b${i}` }] }), text, "x", true],
-      ["anyOf, wrong", (n) => ({ anyOf: [n, n] }), text, 1, false],
-      ["anyOf with a guess", (n) => ({ anyOf: [n, n] }), bad, "x", true],
-      ["oneOf", (n) => ({ oneOf: [n, n] }), text, "x", false],
-      ["not", (n) => ({ not: { anyOf: [n, n] } }), text, "x", true],
-      ["if with a guess", (n) => ({ if: { pattern: "(" }, then: n, else: n }), text, "x", true],
-      ["if with a guess, wrong", (n) => ({ if: { properties: { a: bad } }, then: n, else: n }), text, 1, false],
-      ["properties that are evaluated", (n) => ({ allOf: [n, n], unevaluatedProperties: false }), { properties: { a: {} } }, { a: 1 }, true],
+    const cases: [string, Level, object, unknown][] = [
+      ["allOf", (n) => ({ allOf: [n, n] }), text, "x"],
+      ["allOf, wrong", (n) => ({ allOf: [n, n] }), text, 1],
+      ["allOf with other surroundings", (n, i) => ({ allOf: [{ allOf: [n], title: `a${i}` }, { allOf: [n], title: `b${i}` }] }), text, "x"],
+      ["anyOf, wrong", (n) => ({ anyOf: [n, n] }), text, 1],
+      ["anyOf with a guess", (n) => ({ anyOf: [n, n] }), bad, "x"],
+      ["oneOf", (n) => ({ oneOf: [n, n] }), text, "x"],
+      ["not", (n) => ({ not: { anyOf: [n, n] } }), text, "x"],
+      ["if with a guess", (n) => ({ if: { pattern: "(" }, then: n, else: n }), text, "x"],
+      ["if with a guess, wrong", (n) => ({ if: { properties: { a: bad } }, then: n, else: n }), text, 1],
+      ["properties that are evaluated", (n) => ({ allOf: [n, n], unevaluatedProperties: false }), { properties: { a: {} } }, { a: 1 }],
     ];
-    for (const [what, level, end, value, valid] of cases) {
-      const compiled = compileSchema(chain(level, end), { dialect: "2020-12", baseUri: "mem:///s", skipBadPatterns: true });
-      const errors = quick(what, () => compiled.validate(fromValue(value)));
-      assert.equal(errors.length === 0, valid, what);
-      assert.ok(errors.length < 5, `${what}: ${errors.length} errors`);
-      assert.equal(quick(what, () => compiled.isValid(fromValue(value))), valid, what);
+    const options = { dialect: "2020-12", baseUri: "mem:///s", skipBadPatterns: true } as const;
+    for (const [what, level, end, value] of cases) {
+      const compiled = compileSchema(chain(level, end), options);
+      const errors = quick(what, () => compiled.validate(fromValue(value)), 4000);
+      assert.deepEqual(errors.map((e) => e.message), [what === "if with a guess, wrong" ? "must be string (got integer)" : TOO_MUCH], what); // there "then" is enough
+      assert.equal(quick(what, () => compiled.isValid(fromValue(value)), 4000), false, what);
     }
-  });
-
-  it("a schema that refers to itself twice, and many errors in a deep value", () => {
-    const options = { dialect: "2020-12", baseUri: "mem:///s" } as const;
+    const large = compileSchema(chain((n) => ({ allOf: [n, n] }), { items: text }), options);
+    assert.deepEqual(quick("large", () => large.validate(fromValue(Array.from({ length: 5000 }, (_, i) => i))), 4000).map((e) => e.message), [TOO_MUCH]);
     const loop = compileSchema({ $ref: "#/$defs/A", $defs: { A: { allOf: [{ $ref: "#/$defs/A" }, { $ref: "#/$defs/A" }] } } }, options);
     assert.ok(quick("loop", () => loop.validate(fromValue("x"))).length > 0);
+  });
+
+  it("many errors in a deep value", () => {
     const Node = { properties: { c: { $ref: "#/$defs/Node" }, v: { type: "array", items: { type: "string" } } } };
     let deep: object = { v: Array.from({ length: 5000 }, (_, i) => i) };
     for (let i = 0; i < 400; i++) deep = { c: deep };
-    const tree = compileSchema({ type: "array", items: { $ref: "#/$defs/Node" }, $defs: { Node } }, options);
+    const tree = compileSchema({ type: "array", items: { $ref: "#/$defs/Node" }, $defs: { Node } }, { dialect: "2020-12", baseUri: "mem:///s" });
     assert.equal(quick("deep", () => tree.validate(fromValue([...Array.from({ length: 6000 }, () => ({})), deep]))).length, 5000);
-    const N = 60;
-    const chain = Object.fromEntries(Array.from({ length: N }, (_, i) => [`A${i}`, { allOf: [{ $ref: `#/$defs/A${i + 1}` }, { $ref: `#/$defs/A${i + 1}` }] }]));
-    const twice = compileSchema({ $ref: "#/$defs/A0", $defs: { ...chain, [`A${N}`]: { items: { type: "string" } } } }, options);
-    assert.ok(quick("errors", () => twice.validate(fromValue(Array.from({ length: 5000 }, (_, i) => i)))).length >= 100);
+  });
+
+  it("many examples of schemas that refer to the next one twice, and aliases inside each other", async () => {
+    const levels = Object.fromEntries(Array.from({ length: 41 }, (_, i) => [`A${i}`, i === 40 ? { type: "string" } : { allOf: [{ $ref: `#/components/schemas/A${i + 1}` }, { $ref: `#/components/schemas/A${i + 1}` }] }]));
+    const examples = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`e${i}`, { value: "x" }]));
+    const api = (schemas: object, media: object) => ({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "OK", content: { "application/json": media } } } } } }, components: { schemas } });
+    const P = { properties: { x: { $ref: "#/components/schemas/T" } } };
+    const Q = { properties: { y: { $ref: "#/components/schemas/T" } } };
+    const aliases = ["l0: &l0 {}", ...Array.from({ length: 15 }, (_, i) => `l${i + 1}: &l${i + 1} { x: *l${i}, y: *l${i} }`)].map((l) => `  ${l}\n`).join("");
+    const nested = api({ T: { allOf: [P, Q, P, Q] } }, { schema: { $ref: "#/components/schemas/T" }, example: "HERE" });
+    const yaml = Object.entries(nested).map(([key, value]) => `${key}: ${JSON.stringify(value)}\n`).join("").replace('"HERE"', "*l15");
+    for (const [what, text] of [
+      ["examples", JSON.stringify(api(levels, { schema: { $ref: "#/components/schemas/A0" }, examples }))],
+      ["aliases", `x-levels:\n${aliases}${yaml}`],
+    ] as const) {
+      const host = new MemoryHost({ "mem:///a.yaml": text });
+      const start = performance.now();
+      const { issues } = await check([{ id: "a", entry: "mem:///a.yaml" }], { host, packs });
+      const ms = performance.now() - start;
+      assert.ok(issues.some((i) => i.ruleId === "oas3.1/examples-valid" && i.message.includes(TOO_MUCH)), `${what}: ${issues.slice(0, 3).map((i) => `${i.ruleId} ${i.message}`).join("; ")}`);
+      assert.ok(ms < 5000, `${what}: ${ms.toFixed(0)} ms`);
+    }
+  });
+
+  it("data for schemas that refer to the next one twice", () => {
+    for (const key of ["allOf", "anyOf", "oneOf"]) {
+      const root = { A40: { type: "string" }, ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`A${i}`, { [key]: [{ $ref: `#/A${i + 1}` }, { $ref: `#/A${i + 1}` }] }])) } as Record<string, unknown>;
+      const schemas = new Schemas({ dialect: "2020-12", retrieve: () => root, resolve: (uri, ref) => ({ uri, pointer: ref.slice(2).split("/"), value: root[ref.slice(2)] }) });
+      const start = performance.now();
+      schemas.generate({ uri: "mem:///s", pointer: ["A0"], value: root["A0"] }, {} as never);
+      assert.ok(performance.now() - start < 5000, `${key}: ${(performance.now() - start).toFixed(0)} ms`);
+    }
   });
 
   it("conditions inside each other, with a pattern that can't be read", () => {

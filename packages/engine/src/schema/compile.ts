@@ -31,6 +31,13 @@ export interface CompileOptions {
   readonly assertFormats?: boolean;
   /** Any text matches a `pattern` that isn't a regular expression. Without this, it can't be compiled. For schemas that others wrote: a rule says what is wrong with them. */
   readonly skipBadPatterns?: boolean;
+  /** Share this where one file can have many values: after one that takes too much work, the others may take less. */
+  readonly effort?: Effort;
+}
+
+export interface Effort {
+  /** How many validations were given up. */
+  stopped: number;
 }
 
 export interface ValidateOptions {
@@ -90,44 +97,24 @@ interface State {
 }
 
 /**
- * What references led to, in one validation. Schemas that refer to the next one twice double the work at each level, so
- * a small file could keep Apiward busy for hours. They meet the same value with the same schema again and again, which
- * others don't: only then results are kept.
+ * How much work is done again, in one validation. Schemas that refer to the next one twice double the work at each
+ * level, so a small file could keep Apiward busy for hours. Results aren't kept instead, as they depend on too much
+ * else: the path, the dynamic scope, the `allOf` around them, what is evaluated, and how deeply references are nested.
  */
 interface Work {
-  refs: number;
-  /** How often references were nested too deeply. */
-  tooDeep: number;
-  /** How often a schema met a value, or what is kept of that. */
-  readonly met: Map<Validator, Map<Node, number | Kept>>;
+  /** What is left for values that a schema meets again. */
+  left: number;
+  readonly met: Map<Validator, Set<Node>>;
+  readonly sizes: Map<Node, number>;
 }
 
-interface Kept {
-  count: number;
-  /** One for each of: with and without errors, with and without annotations. */
-  readonly results: (Result | undefined)[];
-}
+const WORK = 2_000_000;
+const WORK_PER_NODE = 100;
 
-interface Result {
-  readonly ok: boolean;
-  readonly guesses: number;
-  readonly ann: Ann | null;
-  readonly errs: readonly SchemaError[];
-  /** What else it depends on. */
-  readonly path: string;
-  /** Only here or deeper it is the same, as it was nested too deeply. */
-  readonly depth: number;
-  readonly dyn: readonly Resource[];
-  readonly whole: readonly Obj[];
-}
+/** Thrown when a validation takes too much work. */
+class TooMuch extends Error {}
 
-/** Most validations end before they have so many references, and don't have to count. */
-const COUNT_AFTER = 200;
-/** A schema can meet a value a few times, in different branches. */
-const KEEP_AFTER = 32;
-/** From then on, a result also counts for other surroundings: there can be twice as many at each level, too. */
-const REUSE_AFTER = 1_000;
-const MAX_KEPT_ERRORS = 100;
+const TOO_MUCH = "can't be checked: the schemas refer to each other so often that it would take too long";
 
 interface Whole {
   readonly inst: Node;
@@ -303,60 +290,61 @@ function addProp(ann: Ann | null, key: string): void {
 export function compileSchema(schema: unknown, options: CompileOptions): CompiledSchema {
   const compiler = new Compiler(options);
   const root = compiler.addRoot(schema);
+  /** Gives up when it is too much work: then nothing is known, which isn't the same as valid. */
+  const run = (instance: Node, errs: SchemaError[] | null, opts: ValidateOptions | undefined): boolean => {
+    const st = compiler.state(errs, opts, instance);
+    try {
+      return root(instance, st, null);
+    } catch (err) {
+      if (!(err instanceof TooMuch)) throw err;
+      if (options.effort !== undefined) options.effort.stopped++;
+      errs?.splice(0, errs.length, { instancePointer: [], schemaPointer: "", keyword: "$ref", message: TOO_MUCH, instance });
+      return false;
+    }
+  };
   return {
     validate(instance, opts) {
       const errs: SchemaError[] = [];
-      root(instance, compiler.state(errs, opts), null);
+      run(instance, errs, opts);
       return dedupe(errs);
     },
-    isValid(instance, opts) {
-      return root(instance, compiler.state(null, opts), null);
-    },
+    isValid: (instance, opts) => run(instance, null, opts),
   };
 }
 
-const same = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
-
-/** Validates with what a reference leads to, or takes the result from before. */
+/** Validates with what a reference leads to, and counts the work if this schema has met the value before. */
 function visit(target: Validator, inst: Node, st: State, ann: Ann | null): boolean {
   const { work } = st;
-  if (++work.refs <= COUNT_AFTER) return target(inst, st, ann);
-  let met = work.met.get(target);
-  if (met === undefined) work.met.set(target, (met = new Map()));
-  let kept = met.get(inst) ?? 0;
-  if (typeof kept === "number") {
-    if (kept < KEEP_AFTER) {
-      met.set(inst, kept + 1);
-      return target(inst, st, ann);
-    }
-    met.set(inst, (kept = { count: kept, results: [] }));
+  const met = work.met.get(target);
+  if (met === undefined) work.met.set(target, new Set([inst]));
+  else if (!met.has(inst)) met.add(inst);
+  else {
+    // Each error has a copy of the path
+    work.left -= sizeOf(inst, work.sizes) * (st.errs === null ? 1 : 1 + (st.path.length >> 3));
+    if (work.left < 0) throw new TooMuch();
   }
-  kept.count++;
-  const kind = (st.errs === null ? 0 : 1) + (ann === null ? 0 : 2);
-  const path = st.errs === null ? "" : st.path.join("\u0000");
-  const whole: Obj[] = [];
-  for (let w = st.whole; w !== undefined && w.inst === inst; w = w.up) whole.push(w.schema);
-  let result = kept.results[kind];
-  if (result === undefined || result.path !== path || st.depth < result.depth || (kept.count <= REUSE_AFTER && !(same(result.dyn, st.dyn) && same(result.whole, whole)))) {
-    const outer = st.errs;
-    const errs: SchemaError[] = [];
-    const own = ann === null ? null : newAnn();
-    const { tooDeep } = work;
-    const guesses = st.guesses.count;
-    const dyn = st.dyn.slice();
-    if (outer !== null) st.errs = errs;
-    let ok: boolean;
-    try {
-      ok = target(inst, st, own);
-    } finally {
-      st.errs = outer;
-    }
-    result = { ok, guesses: st.guesses.count - guesses, ann: own, errs: dedupe(errs).slice(0, MAX_KEPT_ERRORS), path, depth: work.tooDeep > tooDeep ? st.depth : 0, dyn, whole };
-    kept.results[kind] = result;
-  } else st.guesses.count += result.guesses;
-  if (ann !== null && result.ann !== null) mergeAnn(ann, result.ann);
-  if (st.errs !== null) for (const e of result.errs) st.errs.push(e);
-  return result.ok;
+  return target(inst, st, ann);
+}
+
+/** How many values are in this one, and how long its text is. One that is used twice through an alias counts twice. */
+function sizeOf(node: Node, known: Map<Node, number>): number {
+  if (node.kind === "scalar") return typeof node.value === "string" ? 1 + (node.value.length >> 5) : 1;
+  let size = known.get(node);
+  if (size === undefined) {
+    size = 1;
+    if (node.kind === "array") for (const item of node.items) size += sizeOf(item, known);
+    else for (const { value } of node.entries) size += sizeOf(value, known);
+    known.set(node, size);
+  }
+  return size;
+}
+
+/** The same, but one that is used twice counts once: how large the file is. */
+function nodesIn(node: Node, known: Map<Node, number>): number {
+  sizeOf(node, known);
+  let count = 1;
+  for (const n of known.keys()) count += n.kind === "array" ? n.items.length : n.kind === "object" ? n.entries.length : 0;
+  return count;
 }
 
 function dedupe(errs: readonly SchemaError[]): SchemaError[] {
@@ -385,8 +373,10 @@ class Compiler {
     this.options = options;
   }
 
-  state(errs: SchemaError[] | null, opts: ValidateOptions | undefined): State {
-    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0, guesses: { count: 0 }, work: { refs: 0, tooDeep: 0, met: new Map() } };
+  state(errs: SchemaError[] | null, opts: ValidateOptions | undefined, instance: Node): State {
+    const sizes = new Map<Node, number>();
+    const left = WORK / (1 + (this.options.effort?.stopped ?? 0)) ** 2 + WORK_PER_NODE * nodesIn(instance, sizes);
+    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0, guesses: { count: 0 }, work: { left, met: new Map(), sizes } };
   }
 
   addRoot(schema: unknown): Validator {
@@ -651,7 +641,6 @@ class Compiler {
       if (target === undefined) return fail(st, inst, loc, "$ref", `cannot resolve reference ${quote(ref)}`);
       if (++st.depth > MAX_DEPTH) {
         st.depth--;
-        st.work.tooDeep++;
         return fail(st, inst, loc, "$ref", "schema references are nested too deeply (possible infinite loop)");
       }
       try {
@@ -689,7 +678,6 @@ class Compiler {
       }
       if (++st.depth > MAX_DEPTH) {
         st.depth--;
-        st.work.tooDeep++;
         return fail(st, inst, loc, "$dynamicRef", "schema references are nested too deeply (possible infinite loop)");
       }
       try {
