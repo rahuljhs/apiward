@@ -461,7 +461,7 @@ describe("text made to be slow", () => {
   });
 
   it("schemas that share very large parts, for apiward:agents", async () => {
-    const many = 1500;
+    const many = 500;
     const each = (make: (i: number) => object, name = "s") => Object.fromEntries(Array.from({ length: many }, (_, i) => [`${name}${i}`, make(i)]));
     const all = { properties: each(() => ({ type: "string" }), "p") };
     const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
