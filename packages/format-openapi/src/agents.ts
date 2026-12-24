@@ -127,29 +127,29 @@ function* list(p: Place, key: string): Generator<Place> {
   if (isArray(node)) for (const [i, item] of node.items.entries()) yield { doc: p.doc, pointer: [...p.pointer, key, i], node: item };
 }
 
-const FORM = /^(?:multipart\/form-data|application\/x-www-form-urlencoded)\s*(?:;|$)/i;
 const isJson = (type: string) => /^[^/;]+\/(?:[^/;]+\+)?json\s*(?:;|$)/i.test(type);
 
 type Schemas = readonly Place[];
 const NONE: Schemas = [];
 
 /**
- * Finds the JSON schemas of a response or a request body: the same list for the same one, as thousands of operations can
+ * Finds the JSON schemas of a response or a request body, or those of all its media types: the same list for the same one, as thousands of operations can
  * share one with thousands of media types. In Swagger 2.0, the media types are those of the operation or of the document.
  */
-function schemaFinder(api: Api, forms = false): (o: Operation, p: Place) => Schemas {
+function schemaFinder(api: Api, of: "response" | "request", allTypes = false): (o: Operation, p: Place) => Schemas {
   if (api.family === "2.0") {
     const hasJson = remember(({ node }) => !isArray(node) || node.items.length === 0 || node.items.some((t) => isJson(text(t) ?? "")));
     const schemaOf = remember((p): Schemas => [child(p, "schema")].filter((x) => x !== undefined));
     return (o, p) => {
-      const key = p.pointer.includes("parameters") ? "consumes" : "produces";
+      if (allTypes) return schemaOf(p);
+      const key = of === "request" ? "consumes" : "produces";
       const node = get(o.node, key) ?? get(api.ctx.graph.entry?.root, key);
       return node === undefined || hasJson({ ...p, node }) ? schemaOf(p) : NONE;
     };
   }
   const find = remember((p): Schemas =>
     entries(get(p.node, "content"))
-      .filter((e) => isJson(e.key) || (forms && FORM.test(e.key)))
+      .filter((e) => allTypes || isJson(e.key))
       .map((e) => child(follow(api.ctx, { doc: p.doc, pointer: [...p.pointer, "content", e.key], node: e.value }), "schema"))
       .filter((x) => x !== undefined),
   );
@@ -250,9 +250,9 @@ const createIsRepeatable = rule(
   },
 );
 
-/** Finds the JSON schemas that the body of a request can have; undefined if its `$ref` leads nowhere. */
-function bodyFinder(api: Api, forms = false): (o: Operation) => Schemas | undefined {
-  const schemas = schemaFinder(api, forms);
+/** Finds the schemas that the body of a request can have, of JSON or of all media types; undefined if its `$ref` leads nowhere. */
+function bodyFinder(api: Api, allTypes = false): (o: Operation) => Schemas | undefined {
+  const schemas = schemaFinder(api, "request", allTypes);
   const find = parameterFinder(api, (p) => text(get(p, "in")) === "body");
   return (o) => {
     const at = api.family === "2.0" ? find(o) : undefined;
@@ -299,7 +299,7 @@ const errorHasCode = rule(
     const inBody = levels[2] as (p: Place) => Answer;
     /** The body can also be a list of errors. */
     const hasCode = asker(api, (p) => { const items = child(p, "items"); return inBody(p) || (items === undefined ? inBody(p) : inBody(items)); });
-    const schemas = schemaFinder(api);
+    const schemas = schemaFinder(api, "response");
     const firstBad = perList((all) => all.find((s) => hasCode(s) === false));
     const isNew = unseen();
     for (const o of api.operations) for (const r of responses(api, o, /^(?:[45]..|default)$/i)) {
@@ -338,7 +338,7 @@ const listHasLimit = rule(
     const isShort = asker(api, ({ node }) => get(node, "maxItems") !== undefined);
     /** A list without `maxItems`, by itself or as the property that has the results. */
     const isLong = (p: Place) => isList(p) === true && isShort(p) === false;
-    const schemas = schemaFinder(api);
+    const schemas = schemaFinder(api, "response");
     const endless = perList((all) => all.some((s) => isLong(s) || hasLong(s) === true));
     const hasLong = asker(api, (p) => entries(get(p.node, "properties")).some((e) => LISTS.has(simple(e.key)) && isLong({ doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value })));
     const isNew = unseen();

@@ -196,7 +196,7 @@ export class DescriptionDiffer {
         const described = getString(wrapper.node, "description") !== undefined;
         if (described) this.text("description", b, a, named, path);
         const [p, q] = bs.length === 0 ? [b, same] : [same, a];
-        const inside = described && refOf(single.node) === undefined; // the wrapper's description is the one that counts
+        const inside = described && (refOf(single.node) === undefined || refOf(same.node) === undefined); // the wrapper's description is the one that counts
         this.left.push({ b: p, a: q, named, path, ...(inside ? { inside } : {}) });
         this.inside(x, y, named, path, true);
         return;

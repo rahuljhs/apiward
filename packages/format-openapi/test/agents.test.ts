@@ -36,7 +36,7 @@ describe("agents/create-is-repeatable", () => {
   });
   it("takes a required key in a form, or in the body next to an optional header", async () => {
     const form = { required: ["idempotency_key"], properties: { idempotency_key: { type: "string" } } };
-    for (const type of ["application/x-www-form-urlencoded", "multipart/form-data"]) assert.deepEqual(await found(RULE, post({ requestBody: json(form, type) })), [], type);
+    for (const type of ["application/x-www-form-urlencoded", "multipart/form-data", "application/xml", "*/*"]) assert.deepEqual(await found(RULE, post({ requestBody: json(form, type) })), [], type);
     const old = { ...post({ consumes: ["multipart/form-data"], parameters: [{ name: "idempotency_key", in: "formData", type: "string", required: true }] }), openapi: undefined, swagger: "2.0" };
     assert.deepEqual(await found(RULE, old), []);
     assert.deepEqual(await found(RULE, post({ parameters: [key({})], requestBody: json({ required: ["clientToken"], properties: { clientToken: {} } }) })), []);
@@ -175,6 +175,12 @@ describe("agents/body-refuses-unknown", () => {
   });
   it("leaves out maps, bodies without described fields, and what it can't read", async () => {
     for (const schema of [{ ...FIELDS, additionalProperties: { type: "string" } }, { type: "object" }, { type: "array", items: FIELDS }, { allOf: [FIELDS, { $ref: "https://example.com/a.json" }] }]) assert.deepEqual(await found(RULE, post(schema)), [], JSON.stringify(schema));
+  });
+  it("reads the media types of requests for a body in another Swagger 2.0 file", async () => {
+    const api = (consumes: string, produces: string) => ({ openapi: undefined, swagger: "2.0", consumes: [consumes], produces: [produces], paths: { "/a": { post: { parameters: [{ $ref: "common.json#/Body" }], responses: {} } } } });
+    const files = { "common.json": { Body: { name: "b", in: "body", schema: FIELDS } } };
+    assert.equal((await found(RULE, api("application/json", "text/csv"), files)).length, 1);
+    assert.deepEqual(await found(RULE, api("application/xml", "application/json"), files), []);
   });
   it("reads Swagger 2.0", async () => {
     assert.equal((await found(RULE, { openapi: undefined, swagger: "2.0", paths: { "/a": { post: { parameters: [{ name: "b", in: "body", schema: FIELDS }], responses: {} } } } })).length, 1);

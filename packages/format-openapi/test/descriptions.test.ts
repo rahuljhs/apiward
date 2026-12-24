@@ -198,6 +198,9 @@ describe("changed descriptions", () => {
     const order = { type: "object", description: "Order text", properties: { a: {} } };
     await none(order, { ...order, allOf: [BASE] }, {});
     await none({ type: "string", description: "Own" }, { description: "Own", allOf: [BASE] }, {});
+    const inline = { description: "A task", allOf: [{ type: "object", properties: { y: {} } }] };
+    await none(TASK, inline, { description: "A task", properties: { y: {} } });
+    await none(inline, TASK, { description: "A task", properties: { y: {} } });
     await none(TASK, { allOf: [TASK] }, { description: "A task", allOf: [BASE, { properties: { y: {} } }] });
     // What is next to the members
     const map = (t: string, more: object) => api(answer({ type: "object", additionalProperties: { description: t }, ...more }), { schemas: { Task: task({}) } });
