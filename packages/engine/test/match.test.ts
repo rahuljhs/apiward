@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { compileSchema, Effort, fromValue } from "../src/index.ts";
+import SLOW from "./fixtures/slow-patterns.json" with { type: "json" };
 import { matches, Pattern } from "../src/schema/match.ts";
 
 /** Numbers that are the same each time. */
@@ -97,10 +98,10 @@ describe("patterns, followed in all ways at the same time", () => {
       return is;
     };
     for (const [pattern, text] of [
-      ["^(a+)+$", `${a(40)}!`],
-      ["^(a+)+$", `${a(100_000)}!`],
-      ["^(a|a)*$", `${a(100_000)}!`],
-      ["^(?=(a+)+$)a", `${a(5000)}!`],
+      [SLOW.nested, `${a(40)}!`],
+      [SLOW.nested, `${a(100_000)}!`],
+      [SLOW.same, `${a(100_000)}!`],
+      [SLOW.ahead, `${a(5000)}!`],
       [`${"(a|a)".repeat(40)}$`, `${a(100)}!`],
       [`${"a?".repeat(40)}${a(40)}$`, a(39)],
       [`^${"a*".repeat(9)}$`, `${a(3000)}!`],
@@ -110,10 +111,10 @@ describe("patterns, followed in all ways at the same time", () => {
     ] as const) assert.equal(try1(pattern, text), false, pattern);
     assert.equal(try1("^[A-Za-z0-9+/]*={0,2}$", a(10_000_000)), true, "a long text isn't a hard one");
     // Too large to write out, references, and too deep: only short texts can be tried
-    for (const pattern of ["^(ab?){60000}$", `^(?:${"a|".repeat(300_000)}a)*$`, `${a(50_000)}b`, "^(a+)+\\1$", `${"(".repeat(1000)}a${")".repeat(1000)}`]) assert.equal(try1(pattern, `${a(100_000)}!`), undefined, pattern.slice(0, 50));
+    for (const pattern of ["^(ab?){60000}$", `^(?:${"a|".repeat(300_000)}a)*$`, `${a(50_000)}b`, SLOW.nestedReference, `${"(".repeat(1000)}a${")".repeat(1000)}`]) assert.equal(try1(pattern, `${a(100_000)}!`), undefined, pattern.slice(0, 50));
     assert.equal(try1("(?=(?=(?=a*b)a*b)a*b)", a(20_000)), undefined);
     assert.deepEqual([try1("^(?i:abc)$", "ABC"), try1("^(?i:abc)$", "xyz"), try1("(?m:^b)$", "a\nb"), try1("^\\cJ$", "\n")], [true, false, true, true]);
-    assert.equal(try1("^(?i:(a+)+)$", `${a(100)}!`), undefined);
+    assert.equal(try1(SLOW.nestedModified, `${a(100)}!`), undefined);
     assert.deepEqual([try1("^(['\"]).*\\1$", "'a'"), try1("^(['\"]).*\\1$", "'a\"")], [true, false]);
   });
 });
@@ -121,11 +122,11 @@ describe("patterns, followed in all ways at the same time", () => {
 describe("schemas with slow patterns", () => {
   const validate = (schema: object, value: unknown) => compileSchema(schema, { dialect: "2020-12", baseUri: "mem:///s" }).validate(fromValue(value), { effort: new Effort(5_000_000) }).map((e) => e.message);
   it("are checked as others are", () => {
-    assert.deepEqual(validate({ pattern: "^(a+)+$" }, `${"a".repeat(50)}!`), ['must match pattern "^(a+)+$"']);
-    assert.deepEqual(validate({ patternProperties: { "^(a+)+$": { type: "string" } }, additionalProperties: false }, { [`${"a".repeat(50)}!`]: 1 }).length, 1);
+    assert.deepEqual(validate({ pattern: SLOW.nested }, `${"a".repeat(50)}!`), [`must match pattern ${JSON.stringify(SLOW.nested)}`]);
+    assert.deepEqual(validate({ patternProperties: { [SLOW.nested]: { type: "string" } }, additionalProperties: false }, { [`${"a".repeat(50)}!`]: 1 }).length, 1);
   });
   it("say which pattern can't be checked, and don't call anything wrong because of it", () => {
-    const slow = "^(a+)+\\1$";
+    const slow = SLOW.nestedReference;
     const note = `can't be checked completely, because the pattern ${JSON.stringify(slow)} takes too long`;
     const text = `${"a".repeat(60)}!`;
     assert.deepEqual(validate({ pattern: slow, maxLength: 3 }, text), ["must be at most 3 characters long (got 61)", note]);
