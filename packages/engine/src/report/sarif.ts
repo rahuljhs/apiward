@@ -1,5 +1,5 @@
 import type { CheckResult } from "../engine.ts";
-import type { Issue, Severity } from "../issue.ts";
+import { adviceOf, type Advice, type Issue, type Severity } from "../issue.ts";
 
 export interface SarifOptions {
   /** Tool version reported in the SARIF log. */
@@ -17,6 +17,8 @@ const level: Record<Severity, "error" | "warning" | "note"> = { error: "error", 
 /** SARIF 2.1.0 log, for GitHub/GitLab code scanning (FR-OUT-3). */
 export function formatSarif(result: CheckResult, options: SarifOptions): string {
   const rules = new Map<string, Issue>();
+  // A rule for several formats has advice for each
+  const advice = adviceOf(result.issues);
   for (const i of result.issues) if (!rules.has(i.ruleId)) rules.set(i.ruleId, i);
   const ruleIds = [...rules.keys()].sort();
   const ruleIndex = new Map(ruleIds.map((id, n) => [id, n]));
@@ -40,11 +42,12 @@ export function formatSarif(result: CheckResult, options: SarifOptions): string 
             informationUri: "https://github.com/rahuljhs/apiward",
             rules: ruleIds.map((id) => {
               const i = rules.get(id) as Issue;
+              const { why, howToFix } = advice.get(id) as Advice;
               return {
                 id,
                 ...(i.docs && { helpUri: i.docs }),
-                shortDescription: { text: i.why || id },
-                ...(i.howToFix !== undefined && { help: { text: `How to fix: ${i.howToFix}` } }),
+                shortDescription: { text: why || id },
+                ...(howToFix !== undefined && { help: { text: `How to fix: ${howToFix}` } }),
                 defaultConfiguration: { level: level[i.severity] },
                 properties: { category: i.category },
               };

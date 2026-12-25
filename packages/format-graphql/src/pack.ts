@@ -3,6 +3,7 @@ import { assembleFiles } from "./assemble.ts";
 import { graphqlConcepts, graphqlResolveName } from "./concepts.ts";
 import { graphqlDiff } from "./diff/index.ts";
 import { complianceRules } from "./rules/index.ts";
+import { agentRules, recommendedRules } from "./rules/sets.ts";
 import { parseGraphql } from "./syntax/parser.ts";
 import { graphqlTypes } from "./types.ts";
 
@@ -96,6 +97,8 @@ export const graphqlPack: FormatPack = {
     return /^\s*(?:\{|(?:query|mutation|subscription|fragment)\b)/.test(code) ? "other" : "part";
   },
   compliance: () => complianceRules,
+  recommended: () => recommendedRules,
+  optional: { agents: () => agentRules },
   diff: graphqlDiff,
   concepts: graphqlConcepts,
   resolveName: graphqlResolveName,

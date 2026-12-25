@@ -9,6 +9,7 @@ export { isMade, planValue, rewrite, type Made, type Plan, type PlanEntry, type 
 export * from "./engine.ts";
 export * from "./mock.ts";
 export * from "./docs.ts";
+export * from "./names.ts";
 export * from "./tools.ts";
 export * from "./traffic.ts";
 export { TOOLS_LIMIT } from "./tools-limit.ts";

@@ -11,6 +11,7 @@ type Mutation {
 type Order {
   id: ID!
   total_cents: Int!
+  shipping_fee: Float
   status: OrderStatus
   note: Strng
   customer: Customer

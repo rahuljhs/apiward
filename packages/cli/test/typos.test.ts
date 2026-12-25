@@ -157,14 +157,15 @@ describe("a typo is reported on its own line", () => {
   it("GraphQL: every keyword and every type that is used", async () => {
     const uri = "file:///s/a.graphql";
     const text = read("vendor/graphql-swapi/schema.graphql");
-    const base = new Set((await issuesOf({ [uri]: text }, { files: [uri] })).map(idOf));
-    assert.equal(base.size, 0);
+    // A typo has to be found by a rule for the specification, not by one that wants a description
+    const mistakes = async (source: string) => (await issuesOf({ [uri]: source }, { files: [uri] })).filter((i) => i.ruleId.startsWith("graphql/"));
+    assert.deepEqual(await mistakes(text), []);
     const places = [...text.replace(/"""[\s\S]*?"""|#.*/g, (s) => s.replace(/[^\n]/g, " ")).matchAll(/^(?:type|interface|enum|schema)\b|(?<=: \[?)[A-Z]\w+|(?<=implements )\w+/gm)].filter((_, i) => i % 11 === 0);
     assert.ok(places.length > 15, String(places.length));
     for (const p of places) {
       const changed = text.slice(0, p.index) + misspell(p[0]) + text.slice(p.index + p[0].length);
       const line = text.slice(0, p.index).split("\n").length;
-      const found = (await issuesOf({ [uri]: changed }, { files: [uri] })).filter((i) => !base.has(idOf(i)));
+      const found = await mistakes(changed);
       assert.ok(found.some((i) => i.location.range.start.line === line), `${line}: ${p[0]} → ${misspell(p[0])}: ${found.map((i) => `${i.location.range.start.line} ${i.message}`).join("; ")}`);
     }
   });

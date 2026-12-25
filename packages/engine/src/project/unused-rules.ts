@@ -25,6 +25,18 @@ export function builtInIds(packs: readonly FormatPack[], versions: readonly stri
   return ids;
 }
 
+/** Rule sets that have no rules for any of these APIs, so that "no problems" says nothing. */
+export function unusedSets(sets: readonly string[], apis: readonly { readonly id: string; readonly format?: string | undefined; readonly entry?: string | undefined; readonly files?: readonly string[] | undefined }[], packs: readonly FormatPack[], versions: readonly string[]): string[] {
+  const formatOf = (a: (typeof apis)[number]) => a.format ?? (a.files !== undefined || /\.(?:graphqls?|gql)$/i.test(a.entry ?? "") ? "graphql" : "openapi");
+  const formats = [...new Set(apis.map(formatOf))];
+  return sets.flatMap((name) => {
+    const has = (format: string) => packs.some((p) => p.id === format && versions.some((v) => p.supports(v) && ((name === "recommended" ? p.recommended?.(v) : p.optional?.[name]?.(v)) ?? []).length > 0));
+    if (apis.length === 0 || formats.some(has)) return [];
+    const names = apis.slice(0, 5).map((a) => a.id).join(", ");
+    return [`apiward:${name} has no rules for ${formats.map((f) => (f === "graphql" ? "GraphQL" : f === "openapi" ? "OpenAPI" : f)).join(" and ")}, so it does nothing for ${names}${apis.length > 5 ? ` and ${apis.length - 5} more` : ""}`];
+  });
+}
+
 export interface UnusedRule {
   readonly id: string;
   readonly note: string;

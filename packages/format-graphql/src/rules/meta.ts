@@ -1,4 +1,4 @@
-import type { Fix, Node, Rule, RuleContext, RuleMeta } from "@apiward/engine";
+import type { Entry, Fix, Node, Rule, RuleContext, RuleMeta } from "@apiward/engine";
 import { HOW_TO_FIX } from "./advice.ts";
 import { schemaModel, type Loc, type SchemaModel } from "../model.ts";
 
@@ -18,11 +18,18 @@ export function meta(name: string, anchor: string, why: string): RuleMeta {
   };
 }
 
-export type Report = (loc: Loc, message: string, fixes?: () => readonly Fix[]) => void;
+export type Report = (loc: Loc, message: string, fixes?: () => readonly Fix[], detail?: string) => void;
+
+const entries = new WeakMap<Node, ReadonlyMap<Node, Entry>>();
 
 /** A name can be there twice: keep the one this is about, so that it is the one that gets marked. */
 function onlyEntry(parent: Node, value: Node): Node {
-  return parent.kind === "object" ? { ...parent, entries: parent.entries.filter((e) => e.value === value) } : parent;
+  if (parent.kind !== "object") return parent;
+  // A type can have thousands of fields, and each can have a finding
+  let known = entries.get(parent);
+  if (known === undefined) entries.set(parent, (known = new Map(parent.entries.map((e) => [e.value, e]))));
+  const entry = known.get(value);
+  return { ...parent, entries: entry === undefined ? [] : [entry] };
 }
 
 /**
@@ -35,10 +42,10 @@ export function schemaRule(m: RuleMeta, check: (model: SchemaModel, report: Repo
     create: (ctx: RuleContext) => ({
       visit: {},
       end: () => {
-        const report: Report = (loc, message, fixes) =>
+        const report: Report = (loc, message, fixes, detail) =>
           loc.key !== undefined && loc.parent !== undefined
-            ? ctx.reportAt(loc.doc, loc.pointer.slice(0, -1), onlyEntry(loc.parent, loc.node), message, loc.key, fixes)
-            : ctx.reportAt(loc.doc, loc.pointer, loc.node, message, undefined, fixes);
+            ? ctx.reportAt(loc.doc, loc.pointer.slice(0, -1), onlyEntry(loc.parent, loc.node), message, loc.key, fixes, detail)
+            : ctx.reportAt(loc.doc, loc.pointer, loc.node, message, undefined, fixes, detail);
         check(schemaModel(ctx.graph), report);
       },
     }),

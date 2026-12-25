@@ -143,3 +143,18 @@ describe("junit report", () => {
     assert.ok(out.includes('message="&lt;a&gt; &amp; &quot;b&quot;&#10;\uFFFD\uFFFD\uFFFD ]]&gt; \u{1F600}"'), out);
   });
 });
+
+describe("advice of a rule for several formats", () => {
+  const both: CheckResult = {
+    ...result,
+    issues: ["Use a string", "Use a string", "Use a scalar"].map((howToFix, n) => issue({ ruleId: "agents/money-is-exact", severity: "info", message: `Problem ${n}`, howToFix, why: n === 2 ? "`Float` isn't exact." : "`number` isn't exact." })),
+  };
+  it("is in the text once for each", () => {
+    const text = formatText(both, {});
+    for (const part of ["How to fix: Use a string", "How to fix: Use a scalar", "`Float` isn't exact."]) assert.equal(text.split(part).length, 2, part);
+  });
+  it("is in SARIF as a whole", () => {
+    const [rule, ...others] = JSON.parse(formatSarif(both, { toolVersion: "1" })).runs[0].tool.driver.rules;
+    assert.deepEqual([others, rule.help.text, rule.shortDescription.text], [[], "How to fix: Use a string\nUse a scalar", "`number` isn't exact.\n`Float` isn't exact."]);
+  });
+});

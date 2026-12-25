@@ -3,7 +3,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ApiDiff } from "../diff.ts";
-import { loadConfig, type CheckResult, type Issue } from "@apiward/engine";
+import { adviceOf, loadConfig, type CheckResult, type Issue } from "@apiward/engine";
 import { findConfig } from "../project.ts";
 import type { Run } from "./run.ts";
 
@@ -59,6 +59,7 @@ const check: Tool = {
     const failing = result.apis.flatMap((a) => (a.mandatoryRulesThatFail?.length ? [[a.api, a.mandatoryRulesThatFail] as const] : []));
     const rules = new Map<string, Issue>();
     for (const i of shown) if (!rules.has(i.ruleId)) rules.set(i.ruleId, i);
+    const advice = adviceOf(shown);
     return answer(run, problems, {
       pass: run.code === 0,
       totals: { errors: count("error"), warnings: count("warn"), infos: count("info") },
@@ -67,7 +68,7 @@ const check: Tool = {
       issues: shown.map((i) => ({ rule: i.ruleId, severity: i.severity, message: i.message, file: shownPath(context.folder, i.location.uri), line: i.location.range.start.line, column: i.location.range.start.column, pointer: i.location.pointer, ...(i.mandatory ? { mandatory: true } : {}), ...(i.suppressed !== undefined ? { acceptedIn: acceptedIn(i.suppressed) } : {}) })),
       ...omitted(listed.length - shown.length),
       // Once per rule, and not with each issue
-      rules: Object.fromEntries([...rules].map(([id, i]) => [id, { why: i.why, howToFix: i.howToFix, docs: i.docs }])),
+      rules: Object.fromEntries([...rules].map(([id, i]) => [id, { ...advice.get(id), docs: i.docs }])),
     });
   },
 };

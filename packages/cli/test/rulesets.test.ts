@@ -377,6 +377,27 @@ describe("warnings about the config, for programs", () => {
     assert.deepEqual(JSON.parse(r.out).configWarnings, ['rules in .apiward.yaml: there is no rule "acme/other", so this does nothing']);
     assert.equal(r.status, 3);
   });
+  it("name rule sets that have no rules for any API", () => {
+    const files = { "a.graphql": "type Query { a: Int }\n", "a.yaml": "extends: [apiward:kong]\napis: { shop: { files: [a.graphql] } }\n", "both.yaml": "extends: [apiward:kong, apiward:agents]\napis: { shop: { files: [a.graphql] }, other: { entry: api.yaml } }\n", "agents.yaml": "extends: [apiward:recommended, apiward:agents]\napis: { shop: { files: [a.graphql] } }\n" };
+    const at = mkdtempSync(join(tmpdir(), "apiward-sets-"));
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(at, name), text);
+    writeFileSync(join(at, "api.yaml"), "openapi: 3.1.0\ninfo: { title: A, version: '1' }\npaths: {}\n");
+    const warnings = (config: string) => JSON.parse(run(at, "check", "--format", "json", "--config", config).out).configWarnings;
+    assert.deepEqual(warnings("a.yaml"), ["apiward:kong has no rules for GraphQL, so it does nothing for shop"]);
+    assert.deepEqual([warnings("both.yaml"), warnings("agents.yaml")], [[], []]);
+    assert.equal(run(at, "check", "--strict-config", "--config", "a.yaml").status, 3);
+    // A pack from npm is for all teams, and this project can't change it; one in a folder it can
+    const pack = (folder: string, name: string) => {
+      mkdirSync(join(at, folder), { recursive: true });
+      writeFileSync(join(at, folder, "package.json"), JSON.stringify({ name, version: "1.0.0" }));
+      writeFileSync(join(at, folder, "apiward-pack.yaml"), `name: "${name}"\nversion: 1.0.0\nextends: [apiward:kong]\n`);
+    };
+    pack("node_modules/@acme/all", "@acme/all");
+    pack("team", "team");
+    for (const [name, ref] of [["npm.yaml", "npm:@acme/all"], ["team.yaml", "./team"]]) writeFileSync(join(at, name as string), `extends: ["${ref}"]\napis: { shop: { files: [a.graphql] } }\n`);
+    assert.deepEqual([warnings("npm.yaml").length, warnings("team.yaml").length], [0, 1]);
+    rmSync(at, { recursive: true, force: true });
+  });
   it("fail with --strict-config, after the report", () => {
     assert.equal(run(dir, "check").status, 0);
     const strict = run(dir, "check", "--strict-config", "--format", "json");

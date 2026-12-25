@@ -1,0 +1,5 @@
+# Agents learn a GraphQL API from its schema, so apiward:agents has rules for it, too
+extends: [apiward:recommended, apiward:agents]
+apis:
+  shop:
+    files: [schema.graphql]

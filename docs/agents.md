@@ -16,6 +16,20 @@ To see them at work, open the sample **Tasks** in the [playground](https://rahul
 
 `apiward diff` then also lists every changed `summary` and `description` with the old and the new text, because agents go by them. See [Changed descriptions](breaking-changes.md#changed-descriptions).
 
+## GraphQL
+
+Agents that use a GraphQL API learn its schema by introspection. For a schema, `apiward:agents` has these rules:
+
+| Rule | In GraphQL |
+|---|---|
+| [`agents/type-described`](#agentstype-described) | A type without a description, or with fields or arguments that have none |
+| [`agents/money-is-exact`](#agentsmoney-is-exact) | An amount as `Float`. A `total` counts too, as a `Float` isn't a count |
+| [`agents/money-has-currency`](#agentsmoney-has-currency) | An amount without a currency next to it or above it, also in arguments and input types. An argument can say it too: `price(currency: Currency!)` |
+| [`agents/quantity-has-unit`](#agentsquantity-has-unit) | `duration: Int` without a unit, or an argument for it such as `weight(unit: WeightUnit)` |
+| [`agents/list-has-limit`](#agentslist-has-limit) | A field of `Query` that answers with a list and has no argument such as `first`, `last` or `limit`. Connections, lists of enum values and fields that take a list, such as `nodes(ids: [ID!]!)`, are left out, and so are those whose description says how many there are: "At most 20" |
+
+All of them are suggestions. A severity in `rules:` counts for both formats. The rest of this page is about OpenAPI, unless it says otherwise.
+
 ## The size of the API
 
 If every operation becomes a tool, an agent reads the names, texts and input schemas of all of them with each request. One more operation makes every task a little more expensive.
@@ -155,6 +169,10 @@ An agent that reads `duration: 30` can't tell seconds from milliseconds, and one
 - in a property next to it that is or ends with `unit`, such as `weight_unit`, or in an object around it. For a parameter, another parameter counts.
 
 `width` and `height` are checked only next to a `weight` or `depth`, as with a parcel, because those of an image are in pixels. A `weight`, `volume` or `distance` with a `maximum` of 1 or 100, or with a description such as "relative weight", is a factor and has no unit. An `interval` next to `frequency` counts what that says. Other names, such as `length` or `quantity`, aren't checked, as they mostly count something.
+
+## `agents/type-described`
+
+Only for GraphQL. Names and descriptions are all that an agent sees of a schema. Each type is reported once, with the first fields, input fields and arguments that have no description. Not reported are `id`, and the arguments and types of the Relay specification, such as `first`, `cursor` and `OrderConnection`. The fields of `Query` and `Mutation` themselves are checked by [`apiward/operation-description`](../packages/format-openapi/src/recommended/README.md#apiwardoperation-description).
 
 ## `agents/accepted-says-next`
 

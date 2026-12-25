@@ -23,6 +23,7 @@ import {
   severityOverrides,
   unusedCompanions,
   unusedRules,
+  unusedSets,
   unusedFields,
   mergeResults,
   viewPointer,
@@ -440,6 +441,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
     if (!skipped) notes.push(...unusedRules(settings, { builtIn: builtInRules, own, extended, where, ...(extendIn !== undefined ? { extendIn } : {}) }).map((u) => u.note));
   };
   for (const { view, group } of views) {
+    notes.push(...unusedSets(group.optional, view.apis, packs, VERSIONS));
     const own = new Set([...group.rules, ...group.apis.flatMap((a) => a.rules ?? [])].map((r) => r.meta.id).concat(modules));
     const extended = new Set([...(group.recommended ? ["apiward:recommended"] : []), ...group.optional.map((n) => `apiward:${n}`), ...(view.apis.some((a) => a.maxToolCharacters !== undefined) ? [NEEDS_LIMIT] : [])]);
     const inSet = view.ruleset === undefined ? "" : `rulesets.${view.ruleset}.`;

@@ -90,3 +90,20 @@ export function fingerprint(parts: readonly string[]): string {
   }
   return hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
 }
+
+export interface Advice {
+  readonly why: string;
+  readonly howToFix?: string;
+}
+
+/** What to say once for each rule. One that is for several formats can have a text for each, on lines of their own. */
+export function adviceOf(issues: Iterable<Pick<Issue, "ruleId" | "why" | "howToFix">>): ReadonlyMap<string, Advice> {
+  const all = new Map<string, { readonly why: Set<string>; readonly howToFix: Set<string> }>();
+  for (const { ruleId, why, howToFix } of issues) {
+    let known = all.get(ruleId);
+    if (known === undefined) all.set(ruleId, (known = { why: new Set(), howToFix: new Set() }));
+    if (why) known.why.add(why);
+    if (howToFix !== undefined) known.howToFix.add(howToFix);
+  }
+  return new Map([...all].map(([id, a]) => [id, { why: [...a.why].join("\n"), ...(a.howToFix.size > 0 ? { howToFix: [...a.howToFix].join("\n") } : {}) }]));
+}

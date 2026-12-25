@@ -150,7 +150,9 @@ describe("GraphQL file-set APIs", () => {
       const r = spawnSync(process.execPath, [main, "check"], { cwd: g, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
       assert.equal(r.status, 1, r.stdout + r.stderr);
       assert.match(r.stdout, /schema\/order\.graphql:3:\d+ +error +Unknown type "Money"/);
-      assert.match(r.stdout, /1 error in 1 API/);
+      assert.match(r.stdout, /schema\/order\.graphql:5:\d+ +warn +Query\.me has no description/);
+      assert.match(r.stdout, /schema\/query\.graphql:2:\d+ +warn +Query\.order has no description/);
+      assert.match(r.stdout, /1 error, 2 warnings in 1 API/);
     } finally {
       rmSync(g, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     }
