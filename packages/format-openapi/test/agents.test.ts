@@ -185,6 +185,18 @@ describe("agents/list-has-limit, for lists with the name of the path", () => {
     assert.equal((await get("/locations", { $ref: "#/components/schemas/P" }, { openapi: "3.0.3", components: { schemas: { P: of("locations") } } })).length, 1);
     assert.equal((await get("/locations", { allOf: [of("locations"), { $ref: "https://example.com/a.json" }] }, { openapi: "3.0.3" })).length, 1);
   });
+  it("takes the only list of an answer with pages, whatever its name", async () => {
+    const paged = (properties: object, more: object = {}, name = "page") => ({ paths: { "/orgs/{org}/hosted-runners": { get: { parameters: [{ name, in: "query", schema: { type: "integer" } }], responses: { 200: { description: "", ...json({ type: "object", properties, ...more }) } } } } } });
+    const all = async (api: object) => (await Promise.all(["list-has-limit", "page-says-more", "list-can-be-narrowed"].map((r) => found(r, api, {}, "info")))).map((f) => f.length);
+    const texts = { type: "array", items: { type: "string" } };
+    assert.deepEqual(await all(paged({ hosted_runners: list })), [1, 1, 1]);
+    for (const properties of [{ runners: list }, { names: texts }, { runners: list, errors: list, warnings: texts }]) assert.deepEqual(await all(paged(properties)), [1, 1, 1], JSON.stringify(properties));
+    assert.deepEqual(await all(paged({}, { allOf: [of("runners"), of("runners", { type: "array", description: "Newest first" })] })), [1, 1, 1]);
+    // Which of two is meant, and what is in another file, isn't known
+    for (const api of [paged({ commits: list, files: list }), paged({ runners: list, other: { $ref: "https://example.com/a.json" } }), paged({ runners: list }, { allOf: [{ $ref: "https://example.com/a.json" }] }), paged({ errors: list }), paged({ result: { type: "object", properties: { rows_found: list, next: {} } }, messages: list }), paged({ runners: list, id: {} }), paged({ runners: list }, {}, "id")]) assert.deepEqual(await all(api), [0, 0, 0], JSON.stringify(api));
+    assert.deepEqual(await all(paged({ runners: list, links: list })), [1, 0, 1], "links lead to the next page");
+    assert.deepEqual(await found("list-has-limit", paged({ runners: { ...list, maxItems: 10 } })), []);
+  });
   it("leaves out other lists, short ones and single things", async () => {
     assert.deepEqual(await get("/app", of("events")), []);
     assert.deepEqual(await get("/locations/{locations}", of("locations")), []);
@@ -432,9 +444,9 @@ describe("agents/quantity-has-unit", () => {
   });
   it("finds the unit in the name, the description, or next to it", async () => {
     assert.deepEqual(await inAnswer({ timeout_ms: integer, durationSeconds: integer, weightKg: number, weight_in_grams: number }), []);
-    for (const description of ["In seconds", "How long it took (ms)", "Kilometres from here", "Weight in lbs.", "In g", "Days until it ends", "Timeout in µs", "Duration (us)", "Defaults to 500ms", "Default is 30s", "Duration in min"]) assert.deepEqual(await inAnswer({ distance: { ...number, description } }), [], description);
+    for (const description of ["In seconds", "How long it took (ms)", "Kilometres from here", "Weight in lbs.", "In g", "Days until it ends", "Timeout in µs", "Duration (us)", "Defaults to 500ms", "Default is 30s", "Duration in min", "The number of billing cycles the subscription will be paused", "How many periods it lasts", "Count of retries", "How long to pause. Maximum number of cycles", "Duration as the number of cycles"]) assert.deepEqual(await inAnswer({ distance: { ...number, description } }), [], description);
     assert.deepEqual(await inAnswer({ weight: number, weight_unit: { type: "string" } }), []);
-    for (const description of ["Shipping weight for US orders", "Contact us to raise this", "Weight of the parcel, from 0 to 5000", "From 0 to 1000"]) assert.deepEqual(await inAnswer({ weight: { ...number, description } }), ["weight"], description);
+    for (const description of ["Shipping weight for US orders", "Contact us to raise this", "Weight of the parcel, from 0 to 5000", "From 0 to 1000", "Used for a number of reasons", "Accepts any number of formats", "Time to wait before the number of retries is reset", "Weight of the parcel, used to work out the number of boxes"]) assert.deepEqual(await inAnswer({ weight: { ...number, description } }), ["weight"], description);
     for (const other of ["unit_price", "units_sold", "businessUnit", "organizational_unit"]) assert.deepEqual(await inAnswer({ weight: number, [other]: {} }), ["weight"], other);
     for (const unit of ["weightUnit", "uom", "unit_of_measure", "units"]) assert.deepEqual(await inAnswer({ weight: number, [unit]: {} }), [], unit);
     assert.deepEqual(await inAnswer({ unit: { type: "string" }, parcel: props({ weight: number }) }), []);

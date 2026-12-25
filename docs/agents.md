@@ -59,7 +59,7 @@ An agent decides by the error what to do next: correct the request, wait, or ask
 
 ## `agents/list-has-limit`
 
-All that an operation answers goes into the context of the agent, and a long list can fill it. A `GET` that answers with a list needs a query parameter such as `limit` or `page_size` with a `maximum`, or `maxItems` on the list. A list inside a page counts when its property has a usual name, such as `data`, `items` or `results`, or the name of the last part of the path, such as `locations` in `GET /v2/locations`.
+All that an operation answers goes into the context of the agent, and a long list can fill it. A `GET` that answers with a list needs a query parameter such as `limit` or `page_size` with a `maximum`, or `maxItems` on the list. A list inside a page counts when its property has a usual name, such as `data`, `items` or `results`, or the name of the last part of the path, such as `locations` in `GET /v2/locations`. With a parameter for a position, such as `cursor` or `page`, the only list in the answer counts, whatever its name. `errors`, `warnings` and `links` are left out there, and so is an answer with an `id`: that is one thing with a list in it.
 
 ## `agents/page-says-more`
 
@@ -116,7 +116,7 @@ Another type breaks the clients of an existing API, and `apiward diff` says so. 
 An agent that reads `duration: 30` can't tell seconds from milliseconds, and one that sends `timeout: 30` guesses. A number whose name is or ends with `duration`, `timeout`, `ttl`, `interval`, `weight`, `distance` or `volume` needs a unit:
 
 - in its name, such as `timeout_ms` or `durationSeconds`,
-- in its description, such as "In seconds", or
+- in its description, such as "In seconds" or "The number of billing cycles", or
 - in a property next to it that is or ends with `unit`, such as `weight_unit`, or in an object around it. For a parameter, another parameter counts.
 
 `width` and `height` are checked only next to a `weight` or `depth`, as with a parcel, because those of an image are in pixels. A `weight`, `volume` or `distance` with a `maximum` of 1 or 100, or with a description such as "relative weight", is a factor and has no unit. An `interval` next to `frequency` counts what that says. Other names, such as `length` or `quantity`, aren't checked, as they mostly count something.

@@ -405,7 +405,13 @@ function listAsker(api: Api): (p: Place) => Answer {
   });
 }
 
-/** Whether these schemas of an answer have a list that `is` accepts: by itself, as the property that has the results, or with the name of what the path is about. */
+/** Lists that an answer can have next to the one that it is about. */
+const BESIDE_LIST = new Set(["errors", "warnings", "links"]);
+
+/**
+ * Whether these schemas of an answer have a list that `is` accepts: by itself, as the property that has the results, or with the
+ * name of what the path is about. If the operation has a parameter for where a page starts, the only list in its answer is the one, whatever its name.
+ */
 function listFinder(api: Api, is: (p: Place) => boolean): (o: Operation, all: Schemas) => boolean {
   const at = (p: Place, name: string, node: Node): Place => ({ doc: p.doc, pointer: [...p.pointer, "properties", name], node });
   const inside = asker(api, (p) => entries(get(p.node, "properties")).some((e) => LISTS.has(simple(e.key)) && is(at(p, e.key, e.value))));
@@ -413,7 +419,37 @@ function listFinder(api: Api, is: (p: Place) => boolean): (o: Operation, all: Sc
   // `locations` in `GET /locations`
   const names = remember((p) => new Set(entries(get(p.node, "properties")).filter((e) => is(at(p, e.key, e.value))).map((e) => simple(e.key))));
   const partsOf = perList((all) => partsIn(api, all));
-  return (o, all) => direct(all) || (o.last.size > 0 && partsOf(all).some((p) => [...o.last].some((name) => names(p).has(name))));
+  const isList = listAsker(api);
+  const hasPages = pagesAsker(api);
+  const hasListInside = asker(api, (p) => entries(get(p.node, "properties")).some((e) => isList(at(p, e.key, e.value)) !== false));
+  /** Lists, and objects with one in them, which can be the page: `{ result: { items: [] }, messages: [] }`. The first two, which is enough to know that there isn't only one. Thousands of operations can share a schema with thousands of fields. */
+  const listsOf = remember((p) => {
+    const found: { readonly key: string; readonly place: Place }[] = [];
+    for (const e of entries(get(p.node, "properties"))) {
+      const place = at(p, e.key, e.value);
+      if (!BESIDE_LIST.has(simple(e.key)) && (isList(place) !== false || hasListInside(place) !== false) && found.push({ key: e.key, place }) > 1) break;
+    }
+    return found;
+  });
+  const only = perList((all) => {
+    const found = new Map<string, Place[]>();
+    const parts = partsOf(all);
+    // What can't be read can have another list
+    if (parts.length >= MOST_PARTS || parts.some((p) => ["oneOf", "anyOf", "$dynamicRef"].some((k) => get(p.node, k) !== undefined) || (isString(get(p.node, "$ref")) && targetOf(api, p) === undefined))) return false;
+    for (const p of parts) {
+      // With an `id`, it is one thing that has a list in it
+      if (get(get(p.node, "properties"), "id") !== undefined) return false;
+      for (const { key, place } of listsOf(p)) {
+        const known = found.get(key);
+        if (known === undefined) found.set(key, [place]);
+        else known.push(place);
+        if (found.size > 1) return false;
+      }
+    }
+    // Each part of an `allOf` can say something about the same property
+    return [...found.values()].some((places) => places.every(is));
+  });
+  return (o, all) => direct(all) || (o.last.size > 0 && partsOf(all).some((p) => [...o.last].some((name) => names(p).has(name)))) || (hasPages(o) && only(all));
 }
 
 const listHasLimit = rule(
@@ -481,6 +517,13 @@ function positionAsker(api: Api): (p: Place) => boolean {
   });
 }
 
+/** Whether an operation has a query parameter for where a page starts. */
+function pagesAsker(api: Api): (o: Operation) => boolean {
+  const isPosition = positionAsker(api);
+  const find = parameterFinder(api, (p) => text(get(p, "in")) === "query" && POSITIONS.has(simple(text(get(p, "name")) ?? "")));
+  return (o) => find(o).places.some(isPosition);
+}
+
 const nameOf = (p: Place): string => text(get(p.node, "name")) ?? "";
 
 const pageSaysMore = rule(
@@ -490,8 +533,7 @@ const pageSaysMore = rule(
   "An agent often takes the first page for the whole list, and then adds up or reports a part of it. Only the answer can tell it that there is more.",
   "Add a property such as `next_cursor` or `has_more` to the answer, or describe the `Link` header if the API sends one.",
   (api) => {
-    const isPosition = positionAsker(api);
-    const find = parameterFinder(api, (p) => text(get(p, "in")) === "query" && POSITIONS.has(simple(text(get(p, "name")) ?? "")));
+    const hasPages = pagesAsker(api);
     const isList = listAsker(api);
     const hasList = listFinder(api, (p) => isList(p) === true);
     const schemas = schemaFinder(api, "response");
@@ -507,7 +549,7 @@ const pageSaysMore = rule(
     const inHeaders = remember(({ node }) => entries(get(node, "headers")).some((e) => saysMoreBy(e.key, true) && !/rate|quota/.test(simple(e.key))));
     for (const o of api.operations) {
       if (o.method !== "GET") continue;
-      if (!find(o).places.some(isPosition)) continue;
+      if (!hasPages(o)) continue;
       const pages = responses(api, o, /^2..$/).filter((r) => hasList(o, schemas(o, r)));
       if (pages.length > 0 && pages.every((r) => !inHeaders(r) && !tells(schemas(o, r)))) report(api, o, "This answers with a page of a list, and nothing in the answer says whether there is more");
     }
@@ -827,6 +869,9 @@ const MEASURES = new Set(["duration", "timeout", "ttl", "interval", "weight", "d
 /** Those of an image or a screen are in pixels. Next to `weight` or `depth` they are those of a parcel. */
 const SIZES = new Set(["width", "height"]);
 const UNIT = /\b(?:(?:milli|micro|nano)?seconds?|(?:milli|micro|nano)s|m?secs?|ms|ns|minutes?|mins|hours?|hrs?|days?|weeks?|months?|years?|(?:kilo|milli)?gram(?:me)?s?|[km]g|kgs|lbs?|pounds?|oz|ounces?|tons?|tonnes?|(?:kilo|centi|milli)?met(?:er|re)s?|[kcm]m|miles?|ft|feet|foot|inch(?:es)?|yards?|(?:milli)?lit(?:er|re)s?|ml|gallons?|cubic|pixels?|px|percent(?:age)?|decibels?|db|ticks?|frames?|blocks?|shares?|units?|uom)\b|%|(?<![a-z])[µμ]s\b|\b(?:in|unit:?) (?:[smhgl]|us|min)\b|\((?:[smhgl]|us|min)\)|\d ?(?:[mnuµμ]?s|secs?|min|[mhdgl]|[km]g|lbs?|oz|[kcm]m|ml)\b/i;
+/** Says what the value counts, as in "The number of billing cycles", and not "Time to wait before the number of retries is reset". */
+const COUNTS = /(?:^|[.;:(]|\b(?:in|as|is)\s)\s*(?:(?:the|total|max|min|maximum|minimum)\s+){0,3}(?:number of|count of|how many)\b/i;
+const saysUnit = (description: string) => UNIT.test(description) || COUNTS.test(description);
 /** These can also be a factor, or say how alike two things are. That has no unit. */
 const FACTORS = new Set(["weight", "volume", "distance"]);
 const FACTOR = /\b(?:relative|similar(?:ity)?|threshold|factor|ratio|multiplier|multiplied|proportion(?:al)?|probability|importance|scor(?:e|es|ing)|rank(?:s|ed|ing)?|priority|weighted|weighting|[01](?:\.0)? ?(?:-|–|to|and|through) ?1(?:\.0|00)?)\b(?!\.?\d)/i;
@@ -846,7 +891,7 @@ const quantityHasUnit = rule(
       return (isArray(type) ? type.items : [type]).some((t) => /^(?:number|integer)$/.test((t && text(t)) ?? ""));
     });
     // Also titles, such as `ONE_MINUTE` for 60
-    const says = asker(api, ({ node }) => UNIT.test(descriptionOf(node)) || UNIT.test(words(text(get(node, "title")) ?? "").join(" ")));
+    const says = asker(api, ({ node }) => saysUnit(descriptionOf(node)) || UNIT.test(words(text(get(node, "title")) ?? "").join(" ")));
     // `weight: { maximum: 1 }`, and the volume of a sound
     const isFactor = asker(api, ({ node }) => {
       const most = get(node, "maximum");
@@ -888,7 +933,7 @@ const quantityHasUnit = rule(
     const inside: Schemas[] = [];
     for (const p of unexplainedParameters(api, /^(?:query|querystring|header|path|formData)$/, isUnit)) {
       const description = descriptionOf(p.node);
-      if (UNIT.test(description)) continue;
+      if (saysUnit(description)) continue;
       const schemas = parameterSchemas(api, p);
       const last = lastOf(nameOf(p));
       if (MEASURES.has(last) && !(FACTORS.has(last) && FACTOR.test(description)) && schemas.some((s) => needs(nameOf(p), s))) tell(p, nameOf(p));
