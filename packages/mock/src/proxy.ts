@@ -91,6 +91,7 @@ export function createProxy({ upstream, localOnly, maxBody, seen, failed }: Prox
     const mark = url.indexOf("?");
     const path = base + (mark === -1 ? url : url.slice(0, mark));
     const sent = copy(req, maxBody);
+    let answered = false;
     const out = send(
       {
         protocol: upstream.protocol,
@@ -101,6 +102,7 @@ export function createProxy({ upstream, localOnly, maxBody, seen, failed }: Prox
         headers: ["Host", upstream.host, ...forwarded(req.rawHeaders, req.headers.connection, new Set(["host"])), ...length(req)] as unknown as Record<string, string>,
       },
       (answer) => {
+        answered = true;
         const got = copy(answer, maxBody);
         const status = answer.statusCode ?? 502;
         try {
@@ -128,6 +130,8 @@ export function createProxy({ upstream, localOnly, maxBody, seen, failed }: Prox
       },
     );
     out.on("error", (err: NodeJS.ErrnoException) => {
+      // An API can refuse a large request before it has read all of it. The answer goes on, or fails by itself
+      if (answered) return;
       if (res.destroyed) return res.headersSent ? undefined : failed(`${req.method} ${url.split("?", 1)[0]}: the client went away before the answer`);
       failed(`${req.method} ${url.split("?", 1)[0]}: ${upstream.origin} can't be reached (${err.code ?? err.message})`);
       refuse(res, 502, "No answer", `${upstream.origin} can't be reached`);
