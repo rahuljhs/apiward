@@ -10,11 +10,12 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { runInNewContext } from "node:vm";
 import { gzipSync } from "node:zlib";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const ENTRIES: Record<string, string> = {
-  "@apiward/engine": "engine/src/index.js",
+  "@apiward/engine": "engine/src/reading.js",
   "@apiward/format-openapi/reading": "format-openapi/src/reading.js",
 };
 
@@ -52,8 +53,7 @@ export function buildDocs(out: string): { readonly files: number; readonly bytes
     };
     const entry = add(join(made, "docs/src/embed.js"));
     const { version } = JSON.parse(readFileSync(join(ROOT, "packages/cli/package.json"), "utf8")) as { version: string };
-    const text = `/*! Apiward ${version} | Apache-2.0 | https://github.com/rahuljhs/apiward */
-const modules = [
+    const loader = `const modules = [
 ${modules.join(",\n")}
 ];
 const loaded = [];
@@ -64,7 +64,14 @@ function require(id) {
   modules[id](module, module.exports, require);
   return module.exports;
 }
-export const { ApiwardDocs, renderDocs } = require(${entry});
+`;
+    // The typecheck sees the whole engine, so a name that isn't in this part of it would only be missing in the browser
+    const engine = names.get(join(made, ENTRIES["@apiward/engine"] as string)) as number;
+    const has = new Set(runInNewContext(`${loader}Object.keys(require(${engine}))`, { URL }) as string[]);
+    const lost = new Set(modules.flatMap((m) => [...m.matchAll(/\bengine_1\.(\w+)/g)].map((found) => found[1] as string)).filter((name) => !has.has(name)));
+    if (lost.size > 0) throw new Error(`packages/engine/src/reading.ts doesn't export ${[...lost].join(", ")}`);
+    const text = `/*! Apiward ${version} | Apache-2.0 | https://github.com/rahuljhs/apiward */
+${loader}export const { ApiwardDocs, renderDocs } = require(${entry});
 `;
     mkdirSync(out, { recursive: true });
     writeFileSync(join(out, "apiward-docs.js"), text);
