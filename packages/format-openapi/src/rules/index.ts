@@ -7,6 +7,7 @@ import { requiredFields } from "./required-fields.ts";
 import { responseCodesValid } from "./response-codes-valid.ts";
 import { schemaValid } from "./schema-valid.ts";
 import { examplesValid } from "./examples-valid.ts";
+import { defaultValid } from "./default-valid.ts";
 import { patternValid } from "./patterns.ts";
 import { yamlAmbiguousScalar } from "./yaml-ambiguous-scalar.ts";
 import { securitySchemesDefined } from "./security-schemes-defined.ts";
@@ -40,6 +41,7 @@ export function complianceRules(family: Family): readonly Rule[] {
       responseCodesValid(family),
       schemaValid(family),
       examplesValid(family),
+      defaultValid(family),
       patternValid(family),
       yamlAmbiguousScalar,
       remoteRefUnchecked,
@@ -57,6 +59,7 @@ export function complianceRules(family: Family): readonly Rule[] {
       responseCodesValid(family),
       schemaValid(family),
       examplesValid(family),
+      defaultValid(family),
       patternValid(family),
       yamlAmbiguousScalar,
       remoteRefUnchecked,

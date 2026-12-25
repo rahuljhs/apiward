@@ -81,6 +81,12 @@ describe("import spectral: rulesets", () => {
   const convert = (files: Record<string, string>) => convertRuleset(join(project(files), Object.keys(files)[0]!), { namespace: "acme", recommendedRules });
   const reasons = (c: ReturnType<typeof convert>) => Object.fromEntries(c.skipped.map((s) => [s.rule, s.reason]));
 
+  it("turns typed-enum into both rules that do this, with its severity", () => {
+    const c = convert({ "r.yaml": "extends: [[spectral:oas, off]]\nrules: { typed-enum: error }\n" });
+    assert.deepEqual(["enum-values-valid", "schema-satisfiable"].map((r) => c.rules.get(`apiward/${r}`)), ["error", "error"]);
+    assert.ok(c.builtIn.includes("typed-enum"));
+  });
+
   it("every real rule is converted or has a reason", () => {
     const counts: Record<string, number> = {};
     for (const [name, file] of Object.entries({ adidas: "rulesets-adidas/adidas-spectral.yaml", azure: "rulesets-azure/spectral.yaml", digitalocean: "rulesets-digitalocean/ruleset.yml" })) {
@@ -97,7 +103,7 @@ describe("import spectral: rulesets", () => {
   it("every built-in mapping points to a rule that exists, and every definition compiles", () => {
     const compliance = new Set(openapiPack.compliance("3.1.0").map((r) => r.meta.id.split("/")[1]));
     for (const [name, b] of Object.entries(BUILT_IN)) {
-      if (b.recommended !== undefined) assert.ok(recommendedRules.includes(`apiward/${b.recommended}`), name);
+      for (const rule of [b.recommended ?? []].flat()) assert.ok(recommendedRules.includes(`apiward/${rule}`), name);
       if (b.compliance !== undefined) assert.ok(compliance.has(b.compliance), name);
       if (b.definition !== undefined) assert.deepEqual(compileRules({ "x/y": b.definition }, { baseUri: "file:///x" }).errors, [], name);
     }

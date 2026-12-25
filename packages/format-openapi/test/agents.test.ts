@@ -512,6 +512,39 @@ describe("agents/accepted-says-next", () => {
   });
 });
 
+describe("agents/busy-says-when", () => {
+  const RULE = "busy-says-when";
+  const get = (answer: object, more: object = {}, status = "429") => ({ paths: { "/a": { get: { responses: { [status]: { description: "Too many requests", ...answer } }, ...more } } } });
+  const message = (status = "429") => [`info /paths/~1a/get/responses/${status}: This ${status} doesn't say how long to wait before trying again`];
+  const error = { type: "object", properties: { message: { type: "string" } } };
+
+  it("reports a 429 or 503 that says nothing about it", async () => {
+    for (const answer of [{}, json(error), ...["password_reset", "offset", "dataset", "preset", "retry_attempts", "retrying"].map((n) => json({ properties: { [n]: {} } })), { headers: { "X-Password-Reset": {}, "X-Offset": {} } }, { headers: { "X-RateLimit-Limit": {}, "X-RateLimit-Remaining": {} } }]) assert.deepEqual(await found(RULE, get(answer)), message(), JSON.stringify(answer));
+    for (const description of ["Too many requests. Try again later.", "The operation takes longer than 600 seconds.", "Retry with the same key", "The maximum of 5 parallel downloads has been met.", "Do not try a second time.", "Too many requests for an hour-long session", "You are not allowed to download within a month of signup"]) assert.deepEqual(await found(RULE, get({ description })), message(), description);
+    for (const description of ["Get weather for the next 5 days", "Lists events within a day range", "Sales in each month", "The report of 7 days per month", "Calls are limited to 2 hours."]) assert.deepEqual(await found(RULE, get({}, { description })), message(), description);
+    assert.deepEqual(await found(RULE, get({}, {}, "503")), message("503"));
+    assert.deepEqual(await found(RULE, { ...get({ schema: error }), openapi: undefined, swagger: "2.0" }), message());
+    for (const status of ["500", "5XX", "default"]) assert.deepEqual(await found(RULE, get({}, {}, status)), [], status);
+  });
+  it("takes a header, a property or a description", async () => {
+    for (const name of ["Retry-After", "retry-after", "X-RateLimit-Reset", "RateLimit-Reset", "RateLimit", "X-Quota-Reset", "X-Rate-Limit-Requests-Reset", "x-ratelimit-reset-requests", "X-Retry-After", "x-ms-retry-after-ms", "X-RateLimit-Retry-After"]) assert.deepEqual(await found(RULE, get({ headers: { [name]: { schema: { type: "integer" } } } })), [], name);
+    for (const name of ["retry_after", "retryAfterMs", "reset_at", "resetsAt", "quota_reset", "rate_limit_reset_at", "wait_seconds"]) for (const schema of [{ properties: { [name]: {} } }, { properties: { error: { allOf: [error, { properties: { [name]: {} } }] } } }, { properties: { errors: { type: "array", items: { properties: { [name]: {} } } } } }]) assert.deepEqual(await found(RULE, get(json(schema))), [], JSON.stringify(schema));
+    for (const description of ["Try again in 30 seconds.", "Try again in 30\n  seconds.", "One request per second", "Try again after about 30 seconds", "Wait a minute and retry", "At most 1,000 requests per hour", "Rate limited to 5 req/s", "Rate limit: 100/hour", "Limited to 10/second", "Wait 1.5 seconds", "Try again in five minutes", "See the Retry-After header", "Use exponential backoff"]) {
+      assert.deepEqual(await found(RULE, get({ description })), [], description);
+      assert.deepEqual(await found(RULE, get({}, { description })), [], description);
+    }
+    assert.deepEqual(await found(RULE, get({ description: "Resets every hour" })), []);
+    for (const answer of [json({ $ref: "https://example.com/a.json" }), { $ref: "https://example.com/b.json" }, json({ properties: { error: { $ref: "https://example.com/a.json" } } })]) assert.deepEqual(await found(RULE, get(answer)), [], "a part can't be read");
+    const beside = { ...get({ $ref: "#/components/responses/A", description: "Try again in 5 seconds" }), components: { responses: { A: { description: "Busy" } } } };
+    assert.deepEqual([(await found(RULE, beside)).length, (await found(RULE, { ...beside, openapi: "3.0.3" })).length], [0, 1]);
+  });
+  it("reports a shared answer once, and copies of it", async () => {
+    const paths = (answer: object) => ({ paths: Object.fromEntries([1, 2, 3].map((i) => [`/a${i}`, get(answer).paths["/a"]])) });
+    assert.deepEqual(await found(RULE, { ...paths({ $ref: "#/components/responses/Busy" }), components: { responses: { Busy: { description: "Too many requests" } } } }), ["info /components/responses/Busy: This 429 doesn't say how long to wait before trying again"]);
+    assert.deepEqual(await found(RULE, paths({})), ["info /paths/~1a1/get/responses/429: This 429 doesn't say how long to wait before trying again, and 2 other operations have the same"]);
+  });
+});
+
 describe("agents/description-tells-apart", () => {
   const RULE = "description-tells-apart";
   const api = (...operations: object[]) => ({ paths: Object.fromEntries(operations.map((o, i) => [`/a${i}`, { get: { operationId: `get${i}`, responses: {}, ...o } }])) });
