@@ -37,7 +37,7 @@ import {
 
 const globAsync = promisify(glob) as (pattern: string | string[], options: { cwd: string; exclude?: (p: string) => boolean }) => Promise<string[]>;
 
-/** Directories never searched by `init` or file globs. */
+/** Directories that `init` never searches, and file globs only if they name them. */
 export const IGNORED_DIRS = new Set(["node_modules", ".git", ".apiward", "dist", "build", "vendor", ".venv", "target", "local"]);
 
 export class ConfigProblem extends Error {
@@ -213,8 +213,14 @@ async function readBaseline(api: ApiConfig, host: Host, notes: string[]) {
 /** Expand globs relative to the project root into sorted file URIs. */
 export async function expandGlobs(rootUri: string, patterns: readonly string[]): Promise<string[]> {
   const cwd = fileURLToPath(rootUri);
-  const files = await globAsync([...patterns], { cwd, exclude: (p) => p.split(sep).some((seg) => IGNORED_DIRS.has(seg)) });
-  return [...new Set(files.map((f) => resolve(cwd, f)))].sort().map((f) => pathToFileURL(f).href);
+  const files = await Promise.all(
+    patterns.map((pattern) => {
+      // Who writes `vendor/shop/*.graphql` means that folder
+      const named = new Set(pattern.split(/[/\\]/));
+      return globAsync(pattern, { cwd, exclude: (p) => p.split(sep).some((seg) => IGNORED_DIRS.has(seg) && !named.has(seg)) });
+    }),
+  );
+  return [...new Set(files.flat().map((f) => resolve(cwd, f)))].sort().map((f) => pathToFileURL(f).href);
 }
 
 // ---------------------------------------------------------------------------
