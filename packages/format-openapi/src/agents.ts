@@ -514,6 +514,39 @@ const pageSaysMore = rule(
   },
 );
 
+/** How the answer looks, and not what is in it. */
+const LOOKS = new Set(["sort", "order", "dir", "direction", "sortdirection", "sortorder", "orderby", "sortby", "ordering", "field", "fields", "fieldmask", "select", "format", "view", "locale", "lang", "language", "timezone", "tz", "pretty", "prettyprint", "alt", "callback", "version", "apiversion", "key", "apikey", "accesstoken", "before", "last", "total"]);
+
+const listCanBeNarrowed = rule(
+  "list-can-be-narrowed",
+  "design",
+  // Off by default: many lists are short in practice, and a description doesn't say so. Ten large APIs have about 300 of these.
+  "off",
+  "An agent that looks for one thing in a list reads page after page if it can't filter, and all of them go into its context. That is expensive, and it gets more answers wrong.",
+  "Add a parameter that fits the list, such as `status`, `from` and `to`, or a text to search for.",
+  (api) => {
+    const isPosition = positionAsker(api);
+    const isDate = asker(api, ({ node }) => /^date/.test(text(get(node, "format")) ?? ""));
+    const isFilter = remember((p) => {
+      const name = simple(nameOf(p));
+      const schema = api.family === "2.0" ? p : child(p, "schema");
+      if (schema !== undefined && isDate(schema) !== false) return true;
+      return !(isPosition(p) || LIMITS.has(name) || LOOKS.has(name) || /^(?:include|with|expand|embed|show)/.test(name));
+    });
+    // In OpenAPI 3.2, one parameter can be the whole query
+    const find = parameterFinder(api, (p) => /^query(?:string)?$/.test(text(get(p, "in")) ?? ""));
+    const isList = listAsker(api);
+    const hasList = listFinder(api, (p) => isList(p) === true);
+    const schemas = schemaFinder(api, "response");
+    for (const o of api.operations) {
+      if (o.method !== "GET") continue;
+      const { places, unknown } = find(o);
+      if (unknown || !places.some(isPosition) || places.some(isFilter)) continue;
+      if (responses(api, o, /^2..$/).some((r) => hasList(o, schemas(o, r)))) report(api, o, "This list has pages, and no parameter to find something in it");
+    }
+  },
+);
+
 const bodyRefusesUnknown = rule(
   "body-refuses-unknown",
   "design",
@@ -858,7 +891,7 @@ const quantityHasUnit = rule(
   },
 );
 
-const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact, quantityHasUnit];
+const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, listCanBeNarrowed, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact, quantityHasUnit];
 const rulesOf = (family: Family): readonly Rule[] => ALL.map((make) => make(family));
 const RULES: Record<Family, readonly Rule[]> = { "2.0": rulesOf("2.0"), "3.0": rulesOf("3.0"), "3.1": rulesOf("3.1"), "3.2": rulesOf("3.2") };
 

@@ -450,3 +450,20 @@ describe("agents/quantity-has-unit", () => {
     assert.deepEqual(await inAnswer({ box_width: number, box_weight: number }), ["box_width", "box_weight"]);
   });
 });
+
+describe("agents/list-can-be-narrowed", () => {
+  const list = json({ type: "object", properties: { data: { type: "array", items: { type: "object" } } } });
+  const api = (...names: (string | object)[]) => ({ paths: { "/a": { get: { parameters: names.map((n) => (typeof n === "string" ? { name: n, in: "query", schema: { type: "string" } } : n)), responses: { 200: { description: "", ...list } } } } } });
+  const narrowed = async (a: object) => (await found("list-can-be-narrowed", a, {}, "info")).map((m) => m.replace(/^.*?: /, ""));
+  it("is off by default", async () => assert.deepEqual(await found("list-can-be-narrowed", api("cursor")), []));
+  it("reports a list with pages and nothing to find something in it", async () => {
+    for (const names of [["cursor"], ["page", "per_page", "sort", "order"], ["offset", "limit", "fields", "expand[]", "include_total"]]) assert.deepEqual(await narrowed(api(...names)), ["This list has pages, and no parameter to find something in it"], names.join());
+  });
+  it("counts any other query parameter, and a date", async () => {
+    for (const p of ["status", "q", "from", "created[gte]", { name: "before", in: "query", schema: { type: "string", format: "date-time" } }]) assert.deepEqual(await narrowed(api("cursor", p)), [], JSON.stringify(p));
+    assert.equal((await narrowed(api("cursor", { name: "X-Status", in: "header", schema: {} }))).length, 1);
+  });
+  it("says nothing without pages, or when a parameter can't be read", async () => {
+    assert.deepEqual([await narrowed(api("limit")), await narrowed(api("cursor", { $ref: "https://example.com/p.json" }))], [[], []]);
+  });
+});

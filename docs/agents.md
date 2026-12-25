@@ -1,6 +1,6 @@
 # APIs that AI agents use
 
-Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules (one is an error, one a warning, and eight are suggestions):
+Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules (one is an error, one a warning, and eight are suggestions; one more is off until you turn it on):
 
 ```yaml
 # .apiward.yaml
@@ -69,6 +69,18 @@ An agent often takes the first page for the whole list, and then adds up or repo
 - a described response header such as `Link` or `X-Total-Count`.
 
 A sum or a date isn't one, such as `totalAmount` or `nextPaymentDate`. If the API sends such a header already, describing it is enough. What counts as a list is the same as for [`agents/list-has-limit`](#agentslist-has-limit).
+
+## `agents/list-can-be-narrowed`
+
+An agent that looks for one order in a list without filters reads page after page, and all of them go into its context. This rule reports a `GET` that answers with a page of a list, if its query parameters only say where the page starts, how long it is and how the answer looks, such as `sort`, `fields` or `include`. Any other query parameter counts as a filter, and so does a date.
+
+It is off by default. Many lists are always short, such as the labels of an issue, and a description doesn't say so. To turn it on:
+
+```yaml
+rules: { agents/list-can-be-narrowed: info }
+```
+
+Then [waive](configuration.md) it for the lists that stay short.
 
 ## `agents/body-refuses-unknown`
 
