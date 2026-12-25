@@ -100,6 +100,12 @@
         "rules": { "type": "object" },
         "gate": { "$ref": "#/$defs/gate" },
         "ruleset": { "type": "string", "description": "The rule set to use instead of the project's rules" },
+        "tools": {
+          "type": "object",
+          "description": "For apiward tools: the size of this API as tools for an AI agent",
+          "additionalProperties": false,
+          "properties": { "maxCharacters": { "type": "integer", "minimum": 1, "description": "apiward tools fails if the API is larger" } }
+        },
         "generated": { "type": "boolean" }
       },
       "not": { "required": ["entry", "files"] }

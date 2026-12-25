@@ -47,4 +47,41 @@ describe("apiward tools", () => {
     assert.doesNotMatch(run("diff", "a.json", "b.json").out, /as tools/);
     assert.doesNotMatch(run("diff", "a.json", "a.json", "--descriptions").out, /as tools/);
   });
+  it("fails above a limit, from the command line or of each API", () => {
+    const { status, out } = run("tools", "--api", "a", "--max-characters", "100");
+    assert.equal(status, 1);
+    assert.match(out, /^a: 12 operations, [\d,]+ characters\n {2}✖ larger than the limit of 100 characters, by [\d,]+\n +\d+ +\d+% {2}GET/);
+    const [size] = JSON.parse(run("tools", "a.json", "--format", "json").out).apis;
+    assert.equal(run("tools", "a.json", "--max-characters", String(size.characters)).status, 0);
+    assert.equal(run("tools", "a.json", "--max-characters", String(size.characters - 1)).status, 1);
+    writeFileSync(join(dir, "limits.yaml"), `extends: []\napis: { a: { entry: a.json, tools: { maxCharacters: 100 } }, b: { entry: b.json }, g: { files: [g.graphql] } }\n`);
+    const own = run("tools", "--config", "limits.yaml", "--format", "json");
+    assert.equal(own.status, 1);
+    assert.deepEqual(JSON.parse(own.out).apis.map((a: { maxCharacters?: number; overLimit?: true }) => [a.maxCharacters, a.overLimit]), [[100, true], [undefined, undefined], [undefined, undefined]]);
+    assert.equal(run("tools", "--config", "limits.yaml", "--max-characters", "9999999").status, 0);
+    for (const bad of ["0", "x", "1.5"]) assert.equal(run("tools", "a.json", "--max-characters", bad).status, 3, bad);
+  });
+  it("shows which operations changed since an earlier result", () => {
+    const api = (paths: object) => JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths });
+    const get = (summary: string) => ({ get: { summary, responses: {} } });
+    writeFileSync(join(dir, "c.json"), api({ "/same": get("A"), "/grows": get("A"), "/shrinks": get("A".repeat(50)), "/gone": get("A") }));
+    assert.equal(run("tools", "c.json", "--format", "json", "--output", "before.json").status, 0);
+    assert.match(run("tools", "c.json", "--compare", "before.json").out, /^c\.json: 4 operations, [\d,]+ characters\n {2}the same as in the earlier result\n/);
+    writeFileSync(join(dir, "c.json"), api({ "/same": get("A"), "/grows": get("A".repeat(21)), "/shrinks": get("A".repeat(40)), "/new": get("A".repeat(300)) }));
+    const { status, out } = run("tools", "c.json", "--compare", "before.json");
+    assert.equal(status, 0);
+    assert.match(out, /^c\.json: 4 operations, \d+ → [\d,]+ characters \(\+\d+%\)\n +\+\d+ +new {2}GET \/new\n +-\d+ +gone {2}GET \/gone\n +\+20 +\d+ → \d+ {2}GET \/grows\n +-10 +\d+ → \d+ {2}GET \/shrinks\n\n/);
+    const limited = run("tools", "c.json", "--compare", "before.json", "--max-characters", "10");
+    assert.equal(limited.status, 1);
+    assert.match(limited.out, /\n\n {2}The largest:\n +\d+ +\d+% {2}GET \/new\n/);
+    const [json] = JSON.parse(run("tools", "c.json", "--compare", "before.json", "--format", "json").out).apis;
+    assert.deepEqual([json.compared.before.operations, json.compared.changed.length, json.compared.changed[1].operation, json.compared.changed[1].after], [4, 4, "GET /gone", undefined]);
+    assert.match(run("tools", "a.json", "--compare", "before.json").out, /not compared: it isn't in the earlier result\n +\d+ +\d+% {2}GET/);
+  });
+  it("refuses another file for the comparison", () => {
+    run("check", "a.json", "--format", "json", "--output", "check.json");
+    assert.match(run("tools", "a.json", "--compare", "check.json").err, /isn't a result of "apiward tools --format json"/);
+    assert.match(run("tools", "a.json", "--compare", "none.json").err, /none\.json can't be read; write it with "apiward tools --format json --output none\.json" first/);
+    assert.equal(run("tools", "a.json", "--compare", "none.json").status, 3);
+  });
 });
