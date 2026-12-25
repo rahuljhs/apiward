@@ -3,6 +3,7 @@ import { closest } from "../fix.ts";
 import type { FormatPack } from "../format.ts";
 import type { SeveritySetting } from "../rules.ts";
 import { TOOLS_LIMIT } from "../tools-limit.ts";
+import { TRAFFIC_RULES } from "../traffic.ts";
 
 /** Every built-in rule by ID, with what has to be in `extends` for it; undefined for those that always run. */
 export type BuiltInIds = ReadonlyMap<string, string | undefined>;
@@ -11,7 +12,7 @@ export type BuiltInIds = ReadonlyMap<string, string | undefined>;
 export const NEEDS_LIMIT = "tools.maxCharacters";
 
 export function builtInIds(packs: readonly FormatPack[], versions: readonly string[]): BuiltInIds {
-  const ids = new Map<string, string | undefined>([[TOOLS_LIMIT.id, NEEDS_LIMIT]]);
+  const ids = new Map<string, string | undefined>([[TOOLS_LIMIT.id, NEEDS_LIMIT], ...Object.values(TRAFFIC_RULES).map((r) => [r.id, undefined] as const)]);
   const add = (rules: readonly { readonly meta: { readonly id: string } }[], pack?: string) => {
     for (const { meta } of rules) if (!ids.has(meta.id)) ids.set(meta.id, pack);
   };

@@ -139,6 +139,12 @@ export class RequestCheck {
     return scalar(schemas, schema, decode(value));
   }
 
+  /** What is wrong with a header of an answer, which is written as one of a request. */
+  wrongHeader(name: string, place: Place, sent: string): string[] {
+    const read = this.single({ name, place, in: "header" }, sent);
+    return read === "unchecked" ? [] : read.errors.filter((e) => e.unchecked !== true).map((e) => about(`header "${name}"`, e));
+  }
+
   private separator(p: Parameter): string {
     return { ssv: " ", tsv: "\t", pipes: "|" }[text(p.place, "collectionFormat") ?? "csv"] ?? ",";
   }

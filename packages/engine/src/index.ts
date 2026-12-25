@@ -10,6 +10,7 @@ export * from "./engine.ts";
 export * from "./mock.ts";
 export * from "./docs.ts";
 export * from "./tools.ts";
+export * from "./traffic.ts";
 export { TOOLS_LIMIT } from "./tools-limit.ts";
 export { parseJson } from "./syntax/json.ts";
 export { parseYaml } from "./syntax/yaml/index.ts";

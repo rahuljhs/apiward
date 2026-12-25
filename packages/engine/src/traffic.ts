@@ -1,0 +1,239 @@
+/** Compares recorded requests and answers with the contract (FR-MOCK-9, FR-MOCK-10). A format pack knows what one of them breaks; this collects it as issues. */
+import type { ApiGraph } from "./format.ts";
+import { compareIssues, fingerprint, type Issue } from "./issue.ts";
+import { at, decodePointer, encodePointer, positionAt, type Node, type PointerSegment } from "./model.ts";
+import { severityFor, type RuleMeta, type SeveritySetting } from "./rules.ts";
+
+/** A request with its answer. */
+export interface Exchange {
+  /** Where it was recorded, such as "entry 12". */
+  readonly at: string;
+  readonly method: string;
+  /** Such as "https://api.example.com"; undefined if only the path is known. */
+  readonly origin?: string;
+  /** As it was sent, without the query. */
+  readonly path: string;
+  /** Without the `?`. */
+  readonly query: string;
+  /** Names in small letters. */
+  readonly headers: Readonly<Record<string, string | undefined>>;
+  /** Undefined if it isn't known, and "" if there was none. */
+  readonly body?: string;
+  readonly status: number;
+  readonly answerHeaders: Readonly<Record<string, string | undefined>>;
+  /** Undefined if it isn't known, and "" if there was none. */
+  readonly answerBody?: string;
+}
+
+export interface TrafficPlace {
+  readonly uri: string;
+  readonly pointer: readonly PointerSegment[];
+}
+
+export type TrafficRule = "operation-documented" | "status-documented" | "media-type-documented" | "header-documented" | "header-valid" | "body-valid" | "wrong-request-refused" | "not-covered";
+
+/** Messages have no text from the values that were sent, as that can be secret. */
+export interface Deviation {
+  readonly rule: TrafficRule;
+  readonly place: TrafficPlace;
+  /** The same for each request that shows the same problem. */
+  readonly message: string;
+  /** What can differ. */
+  readonly detail?: string;
+}
+
+export interface TrafficOperation {
+  readonly label: string;
+  readonly place: TrafficPlace;
+  /** By the status in the contract, such as "200", "4XX" or "default". */
+  readonly answers: readonly { readonly name: string; readonly place: TrafficPlace }[];
+}
+
+export interface Compared {
+  readonly operation: TrafficOperation;
+  /** The documented answer that this was. */
+  readonly answer?: string;
+  /** The request was wrong, and the API said so. */
+  readonly refused: boolean;
+  readonly deviations: readonly Deviation[];
+  /** What wasn't looked into. */
+  readonly unchecked: readonly string[];
+}
+
+export interface ApiTraffic {
+  readonly operations: readonly TrafficOperation[];
+  /** The paths of its servers: "" or "/v1". */
+  readonly bases: readonly string[];
+  /** The addresses of its servers that have a host, such as "https://api.example.com". */
+  readonly origins: readonly string[];
+  /** Where all paths are. */
+  readonly paths: TrafficPlace;
+  /** `path`: below the server. Without an operation for it, the path as the contract has it, if it has the path at all. */
+  compare(exchange: Exchange, path: string): Compared | { readonly path?: string };
+}
+
+const DOCS = "https://github.com/rahuljhs/apiward/blob/main/docs/verify.md#what-it-reports";
+const rule = (name: TrafficRule, severity: RuleMeta["severity"], why: string, howToFix: string): RuleMeta => ({ id: `traffic/${name}`, category: "compliance", severity, why, howToFix, docs: DOCS });
+const EITHER = "Correct the API, or the contract if the API is right.";
+
+export const TRAFFIC_RULES: Readonly<Record<TrafficRule, RuleMeta>> = {
+  "operation-documented": rule("operation-documented", "warn", "Clients and agents that only have the contract can't know this operation, and nobody checks changes to it.", "Describe the operation, or remove it from the API."),
+  "status-documented": rule("status-documented", "error", "A client that is made from the contract has no case for this answer.", EITHER),
+  "media-type-documented": rule("media-type-documented", "error", "A client reads the answer as the media type in the contract, and fails.", EITHER),
+  "header-documented": rule("header-documented", "info", "Clients that only have the contract can't know that the header is there. Usual headers of HTTP and of gateways aren't reported.", "Describe the header if clients should use it."),
+  "header-valid": rule("header-valid", "error", "Clients rely on the headers in the contract, such as the one for the next page.", EITHER),
+  "body-valid": rule("body-valid", "error", "Generated clients and agents take the answer to be as the schema says. They fail, or go on with wrong data.", EITHER),
+  "wrong-request-refused": rule("wrong-request-refused", "error", "A client gets no sign that what it sent was wrong or was ignored. When the API becomes strict one day, that client breaks.", "Let the API refuse such requests, or correct the contract if they are fine."),
+  "not-covered": rule("not-covered", "info", "Nothing is known about what no request asked for.", "Add a test that calls it, if it matters."),
+};
+
+export interface TrafficSummary {
+  /** Those for this API. */
+  readonly requests: number;
+  readonly operations: { readonly covered: number; readonly all: number };
+  /** Without `default`. */
+  readonly answers: { readonly covered: number; readonly all: number };
+  /** Wrong requests that got an error, as they should. */
+  readonly refused: number;
+  /** Problems after the first thousands at one place. */
+  readonly notListed: number;
+  /** What wasn't looked into, and how often. */
+  readonly unchecked: Readonly<Record<string, number>>;
+}
+
+interface Collected {
+  readonly deviation: Deviation;
+  readonly first: string;
+  count: number;
+}
+
+/** At one place. A schema with free names can give a problem for each of them. */
+const MOST_ALIKE = 2000;
+
+/** For one API. */
+export class TrafficCheck {
+  readonly traffic: ApiTraffic;
+  private readonly graph: ApiGraph;
+  private readonly found = new Map<string, Collected>();
+  private readonly alike = new Map<string, number>();
+  private readonly covered = new Map<string, Set<string>>();
+  private readonly unchecked = new Map<string, number>();
+  /** Told about each problem when it is seen for the first time. */
+  onNew: ((deviation: Deviation) => void) | undefined;
+  private notListed = 0;
+  private requests = 0;
+  private refused = 0;
+
+  constructor(graph: ApiGraph, traffic: ApiTraffic) {
+    this.graph = graph;
+    this.traffic = traffic;
+  }
+
+  /** False if the API has no such operation. */
+  add(exchange: Exchange, path: string): boolean {
+    const result = this.traffic.compare(exchange, path);
+    if (!("operation" in result)) return false;
+    this.requests++;
+    if (result.refused) this.refused++;
+    const answers = this.covered.get(result.operation.label) ?? new Set();
+    this.covered.set(result.operation.label, answers);
+    if (result.answer !== undefined) answers.add(result.answer);
+    for (const what of result.unchecked) this.unchecked.set(what, (this.unchecked.get(what) ?? 0) + 1);
+    for (const d of result.deviations) this.collect(d, exchange);
+    return true;
+  }
+
+  /** A request for the API that the contract doesn't have. An API that says so itself is right. */
+  addUnknown(exchange: Exchange, path: string): void {
+    if ([404, 405, 501].includes(exchange.status)) return;
+    const known = this.traffic.compare(exchange, path);
+    if ("operation" in known) return;
+    this.requests++;
+    const shown = known.path ?? path.split("/").map((s) => (/\d|%/.test(s) || s.length > 30 ? "{…}" : s)).join("/");
+    this.collect({ rule: "operation-documented", place: this.traffic.paths, message: `The API has ${exchange.method} ${shown}, and the contract doesn't`, detail: `; it answered ${exchange.status}` }, exchange);
+  }
+
+  private collect(d: Deviation, exchange: Exchange): void {
+    const group = JSON.stringify([d.rule, d.place.uri, d.place.pointer]);
+    const key = JSON.stringify([group, d.message]);
+    const same = this.found.get(key);
+    if (same !== undefined) return void same.count++;
+    const alike = this.alike.get(group) ?? 0;
+    if (alike >= MOST_ALIKE) return void this.notListed++;
+    this.alike.set(group, alike + 1);
+    this.found.set(key, { deviation: d, first: exchange.at, count: 1 });
+    this.onNew?.(d);
+  }
+
+  summary(): TrafficSummary {
+    const { operations } = this.traffic;
+    const wanted = (o: TrafficOperation) => o.answers.filter((a) => a.name !== "default");
+    return {
+      requests: this.requests,
+      operations: { covered: this.covered.size, all: operations.length },
+      answers: { covered: operations.reduce((n, o) => n + wanted(o).filter((a) => this.covered.get(o.label)?.has(a.name)).length, 0), all: operations.reduce((n, o) => n + wanted(o).length, 0) },
+      refused: this.refused,
+      notListed: this.notListed,
+      unchecked: Object.fromEntries([...this.unchecked].sort((a, b) => b[1] - a[1])),
+    };
+  }
+
+  issues(options: { readonly api: string; readonly format: string; readonly root?: string; readonly context: string; readonly overrides?: ReadonlyMap<string, SeveritySetting> }): Issue[] {
+    const all: { readonly d: Deviation; readonly more: string }[] = [...this.found.values()].map(({ deviation: d, first, count }) => ({ d, more: `${d.detail ?? ""} (${count === 1 ? first : `${count.toLocaleString("en-US")} times, first in ${first}`})` }));
+    for (const o of this.traffic.operations) {
+      const seen = this.covered.get(o.label);
+      if (seen === undefined) all.push({ d: { rule: "not-covered", place: o.place, message: `No request for ${o.label}` }, more: "" });
+      else for (const a of o.answers) if (a.name !== "default" && !seen.has(a.name)) all.push({ d: { rule: "not-covered", place: a.place, message: `No answer ${a.name} from ${o.label}` }, more: "" });
+    }
+    return all
+      .flatMap(({ d, more }): Issue[] => {
+        const meta = TRAFFIC_RULES[d.rule];
+        const severity = severityFor(options.overrides?.get(meta.id) ?? meta.severity, options.context);
+        if (severity === "off") return [];
+        const { uri, pointer, range } = this.locate(d.place);
+        const relative = options.root !== undefined && uri.startsWith(options.root) ? uri.slice(options.root.length) : uri;
+        return [
+          {
+            ruleId: meta.id,
+            severity,
+            category: meta.category,
+            message: d.message + more,
+            why: meta.why,
+            ...(meta.howToFix !== undefined ? { howToFix: meta.howToFix } : {}),
+            docs: meta.docs,
+            api: options.api,
+            format: options.format,
+            location: { uri, pointer, range },
+            fingerprint: fingerprint([meta.id, options.api, relative, pointer, d.message]),
+          },
+        ];
+      })
+      .sort(compareIssues);
+  }
+
+  /** The closest place that the files have: a keyword is reported where it is written. */
+  private locate({ uri, pointer }: TrafficPlace): Issue["location"] {
+    const doc = this.graph.documents.get(uri) ?? this.graph.entry;
+    const start = { line: 1, column: 1 };
+    if (doc === undefined) return { uri, pointer: "", range: { start, end: start } };
+    let path = doc.uri === uri ? [...pointer] : [];
+    let node: Node | undefined;
+    while ((node = at(doc.root, path)) === undefined && path.length > 0) path = path.slice(0, -1);
+    const range = (node ?? doc.root).range;
+    return { uri: doc.uri, pointer: encodePointer(path), range: { start: positionAt(doc, range.start), end: positionAt(doc, range.end) } };
+  }
+}
+
+/** Such as "file:///a.yaml#/components/schemas/A/type". */
+export function placeAt(address: string): TrafficPlace | undefined {
+  const hash = address.indexOf("#");
+  if (hash === -1) return undefined;
+  let text = address.slice(hash + 1);
+  try {
+    text = decodeURIComponent(text);
+  } catch {
+    // A name with a % of its own
+  }
+  const pointer = decodePointer(text);
+  return pointer === undefined ? undefined : { uri: address.slice(0, hash), pointer };
+}

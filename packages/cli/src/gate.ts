@@ -2,7 +2,7 @@
  * What decides whether an API passes (`gate:` in the config). The owner of the rules lists the mandatory ones;
  * everything else is reported and doesn't fail anything. Without a gate, errors and breaking changes do.
  */
-import { severityFor, TOOLS_LIMIT, viewPointer, type CheckResult, type ConfigError, type DiffResult, type Gate, type Issue, type ProjectConfig, type Rule } from "@apiward/engine";
+import { severityFor, TOOLS_LIMIT, TRAFFIC_RULES, viewPointer, type CheckResult, type ConfigError, type DiffResult, type Gate, type Issue, type ProjectConfig, type Rule } from "@apiward/engine";
 import { ConfigProblem, type ProjectRun } from "./project.ts";
 import { OPTIONAL_PACKS } from "./packs.ts";
 import { complianceRules, optionalRules, recommendedRules } from "./runner.ts";
@@ -73,7 +73,7 @@ export function verifyGates(config: ProjectConfig, run: ProjectRun, custom: read
   const compliance = complianceRules();
   const recommended = recommendedRules();
   const packs = new Map<string, ReadonlyMap<string, unknown>>([["recommended", recommended], ...OPTIONAL_PACKS.map((name) => [name, optionalRules(name)] as const)]);
-  const settings = new Map([...compliance, ...(options.recommended ? recommended : []), ...run.optional.flatMap((name) => [...optionalRules(name)]), ...custom.map((r) => [r.meta.id, r.meta] as const)].map(([id, meta]) => [id, meta.severity]));
+  const settings = new Map([...Object.values(TRAFFIC_RULES).map((r) => [r.id, r] as const), ...compliance, ...(options.recommended ? recommended : []), ...run.optional.flatMap((name) => [...optionalRules(name)]), ...custom.map((r) => [r.meta.id, r.meta] as const)].map(([id, meta]) => [id, meta.severity]));
   const limited = (api: ProjectConfig["apis"][number] | undefined) => api?.maxToolCharacters !== undefined && api.files === undefined;
   const verify = (gate: Gate, at: readonly string[], api?: ProjectRun["apis"][number]) => {
     const known = new Map(settings);

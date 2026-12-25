@@ -207,6 +207,21 @@ It runs for each OpenAPI description that has `tools.maxCharacters` in `.apiward
 |---|---|---|---|---|
 | [`apiward/tools-limit`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#a-limit-for-ci) | error | governance | An AI agent reads the names, texts and schemas of its tools with each request. An API that grows past its limit makes each of them slower and more expensive, and leaves less room for the task. | Shorten the texts and schemas of the largest operations; apiward tools lists them. If the API may be this large, raise tools.maxCharacters in .apiward.yaml. |
 
+## Traffic of a running API (8 rules)
+
+For `apiward verify`, which compares recorded requests and answers with the contract. See [Does the API do what its contract says?](verify.md)
+
+| Rule | Severity | Category | Why it matters | How to fix |
+|---|---|---|---|---|
+| [`traffic/body-valid`](https://github.com/rahuljhs/apiward/blob/main/docs/verify.md#what-it-reports) | error | compliance | Generated clients and agents take the answer to be as the schema says. They fail, or go on with wrong data. | Correct the API, or the contract if the API is right. |
+| [`traffic/header-documented`](https://github.com/rahuljhs/apiward/blob/main/docs/verify.md#what-it-reports) | info | compliance | Clients that only have the contract can't know that the header is there. Usual headers of HTTP and of gateways aren't reported. | Describe the header if clients should use it. |
+| [`traffic/header-valid`](https://github.com/rahuljhs/apiward/blob/main/docs/verify.md#what-it-reports) | error | compliance | Clients rely on the headers in the contract, such as the one for the next page. | Correct the API, or the contract if the API is right. |
+| [`traffic/media-type-documented`](https://github.com/rahuljhs/apiward/blob/main/docs/verify.md#what-it-reports) | error | compliance | A client reads the answer as the media type in the contract, and fails. | Correct the API, or the contract if the API is right. |
+| [`traffic/not-covered`](https://github.com/rahuljhs/apiward/blob/main/docs/verify.md#what-it-reports) | info | compliance | Nothing is known about what no request asked for. | Add a test that calls it, if it matters. |
+| [`traffic/operation-documented`](https://github.com/rahuljhs/apiward/blob/main/docs/verify.md#what-it-reports) | warn | compliance | Clients and agents that only have the contract can't know this operation, and nobody checks changes to it. | Describe the operation, or remove it from the API. |
+| [`traffic/status-documented`](https://github.com/rahuljhs/apiward/blob/main/docs/verify.md#what-it-reports) | error | compliance | A client that is made from the contract has no case for this answer. | Correct the API, or the contract if the API is right. |
+| [`traffic/wrong-request-refused`](https://github.com/rahuljhs/apiward/blob/main/docs/verify.md#what-it-reports) | error | compliance | A client gets no sign that what it sent was wrong or was ignored. When the API becomes strict one day, that client breaks. | Let the API refuse such requests, or correct the contract if they are fine. |
+
 ## GraphQL compliance (13 rules)
 
 | Rule | Severity | Category | Why it matters | How to fix |

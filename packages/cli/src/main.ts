@@ -74,6 +74,10 @@ async function main(argv: string[]): Promise<number> {
         base: { type: "string" },
         compare: { type: "string" },
         "max-characters": { type: "string" },
+        spec: { type: "string", multiple: true },
+        server: { type: "string" },
+        proxy: { type: "string" },
+        "write-baseline": { type: "boolean" },
         to: { type: "string" },
         port: { type: "string" },
         host: { type: "string" },
@@ -125,6 +129,8 @@ async function main(argv: string[]): Promise<number> {
       return runDiff(rest, values);
     case "tools":
       return runTools(rest, values);
+    case "verify":
+      return runVerify(rest, values);
     case "upgrade":
       return runUpgrade(rest, values);
     case "import":
@@ -182,6 +188,10 @@ interface CheckFlags {
   base?: string;
   compare?: string;
   "max-characters"?: string;
+  spec?: string[];
+  server?: string;
+  proxy?: string;
+  "write-baseline"?: boolean;
   to?: string;
   port?: string;
   host?: string;
@@ -646,6 +656,45 @@ async function runTools(files: string[], opts: CheckFlags): Promise<number> {
   if (opts.output !== undefined) await writeFile(resolve(cwd, opts.output), out);
   else process.stdout.write(out);
   return sizes.some((s) => s.failed) ? 3 : sizes.some((s) => s.overLimit) ? 1 : 0;
+}
+
+/** Whether an API does what its contract says. */
+async function runVerify(files: string[], opts: CheckFlags): Promise<number> {
+  const format = opts.format ?? "text";
+  if (!["text", "json", "sarif", "junit"].includes(format)) throw new UsageError(`unknown format: ${format}`);
+  if (opts.proxy === undefined ? files.length === 0 : files.length > 0) throw new UsageError("verify needs either recorded traffic (apiward verify traffic.har) or --proxy with the address of the API");
+  if (opts.proxy === undefined) for (const name of ["port", "host", "max-body"] as const) if (opts[name] !== undefined) throw new UsageError(`verify takes --${name} only with --proxy`);
+  const number = numbers(opts);
+  const proxy = opts.proxy === undefined ? undefined : { upstream: opts.proxy, host: opts.host ?? "127.0.0.1", port: number("port", 4020, 0, 65535), maxBody: number("max-body", 10, 1, 500) * 1024 * 1024 };
+  const specs = opts.spec ?? [];
+  if (specs.length > 0 && (opts.api !== undefined || opts.config !== undefined)) throw new UsageError("--spec compares with a file alone; don't combine it with --api or --config");
+  if (specs.length > 0 && opts["write-baseline"]) throw new UsageError('--write-baseline needs a project: run "apiward init" first, and leave out --spec');
+  const config = specs.length > 0 ? undefined : await loadProject(opts);
+  // Loaded only here: other commands start faster without it
+  const { trafficText, VerifyProblem, verifyProxy, verifyRecordings, writeBaselines } = await import("./verify/index.ts");
+  const command = { specs, only: opts.api ?? [], context: opts.context ?? config?.context ?? "dev", ...(config !== undefined ? { config } : {}), ...(opts.server !== undefined ? { server: opts.server } : {}) };
+  const run = await (proxy === undefined ? verifyRecordings(command, files) : verifyProxy(command, proxy)).catch((err: unknown) => {
+    throw err instanceof VerifyProblem ? new UsageError(err.message) : err;
+  });
+  const { result, traffic, root, notes, judged } = run;
+  for (const n of notes) process.stderr.write(`apiward: ${n}\n`);
+  if (opts["write-baseline"]) {
+    for (const line of await writeBaselines(judged, result)) process.stdout.write(`${line}\n`);
+    return result.apis.some((a) => a.toolErrors.length > 0) ? 3 : 0;
+  }
+  const report =
+    format === "json"
+      ? `${JSON.stringify({ ...(JSON.parse(formatJson(result, { mandatory: (a) => failuresOf(config, a) })) as object), traffic }, null, 2)}\n`
+      : format === "sarif"
+        ? formatSarif(result, { toolVersion: VERSION, root })
+        : format === "junit"
+          ? junitReport(result, root, config)
+          : `${textReport(result, opts)}${gateReport(result, config)}\n${trafficText(traffic)}`;
+  if (opts.output !== undefined) await writeFile(resolve(process.cwd(), opts.output), report);
+  else process.stdout.write(report);
+  // The other formats have no place for how much was checked
+  if (format === "sarif" || format === "junit") process.stderr.write(trafficText(traffic));
+  return gatedExitCode(result, config);
 }
 
 /** Write APIs in a later version of OpenAPI. */

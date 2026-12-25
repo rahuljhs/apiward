@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const MAIN = join(ROOT, "packages/cli/src/main.ts");
 const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
-const USER_DOCS = ["README.md", "action/README.md", ...readdirSync(join(ROOT, "docs")).filter((f) => /^(README|getting-started|breaking-changes|rules|ci|from-spectral|configuration|editors|service|gateways|kong|flows|upgrading)\.md$/.test(f)).map((f) => `docs/${f}`)];
+const USER_DOCS = ["README.md", "action/README.md", ...readdirSync(join(ROOT, "docs")).filter((f) => /^(README|getting-started|breaking-changes|rules|ci|from-spectral|configuration|editors|service|gateways|kong|flows|upgrading|verify)\.md$/.test(f)).map((f) => `docs/${f}`)];
 const ALL_DOCS = [...new Set([...USER_DOCS, "CONTRIBUTING.md", "ROADMAP.md", "docs/design/rules.md", "docs/known-issues.md"])];
 
 const dir = mkdtempSync(join(tmpdir(), "apiward-docs-"));
