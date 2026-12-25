@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import {
   check,
+  closest,
   createBaseline,
   diffExitCode,
   fixAll,
@@ -40,113 +41,11 @@ import { compareReports, comparisonText, parseReport, type EarlierReport } from 
 import { checkLock, LOCK_FILE } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffJunit, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
 import { explainRule } from "./explain.ts";
+import { commandIn, COMMANDS, helpFor, helpForAll } from "./help.ts";
 import { writeFixed } from "./fix.ts";
 import { canMove, formatUpgrade } from "./upgrade.ts";
 import { Inputs, nextChange } from "./watch.ts";
 import { ConfigProblem, discover, displayPath, expandGlobs, findConfig, readConfig, starterConfig } from "./project.ts";
-
-const HELP = `apiward ${VERSION}: API contract validator (Swagger 2.0, OpenAPI 3.0/3.1/3.2, GraphQL SDL)
-
-Usage:
-  apiward init                         Find API descriptions and write .apiward.yaml
-  apiward check [files...] [options]   Validate the project's APIs (or the given files)
-  apiward baseline [--api <id>]        Accept current issues; later runs fail only on new ones
-  apiward rules test                   Run the tests declared on the project's custom rules
-  apiward import spectral [ruleset]    Convert a Spectral ruleset into an Apiward rule pack
-  apiward lock                         Re-pin npm rule packs in apiward.lock after an update
-  apiward diff --base <git-ref>        Breaking changes in the project's APIs since a git revision
-  apiward diff <old> <new>             Breaking changes between two files
-  apiward tools [files...]             How large the APIs are as tools for an AI agent
-  apiward upgrade [files...]           Write APIs in a later OpenAPI version, with their comments
-  apiward explain [rule-id]            Show what a rule checks and why, or list all rules
-  apiward serve                        HTTP service: the checks for other systems, with your rules
-  apiward mock [apis or files...]      HTTP server that answers as the OpenAPI descriptions say
-  apiward lsp                          Language server for editors (LSP over stdin and stdout)
-  apiward mcp [folder]                 Tools for AI agents (MCP over stdin and stdout)
-  apiward --version | --help
-
-Options for check:
-  --api <id>                   Only this API from .apiward.yaml (repeatable)
-  --format <text|json|sarif|junit>  Output format (default: text)
-  --output <file>              Write the report to a file instead of stdout
-  --base <git-ref>             Only the APIs that changed since this revision (e.g. origin/main)
-  --compare <file>             Show what changed since an earlier "check --format json", such as with
-                               an older version of Apiward (text or json; the exit code is 0 for any result)
-  --context <name>             Severity context, e.g. dev or ci (default: from config, else dev)
-  --config <file|folder>       Use this config instead of searching for .apiward.yaml
-  --strict-config              Fail if something in the config does nothing, such as a misspelled rule
-  --no-recommended             Files named here: only the checks of the specification
-  --watch, -w                  Check again whenever a file changes
-  --fix                        Correct what has only one sensible answer, such as a misspelled field
-  --dry-run                    With --fix: show the changes without writing them
-  --all                        List every issue in text output (normally the first few of each rule)
-  --show-suppressed            Also list baselined and waived issues
-  --no-color                   Disable colors (also: NO_COLOR environment variable)
-
-Options for diff:
-  --base <git-ref>             Compare with this revision (e.g. origin/main); needs .apiward.yaml
-  --api <id>                   Only this API (repeatable)
-  --successor                  Two files are different API versions: report breaks, don't fail
-  --format <text|json|markdown|junit>  Output format (markdown: a changelog)
-  --descriptions               Also list changed summaries and descriptions of an OpenAPI file,
-                               and its size as tools, for AI agents (always, if the project extends apiward:agents)
-  --show-safe                  Also list safe changes in text output
-
-Options for tools:
-  --api <id>                   Only this API from .apiward.yaml (repeatable)
-  --format <text|json>         Output format (default: text)
-  --output <file>              Write the result to a file instead of stdout
-  --max-characters <number>    Exit code 1 if an API is larger (default: tools.maxCharacters of the API, if set)
-  --compare <file>             Show which operations changed since an earlier "tools --format json"
-  --all                        List every operation (normally the 10 largest)
-
-Options for upgrade:
-  --to <version>               3.0, 3.1 or 3.2 (default: the next one)
-  --api <id>                   Only this API from .apiward.yaml (repeatable)
-  --output <file>              Write the result to another file
-  --dry-run                    Say what would happen without writing anything
-
-Options for serve:
-  --port <number>              Default: 8080
-  --host <address>             Default: 127.0.0.1, which only this computer can reach
-  --config <file|folder>       The rules to use; changes are picked up without a restart
-  --context <name>             Severity context (default: from config, else dev)
-  --timeout <seconds>          Stop a request that takes longer (default: 30)
-  --max-body <MB>              Largest request (default: 32)
-  --workers <number>           How many requests are checked at the same time
-  --docs                       Show the service at /docs, with a form to try it
-  APIWARD_TOKEN                If this variable is set, requests need "Authorization: Bearer <token>"
-                               (for OAuth 2, use service.oauth2 in the config)
-
-Options for mock:
-  --port <number>              Default: 4010
-  --host <address>             Default: 127.0.0.1, which only this computer can reach
-  --seed <number>              Other generated data; the same seed gives the same data (default: 1)
-  --invalid-status <400-499>   Status for a request that breaks the contract (default: 422, or the 400 that
-                               the operation documents)
-  --strict                     Also refuse query parameters and properties that aren't in the contract
-  --max-body <MB>              Largest request (default: 10)
-  --config <file|folder>       Use this config instead of searching for .apiward.yaml
-  --drop <operation:count>     Give no answer to the first valid requests for an operation, to test retries;
-                               an operationId or "POST /orders" (repeatable)
-  --docs                       Show the APIs at /docs, with a form that calls their mocks
-  --uploads <folder>           Take descriptions over HTTP (PUT /mocks/<name>) and keep them here
-  --keep <days>                With --uploads: delete what isn't uploaded again (default: 30)
-  --timeout <seconds>          With --uploads: stop a request that takes longer (default: 30)
-  APIWARD_TOKEN                With --uploads: uploads need "Authorization: Bearer <token>"
-  APIWARD_MOCK_TOKEN           With --uploads: the mocks need "X-Mock-Token: <token>"
-
-Options for mcp:
-  --context <name>             Severity context for the tools (default: from config if it isn't dev, else ci)
-
-Options for import spectral:
-  --output <folder>            Where to write the pack (default: spectral-rules)
-  --namespace <name>           Prefix for the rule IDs (default: spectral)
-  --force                      Overwrite an earlier import
-
-Exit codes: 0 no errors · 1 rule violations · 2 breaking changes · 3 tool, input or config error
-Guide: https://github.com/rahuljhs/apiward/blob/main/docs/getting-started.md
-`;
 
 class UsageError extends Error {}
 
@@ -209,7 +108,10 @@ async function main(argv: string[]): Promise<number> {
   }
   const [command, ...rest] = positionals;
   if (values.help || command === undefined || command === "help") {
-    process.stdout.write(HELP);
+    const words = command === "help" ? rest : positionals;
+    const name = commandIn(words);
+    if (words.length > 0 && name === undefined) throw unknownCommand(words[0] as string);
+    process.stdout.write(name === undefined ? helpForAll(VERSION) : helpFor(name));
     return values.help || command === "help" ? 0 : 3;
   }
 
@@ -252,8 +154,13 @@ async function main(argv: string[]): Promise<number> {
       return (await import("./mcp/server.ts")).runMcp(process.stdin, process.stdout, { folder, main: fileURLToPath(import.meta.url), ...(values.context !== undefined ? { context: values.context } : {}) });
     }
     default:
-      throw new UsageError(`unknown command: ${command}`);
+      throw unknownCommand(command);
   }
+}
+
+function unknownCommand(name: string): UsageError {
+  const near = closest(name, [...new Set(Object.keys(COMMANDS).map((c) => c.split(" ")[0] as string))]);
+  return new UsageError(`unknown command: ${name}${near.length > 0 ? `; did you mean ${near.join(" or ")}?` : ""}`);
 }
 
 interface CheckFlags {
@@ -1031,7 +938,8 @@ main(process.argv.slice(2)).then(
     if (err instanceof ConfigProblem) {
       process.stderr.write(configErrors(err));
     } else if (err instanceof UsageError) {
-      process.stderr.write(`apiward: ${err.message}\nRun "apiward --help" for usage.\n`);
+      const name = commandIn(process.argv.slice(2));
+      process.stderr.write(`apiward: ${err.message}\nRun "apiward ${name === undefined ? "" : `${name} `}--help" for usage.\n`);
     } else {
       process.stderr.write(`apiward: internal error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
     }

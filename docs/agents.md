@@ -41,7 +41,7 @@ With a limit, a pull request that makes the API much larger fails, with exit cod
 npx apiward tools --max-characters 40000
 ```
 
-Or give each API its own, and run `npx apiward tools`:
+Or give each API its own:
 
 ```yaml
 # .apiward.yaml
@@ -49,7 +49,9 @@ apis:
   shop: { entry: openapi.yaml, tools: { maxCharacters: 40000 } }
 ```
 
-`--max-characters` counts instead of those. An API that is too large to measure is over any limit. GraphQL isn't measured, so a limit does nothing there.
+`apiward check` then reports an API that is larger, as `apiward/tools-limit`, and so do the editor, the GitHub Action, [`apiward serve`](service.md) and the [`check` tool for AI agents](mcp.md): an agent sees that it wrote too much before it pushes. It is an error like any other, so a baseline or a waiver can accept it, `rules:` can make it a warning, and with a [gate](configuration.md) it has to be in `mandatory` to fail.
+
+`apiward tools` fails too, and lists the operations. There, `--max-characters` counts instead of the limits in the config. An API that is too large to measure is over any limit. GraphQL isn't measured, so a limit does nothing there.
 
 To see which operations grew, keep an earlier result and compare:
 

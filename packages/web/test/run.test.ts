@@ -78,6 +78,11 @@ describe("playground check (packages/web/src/run.ts)", () => {
     assert.ok(rules(compliance).every((r) => r.startsWith("oas3.0/")));
   });
 
+  it("reports an API that is larger than its limit for agents", async () => {
+    const limited = (n: number) => check({ "p.yaml": pets, ".apiward.yaml": `extends: []\napis: { p: { entry: p.yaml, tools: { maxCharacters: ${n} } } }\n` });
+    const found = async (n: number) => (await limited(n)).issues.filter((i) => i.ruleId === "apiward/tools-limit").length;
+    assert.deepEqual([await found(10), await found(1_000_000)], [1, 0]);
+  });
   it("uses a dropped .apiward.yaml: APIs, custom rules, multi-file $refs", async () => {
     const out = await check(folder(join(SAMPLES, "orders")));
     assert.equal(out.configUsed, true);

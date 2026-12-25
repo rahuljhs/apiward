@@ -148,6 +148,7 @@ export async function prepareProject(
     if (api.format !== undefined) spec.format = api.format;
     if (api.entry !== undefined) spec.entry = api.entry;
     if (api.kong !== undefined) spec.companions = api.kong;
+    if (api.maxToolCharacters !== undefined) spec.maxToolCharacters = api.maxToolCharacters;
     if (api.files !== undefined) spec.files = await expandGlobs(config.root, api.files);
     if (compiled.overrides.size > 0) spec.overrides = compiled.overrides;
     if (compiled.rules.length > 0) spec.rules = compiled.rules;

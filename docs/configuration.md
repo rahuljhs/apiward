@@ -57,7 +57,7 @@ Each API has:
 | `format` | `openapi` or `graphql`. Usually detected |
 | `rules` | Severities for this API only |
 | `ruleset` | The [rule set](#rule-sets) for this API, instead of the rules above |
-| `tools` | `{ maxCharacters: 40000 }`: [`apiward tools`](agents.md#a-limit-for-ci) fails if the API is larger |
+| `tools` | `{ maxCharacters: 40000 }`: `apiward check` and [`apiward tools`](agents.md#a-limit-for-ci) fail if the API is larger |
 | `status` | `active` (default), `deprecated` or `retired`. A retired API [can be removed](breaking-changes.md#removing-an-api) |
 | `sunset` | The last day of a deprecated API, such as `2027-06-30`. Its [mock](mock.md) sends it |
 | `supersedes` | The API this one replaces: see [A new version of an API](breaking-changes.md#a-new-version-of-an-api) |
