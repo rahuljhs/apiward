@@ -26,5 +26,8 @@ export const problems = (...statuses: string[]): Json => Object.fromEntries(stat
 export const problemResponses = (descriptions: Readonly<Record<string, string>>): Json =>
   Object.fromEntries(Object.entries(descriptions).map(([status, description]) => [`Problem${status}`, { description, ...(status === "503" ? { headers: { "Retry-After": { required: true, description: "Seconds to wait before the next try", schema: { type: "integer", minimum: 0 } } } } : {}), content: { "application/problem+json": { schema: ref("Problem") } } }]));
 
+/** Each with its example, so that people see real data. */
+export const withExamples = (schemas: Json, examples: Readonly<Record<string, Json>>): Json => Object.fromEntries(Object.entries(schemas).map(([name, schema]) => [name, Object.hasOwn(examples, name) ? { ...(schema as Json), examples: [examples[name]] } : schema]));
+
 /** The health check, which is the same for all our services. */
 export const HEALTH = { get: { operationId: "getHealth", tags: ["Service"], summary: "Ask whether it works", description: "For load balancers and containers. It needs no token.", security: [], responses: { "200": { description: "It works", content: body("Health") }, ...problems("403") } } };

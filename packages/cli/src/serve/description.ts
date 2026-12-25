@@ -1,9 +1,13 @@
 /** The service described in OpenAPI 3.1. Tests check it with Apiward, and real answers against it. */
+import { EXAMPLES } from "./examples.ts";
 import { CODES } from "./problem.ts";
-import { body, boolean, HEALTH, integer, list, object, problemResponses, problemWith, problems, ref, string, type Json } from "../description.ts";
+import { body, boolean, HEALTH, integer, list, object, problemResponses, problemWith, problems, ref, string, withExamples, type Json } from "../description.ts";
 
 const SPEC = "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n";
 const place = { file: string("The file, by its name in the request"), line: integer("Line, from 1"), column: integer("Column, from 1"), pointer: string("JSON pointer to the place") };
+
+/** In one answer, if a request says how many it wants. */
+export const MOST_RULES = 1000;
 
 const NOT_CHECKED = "What could not be checked: `breaking-changes` when they are mandatory and there is no `base`, and `traffic` when rules of `apiward verify` are mandatory, and `kong` when the config names plugin files for the API and the request doesn't have all of them";
 
@@ -230,8 +234,9 @@ const schemas: Json = {
           },
           ["formats", "versions"],
         ),
-        "The rules in use",
+        "The rules in use, by ID",
       ),
+      next: { type: ["string", "null"], description: "Send it as `after` to get the next rules. Null if there are no more" },
     },
     [],
     "The rules that the service uses",
@@ -357,7 +362,7 @@ export function describeService(version: string, auth: boolean | OAuthInfo): Jso
         { rules: "extends: [apiward:recommended]\ngate: { mandatory: [apiward/operation-description] }\n", specs: [{ api: "orders", spec: SPEC }] },
       ),
       "/v1/rules": {
-        get: { ...open, operationId: "listRules", tags: ["Service"], summary: "List the rules", description: "The rules in use. They come from files, so there is no way to change them here.", parameters: [rulesetQuery], responses: { "200": { description: "The rules", content: body("RuleList") }, ...problems("401", "403", "404") } },
+        get: { ...open, operationId: "listRules", tags: ["Service"], summary: "List the rules", description: "The rules in use. They come from files, so there is no way to change them here. Without `limit`, all of them at once.", parameters: [rulesetQuery, query("limit", { type: "integer", minimum: 1, maximum: MOST_RULES }, "How many rules to answer with at most"), query("after", { type: "string", minLength: 1 }, "Only the rules after this ID: `next` of the answer before")], responses: { "200": { description: "The rules", content: body("RuleList") }, ...problems("400", "401", "403", "404") } },
       },
       "/health": HEALTH,
       "/openapi.json": {
@@ -365,7 +370,7 @@ export function describeService(version: string, auth: boolean | OAuthInfo): Jso
       },
     },
     components: {
-      schemas,
+      schemas: withExamples(schemas, EXAMPLES),
       responses: problemResponses(PROBLEMS),
       ...(needsToken ? { securitySchemes: { token: scheme } } : {}),
     },

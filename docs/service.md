@@ -168,7 +168,7 @@ Extensions such as `x-kong-…` or `x-amazon-apigateway-…`, and servers, don't
 | `POST /v1/compare` | A backend, and what a gateway publishes of it |
 | `POST /v1/upgrade` | The description in a later OpenAPI version (`to`: 3.0, 3.1 or 3.2) |
 | `POST /v1/rules/test` | [What changed rules would mean](#try-changed-rules-first), before they are in use |
-| `GET /v1/rules` | The rules in use, yours included, and their revision. `?ruleset=kong` lists those of a rule set |
+| `GET /v1/rules` | The rules in use, yours included, and their revision. `?ruleset=kong` lists those of a rule set. `?limit=50` answers with the first 50, and `next`: send it as `after` for the ones that follow |
 | `GET /health` | For load balancers and containers. Until 0.43 it was `/healthz` |
 | `GET /openapi.json` | All of this in OpenAPI 3.1, to generate a client from |
 

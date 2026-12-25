@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { ConfigProblem, displayPath } from "../project.ts";
 import { VERSION } from "../runner.ts";
 import { Inputs, nextChange } from "../watch.ts";
-import { describeService } from "./description.ts";
+import { describeService, MOST_RULES } from "./description.ts";
 import { OPERATIONS, type Operation } from "./operations.ts";
 import { DocsPage } from "../docs-page.ts";
 import { oauth, OAuthProblem, type OAuth } from "./oauth.ts";
@@ -155,7 +155,15 @@ export async function serve(options: ServeOptions): Promise<number> {
       const names = Object.keys(ready.rules).filter((n) => n !== "");
       if (ruleset !== null && !names.includes(ruleset)) throw new RequestProblem(404, "UNKNOWN_RULESET", `there is no rule set "${ruleset}"; ${names.length === 0 ? "this service has none" : `this service has ${names.join(", ")}`}`);
       const gate = (ruleset === null ? snapshot.config?.gate : snapshot.config?.rulesets[ruleset]?.gate) ?? null;
-      return json(200, { version: 1, engine: VERSION, revision: snapshot.revision, loadedAt: snapshot.loadedAt, context: snapshot.context, mistakes, apis: ready.apis, notes: ready.notes, rulesets: names, ruleset, gate, rules: ready.rules[ruleset ?? ""] });
+      const rules = ready.rules[ruleset ?? ""] ?? [];
+      const [limit, after] = [url.searchParams.get("limit"), url.searchParams.get("after")];
+      if (limit !== null && !(/^\d{1,4}$/.test(limit) && Number(limit) >= 1 && Number(limit) <= MOST_RULES)) throw new RequestProblem(400, "INVALID_FIELD", `"limit" must be a number from 1 to ${MOST_RULES}`);
+      if (after === "") throw new RequestProblem(400, "INVALID_FIELD", '"after" must be the ID of a rule');
+      // They are in order, so it goes on in the right place also when that rule is gone
+      const from = after === null ? 0 : rules.findIndex((r) => r.id > after);
+      const rest = from === -1 ? [] : rules.slice(from);
+      const shown = limit === null ? rest : rest.slice(0, Number(limit));
+      return json(200, { version: 1, engine: VERSION, revision: snapshot.revision, loadedAt: snapshot.loadedAt, context: snapshot.context, mistakes, apis: ready.apis, notes: ready.notes, rulesets: names, ruleset, gate, rules: shown, next: shown.length < rest.length ? shown.at(-1)?.id : null });
     }
     const operation = /^\/v1\/([a-z]+(?:\/test)?)$/.exec(path)?.[1];
     if (operation === undefined || !Object.hasOwn(OPERATIONS, operation)) throw new RequestProblem(404, "NOT_FOUND", `there is nothing at ${path}; /openapi.json describes this service`);

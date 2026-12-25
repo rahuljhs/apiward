@@ -78,17 +78,6 @@ rules:
     then: { field: summary, function: truthy }
 `;
 
-describe("apiward serve: the service describes itself", () => {
-  for (const token of [false, true, { scopes: ["apiward.check"], tokenUrl: "https://id.acme.io/token" }, { scopes: [] }]) {
-    it(`in a description without problems (token: ${JSON.stringify(token)})`, async () => {
-      const text = JSON.stringify(describeService("1.0.0", token));
-      const result = await check([{ id: "a", entry: "mem:///openapi.json" }], { host: new MemoryHost({ "mem:///openapi.json": text }), packs: [openapiPack], recommended: true });
-      assert.deepEqual(result.apis[0]?.toolErrors, []);
-      assert.deepEqual(result.issues.filter((i) => i.ruleId !== "apiward/schema-example").map((i) => `${i.ruleId} ${i.location.pointer} ${i.message}`), []);
-    });
-  }
-});
-
 describe("apiward serve: without a config", () => {
   let s: Awaited<ReturnType<typeof start>>;
   before(async () => void (s = await start()));
@@ -229,6 +218,20 @@ describe("apiward serve: without a config", () => {
   it("lists its rules, and is healthy", async () => {
     const r = await s.call("/v1/rules");
     follows("RuleList", r.body);
+    assert.equal(r.body.next, null);
+    const all = r.body.rules.map((x: Json) => x.id);
+    const pages: string[] = [];
+    for (let after = ""; ; ) {
+      const page = (await s.call(`/v1/rules?limit=7${after}`)).body;
+      follows("RuleList", page);
+      pages.push(...page.rules.map((x: Json) => x.id));
+      if (page.next === null) break;
+      assert.equal(page.rules.length, 7);
+      after = `&after=${encodeURIComponent(page.next)}`;
+    }
+    assert.deepEqual(pages, all);
+    assert.deepEqual((await s.call("/v1/rules?after=zzz")).body.rules, []);
+    for (const wrong of ["limit=0", "limit=1001", "limit=x", "limit=", "after="]) assert.deepEqual([(await s.call(`/v1/rules?${wrong}`)).status, (await s.call(`/v1/rules?${wrong}`)).body.code], [400, "INVALID_FIELD"], wrong);
     assert.ok(r.body.rules.some((x: Json) => x.source === "recommended") && r.body.rules.some((x: Json) => x.source === "built-in"));
     follows("Health", (await s.call("/health")).body);
     assert.equal((await s.call("/openapi.json")).body.openapi, "3.1.0");

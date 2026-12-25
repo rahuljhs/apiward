@@ -7,7 +7,7 @@ import { createAnswerServer, isLocal, problem, readBytes, type MockHead } from "
 import { VERSION } from "../runner.ts";
 import { DocsPage } from "../docs-page.ts";
 import { onlyGet, openPage } from "./index.ts";
-import { describeUploads, ROUTES, type Route } from "./description.ts";
+import { describeUploads, ROUTES, type Route, MOST_MOCKS } from "./description.ts";
 import { listen, say, warn } from "./listen.ts";
 import { MockProblem, type MockCommand } from "./load.ts";
 import { NotUsable, Processes } from "./processes.ts";
@@ -23,7 +23,6 @@ export interface UploadsCommand extends Pick<MockCommand, "port" | "host" | "see
   readonly mockToken?: string;
 }
 
-const MOST_MOCKS = 500;
 const MOST_RUNNING = 8;
 /** How many of the largest requests can be in memory at the same time. */
 const MOST_HELD = 4;
@@ -62,6 +61,8 @@ export async function uploads(command: UploadsCommand): Promise<number> {
     }
   };
 
+  /** New mocks that aren't in the store yet. */
+  let arriving = 0;
   // Changes of one mock happen one after the other
   const changes = new Map<string, Promise<unknown>>();
   const change = <T>(name: string, run: () => Promise<T>): Promise<T> => {
@@ -109,9 +110,11 @@ export async function uploads(command: UploadsCommand): Promise<number> {
       }
       if (text.trim() === "") return problem(400, "Nothing was sent", "send the OpenAPI description as the body of the request");
       const known = store.get(name) !== undefined;
-      if (!known && store.size >= MOST_MOCKS) return problem(507, "There is no room", `this service has ${MOST_MOCKS} mocks, which is the most it can have; delete one first`);
+      // Others can be on their way at the same moment
+      if (!known && store.size + arriving >= MOST_MOCKS) return problem(507, "There is no room", `this service has ${MOST_MOCKS} mocks, which is the most it can have; delete one first`);
       const running = processes.start(name, text);
       if (running === undefined) return problem(503, "Not possible at the moment", "all mocks are busy; try again soon", { "retry-after": "2" });
+      if (!known) arriving++;
       try {
         const stored = await store.put(name, text, await running.loaded);
         processes.use(name, running);
@@ -120,6 +123,8 @@ export async function uploads(command: UploadsCommand): Promise<number> {
         running.kill();
         if (err instanceof NotUsable) return problem(422, "The description can't be used", err.message);
         throw err;
+      } finally {
+        if (!known) arriving--;
       }
     });
 
