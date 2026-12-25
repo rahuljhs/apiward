@@ -8,6 +8,8 @@ export interface SarifOptions {
   readonly root?: string;
   /** What was left out, in sentences. */
   readonly notChecked?: readonly string[];
+  /** What in the config does nothing or can't be used, in sentences. */
+  readonly configWarnings?: readonly string[];
 }
 
 const level: Record<Severity, "error" | "warning" | "note"> = { error: "error", warn: "warning", info: "note", hint: "note" };
@@ -24,6 +26,8 @@ export function formatSarif(result: CheckResult, options: SarifOptions): string 
       ? { uri: uri.slice(options.root.length), uriBaseId: "%SRCROOT%" }
       : { uri };
 
+  const notifications = (texts: readonly string[] = []) => texts.map((text) => ({ level: "warning", message: { text } }));
+  const [left, config] = [notifications(options.notChecked), notifications(options.configWarnings)];
   const log = {
     $schema: "https://json.schemastore.org/sarif-2.1.0.json",
     version: "2.1.0",
@@ -47,7 +51,9 @@ export function formatSarif(result: CheckResult, options: SarifOptions): string 
             }),
           },
         },
-        ...(options.notChecked !== undefined && options.notChecked.length > 0 && { invocations: [{ executionSuccessful: true, toolExecutionNotifications: options.notChecked.map((text) => ({ level: "warning", message: { text } })) }] }),
+        ...(left.length + config.length > 0 && {
+          invocations: [{ executionSuccessful: true, ...(left.length > 0 && { toolExecutionNotifications: left }), ...(config.length > 0 && { toolConfigurationNotifications: config }) }],
+        }),
         ...(options.root !== undefined && { originalUriBaseIds: { "%SRCROOT%": { uri: options.root } } }),
         results: result.issues.map((i) => ({
           ruleId: i.ruleId,

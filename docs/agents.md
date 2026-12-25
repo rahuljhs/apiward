@@ -36,15 +36,15 @@ The [mock server](mock.md#test-retries) can leave requests without an answer, to
 
 ## `agents/error-has-code`
 
-An agent decides by the error what to do next: correct the request, wait, or ask. An error (`4xx`, `5xx` or `default`) with a JSON body needs a `code` or a `type`, by itself or inside `error` or `errors`. An `error` with fixed values, or next to an `error_description` as in OAuth 2.0, counts too. A `type` that is always `about:blank` says nothing. Errors without a described JSON body aren't reported. A schema that several errors share is reported once, at the schema.
+An agent decides by the error what to do next: correct the request, wait, or ask. An error (`4xx`, `5xx` or `default`) with a JSON body needs a `code` or a `type`, by itself or inside `error` or `errors`. An `error` with fixed values, or next to an `error_description` as in OAuth 2.0, counts too. A `type` that is always `about:blank` says nothing. A required property with another name counts too, if `enum` or `const` lists its values, such as `name: { enum: [INVALID_REQUEST] }`. Values that only say that there is an error, or whether, such as `status: { enum: [success, error] }`, don't. Errors without a described JSON body aren't reported. A schema that several errors share is reported once, at the schema.
 
 ## `agents/list-has-limit`
 
-All that an operation answers goes into the context of the agent, and a long list can fill it. A `GET` that answers with a list needs a query parameter such as `limit` or `page_size` with a `maximum`, or `maxItems` on the list. A list inside a page counts when its property has a usual name, such as `data`, `items` or `results`.
+All that an operation answers goes into the context of the agent, and a long list can fill it. A `GET` that answers with a list needs a query parameter such as `limit` or `page_size` with a `maximum`, or `maxItems` on the list. A list inside a page counts when its property has a usual name, such as `data`, `items` or `results`, or the name of the last part of the path, such as `locations` in `GET /v2/locations`.
 
 ## `agents/body-refuses-unknown`
 
-Agents sometimes make up a field, or misspell one. If the API ignores it, the agent never learns that a part of its request was lost. A JSON request body with described fields needs `additionalProperties: false`, or `unevaluatedProperties: false` from OpenAPI 3.1 on. Before 3.1, a body with `allOf` isn't reported, because `additionalProperties: false` would refuse the fields of its parts. Only the body itself is checked, not the objects in it. A schema under `additionalProperties` is fine, as other fields are then what the body is for.
+Agents sometimes make up a field, or misspell one. If the API ignores it, the agent never learns that a part of its request was lost. A JSON or form request body with described fields needs `additionalProperties: false`, or `unevaluatedProperties: false` from OpenAPI 3.1 on. Before 3.1, a body with `allOf` isn't reported, because `additionalProperties: false` would refuse the fields of its parts. Only the body itself is checked, not the objects in it. A schema under `additionalProperties` is fine, as other fields are then what the body is for.
 
 If the API ignored unknown fields before, refusing them breaks clients that send some, and `apiward diff` says so.
 

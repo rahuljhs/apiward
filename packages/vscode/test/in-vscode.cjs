@@ -20,12 +20,16 @@ async function replace(doc, from, to) {
   assert.ok(await vscode.workspace.applyEdit(edit));
 }
 
-/** VS Code lists its own actions too ("Fix", with AI), sometimes first. */
+/** VS Code lists its own actions too ("Fix", with AI), sometimes first. While it is busy, it can leave out ours, so this asks again. */
 async function action(uri, range, title) {
-  const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", uri, range, vscode.CodeActionKind.QuickFix.value);
-  const found = actions.find((a) => a.title === title);
-  assert.ok(found, `"${title}" is offered, among: ${actions.map((a) => a.title).join(", ")}`);
-  return found;
+  const limit = Date.now() + 10_000;
+  for (;;) {
+    const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", uri, range, vscode.CodeActionKind.QuickFix.value);
+    const found = actions.find((a) => a.title === title);
+    if (found) return found;
+    assert.ok(Date.now() < limit, `"${title}" is offered, among: ${actions.map((a) => a.title).join(", ")}`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
 }
 
 exports.run = async () => {

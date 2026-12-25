@@ -182,6 +182,16 @@ export async function withProjectRules<T>(run: ProjectRun, fn: (rules: readonly 
   }
 }
 
+/** For a view that isn't checked: whether its config has severities for rules that aren't there, also when only its rules in TypeScript can tell. */
+export async function findUnused(run: ProjectRun): Promise<void> {
+  if (run.unused === undefined || run.unused([]).length === 0 || sandboxUnsupported() !== undefined) return;
+  try {
+    await withProjectRules(run, async () => undefined);
+  } catch (err) {
+    if (!(err instanceof ConfigProblem)) throw err; // rules that can't be loaded stop the check that needs them
+  }
+}
+
 /** The rules of `choose` for every version, by ID. */
 function rulesOf(choose: (pack: FormatPack, version: string) => readonly Rule[]): Map<string, RuleMeta> {
   const metas = new Map<string, RuleMeta>();

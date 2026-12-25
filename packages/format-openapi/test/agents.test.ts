@@ -96,6 +96,16 @@ describe("agents/error-has-code", () => {
     const shared = { openapi: undefined, swagger: "2.0", paths: Object.fromEntries([["/a", "text/plain"], ["/b", "application/json"]].map(([p, type]) => [p, { get: { produces: [type], responses: { 404: E } } }])), responses: { E: { description: "", schema: props({ message: {} }) } } };
     assert.equal((await found(RULE, shared)).length, 1);
   });
+  it("takes a required property that lists its values, whatever its name is", async () => {
+    const name = { type: "string", enum: ["INVALID_REQUEST"] };
+    const details = { type: "array", items: props({ issue: { type: "string" } }) };
+    assert.deepEqual(await found(RULE, error({ ...props({ name, message: {}, details }), required: ["name"] })), []);
+    assert.deepEqual(await found(RULE, error({ allOf: [props({ name }), { required: ["name"] }] })), []);
+    assert.deepEqual(await found(RULE, error({ ...props({ name: { $ref: "https://example.com/a.json#/N" } }), required: ["name"] })), [], "it can't be known");
+    assert.deepEqual(await found(RULE, error(props({ error: { ...props({ reason: { const: "expired" } }), required: ["reason"] } }))), []);
+    for (const schema of [props({ name }), { ...props({ name: { type: "string" } }), required: ["name"] }, { ...props({ status: { const: "error" } }), required: ["status"] }, { ...props({ status: { enum: ["success", "fail", "error"] } }), required: ["status"] }, { ...props({ status: { enum: [409] } }), required: ["status"] }, { ...props({ type: { const: "about:blank" } }), required: ["type"] }])
+      assert.equal((await found(RULE, error(schema))).length, 1, JSON.stringify(schema));
+  });
   it("reports a schema that several errors share once, at the schema", async () => {
     const Err = props({ message: {} });
     const { get } = error({ $ref: "#/components/schemas/Err" }).paths["/a"];
@@ -152,6 +162,37 @@ describe("agents/list-has-limit", () => {
   });
 });
 
+describe("agents/list-has-limit, for lists with the name of the path", () => {
+  const list = { type: "array", items: { type: "object" } };
+  const get = (path: string, schema: object, more: object = {}) => found("list-has-limit", { paths: { [path]: { get: { responses: { 200: { description: "", ...json(schema) } } } } }, ...more });
+  const of = (name: string, schema: object = list) => ({ type: "object", properties: { [name]: schema } });
+
+  it("finds them", async () => {
+    for (const [path, name] of [["/v2/locations", "locations"], ["/order-items/", "orderItems"], ["/users/{id}/orders", "orders"], ["/Messages.json", "messages"]] as const) assert.equal((await get(path, of(name))).length, 1, path);
+    const schemas = { Page: { allOf: [{ type: "object" }, of("locations")] } };
+    assert.equal((await get("/locations", { $ref: "#/components/schemas/Page" }, { components: { schemas } })).length, 1);
+  });
+  it("compares with every path that leads to the operation", async () => {
+    const item = { get: { responses: { 200: { description: "", ...json(of("locations")) } } } };
+    const ref = { $ref: "#/components/pathItems/L" };
+    assert.equal((await found("list-has-limit", { paths: { "/places": ref, "/locations": ref }, components: { pathItems: { L: item } } })).length, 1);
+  });
+  it("ignores what is next to a reference before OpenAPI 3.1", async () => {
+    const schema = { $ref: "#/components/schemas/P", ...of("locations") };
+    const more = { components: { schemas: { P: { type: "object" } } } };
+    assert.equal((await get("/locations", schema, more)).length, 1);
+    assert.deepEqual(await get("/locations", schema, { ...more, openapi: "3.0.3" }), []);
+    assert.equal((await get("/locations", { $ref: "#/components/schemas/P" }, { openapi: "3.0.3", components: { schemas: { P: of("locations") } } })).length, 1);
+    assert.equal((await get("/locations", { allOf: [of("locations"), { $ref: "https://example.com/a.json" }] }, { openapi: "3.0.3" })).length, 1);
+  });
+  it("leaves out other lists, short ones and single things", async () => {
+    assert.deepEqual(await get("/app", of("events")), []);
+    assert.deepEqual(await get("/locations/{locations}", of("locations")), []);
+    assert.deepEqual(await get("/locations", of("locations", { ...list, maxItems: 10 })), []);
+    assert.deepEqual(await get("/locations", of("locations", { type: "string" })), []);
+  });
+});
+
 describe("agents/body-refuses-unknown", () => {
   const RULE = "body-refuses-unknown";
   const post = (schema: object, more: object = {}) => ({ paths: { "/a": { post: { requestBody: json(schema), responses: {} } }, "/b": { put: { requestBody: json(schema), responses: {} } } }, ...more });
@@ -167,6 +208,11 @@ describe("agents/body-refuses-unknown", () => {
     assert.deepEqual(await found(RULE, post(beside, New)), []);
     assert.equal((await found(RULE, { ...post(beside, New), openapi: "3.0.3" })).length, 1);
     assert.deepEqual(await found(RULE, post({ oneOf: [{ $ref: "#/components/schemas/Closed" }, { ...FIELDS, unevaluatedProperties: false }] }, New)), []);
+  });
+  it("looks at forms like at JSON, and not at other bodies", async () => {
+    const form = (type: string) => found(RULE, { paths: { "/a": { post: { requestBody: json(FIELDS, type), responses: {} } } } });
+    for (const type of ["application/x-www-form-urlencoded", "multipart/form-data; boundary=x"]) assert.equal((await form(type)).length, 1, type);
+    assert.deepEqual(await form("application/xml"), []);
   });
   it("sees what a schema on the way says", async () => {
     const schemas = { New: { $ref: "#/components/schemas/Task", unevaluatedProperties: false }, Task: FIELDS };

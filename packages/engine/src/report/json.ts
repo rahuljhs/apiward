@@ -4,6 +4,8 @@ import type { Issue } from "../issue.ts";
 export interface JsonOptions {
   /** The mandatory rules that an API breaks; undefined if nothing decides what is mandatory for it. */
   readonly mandatory?: (api: CheckResult["apis"][number]) => readonly { readonly rule: string; readonly issues: readonly Issue[] }[] | undefined;
+  /** What in the config does nothing or can't be used, in sentences. */
+  readonly configWarnings?: readonly string[];
 }
 
 /** Stable machine-readable report (format version 1). */
@@ -22,6 +24,7 @@ export function formatJson(result: CheckResult, options: JsonOptions = {}): stri
       ...(failed[i] !== undefined && { mandatoryRulesThatFail: failed[i].map((f) => f.rule) }),
     })),
     issues: failing.size === 0 ? result.issues : result.issues.map((i) => (failing.has(i) ? { ...i, mandatory: true } : i)),
+    ...(options.configWarnings !== undefined && { configWarnings: options.configWarnings }),
   };
   return JSON.stringify(out, null, 2) + "\n";
 }

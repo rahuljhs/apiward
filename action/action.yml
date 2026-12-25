@@ -27,6 +27,9 @@ inputs:
   sarif:
     description: Upload results to GitHub code scanning. Needs security-events write permission.
     default: "false"
+  strict-config:
+    description: Fail if something in the config does nothing, such as a misspelled rule. Needs Apiward 0.48 or later.
+    default: "false"
   node-version:
     description: Node version to set up for this and later steps (24 or later; TypeScript custom rules need 26). Empty uses the Node already on the PATH.
     default: "26"
@@ -73,6 +76,7 @@ runs:
         APIWARD_CONTEXT: ${{ inputs.context }}
         APIWARD_BASE: ${{ inputs.base }}
         APIWARD_COMMENT: ${{ inputs.comment }}
+        APIWARD_STRICT_CONFIG: ${{ inputs.strict-config }}
         APIWARD_ANNOTATIONS: ${{ inputs.annotations }}
         APIWARD_SARIF: ${{ inputs.sarif }}
         APIWARD_TOKEN: ${{ inputs.github-token }}

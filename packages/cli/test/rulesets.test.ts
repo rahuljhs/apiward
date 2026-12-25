@@ -341,3 +341,50 @@ describe("severities for rules that aren't there", () => {
     assert.deepEqual(notes(`extends: [./pack]\nrules: { ${many.map((id) => `${id}: error`).join(", ")}, acme/other: error }\n`, { ...pack, ...files }).told, ['rules in .apiward.yaml: there is no rule "acme/other", so this does nothing']);
   });
 });
+
+describe("warnings about the config, for programs", () => {
+  const dir = project({ ".apiward.yaml": "extends: []\nrules: { acme/x: error }\napis: { a: { entry: a.yaml } }\n", "a.yaml": SPEC(), "good.yaml": "extends: []\napis: { a: { entry: a.yaml } }\n" });
+  const note = 'rules in .apiward.yaml: there is no rule "acme/x", so this does nothing';
+
+  it("are in the JSON and SARIF reports", () => {
+    assert.deepEqual(JSON.parse(run(dir, "check", "--format", "json").out).configWarnings, [note]);
+    assert.deepEqual(JSON.parse(run(dir, "check", "--format", "json", "--config", "good.yaml").out).configWarnings, []);
+    const sarif = (...args: string[]) => JSON.parse(run(dir, "check", "--format", "sarif", ...args).out).runs[0].invocations;
+    assert.deepEqual(sarif(), [{ executionSuccessful: true, toolConfigurationNotifications: [{ level: "warning", message: { text: note } }] }]);
+    assert.equal(sarif("--config", "good.yaml"), undefined);
+  });
+  it("don't include what Apiward can't take from a Spectral ruleset", () => {
+    const spectral = project({ ".apiward.yaml": "extends: [./.spectral.yaml]\napis: { a: { entry: a.yaml } }\n", ".spectral.yaml": 'extends: ["spectral:oas"]\n', "a.yaml": SPEC() });
+    const r = run(spectral, "check", "--strict-config", "--format", "json");
+    assert.match(r.err, /no equivalent/);
+    assert.deepEqual(JSON.parse(r.out).configWarnings, []);
+    assert.notEqual(r.status, 3, r.err);
+  });
+  it("are found with --base too, when no API changed", { skip: sandboxUnsupported() ?? false }, () => {
+    const files = {
+      ".apiward.yaml": "extends: [./pack]\nrules: { acme/typed: error, acme/other: error }\napis: { a: { entry: a.yaml } }\n",
+      "a.yaml": SPEC(),
+      "pack/apiward-pack.yaml": "name: acme\nversion: 1.0.0\nrules: [rules/*.ts]\n",
+      "pack/rules/a.ts": 'export default { id: "acme/typed", severity: "warn", message: "x", given: "$.info", check() {} };\n',
+    };
+    const repo = project(files);
+    const git = (...args: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: repo });
+    git("init", "-q");
+    git("add", "-A");
+    git("commit", "-qm", "x");
+    const r = run(repo, "check", "--base", "HEAD", "--strict-config", "--format", "json");
+    assert.match(r.err, /1 API was not checked/);
+    assert.deepEqual(JSON.parse(r.out).configWarnings, ['rules in .apiward.yaml: there is no rule "acme/other", so this does nothing']);
+    assert.equal(r.status, 3);
+  });
+  it("fail with --strict-config, after the report", () => {
+    assert.equal(run(dir, "check").status, 0);
+    const strict = run(dir, "check", "--strict-config", "--format", "json");
+    assert.equal(strict.status, 3);
+    assert.deepEqual(JSON.parse(strict.out).configWarnings, [note]);
+    assert.match(strict.err, /--strict-config: 1 warning about the config, so this fails/);
+    assert.equal(run(dir, "check", "--strict-config", "--config", "good.yaml").status, 0);
+    assert.equal(run(dir, "check", "--strict-config", "a.yaml").status, 0, "without a config, there is nothing wrong in it");
+    assert.match(run(dir, "check", "--strict-config", "--watch").err, /nothing to fail/);
+  });
+});

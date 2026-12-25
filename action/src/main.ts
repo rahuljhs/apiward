@@ -73,6 +73,7 @@ function configFolder(cwd: string, config: string): string {
 async function main(): Promise<number> {
   const token = env("APIWARD_TOKEN");
   const wants = { comment: flag("APIWARD_COMMENT"), annotations: flag("APIWARD_ANNOTATIONS"), sarif: flag("APIWARD_SARIF") };
+  const strict = flag("APIWARD_STRICT_CONFIG");
   const cwd = realpathSync(resolve(env("APIWARD_DIRECTORY") || "."));
   const config = env("APIWARD_CONFIG");
   const event = (env("GITHUB_EVENT_PATH") ? JSON.parse(readFileSync(env("GITHUB_EVENT_PATH"), "utf8")) : {}) as PullEvent;
@@ -108,9 +109,11 @@ async function main(): Promise<number> {
     failures.push((err as Error).message);
   }
 
-  const checkArgs = ["check", "--context", env("APIWARD_CONTEXT") || "ci", ...shared];
+  const checkArgs = ["check", "--context", env("APIWARD_CONTEXT") || "ci", ...(strict ? ["--strict-config"] : []), ...shared];
   const check = runCli<CheckReport>(cli, cwd, [...checkArgs, "--format", "json"], join(temp, "check.json"));
   const diff = base !== undefined ? runCli<DiffReport>(cli, cwd, ["diff", "--base", base, "--format", "json", ...shared], join(temp, "diff.json")) : undefined;
+  const configWarnings = check.report?.configWarnings ?? [];
+  if (!strict) configWarnings.forEach(warn);
   // An invalid config stops both runs with the same message: say it once.
   if (check.failure !== undefined) failures.push(check.failure);
   if (diff?.failure !== undefined && diff.failure.replace("diff", "check") !== check.failure) failures.push(diff.failure);
@@ -121,6 +124,7 @@ async function main(): Promise<number> {
     ...(check.report && { check: check.report }),
     ...(diff?.report && { diff: diff.report }),
     failures,
+    ...(strict && { configMistakes: configWarnings }),
     exitCode,
     version,
     ...(base !== undefined && { base }),
@@ -152,6 +156,7 @@ async function main(): Promise<number> {
 
   if (wants.annotations) for (const a of annotations(input)) log(a);
   // Whatever is turned off, the log must say why the job failed
+  for (const e of input.configMistakes ?? []) log(command("error", { title: "Mistake in the config" }, e));
   for (const e of toolErrors(input)) log(command("error", { title: "Apiward could not finish" }, e));
 
   if (wants.comment && pr !== undefined) {
