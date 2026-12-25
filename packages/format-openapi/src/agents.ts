@@ -62,6 +62,18 @@ function lastPart(path: string): string {
   return last.includes("{") ? "" : simple(last.replace(/\.(?:json|xml)$/i, ""));
 }
 
+/** Where a `$ref` leads. All rules of the pack ask for the same ones, thousands of times. */
+function targetOf({ ctx }: Api, p: Place): Place | undefined {
+  let known = targets.get(ctx.graph);
+  if (known === undefined) targets.set(ctx.graph, (known = new Map()));
+  if (!known.has(p.node)) {
+    const target = ctx.resolve(p.doc, p.node);
+    known.set(p.node, target && { doc: target.doc, pointer: target.pointer, node: target.node });
+  }
+  return known.get(p.node);
+}
+const targets = new WeakMap<RuleContext["graph"], Map<Node, Place | undefined>>();
+
 function unseen(): (p: Place) => boolean {
   const seen = new Set<Node>();
   return ({ node }) => !seen.has(node) && seen.add(node) !== undefined;
@@ -101,8 +113,8 @@ function holds(api: Api, p: Place, own: (p: Place) => Answer, budget: Budget): A
   if (answers[0] === true) return true;
   const inside = (q: Place) => holds(api, q, own, budget);
   if (ref) {
-    const target = api.ctx.resolve(p.doc, p.node);
-    answers.push(target === undefined ? undefined : inside({ doc: target.doc, pointer: target.pointer, node: target.node }));
+    const target = targetOf(api, p);
+    answers.push(target === undefined ? undefined : inside(target));
   }
   if (!alone) {
     if (get(p.node, "$dynamicRef") !== undefined) answers.push(undefined);
@@ -130,9 +142,9 @@ function asker(api: Api, own: (p: Place) => Answer): (p: Place) => Answer {
   return (p) => {
     // Many places can refer to the same schema
     for (let i = 0; i < MOST_PARTS && isString(get(p.node, "$ref")) && entries(p.node).length === 1; i++) {
-      const target = api.ctx.resolve(p.doc, p.node);
+      const target = targetOf(api, p);
       if (target === undefined) return undefined;
-      p = { doc: target.doc, pointer: target.pointer, node: target.node };
+      p = target;
     }
     return whole(p);
   };
@@ -181,8 +193,8 @@ function partsIn(api: Api, all: Schemas): Schemas {
   let left = MOST_PARTS;
   for (let p = open.pop(); p !== undefined && parts.size < MOST_PARTS; p = open.pop()) {
     if (parts.has(p.node)) continue;
-    const target = isString(get(p.node, "$ref")) ? api.ctx.resolve(p.doc, p.node) : undefined;
-    if (target !== undefined) open.push({ doc: target.doc, pointer: target.pointer, node: target.node });
+    const target = isString(get(p.node, "$ref")) ? targetOf(api, p) : undefined;
+    if (target !== undefined) open.push(target);
     // Before OpenAPI 3.1, nothing next to a `$ref` counts
     if (isString(get(p.node, "$ref")) && (api.family === "2.0" || api.family === "3.0")) {
       if (--left < 0) break; // also stops circles
@@ -532,8 +544,8 @@ const argumentHasSimpleName = rule(
       for (let p = open.pop(); p !== undefined; p = open.pop()) {
         if (!isNew(p)) continue;
         if (isRef(p)) {
-          const target = api.ctx.resolve(p.doc, p.node); // one step: what is next to each reference counts
-          if (target !== undefined) open.push({ doc: target.doc, pointer: target.pointer, node: target.node });
+          const target = targetOf(api, p); // one step: what is next to each reference counts
+          if (target !== undefined) open.push(target);
           if (api.family === "2.0" || api.family === "3.0") continue; // nothing next to it counts
         }
         for (const e of entries(get(p.node, "properties"))) {
@@ -576,8 +588,8 @@ interface Money extends Place {
   readonly hasCurrency: boolean;
 }
 
-/** The properties of requests and answers that are amounts of money. One that is in several objects can come twice, with and without a currency. */
-function* money(api: Api): Generator<Money> {
+/** The properties of requests and answers that are amounts of money. One that is in several objects can come twice, with and without a currency. Without `withCurrency`, that isn't looked for. */
+function* money(api: Api, withCurrency: boolean): Generator<Money> {
   const bodiesOf = bodyFinder(api, () => true);
   const answers = schemaFinder(api, "response", () => true);
   const own = asker(api, ({ node }) => entries(get(node, "properties")).some((e) => simple(e.key).includes("currency")));
@@ -599,14 +611,14 @@ function* money(api: Api): Generator<Money> {
     const open: Item[] = schemas.map((at) => ({ at, around: false }));
     for (let item = open.pop(); item !== undefined; item = open.pop()) {
       const { at: p } = item;
-      const around = item.around || own(p) !== false;
+      const around = item.around || (withCurrency && own(p) !== false);
       if (!(around ? seen.with : seen.without)(p)) continue;
       const add = (at: Place | undefined) => {
         if (at !== undefined && isObject(at.node)) open.push({ at, around });
       };
       if (isString(get(p.node, "$ref"))) {
-        const target = api.ctx.resolve(p.doc, p.node);
-        if (target !== undefined) add({ doc: target.doc, pointer: target.pointer, node: target.node });
+        const target = targetOf(api, p);
+        if (target !== undefined) add(target);
         if (api.family === "2.0" || api.family === "3.0") continue; // nothing next to it counts
       }
       for (const e of entries(get(p.node, "properties"))) {
@@ -636,7 +648,7 @@ const moneyHasCurrency = rule(
       return CURRENCY.test(description) || CODES_4217.test(description);
     });
     const isNew = unseen();
-    for (const m of money(api)) {
+    for (const m of money(api, true)) {
       if (m.hasCurrency || says(m) !== false || CURRENCY.test(words(m.name).join(" ")) || !isNew(m)) continue;
       report(api, m, `Nothing says which currency "${m.name}" is in`);
     }
@@ -655,7 +667,7 @@ const moneyIsExact = rule(
       return text(type) === "number" || (isArray(type) && type.items.some((t) => text(t) === "number"));
     });
     const isNew = unseen();
-    for (const m of money(api)) if (isFloat(m) === true && isNew(m)) report(api, m, `"${m.name}" is money as a floating point number, which can't hold every amount exactly`);
+    for (const m of money(api, false)) if (isFloat(m) === true && isNew(m)) report(api, m, `"${m.name}" is money as a floating point number, which can't hold every amount exactly`);
   },
 );
 
