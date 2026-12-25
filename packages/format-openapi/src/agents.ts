@@ -421,12 +421,13 @@ function listFinder(api: Api, is: (p: Place) => boolean): (o: Operation, all: Sc
   const partsOf = perList((all) => partsIn(api, all));
   const isList = listAsker(api);
   const hasPages = pagesAsker(api);
-  /** The first two, which is enough to know that there isn't only one. Thousands of operations can share a schema with thousands of fields. */
+  const hasListInside = asker(api, (p) => entries(get(p.node, "properties")).some((e) => isList(at(p, e.key, e.value)) !== false));
+  /** Lists, and objects with one in them, which can be the page: `{ result: { items: [] }, messages: [] }`. The first two, which is enough to know that there isn't only one. Thousands of operations can share a schema with thousands of fields. */
   const listsOf = remember((p) => {
     const found: { readonly key: string; readonly place: Place }[] = [];
     for (const e of entries(get(p.node, "properties"))) {
       const place = at(p, e.key, e.value);
-      if (!BESIDE_LIST.has(simple(e.key)) && isList(place) !== false && found.push({ key: e.key, place }) > 1) break;
+      if (!BESIDE_LIST.has(simple(e.key)) && (isList(place) !== false || hasListInside(place) !== false) && found.push({ key: e.key, place }) > 1) break;
     }
     return found;
   });
@@ -868,8 +869,8 @@ const MEASURES = new Set(["duration", "timeout", "ttl", "interval", "weight", "d
 /** Those of an image or a screen are in pixels. Next to `weight` or `depth` they are those of a parcel. */
 const SIZES = new Set(["width", "height"]);
 const UNIT = /\b(?:(?:milli|micro|nano)?seconds?|(?:milli|micro|nano)s|m?secs?|ms|ns|minutes?|mins|hours?|hrs?|days?|weeks?|months?|years?|(?:kilo|milli)?gram(?:me)?s?|[km]g|kgs|lbs?|pounds?|oz|ounces?|tons?|tonnes?|(?:kilo|centi|milli)?met(?:er|re)s?|[kcm]m|miles?|ft|feet|foot|inch(?:es)?|yards?|(?:milli)?lit(?:er|re)s?|ml|gallons?|cubic|pixels?|px|percent(?:age)?|decibels?|db|ticks?|frames?|blocks?|shares?|units?|uom)\b|%|(?<![a-z])[µμ]s\b|\b(?:in|unit:?) (?:[smhgl]|us|min)\b|\((?:[smhgl]|us|min)\)|\d ?(?:[mnuµμ]?s|secs?|min|[mhdgl]|[km]g|lbs?|oz|[kcm]m|ml)\b/i;
-/** "The number of billing cycles" says what is counted, and "for a number of reasons" doesn't. */
-const COUNTS = /(?<!\b(?:an?|any|large|small|great|limited|certain) )\bnumber of\b|\bcount of\b|\bhow many\b/i;
+/** Says what the value counts, as in "The number of billing cycles", and not "Time to wait before the number of retries is reset". */
+const COUNTS = /(?:^|[.;:(]|\b(?:in|as|is)\s)\s*(?:(?:the|total|max|min|maximum|minimum)\s+){0,3}(?:number of|count of|how many)\b/i;
 const saysUnit = (description: string) => UNIT.test(description) || COUNTS.test(description);
 /** These can also be a factor, or say how alike two things are. That has no unit. */
 const FACTORS = new Set(["weight", "volume", "distance"]);

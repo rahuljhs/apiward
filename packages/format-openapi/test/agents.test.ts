@@ -193,7 +193,7 @@ describe("agents/list-has-limit, for lists with the name of the path", () => {
     for (const properties of [{ runners: list }, { names: texts }, { runners: list, errors: list, warnings: texts }]) assert.deepEqual(await all(paged(properties)), [1, 1, 1], JSON.stringify(properties));
     assert.deepEqual(await all(paged({}, { allOf: [of("runners"), of("runners", { type: "array", description: "Newest first" })] })), [1, 1, 1]);
     // Which of two is meant, and what is in another file, isn't known
-    for (const api of [paged({ commits: list, files: list }), paged({ runners: list, other: { $ref: "https://example.com/a.json" } }), paged({ runners: list }, { allOf: [{ $ref: "https://example.com/a.json" }] }), paged({ errors: list }), paged({ runners: list }, {}, "id")]) assert.deepEqual(await all(api), [0, 0, 0], JSON.stringify(api));
+    for (const api of [paged({ commits: list, files: list }), paged({ runners: list, other: { $ref: "https://example.com/a.json" } }), paged({ runners: list }, { allOf: [{ $ref: "https://example.com/a.json" }] }), paged({ errors: list }), paged({ result: { type: "object", properties: { rows_found: list, next: {} } }, messages: list }), paged({ runners: list, id: {} }), paged({ runners: list }, {}, "id")]) assert.deepEqual(await all(api), [0, 0, 0], JSON.stringify(api));
     assert.deepEqual(await all(paged({ runners: list, links: list })), [1, 0, 1], "links lead to the next page");
     assert.deepEqual(await found("list-has-limit", paged({ runners: { ...list, maxItems: 10 } })), []);
   });
@@ -444,9 +444,9 @@ describe("agents/quantity-has-unit", () => {
   });
   it("finds the unit in the name, the description, or next to it", async () => {
     assert.deepEqual(await inAnswer({ timeout_ms: integer, durationSeconds: integer, weightKg: number, weight_in_grams: number }), []);
-    for (const description of ["In seconds", "How long it took (ms)", "Kilometres from here", "Weight in lbs.", "In g", "Days until it ends", "Timeout in µs", "Duration (us)", "Defaults to 500ms", "Default is 30s", "Duration in min", "The number of billing cycles the subscription will be paused", "How many periods it lasts", "Count of retries"]) assert.deepEqual(await inAnswer({ distance: { ...number, description } }), [], description);
+    for (const description of ["In seconds", "How long it took (ms)", "Kilometres from here", "Weight in lbs.", "In g", "Days until it ends", "Timeout in µs", "Duration (us)", "Defaults to 500ms", "Default is 30s", "Duration in min", "The number of billing cycles the subscription will be paused", "How many periods it lasts", "Count of retries", "How long to pause. Maximum number of cycles", "Duration as the number of cycles"]) assert.deepEqual(await inAnswer({ distance: { ...number, description } }), [], description);
     assert.deepEqual(await inAnswer({ weight: number, weight_unit: { type: "string" } }), []);
-    for (const description of ["Shipping weight for US orders", "Contact us to raise this", "Weight of the parcel, from 0 to 5000", "From 0 to 1000", "Used for a number of reasons", "Accepts any number of formats"]) assert.deepEqual(await inAnswer({ weight: { ...number, description } }), ["weight"], description);
+    for (const description of ["Shipping weight for US orders", "Contact us to raise this", "Weight of the parcel, from 0 to 5000", "From 0 to 1000", "Used for a number of reasons", "Accepts any number of formats", "Time to wait before the number of retries is reset", "Weight of the parcel, used to work out the number of boxes"]) assert.deepEqual(await inAnswer({ weight: { ...number, description } }), ["weight"], description);
     for (const other of ["unit_price", "units_sold", "businessUnit", "organizational_unit"]) assert.deepEqual(await inAnswer({ weight: number, [other]: {} }), ["weight"], other);
     for (const unit of ["weightUnit", "uom", "unit_of_measure", "units"]) assert.deepEqual(await inAnswer({ weight: number, [unit]: {} }), [], unit);
     assert.deepEqual(await inAnswer({ unit: { type: "string" }, parcel: props({ weight: number }) }), []);
