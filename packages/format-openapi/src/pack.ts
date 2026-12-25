@@ -5,6 +5,7 @@ import { openapiChangeCatalog } from "./diff/catalog.ts";
 import { kongRules } from "./kong/index.ts";
 import { recommendedRules } from "./recommended/index.ts";
 import { complianceRules } from "./rules/index.ts";
+import { toolsOf } from "./tools.ts";
 import { familyOf, typesFor } from "./types.ts";
 import { reading } from "./reading.ts";
 
@@ -53,5 +54,6 @@ export const openapiPack: FormatPack = {
   recommended: (version) => recommendedRules(family(version)),
   optional: { kong: (version) => kongRules(family(version)), agents: (version) => agentRules(family(version)) },
   diff: openapiChangeCatalog,
+  tools: toolsOf,
   resolveName,
 };

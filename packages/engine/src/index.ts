@@ -9,6 +9,7 @@ export { isMade, planValue, rewrite, type Made, type Plan, type PlanEntry, type 
 export * from "./engine.ts";
 export * from "./mock.ts";
 export * from "./docs.ts";
+export * from "./tools.ts";
 export { parseJson } from "./syntax/json.ts";
 export { parseYaml } from "./syntax/yaml/index.ts";
 export * from "./report/index.ts";
