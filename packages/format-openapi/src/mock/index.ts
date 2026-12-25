@@ -1,12 +1,12 @@
 /** Answers requests as an OpenAPI description says (ADR 0008). */
-import { Effort, type MockIssue, type Schemas, type ApiGraph, type ApiMock, type MockAnswer, type MockForm, type MockListing, type MockOperation, type MockOptions, type MockRequest } from "@apiward/engine";
+import { Effort, type Like, type MockIssue, type Schemas, type ApiGraph, type ApiMock, type MockAnswer, type MockForm, type MockListing, type MockOperation, type MockOptions, type MockRequest } from "@apiward/engine";
 import type { Family } from "../types.ts";
 import { HTTP_METHODS } from "../types.ts";
 import { FormOf } from "./form.ts";
 import { Places, serverUrl, step, text, type Place } from "./place.ts";
 import { RequestCheck, type Found } from "./request.ts";
 import { problem, Responses, wantedBy } from "./response.ts";
-import { match, template } from "./route.ts";
+import { decoded, match, template } from "./route.ts";
 import { missingCredentials, unknownSchemes } from "./security.ts";
 
 export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOptions): ApiMock {
@@ -44,6 +44,8 @@ export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOption
   };
 }
 
+/** Of larger bodies, an answer takes nothing over: it would be as large. */
+const LONGEST_LIKE = 1_000_000;
 const MOST_ISSUES = 20;
 
 /** For the form of one operation. */
@@ -156,6 +158,22 @@ class Operation implements MockListing {
     return this.parts.form.request(fields, body, withPath);
   }
 
+  /** What the answer takes over from a request: who orders 7 lamps gets an order of 7 lamps. */
+  private likeOf(request: MockRequest, path: ReadonlyMap<string, string>): Like {
+    const { check } = this.parts;
+    const members = new Map<string, readonly unknown[]>();
+    for (const [name, sent] of path) {
+      const parameter = check.parameters.find((p) => p.in === "path" && p.name === name);
+      const plain = decoded(sent);
+      // The answer can have a number where the path has text
+      members.set(name, [...(parameter === undefined ? [] : [check.valueOf(parameter, sent)]), plain, ...(/^-?(?:0|[1-9]\d{0,14})$/.test(plain) ? [Number(plain)] : [])]);
+    }
+    // `?status=OPEN,DONE` lists orders with one or the other
+    const items = new Map([...check.queryOf(request.query)].map(([name, value]) => [name, Array.isArray(value) ? value.slice(0, 1) : [value]]));
+    const value = request.body.length > LONGEST_LIKE ? undefined : check.bodyOf(request);
+    return { members, items, ...(value !== undefined ? { value } : {}) };
+  }
+
   answer(request: MockRequest, path: ReadonlyMap<string, string>): MockAnswer {
     const { check, responses } = this.parts;
     const wanted = wantedBy(request);
@@ -163,6 +181,7 @@ class Operation implements MockListing {
     const { schemas } = this.places;
     let unchecked: readonly string[] = [];
     let warnings: readonly MockIssue[] = [];
+    let like: Like | undefined;
     // Who asks for an error gets it, whatever the request is like
     if (wanted.code === undefined || wanted.code < 400) {
       const missing = missingCredentials(this.places, this.place, request);
@@ -189,9 +208,10 @@ class Operation implements MockListing {
         const all = [...unchecked, ...(own?.unchecked ?? [])];
         return { ...refused, ...(warnings.length > 0 ? { warnings } : {}), ...(all.length > 0 ? { unchecked: all } : {}) };
       }
+      like = schemas.together(() => this.likeOf(request, path));
     }
     // An invalid one was refused above, as a real service does before it does anything
-    const made = schemas.together(() => responses.answer(request, wanted));
+    const made = schemas.together(() => responses.answer(request, wanted, like === undefined ? {} : { like }));
     const all = [...unchecked, ...(made.unchecked ?? [])];
     const answer = { ...made, ...(warnings.length > 0 ? { warnings } : {}), ...(all.length > 0 ? { unchecked: all } : {}) };
     // Nor is an explanation of the mock itself dropped: something has to be corrected first

@@ -40,7 +40,22 @@ It is off unless you ask for it. It needs nothing from other sites. While it is 
 ## What it answers
 
 1. The first example of the response, if there is one.
-2. Otherwise data made from the schema. The same `--seed` always gives the same data.
+2. Otherwise data made from the schema. The same `--seed` always gives the same data, and the same request the same answer.
+
+Generated data takes over what the request says, where the schema of the answer allows it:
+
+```
+POST /orders      {"productId": "lamp", "count": 7}
+201               {"id": "delta", "productId": "lamp", "count": 7}
+
+GET /orders/42    {"id": 42, "productId": "cedar", "count": 86}
+```
+
+- Properties with the same name at the same level come from the body, also inside objects and lists.
+- Properties with the name of a path parameter come from the path. The name has to be the same: `/orders/{orderId}` sets `orderId`, not `id`.
+- In a list, items get the values of query parameters: `GET /orders?status=DONE` has orders with that `status`. The list can be the answer itself, or a property of it.
+
+Examples stay as they are: those of a response, and those of the schema of a whole answer. An `example` of a single property gives way to the request. Nothing is taken over into errors, or from bodies of more than a million characters.
 
 Without a wish, it answers with the first `2xx` response. The client can ask for something else:
 

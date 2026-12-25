@@ -649,3 +649,51 @@ describe("mock: what the contract doesn't have", () => {
     assert.deepEqual(warned(call("POST", "/a", { "content-type": "application/x-www-form-urlencoded" }, "name=a&nam=b")), ['Form field "nam" isn\'t in the contract. Did you mean "name"?']);
   });
 });
+
+describe("mock: generated answers take over what the request has", () => {
+  const body = (schema: object) => ({ requestBody: { content: { "application/json": { schema } } } });
+  const answer = (schema: object, more: object = {}) => ({ responses: { 201: { description: "OK", content: { "application/json": { schema, ...more } } } } });
+  const post = { "content-type": "application/json" };
+
+  it("from the body, by the same name and level, if it is valid", async () => {
+    const Line = { type: "object", required: ["sku"], properties: { sku: { type: "string" }, qty: { type: "integer" }, price: { type: "number" } } };
+    const Order = { type: "object", required: ["id", "count"], properties: { id: { type: "string" }, productId: { type: "string", example: "cedar" }, count: { type: "integer" }, lines: { type: "array", items: Line }, tags: { type: "array", items: { type: "string" } }, meta: { type: "object", additionalProperties: { type: "string" } }, address: { type: "object", properties: { city: { type: "string" }, id: { type: "integer" } } }, state: { enum: ["NEW"] }, secret: { type: "string", writeOnly: true } } };
+    const { call } = await mockOf(api({ "/orders": { post: { ...body({ type: "object" }), ...answer(Order) } } }));
+    const sent = { productId: "lamp", count: 7, lines: [{ sku: "a", qty: 1 }, { sku: "b", qty: 2 }], tags: ["x", "y", "z"], meta: { k: "v" }, address: { city: "Oslo", id: "no number" }, state: "DONE", secret: "s", unknown: 1 };
+    const ask = () => call("POST", "/orders", post, JSON.stringify(sent));
+    const { json, status, issues } = ask();
+    assert.deepEqual([status, issues, json.productId, json.count, json.tags, json.meta, json.address.city, typeof json.address.id, json.state, json.secret, json.unknown], [201, undefined, "lamp", 7, sent.tags, sent.meta, "Oslo", "number", "NEW", undefined, undefined]);
+    assert.deepEqual(json.lines.map((l: Json) => [l.sku, l.qty, typeof l.price]), [["a", 1, "number"], ["b", 2, "number"]]);
+    assert.equal(ask().body, ask().body);
+  });
+
+  it("from the path, with the type of the answer, and from the query for lists", async () => {
+    const Order = { type: "object", required: ["id", "status"], properties: { id: { type: "integer" }, status: { type: "string", enum: ["OPEN", "DONE"] } } };
+    const get = (schema: object, more: object = {}) => ({ get: { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }].filter(() => more === Order), responses: answer(schema).responses } });
+    const status = { name: "status", in: "query", schema: { type: "array", items: { type: "string" } }, explode: false };
+    const { call } = await mockOf(api({ "/orders/{id}": get(Order, Order), "/orders": { get: { parameters: [status], ...answer({ type: "array", minItems: 2, items: Order }) } }, "/pages": { get: { parameters: [status], ...answer({ type: "object", properties: { status: { type: "string" }, items: { type: "array", items: Order } } }) } } }));
+    assert.equal(call("GET", "/orders/42").json.id, 42);
+    assert.deepEqual(call("GET", "/orders?status=DONE,OPEN").json.map((o: Json) => o.status), ["DONE", "DONE"]);
+    const page = call("GET", "/pages?status=DONE").json;
+    assert.equal(page.items[0].status, "DONE");
+    assert.notEqual(page.status, "DONE");
+    assert.equal(call("GET", "/orders?status=OTHER").json[0].status, call("GET", "/orders").json[0].status);
+  });
+
+  it("chooses the variant that the request is about", async () => {
+    const pay = (type: string, name: string) => ({ type: "object", required: ["type", name], properties: { type: { const: type }, [name]: { type: "string" } } });
+    const schemas = { Card: pay("card", "number"), Bank: pay("bank", "iban"), Pay: { oneOf: [{ $ref: "#/components/schemas/Card" }, { $ref: "#/components/schemas/Bank" }], discriminator: { propertyName: "type", mapping: { card: "#/components/schemas/Card", bank: "#/components/schemas/Bank" } } } };
+    const Pay = { $ref: "#/components/schemas/Pay" };
+    const { call } = await mockOf(api({ "/pay": { post: { ...body(Pay), ...answer(Pay) } } }, { components: { schemas } }));
+    for (const sent of [{ type: "bank", iban: "NO1" }, { type: "card", number: "1" }]) assert.deepEqual(call("POST", "/pay", post, JSON.stringify(sent)).json, sent);
+  });
+
+  it("but not in examples, in errors that are asked for, or when the whole wouldn't be valid", async () => {
+    const schema = { type: "object", required: ["a"], properties: { a: { type: "integer" }, message: { type: "string" } } };
+    const { call } = await mockOf(api({ "/example": { post: { ...body({}), ...answer(schema, { example: { a: 1 } }) } }, "/schema": { post: { ...body({}), ...answer({ ...schema, example: { a: 2 } }) } }, "/error": { post: { ...body({}), responses: { 201: { description: "OK" }, 409: { description: "No", content: { "application/json": { schema } } } } } }, "/not": { post: { ...body({}), ...answer({ ...schema, not: { required: ["a"], properties: { a: { const: 7 } } } }) } } }));
+    const ask = (url: string) => call("POST", url, post, '{"a":7,"message":"mine"}');
+    assert.deepEqual([ask("/example").json, ask("/schema").json], [{ a: 1 }, { a: 2 }]);
+    assert.notEqual(ask("/error?__code=409").json.message, "mine");
+    assert.deepEqual([ask("/not").status, ask("/not").json.a === 7], [201, false]);
+  });
+});

@@ -75,6 +75,40 @@ export class RequestCheck {
     return [...this.unknownInQuery(request.query, url), ...this.unknownInBody(request)].slice(0, MOST_ISSUES);
   }
 
+  /** The JSON or the form of a request without mistakes; undefined for all others. */
+  bodyOf(request: MockRequest): unknown {
+    const type = mediaType(request.headers["content-type"]);
+    if (request.body === "") return undefined;
+    if (this.family === "2.0" && this.body === undefined) return type === "application/x-www-form-urlencoded" ? Object.fromEntries(this.read("formData", request.body)) : undefined;
+    const chosen = this.mediaFor(type);
+    if (chosen === undefined) return undefined;
+    const actual = type ?? mediaType(chosen.type) ?? "";
+    const schema = step(chosen.place, "schema");
+    if (isJson(actual)) return parsed(request.body);
+    return actual === "application/x-www-form-urlencoded" && schema !== undefined ? this.form(chosen.place, schema, pairsOf(request.body))?.value : undefined;
+  }
+
+  /** The value of a parameter, as its schema reads it. */
+  valueOf(p: Parameter, sent: string): unknown {
+    const read = this.single(p, sent);
+    return read === "unchecked" ? undefined : read.value;
+  }
+
+  /** The values of the query parameters that are there, by name. */
+  queryOf(query: string): Map<string, unknown> {
+    return this.read("query", query);
+  }
+
+  private read(where: "query" | "formData", text: string): Map<string, unknown> {
+    const sent = new Sent(pairsOf(text));
+    const out = new Map<string, unknown>();
+    for (const p of this.parameters) {
+      const read = p.in === where && sent.of(p.name).length > 0 ? this.pairs(p, sent) : "missing";
+      if (read !== "missing" && read !== "unchecked" && read.errors.length === 0) out.set(p.name, read.value);
+    }
+    return out;
+  }
+
   private unknownInQuery(query: string, url: string): MockIssue[] {
     if (query === "") return [];
     if (this.names === "not yet") this.names = this.queryNames(url);
