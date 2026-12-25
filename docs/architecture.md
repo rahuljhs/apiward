@@ -240,7 +240,7 @@ Mocking is a separate package, `@apiward/mock`, that the CLI loads only for `api
 ```
                        ┌──────────────── @apiward/mock ────────────────┐
  client ──request──▶   │ route match (format pack mock capability)      │
-                       │   → validate(request) ── issues ──▶ 422 problem+json
+                       │   → validate(request) ── issues ──▶ the operation's own error, or 422 problem+json
                        │   → pick response: Prefer header → example → generate(seed)
                        │   → validate(response) ── never serve invalid
  client ◀─response──   │   + Deprecation / Sunset headers from API lineage │

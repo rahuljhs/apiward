@@ -48,7 +48,7 @@ rules:
   traffic/header-documented: off
 ```
 
-Waivers work too. With a [gate](configuration.md), a rule has to be in `mandatory` to fail, such as `traffic/*`. That leaves out the two `info` rules, as no recording has every documented answer; name them if they have to pass, too. `apiward check` can't look at these rules, and says so.
+Waivers work too. With a [gate](configuration.md), a rule has to be in `mandatory` to fail, such as `traffic/*`. That leaves out the two `info` rules, as no recording has every documented answer; name them if they have to pass, too. If one of several APIs has such a gate and got no request, the exit code is 3. `apiward check` can't look at these rules, and says so.
 
 ## Recordings
 

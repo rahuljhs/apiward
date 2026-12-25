@@ -5,7 +5,7 @@ import type { Family } from "../types.ts";
 import { bestOf, pathsIn, pathsOfServers } from "./index.ts";
 import { flag, isObj, Places, pointerText, serverUrl, step, text, type Place } from "./place.ts";
 import { scalar } from "./read.ts";
-import { covers, headerOf, mediaType, RequestCheck, strings } from "./request.ts";
+import { closest, headerOf, isWrongJson, mediaType, RequestCheck, strings } from "./request.ts";
 import { match, template, type Template } from "./route.ts";
 
 /** Headers that HTTP, browsers and gateways use for every API. Those that say something about the API's own data aren't here, such as Link or Retry-After. */
@@ -135,15 +135,15 @@ class Operation implements TrafficOperation {
       if (exchange.body === undefined) unchecked.push("request bodies that the recording leaves out");
       else if (request.body !== "" && !readable) unchecked.push(`request bodies in ${type}`);
     }
-    const found = exchange.body === undefined ? this.check.inParameters(request, path) : this.check.all(request, path);
+    const found = this.check.all(exchange.body === undefined ? { ...request, body: "" } : request, path, (i) =>
+      // Browsers leave cookies out when they export what they recorded. A server may ignore what is read-only
+      !(i.in === "cookie" && request.headers["cookie"] === undefined) && !((i.in === "formData" || i.in === "body") && exchange.body === undefined) && !i.message.endsWith(": is read-only and must not be sent in requests")
+      // Swagger 2.0 can leave out what an operation takes
+      && !(i.ruleId === "mock/body-type" && this.undeclared("consumes")));
     if (found.unchecked.length > 0) unchecked.push("requests whose schema takes too long to check");
-    const chosen = media.find((m) => mediaType(m.type) === type) ?? media.find((m) => type === undefined || covers(m.type, type));
+    const chosen = this.check.mediaFor(type);
     const schema = chosen && step(chosen.place, "schema");
     return found.issues
-      // Browsers leave cookies out when they export what they recorded. A server may ignore what is read-only
-      .filter((i) => !(i.in === "cookie" && request.headers["cookie"] === undefined) && !(i.in === "formData" && exchange.body === undefined) && !/: is read-only and must not be sent in requests$/.test(i.message))
-      // Swagger 2.0 can leave out what an operation takes
-      .filter((i) => !(i.ruleId === "mock/body-type" && this.undeclared("consumes")))
       .map((i) => {
         const parameter = i.in === "body" ? undefined : this.check.parameters.find((p) => p.in === i.in && p.name === i.name)?.place;
         const from = i.in === "body" ? schema : parameter && (this.family === "2.0" ? parameter : step(parameter, "schema"));
@@ -161,8 +161,8 @@ class Operation implements TrafficOperation {
     const { schemas } = this.places;
     let here: Place | undefined = schema;
     const out: string[] = [];
-    // The message names the property itself
-    for (const key of /^(?:.*: )?property "[^]*" is not allowed$/.test(message) ? path.slice(0, -1) : path) {
+    // The message names the property itself. It can be long, and is no text for a pattern
+    for (const key of message.endsWith('" is not allowed') && message.includes('property "') ? path.slice(0, -1) : path) {
       const shape: ReturnType<Places["schemas"]["shape"]> | undefined = here && schemas.shape(here);
       const own = shape?.properties.get(String(key));
       out.push(own !== undefined ? pointerText([key]) : "/*");
@@ -214,7 +214,7 @@ class Operation implements TrafficOperation {
     const { schemas } = this.places;
     const read = (at: Place, sent: string) => {
       const { doc, diagnostics } = parseJson(sent, "answer:body");
-      if (doc === undefined || diagnostics.some((d) => (d.severity ?? "error") === "error")) out.push({ rule: "body-valid", place: response, message: `${what} is not valid JSON` });
+      if (doc === undefined || diagnostics.some(isWrongJson)) out.push({ rule: "body-valid", place: response, message: `${what} is not valid JSON` });
       else this.breaks(at, schemas.validateNode(at, doc.root, "output"), what, response, out, unchecked);
     };
     if (schema !== undefined && isJson(type)) read(schema, body);
@@ -268,7 +268,7 @@ function fittingMedia<M extends { readonly type: string }>(media: readonly M[], 
   const written = (t: string) => t.toLowerCase().split(";").map((p) => p.trim()).filter((p) => p !== "" && !p.startsWith("charset=")).join(";");
   const same = media.filter((m) => mediaType(m.type) === type);
   const exact = same.filter((m) => written(m.type) === written(header));
-  return exact.length > 0 ? exact : same.length > 0 ? same : media.filter((m) => covers(m.type, type)).slice(0, 1);
+  return exact.length > 0 ? exact : same.length > 0 ? same : [closest(media, type)].filter((m) => m !== undefined);
 }
 
 const exchangeOf = (what: string) => what.replace(/^The /, "");

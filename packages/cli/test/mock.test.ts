@@ -72,6 +72,16 @@ describe("apiward mock", () => {
     assert.equal(await (await m.get("/v1/n")).json(), 3);
   });
 
+  it("tells about names that aren't in the contract, and refuses them with --strict", async () => {
+    const text = spec(1).replace("get:\n", 'get:\n      parameters: [{ name: status, in: query, schema: { type: string } }]\n');
+    for (const args of [[], ["--strict"]]) {
+      const m = await start({ "api.yaml": text }, ["api.yaml", ...args]);
+      assert.equal((await m.get("/v1/n?stauts=geheim")).status, args.length === 0 ? 200 : 422);
+      await m.until(args.length === 0 ? /⚠ Query parameter "stauts" isn't in the contract\. Did you mean "status"\?  mock\/parameter-unknown/ : /✖ Query parameter "stauts"/);
+      assert.doesNotMatch(m.output(), /geheim/);
+    }
+  });
+
   it("stops when it is asked to", { skip: process.platform === "win32" }, async () => {
     const m = await start({ "api.yaml": spec(1) }, ["api.yaml"]);
     await (await m.get("/v1/n")).text();

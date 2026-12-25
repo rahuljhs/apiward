@@ -1,10 +1,12 @@
 /** Checks a request against its operation. */
-import { parseJson, toValue, type MockIssue, type MockRequest, type SchemaError } from "@apiward/engine";
+import { parseJson, toValue, type Diagnostic, type MockIssue, type MockRequest, type SchemaError } from "@apiward/engine";
 import { isJson } from "../rules/util.ts";
 import type { Family } from "../types.ts";
 import { flag, isObj, pointerText, step, text, type Place, type Places } from "./place.ts";
 import { grouped, list, pairsOf, plain, record, scalar, type Pairs, type Read } from "./read.ts";
 import { decoded } from "./route.ts";
+import { schemeOf } from "./security.ts";
+import { descriptionsOf, unknownNames } from "./unknown.ts";
 
 /** Ways to ask for an answer in the query, for clients that can't send `Prefer`. */
 export const PREFERENCES = ["__code", "__example", "__dynamic", "__seed", "__no-answer"];
@@ -27,16 +29,29 @@ export interface Found {
   readonly unchecked: readonly string[];
 }
 
+/** Of ranges such as `text/*` and the one for everything, the closest one counts. */
+export const closest = <M extends { readonly type: string }>(media: readonly M[], type: string): M | undefined => {
+  const all = media.filter((m) => covers(m.type, type));
+  return all.find((m) => !m.type.startsWith("*")) ?? all[0];
+};
+
+/** Programs take the last of two equal names, so that is no mistake in the syntax. */
+export const isWrongJson = (d: Diagnostic): boolean => (d.severity ?? "error") === "error" && d.ruleId !== "json/duplicate-key";
+
 /** What a request to one operation must have. */
 export class RequestCheck {
   private readonly places: Places;
   private readonly family: Family;
+  private readonly operation: Place;
   readonly parameters: readonly Parameter[];
   readonly body: { readonly required: boolean; readonly media: readonly Media[] } | undefined;
+  /** Names that can be in the query, and those that can have any names in brackets. Undefined if there can be any. */
+  private names: { readonly known: ReadonlySet<string>; readonly nested: ReadonlySet<string> } | undefined | "not yet" = "not yet";
 
   constructor(places: Places, family: Family, item: Place, operation: Place) {
     this.places = places;
     this.family = family;
+    this.operation = operation;
     const all = new Map<string, Parameter>();
     for (const owner of [item, operation]) {
       for (const place of places.list(owner, "parameters")) {
@@ -56,9 +71,131 @@ export class RequestCheck {
     }
   }
 
-  all(request: MockRequest, path: ReadonlyMap<string, string>): Found {
+  /** `keep`: what counts, before the list is shortened. */
+  all(request: MockRequest, path: ReadonlyMap<string, string>, keep: (issue: MockIssue) => boolean = () => true): Found {
     const [parameters, body] = [this.inParameters(request, path), this.inBody(request.body, mediaType(request.headers["content-type"]))];
-    return { issues: [...parameters.issues, ...body.issues].slice(0, MOST_ISSUES), unchecked: [...parameters.unchecked, ...body.unchecked].slice(0, MOST_ISSUES) };
+    return { issues: [...parameters.issues, ...body.issues].filter(keep).slice(0, MOST_ISSUES), unchecked: [...parameters.unchecked, ...body.unchecked].slice(0, MOST_ISSUES) };
+  }
+
+  /**
+   * What the contract doesn't have: query parameters, and properties and form fields of the body. OpenAPI allows them, so
+   * they aren't in `issues`, but they can be typos. `url` is the path of the operation in the description, which can have a query.
+   */
+  unknown(request: MockRequest, url = ""): MockIssue[] {
+    return [...this.unknownInQuery(request.query, url), ...this.unknownInBody(request)].slice(0, MOST_ISSUES);
+  }
+
+  /** The JSON or the form of a request without mistakes; undefined for all others. */
+  bodyOf(request: MockRequest): unknown {
+    const type = mediaType(request.headers["content-type"]);
+    if (request.body === "") return undefined;
+    if (this.family === "2.0" && this.body === undefined) return type === "application/x-www-form-urlencoded" ? Object.fromEntries(this.read("formData", request.body)) : undefined;
+    const chosen = this.mediaFor(type);
+    if (chosen === undefined) return undefined;
+    const actual = type ?? mediaType(chosen.type) ?? "";
+    const schema = step(chosen.place, "schema");
+    if (isJson(actual)) return parsed(request.body);
+    return actual === "application/x-www-form-urlencoded" && schema !== undefined ? this.form(chosen.place, schema, pairsOf(request.body))?.value : undefined;
+  }
+
+  /** The value of a parameter, as its schema reads it. */
+  valueOf(p: Parameter, sent: string): unknown {
+    const read = this.single(p, sent);
+    return read === "unchecked" ? undefined : read.value;
+  }
+
+  /** The values of the query parameters that are there, by name. */
+  queryOf(query: string): Map<string, unknown> {
+    return this.read("query", query);
+  }
+
+  private read(where: "query" | "formData", text: string): Map<string, unknown> {
+    const sent = new Sent(pairsOf(text));
+    const out = new Map<string, unknown>();
+    for (const p of this.parameters) {
+      const read = p.in === where && sent.of(p.name).length > 0 ? this.pairs(p, sent) : "missing";
+      if (read !== "missing" && read !== "unchecked" && read.errors.length === 0) out.set(p.name, read.value);
+    }
+    return out;
+  }
+
+  private unknownInQuery(query: string, url: string): MockIssue[] {
+    if (query === "") return [];
+    if (this.names === "not yet") this.names = this.queryNames(url);
+    if (this.names === undefined) return [];
+    const { known, nested } = this.names;
+    return unknownNames(sentNames(query), (name) => known.has(name) || PREFERENCES.includes(name) || (name.includes("[") && (nested.has(name.slice(0, name.indexOf("["))) || known.has(name.slice(0, name.indexOf("]") + 1)))), known, "query");
+  }
+
+  private queryNames(url: string): Exclude<RequestCheck["names"], "not yet"> {
+    const known = new Set<string>();
+    const nested = new Set<string>();
+    for (const p of this.parameters) {
+      if (p.in === "querystring") return undefined;
+      if (p.in !== "query") continue;
+      const schema = this.schemaOf(p);
+      const style = text(p.place, "style") ?? "form";
+      const { types } = schema === undefined || this.family === "2.0" ? { types: new Set<string>() } : this.places.schemas.shape(schema);
+      if (style === "deepObject") {
+        const inside = schema === undefined ? undefined : descriptionsOf(this.places).of(schema);
+        if (inside === undefined || inside.open || !types.has("object")) nested.add(p.name);
+        else for (const name of [...inside.names.keys(), ...inside.named]) known.add(`${p.name}[${name}]`);
+      }
+      if (schema !== undefined && types.has("object") && style !== "deepObject" && (choice(p.place, "explode") ?? style === "form")) {
+        // Its properties are the parameters
+        const { names, open } = descriptionsOf(this.places).of(schema);
+        if (open) return undefined;
+        for (const name of names.keys()) known.add(name);
+        // It can also be something else, under its own name
+        if (types.size > 1) known.add(p.name);
+      } else if (style !== "deepObject") known.add(p.name);
+    }
+    // Credentials are asked for in another place, and can be sent to operations that don't need them
+    const { root } = this.places;
+    const schemes = [...this.places.entries(this.places.at(root, "components"), "securitySchemes"), ...this.places.entries(root, "securityDefinitions")].map(([, place]) => place);
+    const list = [this.operation, root].flatMap((owner) => (isObj(owner.value) && Array.isArray(owner.value["security"]) ? owner.value["security"].filter(isObj) : []));
+    for (const name of new Set(list.flatMap((r) => Object.keys(r)))) schemes.push(...(name.includes("/") ? [schemeOf(this.places, name)] : []).filter((s) => s !== undefined));
+    for (const scheme of schemes) if (text(scheme, "in") === "query") known.add(text(scheme, "name") ?? "");
+    // AWS: "/{Key}?acl" and "/#Action=CreateTags"
+    for (const part of url.split(/[?#]/).slice(1)) for (const [name] of pairsOf(part)) known.add(name);
+    return { known, nested };
+  }
+
+  private unknownInBody(request: MockRequest): MockIssue[] {
+    const type = mediaType(request.headers["content-type"]);
+    if (request.body === "") return [];
+    if (this.family === "2.0" && this.body === undefined) {
+      const known = new Set(this.parameters.filter((p) => p.in === "formData").map((p) => p.name));
+      return type === "application/x-www-form-urlencoded" && known.size > 0 ? unknownNames(sentNames(request.body), (name) => known.has(name), known, "body") : [];
+    }
+    const chosen = this.mediaFor(type);
+    const schema = chosen && step(chosen.place, "schema");
+    if (chosen === undefined || schema === undefined) return [];
+    const actual = type ?? mediaType(chosen.type) ?? "";
+    const described = descriptionsOf(this.places);
+    if (isJson(actual)) {
+      const value = parsed(request.body);
+      return value === undefined ? [] : described.inValue(schema, value);
+    }
+    if (actual !== "application/x-www-form-urlencoded") return [];
+    const { names, named, open } = described.of(schema);
+    if (open) return [];
+    const known = new Set([...names.keys(), ...named]);
+    // An object can be written as its properties
+    const encoding = this.places.at(chosen.place, "encoding");
+    if (isObj(encoding?.value)) for (const name of Object.keys(encoding.value)) for (const place of names.get(name) ?? []) {
+      const inner = described.of(place);
+      // Of an object that can have any
+      if (inner.open && this.places.schemas.shape(place).types.has("object")) return [];
+      for (const n of inner.names.keys()) known.add(n);
+    }
+    return unknownNames(sentNames(request.body), (name) => known.has(name) || known.has(name.split("[", 1)[0] as string), known, "body");
+  }
+
+  /** The media type that a body is, or undefined if it can't be told. */
+  mediaFor(type: string | undefined): Media | undefined {
+    const media = this.body?.media ?? [];
+    return type === undefined ? (media.length === 1 ? media[0] : undefined) : (media.find((m) => mediaType(m.type) === type) ?? closest(media, type));
   }
 
   inParameters(request: MockRequest, path: ReadonlyMap<string, string>): Found {
@@ -96,12 +233,13 @@ export class RequestCheck {
     const schema = media && step(media[1], "schema");
     if (media === undefined || schema === undefined) return "unchecked";
     if (/^application\/x-www-form-urlencoded/i.test(media[0])) return this.form(media[1], schema, pairsOf(value)) ?? "unchecked";
-    return isJson(media[0]) ? this.json(schema, plain(value)) : "unchecked";
+    // A header is sent as it is
+    return isJson(media[0]) ? this.json(schema, p.in === "header" ? value : plain(value)) : "unchecked";
   }
 
   private json(schema: Place, value: string): Read {
     const { doc, diagnostics } = parseJson(value, "request:body");
-    const wrong = diagnostics.find((d) => (d.severity ?? "error") === "error");
+    const wrong = diagnostics.find(isWrongJson);
     if (doc === undefined || wrong !== undefined) return { value: undefined, errors: [{ instancePointer: [], schemaPointer: "", keyword: "json", message: `is not valid JSON: ${wrong?.message ?? "it can't be read"}`, instance: { kind: "scalar", value: null, range: { file: "", start: 0, end: 0 } } }] };
     return { value: undefined, errors: this.places.schemas.validateNode(schema, doc.root, "input") };
   }
@@ -116,7 +254,7 @@ export class RequestCheck {
     const { schemas } = this.places;
     const decode = p.in === "path" ? decoded : (t: string) => t.trim();
     const schema = this.schemaOf(p);
-    if (schema === undefined) return this.content(p, sent.replaceAll("+", "%2B"));
+    if (schema === undefined) return this.content(p, p.in === "header" ? sent : sent.replaceAll("+", "%2B"));
     const { types } = schemas.shape(schema);
     const style = text(p.place, "style") ?? "simple";
     const explode = flag(p.place, "explode");
@@ -245,7 +383,7 @@ export class RequestCheck {
     const wrong = (...issues: MockIssue[]): Found => ({ issues, unchecked: [] });
     if (sent === "") return required ? wrong(issue("body-required", "The request needs a body")) : RIGHT;
     if (media.length === 0) return RIGHT;
-    const chosen = type === undefined ? (media.length === 1 ? media[0] : undefined) : media.find((m) => mediaType(m.type) === type) ?? media.find((m) => covers(m.type, type));
+    const chosen = this.mediaFor(type);
     if (chosen === undefined) {
       const takes = media.map((m) => m.type).slice(0, 10).join(", ");
       return wrong(issue("body-type", type === undefined ? `The request needs a Content-Type: ${takes}` : `The body can't be ${type}; the operation takes ${takes}`));
@@ -314,6 +452,22 @@ const separatorOf = (style: string) => (style === "spaceDelimited" ? " " : style
 function choice(place: Place | undefined, key: string): boolean | undefined {
   const v = isObj(place?.value) ? place.value[key] : undefined;
   return typeof v === "boolean" ? v : undefined;
+}
+
+/** Without the places of its values, which the checks have already looked at. */
+function parsed(json: string): unknown {
+  try {
+    return JSON.parse(json.replace(/^\uFEFF/, ""));
+  } catch {
+    return undefined;
+  }
+}
+
+function sentNames(query: string): { readonly name: string; readonly valued: boolean }[] {
+  return query.split("&").flatMap((pair) => {
+    const [found] = pairsOf(pair);
+    return found === undefined ? [] : [{ name: found[0], valued: /=[^=]/.test(pair) }]; // "c2VjcmV0=" is a value itself
+  });
 }
 
 function jsonValue(text: string): { readonly value: unknown } | undefined {
