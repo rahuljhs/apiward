@@ -273,8 +273,9 @@ describe("apiward serve: a team's rules", () => {
   });
 
   it("picks up new rules, and keeps the last good ones when there is a mistake", async () => {
-    // Nothing stops the regular expression of a rule
-    const RULES = `${RULE}  acme/slow: { given: $.info, then: { field: x-slow, function: pattern, match: "^(a+)+$" }, message: "Slow" }\n`;
+    // Everything for each part, again and again, if the description asks for it
+    const all = Array.from({ length: 9 }).reduce<string>((inner) => `count($..*[?${inner}]) > 0`, "count($..*) > 0");
+    const RULES = `${RULE}  acme/slow: { given: "$.info[?$.info['x-slow'] == true && ${all}]", then: { function: truthy }, message: "Slow" }\n`;
     const s = await start({ ".apiward.yaml": RULES }, ["--timeout", "2", "--workers", "1"]);
     const errors = async () => (await s.call("/v1/check", spec())).body.summary.errors;
     const state = async () => (await s.call("/health")).body.rules;
@@ -287,7 +288,7 @@ describe("apiward serve: a team's rules", () => {
     assert.match((await s.call("/v1/rules")).body.mistakes[0], /^\.apiward\.yaml:\d+:\d+: .*no-such-function/);
 
     // Also in a worker that starts while the mistake is there
-    const slow = spec().replace("info: {", `info: { x-slow: "${"a".repeat(60)}!",`);
+    const slow = spec().replace("info: {", "info: { x-slow: true,");
     const stopped = await s.call("/v1/check", slow);
     assert.deepEqual([stopped.status, stopped.type], [504, "application/problem+json"]);
     assert.equal(await errors(), 1);

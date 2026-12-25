@@ -12,16 +12,16 @@ function numbers(seed: number): () => number {
     return state / 2 ** 32;
   };
 }
-const compile = (p: string) => {
+const compile = (p: string, flags = "u") => {
   try {
-    return new RegExp(p, "u");
+    return new RegExp(p, flags);
   } catch {
     return new RegExp(p);
   }
 };
 const follow = (p: string, text: string) => {
   const r = compile(p);
-  return new Pattern(r.source, r.unicode).follow(text, new Effort(1_000_000));
+  return new Pattern(r).follow(text, new Effort(1_000_000));
 };
 
 describe("patterns, followed in all ways at the same time", () => {
@@ -41,13 +41,13 @@ describe("patterns, followed in all ways at the same time", () => {
     let found = 0;
     for (let i = 0; i < 20_000; i++) {
       const source = pick(["", "^"]) + make(4) + pick(["", "$"]);
-      const r = compile(source);
-      const own = new Pattern(r.source, r.unicode);
+      const r = compile(source, pick(["", "u", "u", "i", "iu", "m", "s", "ims", "imsu"]));
+      const own = new Pattern(r);
       for (let k = 0; k < 5; k++) {
-        const text = Array.from({ length: Math.floor(random() * 9) }, () => pick(["a", "b", "0", "-", " ", "é", "\n", "_"])).join("");
+        const text = Array.from({ length: Math.floor(random() * 9) }, () => pick(["a", "b", "A", "0", "-", " ", "é", "É", "\n", "_"])).join("");
         const is = r.test(text);
         if (is) found++;
-        assert.deepEqual([own.follow(text, new Effort(1_000_000)), matches(r.source, r, text, new Effort(1_000_000))], [is, is], `${source} on ${JSON.stringify(text)}`);
+        assert.deepEqual([own.follow(text, new Effort(1_000_000)), matches(r, text, new Effort(1_000_000))], [is, is], `${String(r)} on ${JSON.stringify(text)}`);
       }
     }
     assert.ok(found > 20_000 && found < 80_000, String(found));
@@ -92,7 +92,7 @@ describe("patterns, followed in all ways at the same time", () => {
     const try1 = (pattern: string, text: string) => {
       const r = compile(pattern);
       const start = performance.now();
-      const is = matches(r.source, r, text, new Effort(5_000_000));
+      const is = matches(r, text, new Effort(5_000_000));
       const ms = performance.now() - start;
       assert.ok(ms < 1500, `${pattern.slice(0, 50)}: ${ms.toFixed(0)} ms`);
       return is;

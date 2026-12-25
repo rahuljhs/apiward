@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
 import { check, HostError, positionAt, type Host } from "../src/index.ts";
 import { parseYaml } from "../src/syntax/yaml/index.ts";
+import SLOW from "./fixtures/slow-patterns.json" with { type: "json" };
 import { compileRules, runRuleTests, tier3Warnings, validateTier3Definition } from "../src/custom/index.ts";
 import { openapiPack } from "../../format-openapi/src/index.ts";
 
@@ -41,12 +42,39 @@ describe("custom rules: Tier 1", () => {
     assert.deepEqual(issues, [["acme/kebab-paths", "/paths/~1Order_Items~1{itemId}", '/Order_Items/{itemId}: "/Order_Items/{itemId}" must be kebab case']]);
   });
 
+  it("isn't kept busy by an expression that can be met in very many ways", async () => {
+    const title = `a${"1".repeat(60)}!`;
+    const text = JSON.stringify({ openapi: "3.1.0", info: { title, version: "1", [`x-${title}`]: 1, "x-a": "a".repeat(60) + "!" }, paths: { [`/${"a".repeat(60)}!`]: { get: { responses: {} } } } });
+    const host: Host = { readText: async () => text };
+    const found = async (rule: object) => {
+      const start = performance.now();
+      const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], rules: compile({ "acme/r": { message: "{{error}}", ...rule } }) });
+      assert.ok(performance.now() - start < 2000, JSON.stringify(rule));
+      return issues.filter((i) => i.ruleId === "acme/r" || i.ruleId === "apiward/rule-crashed").map((i) => i.message);
+    };
+    const about = (then: object, given: unknown = "$.info") => found({ given, then });
+    for (const type of ["camel", "pascal"]) assert.match((await about({ field: "title", function: "casing", type })).join(), /must be (camel|pascal) case$/);
+    const a = "a".repeat(60) + "!";
+    assert.deepEqual(await about({ field: "x-a", function: "pattern", match: SLOW.nested }), [`"${a}" must match the pattern "${SLOW.nested}"`]);
+    assert.deepEqual(await about({ field: "x-a", function: "pattern", notMatch: `/${SLOW.nested}/i` }), []);
+    assert.equal((await about({ function: "keys", pattern: SLOW.nested }, "$.paths")).length, 1);
+    assert.deepEqual(await about({ function: "falsy" }, `$.info[?match(@, '${SLOW.nested.slice(1, -1)}')]`), []);
+    assert.deepEqual(await about({ function: "falsy" }, { type: "PathItem", key: { match: `^/${SLOW.nested.slice(1)}` } }), []);
+
+    // With a reference to a group, nobody can tell. The message of the rule would be false
+    const unknown = `"${a}" can't be checked, because the regular expression /${SLOW.nestedReference}/ takes too long for it`;
+    for (const key of ["match", "notMatch"]) assert.deepEqual(await found({ given: "$.info", then: { field: "x-a", function: "pattern", [key]: SLOW.nestedReference }, message: "Names must be short" }), [unknown]);
+    assert.match((await about({ function: "truthy" }, { type: "PathItem", key: { match: `^/${SLOW.nestedReference.slice(1)}` } })).join(), /^Rule acme\/r crashed: what it selects can't be told, because the regular expression .* takes too long for "\/a+!"$/);
+  });
+
   it("says when a schema takes too many steps, instead of checking for hours", async () => {
     const twice = (i: number) => ({ allOf: [{ $ref: `#/$defs/A${i + 1}` }, { $ref: `#/$defs/A${i + 1}` }] });
     const schema = { $ref: "#/$defs/A0", $defs: { ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`A${i}`, twice(i)])), A40: { type: "object" } } };
     const start = performance.now();
     const issues = await run({ "acme/slow": { given: "$.info", then: { function: "schema", schema }, message: "{{error}}" } });
     assert.deepEqual(issues, [["acme/slow", "/info", "can't be checked completely, because the schema takes too many steps"]]);
+    const other = await run({ "acme/slow": { given: "$.info", then: { function: "schema", schema }, message: "The info is wrong" } });
+    assert.deepEqual(other, issues, "nothing is known to be wrong");
     assert.ok(performance.now() - start < 3000);
   });
 

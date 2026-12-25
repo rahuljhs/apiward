@@ -9,6 +9,8 @@ import {
   type LogicalExpr,
   type Selector,
 } from "./ast.ts";
+import { Effort } from "../schema/compile.ts";
+import { SELECT_STEPS, surely } from "../schema/match.ts";
 import { iRegexp } from "./iregexp.ts";
 
 export interface Match {
@@ -42,6 +44,8 @@ interface Item {
 interface Env {
   readonly root: Item;
   readonly follow?: FollowRef;
+  /** For all of `match()` and `search()`. */
+  readonly steps: Effort;
 }
 
 const NOTHING: unique symbol = Symbol("Nothing");
@@ -55,7 +59,7 @@ function scalar(value: string | number | boolean | null): ScalarNode {
 
 export function evaluate(query: JsonPathQuery, root: Node): Match[] {
   const item: Item = { node: root, path: null };
-  return run(query, { root: item }, item).map((i) => ({ node: i.node, path: toArray(i.path) }));
+  return run(query, { root: item, steps: new Effort(SELECT_STEPS) }, item).map((i) => ({ node: i.node, path: toArray(i.path) }));
 }
 
 /**
@@ -65,7 +69,7 @@ export function evaluate(query: JsonPathQuery, root: Node): Match[] {
  */
 export function evaluateAcross(query: JsonPathQuery, doc: Document, follow: FollowRef): PlacedMatch[] {
   const item: Item = { node: doc.root, path: null, doc };
-  return run(query, { root: item, follow }, item).map((i) => ({ node: i.node, path: toArray(i.path), doc: i.doc as Document }));
+  return run(query, { root: item, follow, steps: new Effort(SELECT_STEPS) }, item).map((i) => ({ node: i.node, path: toArray(i.path), doc: i.doc as Document }));
 }
 
 function toArray(link: PathLink | null): PointerSegment[] {
@@ -275,7 +279,7 @@ function truthyCall(c: FunctionCall, env: Env, current: Item): boolean {
   if (s === NOTHING || p === NOTHING || s.kind !== "scalar" || p.kind !== "scalar") return false;
   if (typeof s.value !== "string" || typeof p.value !== "string") return false;
   const re = iRegexp(p.value, c.name);
-  return re !== undefined && re.test(s.value);
+  return re !== undefined && surely(re, s.value, env.steps);
 }
 
 // ---------------------------------------------------------------------------

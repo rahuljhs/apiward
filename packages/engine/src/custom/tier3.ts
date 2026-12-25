@@ -1,6 +1,8 @@
 import type { Category } from "../issue.ts";
 import { at, toValue, type Document, type Node, type PointerSegment } from "../model.ts";
 import type { Rule, RuleContext, RuleMeta, RuleVisitors, SeveritySetting } from "../rules.ts";
+import { Effort } from "../schema/index.ts";
+import { SELECT_STEPS } from "../schema/match.ts";
 import { givenWarnings, parseGiven, passesFilters, resolveLocated, rootsOf, selectPath, type Given } from "./select.ts";
 import type { Located } from "./types.ts";
 
@@ -196,10 +198,11 @@ export function tier3Rules(modules: readonly Tier3Module[], runner: Tier3Runner)
       if (crash !== undefined) throw new Error(crash.message);
     };
     if (given.kind === "type") {
+      const steps = new Effort(SELECT_STEPS);
       return {
         visit: {
           [given.type]: (node: Node, visit: Parameters<typeof passesFilters>[2]) => {
-            if (passesFilters(given.filters, node, visit)) add({ doc: visit.doc, pointer: visit.pointer, node, anchor: { pointer: visit.pointer, node } }, visit.type);
+            if (passesFilters(given.filters, node, visit, steps)) add({ doc: visit.doc, pointer: visit.pointer, node, anchor: { pointer: visit.pointer, node } }, visit.type);
           },
         },
         endAsync,

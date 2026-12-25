@@ -9,18 +9,11 @@ the fix probably goes.
 
 ## Open
 
-### A regular expression in a rule file can take hours
-
-- **Found by:** the fix for the `pattern` of a schema, which doesn't cover the functions of rule files.
-- **Repro:** a rule with `function: pattern` and `match: "^(a+)+$"`, and a value such as 40 times `a` and then `!`. The same for `match()` and `search()` in a path.
-- **Impact:** a rule file with such an expression keeps `check` busy for hours if an API has a value that is made for it, and `serve` until its time limit. Rule files come from people that the project trusts more than descriptions.
-- **Fix:** use `packages/engine/src/schema/match.ts` there too. It can't do flags such as `i` yet.
-
 ### Some patterns with `\1` are only checked on very short texts
 
 - **Found by:** the review of the fix for slow patterns.
 - **Repro:** `pattern: ^(['"]?)(\w+\s*)+\1$` and the example `hello world foo`.
-- **Impact:** low. The issue says that the pattern takes too long to check, although this text wouldn't. None of the 728 patterns of the public descriptions that we test with refers to a group.
+- **Impact:** low. The issue says that the pattern takes too long to check, although this text wouldn't. The same goes for the regular expressions of rule files. None of the 728 patterns of the public descriptions that we test with refers to a group.
 - **Fix:** a better estimate of the steps in `packages/engine/src/schema/match.ts`: count the ways through this text instead of any with its length.
 
 ### A very long chain of schemas takes `diff` more than twice as long when it is twice as long
@@ -34,6 +27,8 @@ the fix probably goes.
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.50.1 | `function: casing` with `type: camel` or `pascal` took hours for a name with 60 digits, and so did a regular expression such as `^(a+)+$` in a rule file | The fix for the `pattern` of a schema |
+| 0.50.1 | A rule with `function: schema` and its own `message` said that a value was wrong when the schema only took too long to check | The same |
 | 0.50.0 | A `pattern` such as `^(a+)+$` could keep `check` or the mock busy for hours, and `serve` until its time limit | The limit on the steps of a validation |
 | 0.49.1 | Schemas that refer to the next one twice took twice as long at each level, so a small file could keep `check` or the mock busy for hours, and `serve` until its time limit | Review of the fix for #125 |
 | 0.45.0 | A `pattern` that isn't a regular expression wasn't reported, made `examples-valid` crash when there was an example, and gave the mock's callers a 500 and then a wrong 422 | [#125](https://github.com/rahuljhs/apiward/issues/125) |
