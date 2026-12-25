@@ -67,8 +67,8 @@ export function formatText(result: CheckResult, options: TextOptions = {}): stri
       lines.push(`  ${s("gray", pos)}  ${s(severityStyle[i.severity], sev)}  ${i.message}${tag}  ${s("gray", i.ruleId)}`);
       if (i.why && !explained.has(`${i.ruleId} ${i.why}`)) lines.push(`    ${s("dim", i.why)}`);
       explained.add(`${i.ruleId} ${i.why}`);
-      if (i.howToFix !== undefined && !explained.has(i.ruleId)) lines.push(`    ${s("dim", `How to fix: ${i.howToFix}`)}`);
-      explained.add(i.ruleId);
+      if (i.howToFix !== undefined && !explained.has(`${i.ruleId} ${i.howToFix}`)) lines.push(`    ${s("dim", `How to fix: ${i.howToFix}`)}`);
+      explained.add(`${i.ruleId} ${i.howToFix}`); // a rule for several formats has advice for each
     }
     lines.push("");
   }
