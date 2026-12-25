@@ -27,7 +27,8 @@ export function toolsLimit(max: number, measure: NonNullable<FormatPack["tools"]
         const largest = size?.tools.slice(0, LARGEST).map((t) => `${t.operation} (${t.characters.toLocaleString("en-US")})`);
         // The size changes with each edit, and it stays the same problem
         const detail = size === undefined ? "; it is too large to measure" : `: it has ${size.characters.toLocaleString("en-US")}. The largest: ${largest?.join(", ")}`;
-        ctx.reportAt(entry, [], entry.root, `As tools for an AI agent, the API is larger than its limit of ${charactersText(max)}`, isObject(entry.root) ? entry.root.entries[0]?.key : undefined, undefined, detail);
+        // The place doesn't depend on which key is the first, as a baseline knows it
+        ctx.reportAt(entry, [], (isObject(entry.root) ? entry.root.entries[0]?.value : undefined) ?? entry.root, `As tools for an AI agent, the API is larger than its limit of ${charactersText(max)}`, undefined, undefined, detail);
       },
     }),
   };

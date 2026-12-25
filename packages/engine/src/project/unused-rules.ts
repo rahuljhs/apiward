@@ -7,8 +7,11 @@ import { TOOLS_LIMIT } from "../tools-limit.ts";
 /** Every built-in rule by ID, with what has to be in `extends` for it; undefined for those that always run. */
 export type BuiltInIds = ReadonlyMap<string, string | undefined>;
 
+/** For `extended`, if an API has a limit. */
+export const NEEDS_LIMIT = "tools.maxCharacters";
+
 export function builtInIds(packs: readonly FormatPack[], versions: readonly string[]): BuiltInIds {
-  const ids = new Map<string, string | undefined>([[TOOLS_LIMIT.id, undefined]]);
+  const ids = new Map<string, string | undefined>([[TOOLS_LIMIT.id, NEEDS_LIMIT]]);
   const add = (rules: readonly { readonly meta: { readonly id: string } }[], pack?: string) => {
     for (const { meta } of rules) if (!ids.has(meta.id)) ids.set(meta.id, pack);
   };
@@ -47,7 +50,7 @@ export function unusedRules(
       continue;
     }
     const name = JSON.stringify(id.length > 100 ? `${id.slice(0, 100)}…` : id);
-    if (pack !== undefined) found.push({ id, note: `${where}: ${name} does nothing without ${pack} in ${extendIn}` });
+    if (pack !== undefined) found.push({ id, note: `${where}: ${name} does nothing without ${pack} in ${pack === NEEDS_LIMIT ? "an API" : extendIn}` });
     else {
       const near = similarRules(id, [...builtIn.keys(), ...own]).slice(0, 3);
       found.push({ id, note: `${where}: there is no rule ${name}, so this does nothing${near.length > 0 ? `; did you mean ${near.join(" or ")}?` : ""}` });

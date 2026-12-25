@@ -57,7 +57,7 @@ Also found, but not a reason to stop: 2 warnings
 - The HTTP status is 200 whenever there is a result, also when `pass` is false. Other statuses mean that nothing was checked, so **treat everything except 200 with `"pass": true` as a no**.
 - `base` is optional. Without it only the rules count, and `diff` is null. If breaking changes are mandatory, the report says that they were not checked, and `notChecked` has `breaking-changes`. To insist on it, see [Breaking changes](#breaking-changes). Take it from git, such as `git show v1.4.0:openapi.yaml`, and not from a gateway.
 - What fails is up to you: see [Decide what is mandatory](#decide-what-is-mandatory).
-- With `api`, the settings of that API in `.apiward.yaml` apply: its own rules, accepted breaking changes, waivers and baseline.
+- With `api`, the settings of that API in `.apiward.yaml` apply: its own rules, accepted breaking changes, waivers, baseline, and [limit for AI agents](agents.md#a-limit-for-ci).
 
 ## Decide what is mandatory
 

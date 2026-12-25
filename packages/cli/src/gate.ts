@@ -73,9 +73,11 @@ export function verifyGates(config: ProjectConfig, run: ProjectRun, custom: read
   const compliance = complianceRules();
   const recommended = recommendedRules();
   const packs = new Map<string, ReadonlyMap<string, unknown>>([["recommended", recommended], ...OPTIONAL_PACKS.map((name) => [name, optionalRules(name)] as const)]);
-  const settings = new Map([[TOOLS_LIMIT.id, TOOLS_LIMIT] as const, ...compliance, ...(options.recommended ? recommended : []), ...run.optional.flatMap((name) => [...optionalRules(name)]), ...custom.map((r) => [r.meta.id, r.meta] as const)].map(([id, meta]) => [id, meta.severity]));
+  const settings = new Map([...compliance, ...(options.recommended ? recommended : []), ...run.optional.flatMap((name) => [...optionalRules(name)]), ...custom.map((r) => [r.meta.id, r.meta] as const)].map(([id, meta]) => [id, meta.severity]));
+  const limited = (api: ProjectConfig["apis"][number] | undefined) => api?.maxToolCharacters !== undefined && api.files === undefined;
   const verify = (gate: Gate, at: readonly string[], api?: ProjectRun["apis"][number]) => {
     const known = new Map(settings);
+    if (at[0] === "apis" ? limited(config.apis.find((a) => a.id === api?.id)) : config.apis.some(limited)) known.set(TOOLS_LIMIT.id, TOOLS_LIMIT.severity);
     if (gate.requireBase && !gate.mandatory.includes(BREAKING_CHANGES)) {
       errors.push({ uri: config.uri, pointer: [...at, "requireBase"].map((s) => `/${s}`).join(""), message: `${[...at, "requireBase"].join(".")}: this needs ${BREAKING_CHANGES} in mandatory` });
     }
@@ -86,6 +88,7 @@ export function verifyGates(config: ProjectConfig, run: ProjectRun, custom: read
       const found = [...known.keys()].filter((id) => covers(entry, id));
       if (found.length === 0) {
         const pack = [...packs].find(([, rules]) => [...rules.keys()].some((id) => covers(entry, id)))?.[0];
+        if (covers(entry, TOOLS_LIMIT.id)) return void say(`"${entry}" checks nothing without tools.maxCharacters in ${at[0] === "apis" ? "this API" : "an API"}`);
         return void say(
           pack !== undefined ? `"${entry}" isn't in use; add apiward:${pack} to extends` : `there is no rule "${entry}"; see apiward explain for the built-in ones, or use ${SPECIFICATION} or ${BREAKING_CHANGES}`,
         );

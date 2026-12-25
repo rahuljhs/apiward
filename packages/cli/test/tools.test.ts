@@ -84,10 +84,22 @@ describe("apiward tools", () => {
     assert.equal(run("baseline", "--config", "check.yaml").status, 0);
     writeFileSync(join(dir, "a.json"), spec(12, "Texts. "));
     assert.equal(check().status, 0);
+    const { openapi, ...others } = JSON.parse(spec(12, "Texts. "));
+    writeFileSync(join(dir, "a.json"), JSON.stringify({ ...others, openapi }));
+    assert.equal(check().status, 0);
     config("", 101);
     assert.equal(check().status, 1);
     writeFileSync(join(dir, "a.json"), files["a.json"]);
     rmSync(join(dir, ".apiward"), { recursive: true, force: true });
+    // Without a limit, nothing is measured: a rule that does nothing must not look like one that passes
+    const without = (more: string) => {
+      writeFileSync(join(dir, "none.yaml"), `extends: []\napis: { a: { entry: a.json }, g: { files: [g.graphql], tools: { maxCharacters: 1 } } }\n${more}`);
+      return run("check", "--config", "none.yaml", "--strict-config");
+    };
+    assert.match(without("gate: { mandatory: [apiward/tools-limit] }\n").err, /"apiward\/tools-limit" checks nothing without tools\.maxCharacters in an API/);
+    writeFileSync(join(dir, "none.yaml"), "extends: []\napis: { a: { entry: a.json } }\nrules: { apiward/tools-limit: warn }\n");
+    const strict = run("check", "--config", "none.yaml", "--strict-config");
+    assert.deepEqual([strict.status, /"apiward\/tools-limit" does nothing without tools\.maxCharacters in an API/.test(strict.err)], [3, true]);
     assert.match(run("explain", "apiward/tools-limit").out, /How to fix: Shorten/);
   });
   it("shows which operations changed since an earlier result", () => {
