@@ -156,6 +156,9 @@ describe("GraphQL file-set APIs", () => {
       writeFileSync(join(g, "vendor/shop/vendor/e.graphql"), "type Query { a: Int }\n");
       assert.deepEqual(await found("vendor/shop/**/*.graphql"), ["vendor/shop/a.graphql"]);
       for (const pattern of ["!(node_modules)/*.graphql", "[!_]*/**/*.graphql", "?*/*.graphql", "**/{c,dist}.graphql"]) assert.deepEqual(await found(pattern), ["src/c.graphql"], pattern);
+      // The project itself can be in such a folder
+      const inside = async (pattern: string) => (await expandGlobs(`${root}dist/`, [pattern])).map((uri) => uri.slice(root.length));
+      assert.deepEqual([await inside("*.graphql"), await inside("../src/**/*.graphql"), await inside("../**/*.graphql")], [["dist/d.graphql"], ["src/c.graphql"], ["src/c.graphql"]]);
       // One pattern doesn't open a folder for the others
       assert.deepEqual(await found("dist/*.graphql", "**/*.graphql"), ["dist/d.graphql", "src/c.graphql"]);
       assert.deepEqual(await found(`${g.split(sep).join("/")}/vendor/shop/a.graphql`), ["vendor/shop/a.graphql"]);

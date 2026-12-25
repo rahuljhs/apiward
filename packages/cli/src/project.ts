@@ -232,7 +232,9 @@ export async function expandGlobs(rootUri: string, patterns: readonly string[]):
   const files = await Promise.all(
     patterns.map((pattern) => {
       const skips = skipsFor(cwd, pattern);
-      return globAsync(pattern, { cwd, exclude: (p) => skips(resolve(cwd, p)) });
+      const named = new Set(startOf(pattern).split("/"));
+      // It is also asked for names without their folder. Those only save time, and the paths decide
+      return globAsync(pattern, { cwd, exclude: (p) => (p.includes(sep) ? skips(resolve(cwd, p)) : IGNORED_DIRS.has(p) && !named.has(p)) }).then((found) => found.filter((f) => !skips(resolve(cwd, f))));
     }),
   );
   return [...new Set(files.flat().map((f) => resolve(cwd, f)))].sort().map((f) => pathToFileURL(f).href);

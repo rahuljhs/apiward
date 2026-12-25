@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -64,6 +64,25 @@ describe("apiward diff", () => {
       const r = spawnSync(process.execPath, [main, "diff", "--base", "HEAD", "--format", "json"], { cwd: root, encoding: "utf8" });
       assert.equal(r.status, 0, r.stdout + r.stderr);
       assert.doesNotMatch(r.stdout, /Copy/);
+      // Every way to write the pattern finds the old version
+      const diff = () => spawnSync(process.execPath, [main, "diff", "--base", "HEAD"], { cwd: root, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+      writeFileSync(join(root, "vendor/shop/a.graphql"), "type Query { b: Int }\n");
+      for (const pattern of ["./vendor/shop/*.graphql", `${root.split(sep).join("/")}/vendor/shop/*.graphql`]) {
+        writeFileSync(join(root, ".apiward.yaml"), `apis:\n  shop: { files: ['${pattern}'] }\n`);
+        const { status, stdout, stderr } = diff();
+        assert.equal(status, 2, pattern + stdout + stderr);
+        assert.match(stdout, /Query\.a/, pattern);
+      }
+      // What git ignores was never there, which doesn't make the API new
+      mkdirSync(join(root, "build"));
+      writeFileSync(join(root, "build/s.graphql"), "type Query { a: Int }\n");
+      writeFileSync(join(root, ".gitignore"), "build/\n");
+      writeFileSync(join(root, ".apiward.yaml"), "apis:\n  shop: { files: ['build/*.graphql'] }\n");
+      git("add", "-A");
+      git("commit", "-qm", "ignored");
+      const ignored = diff();
+      assert.equal(ignored.status, 3, ignored.stdout + ignored.stderr);
+      assert.match(ignored.stdout + ignored.stderr, /not in git at HEAD/);
     } finally {
       rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     }

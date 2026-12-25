@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
-import { matchesGlob, relative, sep } from "node:path";
+import { matchesGlob, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
@@ -74,7 +74,8 @@ export class GitRevisionHost implements Host {
     const all = execFileSync("git", ["ls-tree", "-r", "-z", "--name-only", this.rev], { cwd: this.repoRoot, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })
       .split("\0")
       .filter(Boolean);
-    const wanted = patterns.map((pattern) => ({ pattern, skips: every ? () => false : skipsFor(root, pattern) }));
+    // `./schema/*.graphql` and absolute patterns, as paths from the root
+    const wanted = patterns.map((pattern) => ({ pattern: relative(root, resolve(root, pattern)).split(sep).join("/"), skips: every ? () => false : skipsFor(root, pattern) }));
     const out: string[] = [];
     for (const f of all) {
       const abs = `${this.repoRoot}${sep}${f.split("/").join(sep)}`;
@@ -152,6 +153,11 @@ export async function diffProject(
     }
 
     const previous = await findPrevious(config, baseApis, api, base);
+    if (previous === undefined && headFiles !== undefined && baseApis.some((b) => b.id === api.id && b.files !== undefined)) {
+      // Not new: "no breaking changes" would be wrong
+      out.push({ api: api.id, note: `its files are not in git at ${base.rev}, so there is nothing to compare with; git may ignore their folder`, failed: true });
+      continue;
+    }
     if (previous === undefined) {
       out.push({ api: api.id, note: `new API (not in ${base.rev})` });
       continue;

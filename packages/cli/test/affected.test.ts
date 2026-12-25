@@ -122,6 +122,14 @@ describe("check --base", () => {
     assert.deepEqual(checked(), []);
     rmSync(join(dir, "rules/r/b.yaml"));
     assert.deepEqual(checked(), all);
+    // Rules can be in any folder
+    write("rules/apiward-pack.yaml", "name: rules\nversion: 1.0.0\nrules: ['r/**/*.yaml']\n");
+    write("rules/r/dist/c.yaml", "acme/title: off\n");
+    git("add", "-A");
+    git("commit", "-qm", "rules in dist");
+    assert.deepEqual(checked(), []);
+    rmSync(join(dir, "rules/r/dist"), { recursive: true });
+    assert.deepEqual(checked(), all);
     write(".apiward.yml", CONFIG);
     git("add", "-A");
     git("commit", "-qm", "two configs");
