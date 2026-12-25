@@ -100,6 +100,8 @@ A rule with many that are gone may have been corrected, or may have stopped work
 
 Some mistakes in `.apiward.yaml` don't stop a check: a misspelled rule, a rule whose pack isn't extended, or a waiver or baseline that can't be used. `check` warns about them on stderr. The JSON report has them in `configWarnings`, and SARIF in `toolConfigurationNotifications`. JUnit reports leave them out.
 
+A waiver [in an API description](configuration.md#waivers) that can't be used, for example because of a misspelled field, counts as such a mistake too, also when you check a file without a config. In the text report it is below the issues.
+
 ```bash
 npx apiward check --strict-config   # exit code 3 if there are any, with a complete report
 ```
