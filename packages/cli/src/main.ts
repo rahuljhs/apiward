@@ -576,10 +576,10 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
 async function readReport(file: string, opts: CheckFlags, format: string): Promise<EarlierReport> {
   if (opts.fix || opts.watch) throw new UsageError("--compare only shows what changed; it can't be combined with --fix or --watch");
   if (format !== "text" && format !== "json") throw new UsageError(`--compare has no ${format} format; use text or json`);
-  const text = await readFile(resolve(process.cwd(), file), "utf8").catch(() => {
+  const bytes = await readFile(resolve(process.cwd(), file)).catch(() => {
     throw new UsageError(`${file} can't be read; write it with "apiward check --format json --output ${file}" first`);
   });
-  const report = parseReport(text);
+  const report = parseReport(bytes);
   if (report === undefined) throw new UsageError(`${file} isn't a report of "apiward check --format json"`);
   return report;
 }

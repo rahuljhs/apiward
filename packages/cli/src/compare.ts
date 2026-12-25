@@ -1,5 +1,5 @@
 /** `apiward check --compare`: what a new version of Apiward, or another rule, changed about the findings. */
-import { SEVERITY_ORDER, type CheckResult, type Issue, type Severity } from "@apiward/engine";
+import { SEVERITY_ORDER, type Issue, type Severity } from "@apiward/engine";
 
 /** What is needed of an earlier `check --format json`. */
 export interface EarlierReport {
@@ -30,11 +30,12 @@ function isIssue(v: unknown): v is Issue {
   return typeof location["uri"] === "string" && isRecord(location["range"]) && isPlace(location["range"]["start"]);
 }
 
-/** Undefined if the text isn't such a report. */
-export function parseReport(text: string): EarlierReport | undefined {
+/** Undefined if the file isn't such a report. */
+export function parseReport(file: Uint8Array): EarlierReport | undefined {
   let raw: unknown;
   try {
-    raw = JSON.parse(text.replace(/^\uFEFF/, "")); // PowerShell's `>` writes one
+    // `>` in Windows PowerShell writes UTF-16. A decoder leaves out the mark at the start
+    raw = JSON.parse(new TextDecoder(file[0] === 0xff && file[1] === 0xfe ? "utf-16le" : "utf-8").decode(file));
   } catch {
     return undefined;
   }
@@ -45,7 +46,7 @@ export function parseReport(text: string): EarlierReport | undefined {
 }
 
 /** Issues are matched by fingerprint. Several can have the same one. */
-export function compareReports(before: EarlierReport, after: Pick<CheckResult, "apis" | "issues">): Comparison {
+export function compareReports(before: EarlierReport, after: EarlierReport): Comparison {
   const notCompared: { api: string; reason: string }[] = [];
   const both = new Set<string>();
   const [then, now] = [before, after].map((r) => new Map(r.apis.map((a) => [a.api, a.toolErrors.length > 0])));
@@ -114,11 +115,22 @@ export function comparisonText(c: Comparison, options: { readonly name: string; 
     lines.push(`${r.rule.padEnd(names)}  ${String(r.before).padStart(before)} → ${String(r.after).padEnd(after)}  ${changes.join(", ")}`);
   }
   if (options.all) {
+    // The earlier report can be from another system: Windows can't convert `file:///home/ci/a.yaml`
+    const pathOf = (uri: string) => {
+      try {
+        return options.relativize(uri);
+      } catch {
+        return uri;
+      }
+    };
     const line = (i: Issue, severity: string) => {
       const { line, column } = i.location.range.start;
-      return `  ${options.relativize(i.location.uri)}:${line}:${column}  ${severity}  ${i.message}  ${i.ruleId}`;
+      return `  ${pathOf(i.location.uri)}:${line}:${column}  ${severity}  ${i.message}  ${i.ruleId}`;
     };
-    const part = (title: string, list: readonly string[]) => void (list.length > 0 && lines.push("", title, ...list));
+    const part = (title: string, list: readonly string[]) => {
+      if (list.length > 0) lines.push("", title);
+      for (const l of list) lines.push(l); // too many to be arguments of one call
+    };
     part("Gone (with their places in the earlier run):", c.gone.map((i) => line(i, i.severity)));
     part("New:", c.new.map((i) => line(i, i.severity)));
     part("With another severity:", c.severityChanged.map((s) => line(s.issue, `${s.before} → ${s.issue.severity}`)));

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { compareReports, comparisonText, parseReport } from "../src/compare.ts";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "apiward-compare-"));
@@ -65,6 +66,22 @@ describe("apiward check --compare", () => {
     run("--format", "json", "--output", "broken.json");
     config(rules, "b: { entry: b.json }");
     assert.match(run("--compare", "broken.json").out, /⚠ b isn't compared: it couldn't be checked in the earlier run\n\nNo API is in both, so there is nothing to compare with broken\.json\n$/);
+  });
+  it("reads what > in Windows PowerShell writes", () => {
+    const text = readFileSync(join(dir, "before.json"), "utf8");
+    for (const file of [Buffer.from(`\uFEFF${text}`, "utf16le"), Buffer.from(`\uFEFF${text}`)]) assert.equal(parseReport(file)?.issues.length, 6);
+  });
+  it("lists very many, also with paths of another system", () => {
+    const report = parseReport(readFileSync(join(dir, "before.json")));
+    const [issue] = report?.issues ?? [];
+    assert.ok(report !== undefined && issue !== undefined);
+    const many = { ...report, issues: Array.from({ length: 200_000 }, (_, i) => ({ ...issue, fingerprint: `f${i}` })) };
+    const relativize = () => {
+      throw new TypeError("File URL path must be absolute");
+    };
+    const text = comparisonText(compareReports(many, { ...report, issues: [] }), { name: "x", all: true, relativize });
+    assert.equal(text.split("needs summary").length, 200_001);
+    assert.match(text, /\n {2}file:\/\/\/.*a\.json:\d+:\d+ {2}warn/);
   });
   it("refuses what it can't use", () => {
     write("other.json", '{ "version": 1, "apis": [], "issues": [{ "ruleId": "a" }] }');
