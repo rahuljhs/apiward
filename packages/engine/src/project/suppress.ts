@@ -1,4 +1,5 @@
 import { resolveUri } from "../host.ts";
+import { closest } from "../fix.ts";
 import type { Issue, Suppression } from "../issue.ts";
 import { encodePointer, isArray, isObject, toValue, type Document, type Node, type PointerSegment } from "../model.ts";
 import { parseJson } from "../syntax/json.ts";
@@ -118,7 +119,6 @@ export interface WaiverProblem {
   readonly message: string;
 }
 
-/** Parse a waivers file (configuration.md: a list of {rule, api, pointer, reason, owner, expires}). */
 /** An acknowledged breaking change (FR-BC-4): a waivers-file entry with `change` instead of `rule`. */
 export interface ChangeWaiver {
   /** Change kind (e.g. "operation-removed"), or "*". */
@@ -132,6 +132,31 @@ export interface ChangeWaiver {
   readonly source: string;
 }
 
+const WAIVER_FIELDS = ["rule", "api", "pointer", "file", "reason", "owner", "expires"];
+const CHANGE_FIELDS = ["change", "api", "subject", "reason", "owner", "expires"];
+const INLINE_FIELDS = ["rule", "reason", "owner", "expires"];
+
+/** What is wrong with the fields of an entry. One that does nothing would accept more than its author meant, or for longer. */
+function fieldProblem(entry: Readonly<Record<string, unknown>>, known: readonly string[]): string | undefined {
+  for (const key of Object.keys(entry)) {
+    if (known.includes(key)) continue;
+    if (known === INLINE_FIELDS && WAIVER_FIELDS.includes(key)) return `"${key}" is only for the waivers file: a waiver in a description is for the place that it is in`;
+    const near = closest(key, known);
+    return `unknown field "${key}"; ${near.length > 0 ? `did you mean ${near.map((n) => `"${n}"`).join(" or ")}?` : `it takes ${known.join(", ")}`}`;
+  }
+  for (const key of ["api", "owner"]) if (entry[key] !== undefined && typeof entry[key] !== "string") return `${key} must be text; put it in quotes`;
+  return undefined;
+}
+
+/** Whether a text is a day that exists, as YYYY-MM-DD. */
+function isDate(text: string): boolean {
+  const [, y, m, d] = (/^(\d{4})-(\d{2})-(\d{2})$/.exec(text) ?? []).map(Number);
+  if (y === undefined || m === undefined || d === undefined) return false;
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  return d >= 1 && d <= ([31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1] ?? 0);
+}
+
+/** Parse a waivers file: a list of waivers and of accepted breaking changes (docs/configuration.md). */
 export function parseWaivers(text: string, uri: string): { waivers: Waiver[]; changes: ChangeWaiver[]; problems: WaiverProblem[] } {
   const parsed = /\.json$/i.test(uri) ? parseJson(text, uri) : parseYaml(text, uri);
   if (parsed.doc === undefined || parsed.diagnostics.length > 0) {
@@ -157,9 +182,11 @@ export function parseWaivers(text: string, uri: string): { waivers: Waiver[]; ch
     if (typeof e["change"] !== "string") return void problems.push({ source: where, message: "change must be a change kind, e.g. operation-removed" });
     if (typeof e["subject"] !== "string") return void problems.push({ source: where, message: "an acknowledged change needs the subject printed by apiward diff" });
     if (typeof e["reason"] !== "string" || e["reason"].trim() === "") return void problems.push({ source: where, message: "an acknowledged change needs a reason" });
+    const wrong = fieldProblem(e, CHANGE_FIELDS);
+    if (wrong !== undefined) return void problems.push({ source: where, message: wrong });
     const expires = e["expires"];
-    if (expires !== undefined && !(typeof expires === "string" && /^\d{4}-\d{2}-\d{2}$/.test(expires))) {
-      return void problems.push({ source: where, message: "expires must be a date like 2027-03-31" });
+    if (expires !== undefined && !(typeof expires === "string" && isDate(expires))) {
+      return void problems.push({ source: where, message: "expires must be a date that exists, like 2027-03-31" });
     }
     changes.push({
       kind: e["change"],
@@ -222,9 +249,11 @@ function waiversFrom(list: Node, source: string, pointer: string | undefined, ap
     if (typeof w !== "object" || w === null || typeof w["rule"] !== "string") return problems.push({ source: where, message: "a waiver needs a rule" });
     if (typeof p !== "string") return problems.push({ source: where, message: "a waiver needs a pointer" });
     if (typeof w["reason"] !== "string" || w["reason"].trim() === "") return problems.push({ source: where, message: "a waiver needs a reason" });
+    const wrong = fieldProblem(w, pointer === undefined ? WAIVER_FIELDS : INLINE_FIELDS);
+    if (wrong !== undefined) return problems.push({ source: where, message: wrong });
     const expires = w["expires"];
-    if (expires !== undefined && !(typeof expires === "string" && /^\d{4}-\d{2}-\d{2}$/.test(expires))) {
-      return problems.push({ source: where, message: "expires must be a date like 2027-03-31" });
+    if (expires !== undefined && !(typeof expires === "string" && isDate(expires))) {
+      return problems.push({ source: where, message: "expires must be a date that exists, like 2027-03-31" });
     }
     if (w["file"] !== undefined && typeof w["file"] !== "string") return problems.push({ source: where, message: "file must be a path, such as kong/plugins.yaml" });
     waivers.push({
