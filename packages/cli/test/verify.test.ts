@@ -242,6 +242,29 @@ describe("apiward verify: recorded traffic", () => {
     of({ produces: ["application/json"] });
     assert.deepEqual(rules(found(pdf, "--spec", "two.json").issues), ["media-type-documented"]);
   });
+  it("doesn't pass an API with mandatory rules that no request reached", () => {
+    put("two.yaml", "extends: []\napis: { a: { entry: api.json }, b: { entry: map.json } }\ngate: { mandatory: [traffic/*] }\n");
+    put("t.jsonl", lines({ url: "/m", answer: {} }));
+    const r = run("t.jsonl", "--config", "two.yaml");
+    assert.deepEqual([r.status, /a: no request was for it, so its mandatory rules/.test(r.out + r.err)], [3, true]);
+  });
+  it("reads JSON, ranges of media types and headers as programs do", () => {
+    const range = (first: string, second: string) => ({ [first]: { schema: { type: first.startsWith("*") ? "string" : "object" } }, [second]: { schema: { type: second.startsWith("*") ? "string" : "object" } } });
+    const order = { type: "object", properties: { id: { type: "integer", readOnly: true }, count: { type: "integer" } } };
+    put("json.json", { ...API, servers: [], paths: {
+      "/r": { get: { responses: { 200: { description: "", headers: { "X-Page": { content: json({ type: "object" }) } }, content: range("*/*", "application/*") } } } },
+      "/o": { put: { requestBody: { content: json({ type: "array", items: order }) }, responses: { 200: { description: "" } } } },
+    } });
+    const page = { "content-type": "application/json", "X-Page": '{"next":"/orders?q=%22a%22"}' };
+    const twice = JSON.stringify({ request: { method: "GET", url: "/r" }, response: { status: 200, headers: page, body: '{"id":1,"id":1}' } });
+    assert.deepEqual(found(twice, "--spec", "json.json").issues, []);
+    const sent = Array.from({ length: 30 }, (_, i) => (i === 29 ? { id: i, count: "x" } : { id: i }));
+    assert.match(found(lines({ method: "PUT", url: "/o", body: sent }), "--spec", "json.json").issues[0]!.message, /accepts a wrong request: The body at \/\*\/count: must be integer/);
+  });
+  it("shows no codes that a terminal would follow", () => {
+    put("t.jsonl", lines({ ...LIST, answerHeaders: { "content-type": "text/x\u001b[2J" } }, { method: "GET", url: "/v1/orders", answerHeaders: { "x-\u001b[2J": "1" } }));
+    assert.doesNotMatch(run("t.jsonl", "--spec", "api.json").out, /\u001b\[2J/);
+  });
   it("has SARIF and JUnit reports", () => {
     put("t.jsonl", lines({ ...LIST, answer: [{ id: "1" }] }));
     const sarif = run("t.jsonl", "--spec", "api.json", "--format", "sarif");
@@ -367,6 +390,27 @@ describe("apiward verify --proxy", { skip: process.platform === "win32" ? "a sig
     const { status, out, err } = await proxy.stop();
     api.close();
     assert.deepEqual([status, /DELETE \/orders\/\{id\} answered 299/.test(out), /isn't valid HTTP/.test(err), /1 request got no complete answer/.test(err)], [1, true, true, true]);
+  });
+  it("hands on an answer that comes before the whole request was read", async () => {
+    const api = createTcp((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", () => socket.end("HTTP/1.1 413 Too Large\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno"));
+    });
+    api.listen(0, "127.0.0.1");
+    await once(api, "listening");
+    const proxy = await proxied(`http://127.0.0.1:${(api.address() as AddressInfo).port}`);
+    const plain = connect(Number(new URL(proxy.address).port), "127.0.0.1");
+    let got = "";
+    plain.on("error", () => {}).on("data", (d) => (got += d));
+    plain.write("POST /v1/orders HTTP/1.1\r\nHost: localhost\r\nContent-Length: 50000000\r\n\r\n");
+    const more = setInterval(() => plain.writable && plain.write("x".repeat(100_000)), 5);
+    while (!/no$/.test(got)) await new Promise((r) => setTimeout(r, 10));
+    clearInterval(more);
+    plain.destroy();
+    const { err } = await proxy.stop();
+    api.close();
+    assert.match(got, /^HTTP\/1\.1 413 /);
+    assert.doesNotMatch(err, /can't be reached/);
   });
   it("says when the API can't be reached, or nothing was compared", async () => {
     const gone = createServer();

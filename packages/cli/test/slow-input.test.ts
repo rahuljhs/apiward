@@ -823,4 +823,14 @@ describe("text made to be slow", () => {
     assert.ok(quick("issues", () => api.check.issues({ api: "a", format: "openapi", context: "dev" })).length < 7000);
     assert.ok(api.check.summary().notListed > 3000);
   });
+
+  it("recorded traffic: a request with a very long name that looks like a message", async () => {
+    const operation = { requestBody: { content: { "application/json": { schema: { type: "object", additionalProperties: { type: "integer" } } } } }, responses: { 200: { description: "" } } };
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/p": { post: operation } } }) });
+    const api = (await loadTrafficApi({ id: "a", entry: "mem:///a.json" }, host)) as TrafficApi;
+    const body = JSON.stringify({ [': property "'.repeat(50_000)]: "x" });
+    const { exchanges } = readRecording(new TextEncoder().encode(JSON.stringify({ request: { method: "POST", url: "/p", headers: { "content-type": "application/json" }, body }, response: { status: 200 } })), "t");
+    assert.equal(quick("compare", () => sortTraffic(exchanges, [api], undefined)), 0);
+    assert.equal(api.check.issues({ api: "a", format: "openapi", context: "dev" })[0]?.message.slice(0, 80), "POST /p accepts a wrong request: The body at /*: must be integer (got string); i");
+  });
 });

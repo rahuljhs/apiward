@@ -114,6 +114,9 @@ interface Collected {
   count: number;
 }
 
+/** Names and media types from a recording can have codes that a terminal follows. */
+const shown = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
 /** At one place. A schema with free names can give a problem for each of them. */
 const MOST_ALIKE = 2000;
 
@@ -147,7 +150,7 @@ export class TrafficCheck {
     const answers = this.covered.get(result.operation.label) ?? new Set();
     this.covered.set(result.operation.label, answers);
     if (result.answer !== undefined) answers.add(result.answer);
-    for (const what of result.unchecked) this.unchecked.set(what, (this.unchecked.get(what) ?? 0) + 1);
+    for (const what of result.unchecked.map(shown)) this.unchecked.set(what, (this.unchecked.get(what) ?? 0) + 1);
     for (const d of result.deviations) this.collect(d, exchange);
     return true;
   }
@@ -160,12 +163,13 @@ export class TrafficCheck {
     // The rest can be about a person. The first part is the name of a collection
     this.words ??= new Set(this.traffic.operations.flatMap((o) => o.label.split(/[ /]/)));
     const { words } = this;
-    const shown = ("path" in known ? known.path : undefined) ?? path.split("/").map((s, i) => (s === "" || words.has(s) || (i === 1 && /^[a-z][a-z_-]{0,29}$/i.test(s)) ? s : "{…}")).join("/");
-    this.collect({ rule: "operation-documented", place: this.traffic.paths, message: `The API has ${exchange.method} ${shown}, and the contract doesn't`, detail: `; it answered ${exchange.status}` }, exchange);
+    const place = ("path" in known ? known.path : undefined) ?? path.split("/").map((s, i) => (s === "" || words.has(s) || (i === 1 && /^[a-z][a-z_-]{0,29}$/i.test(s)) ? s : "{…}")).join("/");
+    this.collect({ rule: "operation-documented", place: this.traffic.paths, message: `The API has ${exchange.method} ${place}, and the contract doesn't`, detail: `; it answered ${exchange.status}` }, exchange);
     return true;
   }
 
-  private collect(d: Deviation, exchange: Exchange): void {
+  private collect(as: Deviation, exchange: Exchange): void {
+    const d: Deviation = { ...as, message: shown(as.message), ...(as.detail !== undefined ? { detail: shown(as.detail) } : {}) };
     const group = JSON.stringify([d.rule, d.place.uri, d.place.pointer]);
     const key = JSON.stringify([group, d.message]);
     const same = this.found.get(key);
