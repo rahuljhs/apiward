@@ -45,7 +45,7 @@ import { commandIn, COMMANDS, helpFor, helpForAll } from "./help.ts";
 import { writeFixed } from "./fix.ts";
 import { canMove, formatUpgrade } from "./upgrade.ts";
 import { Inputs, nextChange } from "./watch.ts";
-import { ConfigProblem, discover, displayPath, expandGlobs, findConfig, readConfig, readOptional, starterConfig } from "./project.ts";
+import { ConfigProblem, discover, displayPath, expandGlobs, findConfig, readConfig, readOptional, starterConfig, startOf } from "./project.ts";
 
 class UsageError extends Error {}
 
@@ -421,7 +421,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
   }
   for (const uri of [config.uri, config.waivers, `${config.root}${LOCK_FILE}`, ...config.apis.map((a) => a.baseline)]) inputs?.addFile(uri);
   for (const ref of viewsOf(config).flatMap((v) => v.extends)) if (/^\.\.?\//.test(ref)) inputs?.addFile(resolveUri(config.uri, /\.(?:ya?ml|json)$/i.test(ref) ? ref : `${ref.replace(/\/$/, "")}/${PACK_FILE}`));
-  for (const pattern of config.apis.flatMap((a) => a.files ?? [])) inputs?.addFolder(resolve(fileURLToPath(config.root), /^(?:[^*?[{]*\/)?/.exec(pattern)?.[0] ?? ""));
+  for (const pattern of config.apis.flatMap((a) => a.files ?? [])) inputs?.addFolder(resolve(fileURLToPath(config.root), startOf(pattern)));
   let views = await prepare(config, opts.api ?? [], { recommended: opts.recommended === true, ...(project !== undefined ? { all: project } : {}) });
   let before = notesOf(views);
   const limits = new Set(views.flatMap((v) => v.run.limits ?? []));

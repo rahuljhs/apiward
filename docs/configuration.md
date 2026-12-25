@@ -52,7 +52,7 @@ Each API has:
 | Field | |
 |---|---|
 | `entry` | The main file of an OpenAPI description. Files it refers to are included |
-| `files` | For GraphQL: the schema files. Use `entry` or `files`, not both |
+| `files` | For GraphQL: the schema files. Use `entry` or `files`, not both. Patterns such as `**/*.graphql` skip folders such as `node_modules`, `vendor`, `dist` and `build`, unless they start there: `vendor/shop/**/*.graphql`. `apiward diff --base` needs the files in git |
 | `kong` | [decK files](kong.md#plugins-in-a-file-of-their-own) with this API's plugins, such as `[kong/plugins.yaml]`. `apiward:kong` reads them with the description |
 | `format` | `openapi` or `graphql`. Usually detected |
 | `rules` | Severities for this API only |

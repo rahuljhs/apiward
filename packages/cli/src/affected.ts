@@ -26,7 +26,7 @@ export async function affectedApis(views: readonly View[], config: ProjectConfig
   const pinned = new Set(all.flatMap((p) => (p.source === "npm" ? uris(p.hashed) : [])));
   const rules = new Set([...all.flatMap((p) => uris(p.hashed)), ...views.flatMap((v) => [...v.run.packFiles, ...v.run.modules.map((m) => m.module)])]);
   // A rule file that is gone can have turned a rule off
-  const removed = all.some((p) => p.source === "local" && p.manifest.ruleFiles.length > 0 && base.listFiles(`${pathToFileURL(p.dir).href}/`, p.manifest.ruleFiles).some((uri) => !rules.has(uri)));
+  const removed = all.some((p) => p.source === "local" && p.manifest.ruleFiles.length > 0 && base.listFiles(`${pathToFileURL(p.dir).href}/`, p.manifest.ruleFiles, true).some((uri) => !rules.has(uri)));
   if (removed || !(await allSame([...configsBefore(config), config.waivers, `${config.root}${LOCK_FILE}`, ...[...rules].filter((uri) => !pinned.has(uri))]))) return everything;
 
   const affected = new Set<string>();
