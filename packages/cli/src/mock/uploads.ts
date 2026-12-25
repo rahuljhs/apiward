@@ -106,14 +106,14 @@ export async function uploads(command: UploadsCommand): Promise<number> {
       try {
         text = new TextDecoder("utf-8", { fatal: true }).decode(body); // without a byte order mark
       } catch {
-        return problem(422, "The description can't be used", "it is not valid UTF-8");
+        return problem(422, "DESCRIPTION_UNREADABLE", "The description can't be used", "it is not valid UTF-8");
       }
-      if (text.trim() === "") return problem(400, "Nothing was sent", "send the OpenAPI description as the body of the request");
+      if (text.trim() === "") return problem(400, "NOTHING_SENT", "Nothing was sent", "send the OpenAPI description as the body of the request");
       const known = store.get(name) !== undefined;
       // Others can be on their way at the same moment
-      if (!known && store.size + arriving >= MOST_MOCKS) return problem(507, "There is no room", `this service has ${MOST_MOCKS} mocks, which is the most it can have; delete one first`);
+      if (!known && store.size + arriving >= MOST_MOCKS) return problem(507, "NO_ROOM", "There is no room", `this service has ${MOST_MOCKS} mocks, which is the most it can have; delete one first`);
       const running = processes.start(name, text);
-      if (running === undefined) return problem(503, "Not possible at the moment", "all mocks are busy; try again soon", { "retry-after": "2" });
+      if (running === undefined) return problem(503, "BUSY", "Not possible at the moment", "all mocks are busy; try again soon", { "retry-after": "2" });
       if (!known) arriving++;
       try {
         const stored = await store.put(name, text, await running.loaded);
@@ -121,7 +121,7 @@ export async function uploads(command: UploadsCommand): Promise<number> {
         return json(known ? 200 : 201, describe(stored, head));
       } catch (err) {
         running.kill();
-        if (err instanceof NotUsable) return problem(422, "The description can't be used", err.message);
+        if (err instanceof NotUsable) return problem(422, "DESCRIPTION_UNREADABLE", "The description can't be used", err.message);
         throw err;
       } finally {
         if (!known) arriving--;
@@ -130,16 +130,16 @@ export async function uploads(command: UploadsCommand): Promise<number> {
 
   const manage = async (req: IncomingMessage, head: MockHead): Promise<MockAnswer> => {
     if (token !== undefined && !same(/^Bearer +(\S+) *$/i.exec(head.headers["authorization"] ?? "")?.[1], token)) {
-      return problem(401, "A token is needed", 'send "Authorization: Bearer <token>" with the token of this service', { "www-authenticate": "Bearer", connection: "close" });
+      return problem(401, "TOKEN_REQUIRED", "A token is needed", 'send "Authorization: Bearer <token>" with the token of this service', { "www-authenticate": "Bearer", connection: "close" });
     }
     const { method, path } = head;
     if (path === "/mocks" || path === "/mocks/") return takes("/mocks", method) ? json(200, store.list().map((s) => describe(s, head))) : wrongMethod(path, "/mocks");
     const name = path.slice("/mocks/".length);
-    if (!isName(name)) return problem(400, "This can't be a name", "names have small letters, digits and dashes, and at most 63 of them");
+    if (!isName(name)) return problem(400, "INVALID_NAME", "This can't be a name", "names have small letters, digits and dashes, and at most 63 of them");
     if (!takes("/mocks/{name}", method)) return wrongMethod(path, "/mocks/{name}");
     if (method === "PUT") return holding(req, uploadRoom, (body) => upload(name, body, head));
     const stored = store.get(name);
-    if (stored === undefined) return problem(404, "Not found", `there is no mock ${name}`);
+    if (stored === undefined) return problem(404, "NOT_FOUND", "Not found", `there is no mock ${name}`);
     if (method !== "DELETE") return json(200, describe(stored, head));
     await change(name, () => remove(name));
     return { status: 204, headers: {}, body: "" };
@@ -148,8 +148,8 @@ export async function uploads(command: UploadsCommand): Promise<number> {
   const use = async (req: IncomingMessage, head: MockHead, res: ServerResponse): Promise<MockAnswer> => {
     const [, name = "", rest = ""] = /^\/m\/([^/]*)(.*)$/s.exec(head.path) ?? [];
     const { "x-mock-token": given, ...headers } = head.headers;
-    if (mockToken !== undefined && !same(given, mockToken)) return problem(401, "A token is needed", 'send "X-Mock-Token: <token>" with the token for the mocks of this service', { connection: "close" });
-    const missing = () => problem(404, "Not found", isName(name) ? `there is no mock ${name}` : "there is no such mock");
+    if (mockToken !== undefined && !same(given, mockToken)) return problem(401, "TOKEN_REQUIRED", "A token is needed", 'send "X-Mock-Token: <token>" with the token for the mocks of this service', { connection: "close" });
+    const missing = () => problem(404, "NOT_FOUND", "Not found", isName(name) ? `there is no mock ${name}` : "there is no such mock");
     if (store.get(name) === undefined) return missing();
     return holding(req, requestRoom, async (body) => {
       const text = () => store.text(name);
@@ -179,14 +179,14 @@ export async function uploads(command: UploadsCommand): Promise<number> {
   const show = async (documentation: DocsPage, head: MockHead): Promise<MockAnswer> => {
     const known = onlyGet(head) ?? documentation.file(head.path);
     if (known !== undefined) return known;
-    if (mockToken !== undefined && !same(head.headers["x-mock-token"], mockToken)) return problem(401, "A token is needed", 'send "X-Mock-Token: <token>" with the token for the mocks of this service');
+    if (mockToken !== undefined && !same(head.headers["x-mock-token"], mockToken)) return problem(401, "TOKEN_REQUIRED", "A token is needed", 'send "X-Mock-Token: <token>" with the token for the mocks of this service');
     if (head.path === "/docs/apis.json") {
       const mocks = store.list().map(({ name, bases }) => ({ name, src: `api/${name}`, mock: `../m/${name}${bases[0] ?? ""}` }));
       // No mock can have this name. With it, a page can upload too
       return documentation.list([...mocks, { name: "This service", src: "../openapi.json", server: ".." }]);
     }
     const name = /^\/docs\/api\/([^/]+)$/.exec(head.path)?.[1] ?? "";
-    return store.get(name) === undefined ? problem(404, "Not found", "there is no such mock") : documentation.description(await store.text(name));
+    return store.get(name) === undefined ? problem(404, "NOT_FOUND", "Not found", "there is no such mock") : documentation.description(await store.text(name));
   };
 
   const server = createAnswerServer({ localOnly: local && token === undefined, maxBody: command.maxBody, log: say, error: internal, pages: (path) => path.startsWith("/m/") }, async (req, head, res) => {
@@ -196,7 +196,7 @@ export async function uploads(command: UploadsCommand): Promise<number> {
     if (page !== undefined && DocsPage.has(path)) return show(page, head);
     if (path.startsWith("/m/")) return use(req, head, res);
     if (path === "/mocks" || path.startsWith("/mocks/")) return manage(req, head);
-    return problem(404, "Not found", "PUT /mocks/<name> takes an OpenAPI description, and its mock is at /m/<name>; /openapi.json describes this service");
+    return problem(404, "NOT_FOUND", "Not found", "PUT /mocks/<name> takes an OpenAPI description, and its mock is at /m/<name>; /openapi.json describes this service");
   });
 
   await clean();
@@ -229,14 +229,14 @@ class Room {
   }
 }
 
-const busy = () => problem(503, "Not possible at the moment", "there are too many requests; try again soon", { "retry-after": "2" });
+const busy = () => problem(503, "BUSY", "Not possible at the moment", "there are too many requests; try again soon", { "retry-after": "2" });
 const json = (status: number, value: unknown): MockAnswer => ({ status, headers: { "content-type": "application/json" }, body: `${JSON.stringify(value, null, 2)}\n` });
 /** GET includes HEAD. */
 const methodsOf = (route: Route): string[] => ROUTES[route].flatMap((m) => (m === "GET" ? ["GET", "HEAD"] : [m]));
 const takes = (route: Route, method: string) => methodsOf(route).includes(method);
 const wrongMethod = (path: string, route: Route) => {
   const allow = methodsOf(route).join(", ");
-  return problem(405, "Method not allowed", `${path} takes ${allow}`, { allow });
+  return problem(405, "METHOD_NOT_ALLOWED", "Method not allowed", `${path} takes ${allow}`, { allow });
 };
 const digest = (text: string) => createHash("sha256").update(text).digest();
 const same = (given: string | undefined, secret: Buffer) => given !== undefined && timingSafeEqual(digest(given), secret);

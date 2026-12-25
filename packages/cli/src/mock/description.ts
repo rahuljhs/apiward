@@ -1,5 +1,6 @@
 /** The service of `apiward mock --uploads` in OpenAPI 3.1. Tests check it with Apiward, and every answer they get against it. */
-import { body, HEALTH, integer, list, object, PROBLEM, problemResponses, problems, ref, string, withExamples, type Json } from "../description.ts";
+import { MOCK_CODES } from "@apiward/mock";
+import { body, HEALTH, integer, list, object, problemResponses, problemWith, problems, ref, string, withExamples, type Json } from "../description.ts";
 
 /** What the service has, apart from the mocks themselves. A route without a description doesn't compile. */
 export const ROUTES = {
@@ -29,7 +30,7 @@ const PROBLEMS = {
 const EXAMPLES: Readonly<Record<string, Json>> = {
   Mock: { name: "orders", urls: ["https://mocks.example.com/m/orders/v1"], operations: 12, problems: [], updated: "2026-12-25T19:14:56.551Z", expires: "2027-01-24T19:14:56.551Z" },
   Health: { status: "ok", version: "0.53.0" },
-  Problem: { title: "Not found", status: 404, detail: "there is no mock orders" },
+  Problem: { title: "Not found", status: 404, code: "NOT_FOUND", detail: "there is no mock orders" },
 };
 const EXAMPLE = "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n";
 
@@ -92,7 +93,7 @@ export function describeUploads(version: string, needsToken: boolean): Json {
           "A mock",
         ),
         Health: object({ status: { const: "ok", description: "The service works" }, version: string("Version of Apiward") }, [], "State of the service"),
-        Problem: PROBLEM,
+        Problem: problemWith(MOCK_CODES),
       }, EXAMPLES),
       responses: problemResponses(PROBLEMS),
       ...(needsToken ? { securitySchemes: { token: { type: "http", scheme: "bearer", description: "The value of APIWARD_TOKEN" } } } : {}),

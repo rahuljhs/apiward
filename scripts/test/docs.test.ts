@@ -1,4 +1,5 @@
 /** The user docs must stay true: links resolve, examples load and run, commands and flags exist. */
+import { MOCK_CODES } from "../../packages/mock/src/codes.ts";
 import { CODES } from "../../packages/cli/src/serve/problem.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -140,7 +141,7 @@ describe("docs: examples", () => {
   });
 });
 
-it("docs/service.md has the codes of all problems", () => {
-  const listed = [...read("docs/service.md").matchAll(/^\| `([A-Z_]+)` \| [^|]+ \| (.*) \|$/gm)].map((m) => [m[1], m[2]]);
-  assert.deepEqual(listed, Object.entries(CODES));
+for (const [file, codes] of [["service", CODES], ["mock", MOCK_CODES]] as const) it(`docs/${file}.md has the codes of all problems`, () => {
+  const listed = [...read(`docs/${file}.md`).matchAll(/^ *\| `([A-Z_]+)` \| [^|]+ \| (.*) \|$/gm)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(listed, Object.entries(codes));
 });

@@ -25,7 +25,7 @@ export interface ProcessOptions {
 /** A description that can't be used. */
 export class NotUsable extends Error {}
 
-const busy = () => problem(503, "Not possible at the moment", "there are too many requests; try again soon", { "retry-after": "2" });
+const busy = () => problem(503, "BUSY", "Not possible at the moment", "there are too many requests; try again soon", { "retry-after": "2" });
 
 export class Running {
   readonly loaded: Promise<Loaded>;
@@ -54,7 +54,7 @@ export class Running {
         clearTimeout(this.timer);
         const left = [...this.waiting.values()];
         this.waiting.clear();
-        for (const { resolve } of left) resolve(problem(503, "The mock stopped", this.why));
+        for (const { resolve } of left) resolve(problem(503, "BUSY", "The mock stopped", this.why, { "retry-after": "2" }));
       };
       this.process.on("message", (message: FromChild) => {
         if ("loaded" in message) {
@@ -67,7 +67,7 @@ export class Running {
           return this.kill();
         }
         if ("error" in message) options.error(message.error);
-        this.finish(message.id, "answer" in message ? message.answer : problem(500, "Something went wrong in the mock", "internal error; the log of the mock has the details"));
+        this.finish(message.id, "answer" in message ? message.answer : problem(500, "INTERNAL_ERROR", "Something went wrong in the mock", "internal error; the log of the mock has the details"));
       });
       this.process.on("error", (err) => {
         options.error(String(err));

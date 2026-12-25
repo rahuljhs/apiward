@@ -398,6 +398,7 @@
         "required": [
           "title",
           "status",
+          "code",
           "detail"
         ],
         "properties": {
@@ -410,6 +411,25 @@
             "minimum": 0,
             "description": "The HTTP status"
           },
+          "code": {
+            "type": "string",
+            "description": "The reason, for programs. Later versions can have more:\n- `NOTHING_SENT`: The request has no body\n- `INVALID_NAME`: This can't be the name of a mock\n- `TOKEN_REQUIRED`: There is no token, or not the right one\n- `LOCAL_ONLY`: Without a token, the service only answers to localhost\n- `NOT_FOUND`: There is nothing at this path, or no mock with this name\n- `METHOD_NOT_ALLOWED`: The path takes other methods, which are in `Allow`\n- `REQUEST_TIMEOUT`: The body of the request didn't arrive in time\n- `TOO_LARGE`: The request is larger than the service takes\n- `UNSUPPORTED_ENCODING`: The request is compressed\n- `DESCRIPTION_UNREADABLE`: The text isn't an OpenAPI description that can be used\n- `INTERNAL_ERROR`: Something went wrong in the service. Its log has the details\n- `BUSY`: There are too many requests. Wait as long as `Retry-After` says\n- `NO_ROOM`: The service has as many mocks as it can have. Delete one first",
+            "enum": [
+              "NOTHING_SENT",
+              "INVALID_NAME",
+              "TOKEN_REQUIRED",
+              "LOCAL_ONLY",
+              "NOT_FOUND",
+              "METHOD_NOT_ALLOWED",
+              "REQUEST_TIMEOUT",
+              "TOO_LARGE",
+              "UNSUPPORTED_ENCODING",
+              "DESCRIPTION_UNREADABLE",
+              "INTERNAL_ERROR",
+              "BUSY",
+              "NO_ROOM"
+            ]
+          },
           "detail": {
             "type": "string",
             "description": "What is wrong and what to do"
@@ -419,6 +439,7 @@
           {
             "title": "Not found",
             "status": 404,
+            "code": "NOT_FOUND",
             "detail": "there is no mock orders"
           }
         ]

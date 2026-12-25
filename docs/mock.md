@@ -161,6 +161,27 @@ curl -T openapi.yaml -H "Authorization: Bearer $APIWARD_TOKEN" http://mocks.exam
 | `GET /health` | Whether the service is up. Until 0.43 it was `/healthz`. `HEAD` works too; other methods, such as the `OPTIONS` that HAProxy sends unless told otherwise, get `405` |
 | `GET /openapi.json` | All of this in OpenAPI 3.1, to generate a client from. It needs no token |
 
+- **Errors** of the service itself are [problem details](https://www.rfc-editor.org/rfc/rfc9457) with a `code` for programs. What a mock answers in the name of its API has the format of that API.
+
+  <details><summary>All codes</summary>
+
+  | `code` | Status | |
+  |---|---|---|
+  | `NOTHING_SENT` | `400` | The request has no body |
+  | `INVALID_NAME` | `400` | This can't be the name of a mock |
+  | `TOKEN_REQUIRED` | `401` | There is no token, or not the right one |
+  | `LOCAL_ONLY` | `403` | Without a token, the service only answers to localhost |
+  | `NOT_FOUND` | `404` | There is nothing at this path, or no mock with this name |
+  | `METHOD_NOT_ALLOWED` | `405` | The path takes other methods, which are in `Allow` |
+  | `REQUEST_TIMEOUT` | `408` | The body of the request didn't arrive in time |
+  | `TOO_LARGE` | `413` | The request is larger than the service takes |
+  | `UNSUPPORTED_ENCODING` | `415` | The request is compressed |
+  | `DESCRIPTION_UNREADABLE` | `422` | The text isn't an OpenAPI description that can be used |
+  | `INTERNAL_ERROR` | `500` | Something went wrong in the service. Its log has the details |
+  | `BUSY` | `503` | There are too many requests. Wait as long as `Retry-After` says |
+  | `NO_ROOM` | `507` | The service has as many mocks as it can have. Delete one first |
+
+  </details>
 - **One file.** A description can't refer to other files; `problems` lists the references that lead nowhere, and patterns that can't be read (the first 20, and how many more there are). Bundle it first if it has several.
 - **Tokens.** `APIWARD_TOKEN` is for everything under `/mocks`. Without it, the service only starts on `127.0.0.1`. Everyone who can reach the service can use the mocks, unless you set `APIWARD_MOCK_TOKEN`: then requests to them need an `X-Mock-Token` header. (`Authorization` is for the API that is mocked.)
 - **A page.** With `--docs`, `/docs` shows [the uploaded APIs](#see-it-in-a-browser), and the service itself, to upload from a browser. Who can open it can read the descriptions, and sees the names of all mocks. If there is an `APIWARD_MOCK_TOKEN`, the page asks for it first, and keeps it until the tab is closed.
