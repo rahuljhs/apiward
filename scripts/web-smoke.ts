@@ -10,7 +10,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { inFolder, openChrome, serve } from "./chrome.ts";
+import { inFolder, openChrome, serve, notYet } from "./chrome.ts";
 import { UNREADABLE } from "./readable.ts";
 
 const SITE = fileURLToPath(new URL("../build/site/", import.meta.url));
@@ -31,7 +31,7 @@ const { page: s, evaluate, callWith, errors, close } = await openChrome(arg("--c
 const waitFor = async (expression: string, what: string, ms = 20_000) => {
   const end = Date.now() + ms;
   for (;;) {
-    const r = await s<{ result: { value: unknown }; exceptionDetails?: unknown }>("Runtime.evaluate", { expression, returnByValue: true });
+    const r = await s<{ result: { value: unknown }; exceptionDetails?: unknown }>("Runtime.evaluate", { expression, returnByValue: true }).catch(notYet);
     if (r.exceptionDetails === undefined && Boolean(r.result.value)) return;
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}; status: ${await evaluate<string>("document.getElementById('status')?.textContent ?? ''")}; errors: ${errors.join(" | ")}`);
     await new Promise((r) => setTimeout(r, 100));
