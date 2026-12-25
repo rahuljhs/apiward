@@ -418,3 +418,35 @@ describe("agents/money-has-currency and agents/money-is-exact", () => {
     assert.equal((await found(EXACT, api(props({ a: ref, b: ref }), more))).length, 1);
   });
 });
+
+describe("agents/quantity-has-unit", () => {
+  const props = (properties: object) => ({ type: "object", properties });
+  const names = async (a: object) => (await found("quantity-has-unit", a)).map((m) => /"(.*?)"/.exec(m)?.[1]);
+  const inAnswer = (properties: object) => names({ paths: { "/a": { get: { responses: { 200: { description: "", ...json(props(properties)) } } } } } });
+  const inQuery = (...parameters: object[]) => names({ paths: { "/a": { get: { parameters, responses: {} } } } });
+  const [number, integer] = [{ type: "number" }, { type: "integer" }];
+
+  it("wants a unit for a number that measures something", async () => {
+    assert.deepEqual(await inAnswer({ duration: { ...number, description: "Time spent delivering." }, max_timeout: integer, cacheTtl: { type: ["integer", "null"] }, distance: { ...number, maximum: 5000 } }), ["duration", "max_timeout", "cacheTtl", "distance"]);
+    assert.deepEqual(await inQuery({ name: "timeout", in: "query", description: "Timeout for the operation", schema: integer }, { name: "X-Timeout", in: "header", schema: integer }, { name: "opts", in: "query", schema: props({ interval: integer }) }), ["timeout", "X-Timeout", "interval"]);
+  });
+  it("finds the unit in the name, the description, or next to it", async () => {
+    assert.deepEqual(await inAnswer({ timeout_ms: integer, durationSeconds: integer, weightKg: number, weight_in_grams: number }), []);
+    for (const description of ["In seconds", "How long it took (ms)", "Kilometres from here", "Weight in lbs.", "In g", "Days until it ends"]) assert.deepEqual(await inAnswer({ distance: { ...number, description } }), [], description);
+    assert.deepEqual(await inAnswer({ weight: number, weight_unit: { type: "string" } }), []);
+    assert.deepEqual(await inAnswer({ unit: { type: "string" }, parcel: props({ weight: number }) }), []);
+    assert.deepEqual(await inAnswer({ timeout: { type: "integer", oneOf: [{ title: "ONE_MINUTE", const: 60 }] } }), []);
+    assert.deepEqual(await inQuery({ name: "distance", in: "query", schema: number }, { name: "unit", in: "query", schema: { type: "string" } }), []);
+    assert.deepEqual(await inQuery({ name: "timeout", in: "query", description: "In seconds", schema: integer }), []);
+  });
+  it("leaves out texts, factors and names that mostly count", async () => {
+    assert.deepEqual(await inAnswer({ duration: { type: "string", format: "duration" }, quantity: integer, length: integer, depth: integer, temperature: number }), []);
+    for (const more of [{ maximum: 1 }, { maximum: 100 }, { description: "Relative weight of this rule" }, { description: "In the range 1-100." }]) assert.deepEqual(await inAnswer({ weight: { ...number, ...more }, volume: { ...number, ...more } }), [], JSON.stringify(more));
+    assert.deepEqual(await inAnswer({ frequency: { type: "string" }, interval: integer }), []);
+  });
+  it("checks width and height only for what has a weight or a depth", async () => {
+    assert.deepEqual(await inAnswer({ width: integer, height: integer, screen_width: integer, color_depth: integer }), []);
+    assert.deepEqual(await inAnswer({ width: number, height: number, depth: number }), ["width", "height"]);
+    assert.deepEqual(await inAnswer({ box_width: number, box_weight: number }), ["box_width", "box_weight"]);
+  });
+});

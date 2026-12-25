@@ -179,7 +179,7 @@ For APIs that go to Kong, with `extends: [apiward:kong]`. See [Kong](kong.md).
 | [`kong/strip-path`](https://github.com/rahuljhs/apiward/blob/main/docs/kong.md#kongstrip-path) | warn | design | decK's routes have the whole path, so with `strip_path` Kong removes all of it: every request arrives at the base path of the server. | Remove `strip_path`. If the backend has another base path, put that in the URL of `servers`. |
 | [`kong/tags`](https://github.com/rahuljhs/apiward/blob/main/docs/kong.md#kongtags) | error | design | The tags say which parts of Kong belong to this API: `deck gateway sync --select-tag` goes by them. decK skips a single text without a message, and Kong refuses a tag with a comma or a slash. | Write a list of texts, such as `x-kong-tags: [orders]`. |
 
-## `apiward:agents` (9 rules)
+## `apiward:agents` (10 rules)
 
 For APIs whose operations become the tools of AI agents, with `extends: [apiward:agents]`. See [APIs that AI agents use](agents.md).
 
@@ -194,6 +194,7 @@ For APIs whose operations become the tools of AI agents, with `extends: [apiward
 | [`agents/money-is-exact`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentsmoney-is-exact) | info | design | Most clients read `type: number` as a binary floating point number, which can't hold 0.1 exactly, so sums are off by a cent sooner or later. | In a new API, use an integer in the smallest unit, such as cents, or a string such as "12.50". Another type breaks the clients of an existing one, so turn this rule off there. |
 | [`agents/operation-id-is-tool-name`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentsoperation-id-is-tool-name) | error | naming | Tools for AI agents take the operationId as the name of the tool. Most allow 1 to 64 letters, digits, '_' and '-', and refuse a tool with another name, or all tools of the API. | Use only letters, digits, '_' and '-', at most 64 of them, such as `addThing`. If generated clients already use the old name, their method is renamed too. |
 | [`agents/page-says-more`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentspage-says-more) | info | design | An agent often takes the first page for the whole list, and then adds up or reports a part of it. Only the answer can tell it that there is more. | Add a property such as `next_cursor` or `has_more` to the answer, or describe the `Link` header if the API sends one. |
+| [`agents/quantity-has-unit`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentsquantity-has-unit) | info | design | An agent that reads `duration: 30` can't tell seconds from milliseconds, and one that sends `timeout: 30` guesses. | Name the unit in the description, such as "In seconds". In a new API, put it in the name too: `timeout_ms`. |
 
 ## GraphQL compliance (13 rules)
 

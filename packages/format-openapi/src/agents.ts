@@ -783,7 +783,82 @@ const moneyIsExact = rule(
   },
 );
 
-const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact];
+/** What needs a unit. `quantity` mostly counts pieces, and `length`, `depth` and `temperature` mostly mean something else. */
+const MEASURES = new Set(["duration", "timeout", "ttl", "interval", "weight", "distance", "volume"]);
+/** Those of an image or a screen are in pixels. Next to `weight` or `depth` they are those of a parcel. */
+const SIZES = new Set(["width", "height"]);
+const UNIT = /\b(?:(?:milli|micro|nano)?seconds?|(?:milli|micro|nano)s|m?secs?|ms|ns|µs|us|minutes?|mins|hours?|hrs?|days?|weeks?|months?|years?|(?:kilo|milli)?gram(?:me)?s?|[km]g|kgs|lbs?|pounds?|oz|ounces?|tons?|tonnes?|(?:kilo|centi|milli)?met(?:er|re)s?|[kcm]m|miles?|ft|feet|foot|inch(?:es)?|yards?|(?:milli)?lit(?:er|re)s?|ml|gallons?|cubic|pixels?|px|percent(?:age)?|decibels?|db|ticks?|frames?|blocks?|shares?|units?|uom)\b|%|\b(?:in|unit:?) [smhgl]\b|\([smhgl]\)/i;
+/** These can also be a factor, or say how alike two things are. That has no unit. */
+const FACTORS = new Set(["weight", "volume", "distance"]);
+const FACTOR = /\b(?:relative|similar(?:ity)?|threshold|factor|ratio|multiplier|multiplied|proportion(?:al)?|probability|importance|scor(?:e|es|ing)|rank(?:s|ed|ing)?|priority|weighted|weighting|(?:from|between) 0(?:\.0)? (?:to|and|through)|[01](?:\.0)? ?(?:-|–|to) ?1(?:\.0|00)?)\b/i;
+
+const quantityHasUnit = rule(
+  "quantity-has-unit",
+  "design",
+  "info",
+  "An agent that reads `duration: 30` can't tell seconds from milliseconds, and one that sends `timeout: 30` guesses.",
+  "Name the unit in the description, such as \"In seconds\". In a new API, put it in the name too: `timeout_ms`.",
+  (api) => {
+    const lastOf = (name: string) => words(name).at(-1) ?? "";
+    const isUnit = (name: string) => words(name).some((w) => /^(?:units?|uom)$/.test(w));
+    const isNumeric = asker(api, ({ node }) => {
+      const type = get(node, "type");
+      return (isArray(type) ? type.items : [type]).some((t) => /^(?:number|integer)$/.test((t && text(t)) ?? ""));
+    });
+    // Also titles, such as `ONE_MINUTE` for 60
+    const says = asker(api, ({ node }) => UNIT.test(descriptionOf(node)) || UNIT.test(words(text(get(node, "title")) ?? "").join(" ")));
+    // `weight: { maximum: 1 }`, and the volume of a sound
+    const isFactor = asker(api, ({ node }) => {
+      const most = get(node, "maximum");
+      const number = most?.kind === "scalar" && most.value !== null ? Number(most.value) : NaN;
+      return number <= 1 || number === 100 || FACTOR.test(descriptionOf(node));
+    });
+    const needs = (name: string, p: Place) => {
+      if (UNIT.test(words(name).join(" ")) || isNumeric(p) !== true || says(p) !== false) return false;
+      return !FACTORS.has(lastOf(name)) || isFactor(p) === false;
+    };
+    const isNew = unseen();
+    const tell = (p: Place, name: string) => {
+      if (isNew(p)) report(api, p, `Nothing says which unit "${name}" has`);
+    };
+    /** `screen_width` isn't next to `color_depth`, but to `screen_depth`. */
+    const lasts = remember((p) => {
+      const found = new Map<string, Set<string>>();
+      for (const e of entries(get(p.node, "properties"))) {
+        const all = words(e.key), last = all.pop() ?? "", before = all.join(" ");
+        const known = found.get(before);
+        if (known === undefined) found.set(before, new Set([last]));
+        else known.add(last);
+      }
+      return found;
+    });
+    const isMeasure = (f: Field) => {
+      const last = lastOf(f.name);
+      const beside = () => lasts(f.owner).get(words(f.name).slice(0, -1).join(" "));
+      if (SIZES.has(last)) return beside()?.has("weight") === true || beside()?.has("depth") === true;
+      // An event that repeats: `frequency: weekly, interval: 2`
+      return MEASURES.has(last) && !(last === "interval" && (beside()?.has("frequency") === true || beside()?.has("freq") === true));
+    };
+    const look = (lists: Iterable<Schemas>) => {
+      for (const f of fieldsIn(api, lists, isUnit)) {
+        if (!f.explained && isMeasure(f) && needs(f.name, f)) tell(f, f.name);
+      }
+    };
+    look(bodies(api));
+    const inside: Schemas[] = [];
+    for (const p of unexplainedParameters(api, /^(?:query|querystring|header|path|formData)$/, isUnit)) {
+      const description = descriptionOf(p.node);
+      if (UNIT.test(description)) continue;
+      const schemas = parameterSchemas(api, p);
+      const last = lastOf(nameOf(p));
+      if (MEASURES.has(last) && !(FACTORS.has(last) && FACTOR.test(description)) && schemas.some((s) => needs(nameOf(p), s))) tell(p, nameOf(p));
+      inside.push(schemas);
+    }
+    look(inside);
+  },
+);
+
+const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact, quantityHasUnit];
 const rulesOf = (family: Family): readonly Rule[] => ALL.map((make) => make(family));
 const RULES: Record<Family, readonly Rule[]> = { "2.0": rulesOf("2.0"), "3.0": rulesOf("3.0"), "3.1": rulesOf("3.1"), "3.2": rulesOf("3.2") };
 

@@ -1,6 +1,6 @@
 # APIs that AI agents use
 
-Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules (one is an error, one a warning, and seven are suggestions):
+Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules (one is an error, one a warning, and eight are suggestions):
 
 ```yaml
 # .apiward.yaml
@@ -98,3 +98,13 @@ A schema that is used in several places is reported if one of them has no curren
 Most clients read `type: number` as a binary floating point number. It can't hold 0.1 exactly, so sums are off by a cent sooner or later. An integer in the smallest unit, such as cents, or a string such as `"12.50"` is safe. The rule looks at the same names as [`agents/money-has-currency`](#agentsmoney-has-currency), but not at query parameters, as a filter isn't added up.
 
 Another type breaks the clients of an existing API, and `apiward diff` says so. Turn the rule off there: `rules: { agents/money-is-exact: off }`.
+
+## `agents/quantity-has-unit`
+
+An agent that reads `duration: 30` can't tell seconds from milliseconds, and one that sends `timeout: 30` guesses. A number whose name is or ends with `duration`, `timeout`, `ttl`, `interval`, `weight`, `distance` or `volume` needs a unit:
+
+- in its name, such as `timeout_ms` or `durationSeconds`,
+- in its description, such as "In seconds", or
+- in a property with `unit` in its name next to it, such as `weight_unit`, or in an object around it. For a parameter, another parameter counts.
+
+`width` and `height` are checked only next to a `weight` or `depth`, as with a parcel, because those of an image are in pixels. A `weight`, `volume` or `distance` with a `maximum` of 1 or 100, or with a description such as "relative weight", is a factor and has no unit. An `interval` next to `frequency` counts what that says. Other names, such as `length` or `quantity`, aren't checked, as they mostly count something.
