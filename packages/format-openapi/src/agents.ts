@@ -970,7 +970,39 @@ const acceptedSaysNext = rule(
   },
 );
 
-const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, listCanBeNarrowed, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact, quantityHasUnit, acceptedSaysNext];
+const descriptionTellsApart = rule(
+  "description-tells-apart",
+  "docs",
+  "info",
+  "An agent chooses between tools by their names and descriptions. With the same description, only the names are left, and it takes the wrong one more often. Often such a text was copied, and is wrong in one place.",
+  "Say in each description what this operation does that the others don't.",
+  (api) => {
+    const groups = new Map<string, Operation[]>();
+    const plain = (s: string) => s.slice(0, 2000).toLowerCase().replace(/\s+/g, " ").trim();
+    for (const o of api.operations) {
+      // The old and the new one of a pair can say the same, and nothing makes a tool of the others
+      if (isTrue(get(o.node, "deprecated")) || o.method === "HEAD" || o.method === "OPTIONS") continue;
+      const said = [text(get(o.node, "description")), text(get(o.node, "summary"))].find((s) => s !== undefined && plain(s) !== "");
+      if (said === undefined) continue;
+      // A very long one can be shared by thousands: only its start is compared, and its length
+      const key = `${said.length > 2000 ? said.length : ""} ${plain(said)}`;
+      const known = groups.get(key);
+      if (known === undefined) groups.set(key, [o]);
+      else known.push(o);
+    }
+    const named = (o: Operation) => (text(get(o.node, "operationId")) || `${o.method} ${o.pointer.at(-2) ?? ""}`).slice(0, 100);
+    for (const [first, ...others] of groups.values()) {
+      if (first === undefined || others.length === 0) continue;
+      const what = plain(text(get(first.node, "description")) ?? "") === "" ? "summary" : "description";
+      const summaries = new Set([first, ...others].map((o) => plain(text(get(o.node, "summary")) ?? "")));
+      const rest = others.length > 3 ? `${others.slice(0, 3).map((o) => `"${named(o)}"`).join(", ")} and ${others.length - 3} more` : others.map((o) => `"${named(o)}"`).join(", ").replace(/, (?="[^"]*"$)/, " and ");
+      const hint = what === "description" && summaries.size > others.length ? ". Their summaries differ, but not every tool has them" : "";
+      report(api, first, `"${named(first)}" has the same ${what} as ${rest}${hint}`);
+    }
+  },
+);
+
+const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, listCanBeNarrowed, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact, quantityHasUnit, acceptedSaysNext, descriptionTellsApart];
 const rulesOf = (family: Family): readonly Rule[] => ALL.map((make) => make(family));
 const RULES: Record<Family, readonly Rule[]> = { "2.0": rulesOf("2.0"), "3.0": rulesOf("3.0"), "3.1": rulesOf("3.1"), "3.2": rulesOf("3.2") };
 

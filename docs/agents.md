@@ -1,6 +1,6 @@
 # APIs that AI agents use
 
-Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules (one is an error, one a warning, and nine are suggestions; one more is off until you turn it on):
+Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules (one is an error, one a warning, and ten are suggestions; one more is off until you turn it on):
 
 ```yaml
 # .apiward.yaml
@@ -131,3 +131,9 @@ An agent that gets `202 Accepted` and nothing else can't tell whether the work i
 - a description, of the answer or the operation, that says how to see that it is done, such as "Poll `GET /exports/{id}`" or "Sends a webhook when it is ready".
 
 An empty object isn't enough. "This is asynchronous" isn't either: it doesn't say where to look.
+
+## `agents/description-tells-apart`
+
+An agent chooses between tools by their names and descriptions. If two operations have the same description, only the names are left. Often one of them was copied, and says something wrong. The rule compares the `description` of each operation, or its `summary` if it has none, and ignores case and spaces. Operations that share one are reported together, at the first of them.
+
+If their summaries differ, the message says so. That helps where the tools are made from both texts, as [`apiward tools`](#the-size-of-the-api) counts them, but not everything that makes tools does that. Operations that are `deprecated` aren't compared, and neither are `HEAD` and `OPTIONS`.

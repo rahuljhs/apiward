@@ -506,3 +506,28 @@ describe("agents/accepted-says-next", () => {
     }
   });
 });
+
+describe("agents/description-tells-apart", () => {
+  const RULE = "description-tells-apart";
+  const api = (...operations: object[]) => ({ paths: Object.fromEntries(operations.map((o, i) => [`/a${i}`, { get: { operationId: `get${i}`, responses: {}, ...o } }])) });
+  const messages = async (a: object) => (await found(RULE, a)).map((m) => m.replace(/^\S+ /, ""));
+
+  it("reports operations with the same description, once", async () => {
+    assert.deepEqual(await messages(api({ description: "Returns a note." }, { description: " returns a\n NOTE." }, { description: "Returns a draft." })), ['/paths/~1a0/get: "get0" has the same description as "get1"']);
+    assert.deepEqual(await messages(api({ summary: "A" }, { summary: "A" }, { summary: "A", description: "" })), ['/paths/~1a0/get: "get0" has the same summary as "get1" and "get2"']);
+    assert.deepEqual(await messages(api(...Array.from({ length: 6 }, () => ({ description: "A" })))), ['/paths/~1a0/get: "get0" has the same description as "get1", "get2", "get3" and 2 more']);
+    assert.deepEqual(await messages(api({ description: "A", operationId: undefined }, { description: "A", operationId: undefined })), ['/paths/~1a0/get: "GET /a0" has the same description as "GET /a1"']);
+  });
+  it("says when the summaries differ", async () => {
+    assert.deepEqual(await messages(api({ summary: "B", description: "A" }, { summary: "C", description: "A" })), ['/paths/~1a0/get: "get0" has the same description as "get1". Their summaries differ, but not every tool has them']);
+  });
+  it("leaves out deprecated ones, HEAD, and those without a text", async () => {
+    assert.deepEqual(await messages(api({ description: "A" }, { description: "A", deprecated: true }, {}, {})), []);
+    const o = { description: "A", responses: {} };
+    assert.deepEqual(await messages({ paths: { "/a": { get: o, head: o, options: o } } }), []);
+  });
+  it("compares very long texts by their start and length", async () => {
+    const long = "a ".repeat(5000);
+    assert.equal((await messages(api({ description: long }, { description: long }, { description: `${long}b` }))).length, 1);
+  });
+});
