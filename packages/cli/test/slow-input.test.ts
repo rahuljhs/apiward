@@ -572,6 +572,24 @@ describe("text made to be slow", () => {
     }
   });
 
+  it("schemas with amounts that all refer to each other, for apiward:agents", async () => {
+    const n = 200;
+    const ref = (i: number) => ({ $ref: `#/components/schemas/S${i}` });
+    const all = Array.from({ length: n }, (_, i) => ref(i));
+    const schemas = Object.fromEntries(all.map((_, i) => [`S${i}`, { type: "object", properties: { price: { type: "number", description: "a ".repeat(2000) }, ...Object.fromEntries(all.map((r, k) => [`p${k}`, r])) }, anyOf: all }]));
+    const paths = Object.fromEntries(all.map((r, i) => [`/a${i}`, { get: { parameters: [{ name: "cursor", in: "query", schema: { type: "string" } }], responses: { 200: { description: "OK", content: { "application/json": { schema: { type: "array", items: r } } } } } } }]));
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } }) });
+    const time = async (optional: string[]) => {
+      const start = performance.now();
+      const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, optional });
+      return { ms: performance.now() - start, found: (rule: string) => issues.filter((i) => i.ruleId === `agents/${rule}`).length };
+    };
+    const without = await time([]);
+    const more = await time(["agents"]);
+    assert.deepEqual([more.found("money-is-exact"), more.found("page-says-more")], [n, n]);
+    assert.ok(more.ms - without.ms < 5000, `${without.ms.toFixed(0)} ms, and ${more.ms.toFixed(0)} ms with the rules`);
+  });
+
   it("paths that share an answer with thousands of lists, for apiward:agents", async () => {
     const many = 3000;
     const times = <T>(make: (i: number) => T) => Array.from({ length: many }, (_, i) => make(i));
