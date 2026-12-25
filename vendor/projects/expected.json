@@ -278,8 +278,10 @@
     "init": [
       "  saleor                   saleor/graphql/schema.graphql"
     ],
-    "check": {},
-    "linesOfText": 2,
+    "check": {
+      "warn apiward/deprecated-operation-explained": 32
+    },
+    "linesOfText": 14,
     "diff": [
       "6fcdad6e5fe5: 0 breaking, 4 risky, 155 safe",
       "9f4f15846add: 76 breaking, 43 risky, 384 safe"
