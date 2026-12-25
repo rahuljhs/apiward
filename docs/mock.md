@@ -161,7 +161,7 @@ curl -T openapi.yaml -H "Authorization: Bearer $APIWARD_TOKEN" http://mocks.exam
 | `GET /health` | Whether the service is up. Until 0.43 it was `/healthz`. `HEAD` works too; other methods, such as the `OPTIONS` that HAProxy sends unless told otherwise, get `405` |
 | `GET /openapi.json` | All of this in OpenAPI 3.1, to generate a client from. It needs no token |
 
-- **Errors** of the service itself are [problem details](https://www.rfc-editor.org/rfc/rfc9457) with a `code` for programs. What a mock answers in the name of its API has the format of that API.
+- **Errors** of the service itself are [problem details](https://www.rfc-editor.org/rfc/rfc9457) with a `code` for programs. What a mock answers in the name of its API has the format of that API. When the mock of an API can't do what a request asks for, such as `Prefer: code=999`, or the request breaks the contract, its problem details have no `code`.
 
   <details><summary>All codes</summary>
 

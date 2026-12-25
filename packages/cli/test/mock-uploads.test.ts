@@ -305,7 +305,7 @@ describe("processes of uploaded mocks", () => {
       const lost = new Processes(options);
       for (let i = 0; i < 3; i++) await assert.rejects(lost.start("a", spec(1))?.loaded ?? Promise.resolve(), (err: Error) => err instanceof NotStarted && /can't be started/.test(err.message));
       const head = { method: "GET", path: "/v1/n", query: "", headers: {} };
-      assert.deepEqual(told(await lost.answer("a", async () => spec(1), head, "")), [503, "BUSY", "2"]);
+      assert.deepEqual(told(await lost.answer("a", async () => spec(1), head, "")), [503, "BUSY", "30"]);
     } finally {
       process.execPath = real;
     }
@@ -331,16 +331,17 @@ describe("processes of uploaded mocks", () => {
 
   it("tells only the requests that can work later to try again", { skip: process.platform === "win32" }, async () => {
     const head = { method: "GET", path: "/v1/n", query: "", headers: {} };
-    for (const [how, first] of [["SIGSTOP", [504, "TIMEOUT", undefined]], ["SIGABRT", [413, "TOO_LARGE", undefined]], ["SIGKILL", [503, "BUSY", "2"]]] as const) {
+    for (const [how, first] of [["SIGSTOP", [504, "TIMEOUT", undefined]], ["SIGABRT", [413, "TOO_LARGE", undefined]], ["SIGKILL", [503, "BUSY", "30"]], ["SIGSEGV", [500, "INTERNAL_ERROR", undefined]]] as const) {
       const mocks = new Processes({ seed: 1, invalidStatus: 422, timeoutMs: 3000, most: 1, error: () => undefined });
       const mock = mocks.start("a", spec(1));
       await mock?.loaded;
       const { process: child } = mock as unknown as { process: ChildProcess };
       child.kill("SIGSTOP"); // so that no answer comes before the end
+      await new Promise((r) => setTimeout(r, 200)); // it takes a moment, and another signal in between can get lost
       const answers = [1, 2, 3].map(() => mock?.answer(head, ""));
       // As V8 does when it has no memory left, and the system when others have taken it
       if (how !== "SIGSTOP") child.kill(how);
-      if (how === "SIGABRT") child.kill("SIGCONT");
+      if (how === "SIGABRT" || how === "SIGSEGV") child.kill("SIGCONT");
       assert.deepEqual((await Promise.all(answers)).map((a) => a && told(a)), [first, [503, "BUSY", "2"], [503, "BUSY", "2"]], how);
       mocks.close();
     }

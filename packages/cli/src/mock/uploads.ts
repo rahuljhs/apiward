@@ -10,7 +10,7 @@ import { onlyGet, openPage } from "./index.ts";
 import { describeUploads, ROUTES, type Route, MOST_MOCKS } from "./description.ts";
 import { listen, say, warn } from "./listen.ts";
 import { MockProblem, type MockCommand } from "./load.ts";
-import { NotStarted, NotUsable, Processes } from "./processes.ts";
+import { LATER, NotStarted, NotUsable, Processes } from "./processes.ts";
 import { isName, Store, type Stored } from "./store.ts";
 
 export interface UploadsCommand extends Pick<MockCommand, "port" | "host" | "seed" | "invalidStatus" | "strict" | "maxBody" | "docs"> {
@@ -123,7 +123,7 @@ export async function uploads(command: UploadsCommand): Promise<number> {
       } catch (err) {
         running.kill();
         if (err instanceof NotUsable) return problem(422, "DESCRIPTION_UNREADABLE", "The description can't be used", err.message);
-        if (err instanceof NotStarted) return problem(503, "BUSY", "Not possible at the moment", err.message, { "retry-after": "2" });
+        if (err instanceof NotStarted) return problem(503, "BUSY", "Not possible at the moment", err.message, { "retry-after": String(LATER) });
         throw err;
       } finally {
         if (!known) arriving--;
