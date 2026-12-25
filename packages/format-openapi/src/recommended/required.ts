@@ -2,7 +2,7 @@ import { get, isArray, isObject, isString, type ApiGraph, type Node, type Rule, 
 import { follow, type Place } from "../kong/api.ts";
 import { operationsOf, type Family } from "../types.ts";
 import { recommendedMeta } from "./meta.ts";
-import { comparisons, requiredTypos } from "./typos.ts";
+import { comparisons, reportsTypos, requiredTypos } from "./typos.ts";
 
 /** For all schemas that are put together from several: thousands of them can share a large part. */
 const MOST_STEPS = 2_000_000;
@@ -11,12 +11,17 @@ type Side = "request" | "response";
 
 interface Undescribed extends Place {
   readonly name: string;
+  /** The property next to it that this is a clear typo of. */
+  readonly similar?: string;
   /** The schema that was looked at, if this is only a part of it. */
   readonly within?: string;
 }
 
 /** With one of these, a schema that has variants is more than a choice between them. */
 const STRUCTURE = ["$ref", "$dynamicRef", "properties", "required", "allOf", "patternProperties", "additionalProperties", "unevaluatedProperties", "if", "then", "else", "dependentSchemas"];
+
+/** What a schema can say next to a `$ref`, from 3.1 on, that matters here. */
+const BESIDE = [...STRUCTURE.slice(1), "oneOf", "anyOf", "items", "prefixItems", "contains", "unevaluatedItems"];
 
 function sub(p: Place, ...keys: (string | number)[]): Place[] {
   let node: Node | undefined = p.node;
@@ -38,7 +43,8 @@ class Search {
   private readonly told = new Map<Node, Set<string>>();
   private readonly ids = new Map<Node, number>();
   private readonly groups = new Set<string>();
-  private readonly typos = new Map<Node, ReadonlySet<number>>();
+  private readonly typos = new Map<Node, ReadonlyMap<number, string>>();
+  private readonly targets = new Map<Node, Place>();
   private readonly budget = comparisons();
   private left = MOST_STEPS;
 
@@ -64,7 +70,7 @@ class Search {
   private look(side: Side, given: readonly Place[], open: Place[][]): void {
     const group = [...new Map(given.map((p) => this.target(p)).map((p) => [p.node, p])).values()];
     const [first] = group;
-    if (first === undefined || !this.isNew(group)) return;
+    if (first === undefined || (group.length > 1 && (this.left -= group.length) < 0) || !this.isNew(group)) return;
     const choices = ["oneOf", "anyOf"].filter((k) => get(first.node, k) !== undefined);
     if (group.length === 1 && choices.length < 2 && !STRUCTURE.some((k) => get(first.node, k) !== undefined)) {
       // A choice between schemas: each has to describe what it requires
@@ -72,9 +78,9 @@ class Search {
       this.children([first], open);
       return;
     }
-    const { parts, isWhole } = this.partsOf(group);
+    const { parts, conditions, isWhole } = this.partsOf(group);
     // A part that can't be read can describe any of the names, but the schemas inside the others are still there
-    if (isWhole) this.judge(side, parts, first);
+    if (isWhole) this.judge(side, parts, conditions, first);
     this.children(parts, open);
   }
 
@@ -85,19 +91,30 @@ class Search {
     return !this.groups.has(key) && this.groups.add(key) !== undefined;
   }
 
-  /** Where a schema is that is only a reference. */
+  /** Where a schema is that is only a reference: the first one on the way that says something itself. */
   private target(p: Place): Place {
-    if (get(p.node, "$ref") === undefined || !(this.alone || STRUCTURE.slice(1).concat("oneOf", "anyOf", "items").every((k) => get(p.node, k) === undefined))) return p;
-    return follow(this.ctx, p);
+    const passed = new Set<Node>();
+    while (get(p.node, "$ref") !== undefined && !passed.has(p.node) && (this.alone || BESIDE.every((k) => get(p.node, k) === undefined))) {
+      const known = this.targets.get(p.node);
+      const next = known ?? this.ctx.resolve(p.doc, p.node);
+      if (next === undefined) break;
+      passed.add(p.node);
+      p = { doc: next.doc, pointer: next.pointer, node: next.node };
+      if (known !== undefined) break;
+    }
+    for (const node of passed) this.targets.set(node, p);
+    return p;
   }
 
-  /** The schemas that are about the same value, and whether these are all. */
-  private partsOf(group: readonly Place[]): { readonly parts: Place[]; readonly isWhole: boolean } {
+  /** The schemas that are about the same value, and whether these are all. An `if` can describe a property, but what it requires is only a question. */
+  private partsOf(group: readonly Place[]): { readonly parts: Place[]; readonly conditions: Place[]; readonly isWhole: boolean } {
     let isWhole = true;
+    const conditions: Place[] = [];
     const parts = new Map<Node, Place>();
     const open = [...group];
     for (let p = open.pop(); p !== undefined; p = open.pop()) {
       if (parts.has(p.node)) continue;
+      if (parts.size > 0 && --this.left < 0) return { parts: [], conditions, isWhole: false };
       if (get(p.node, "$dynamicRef") !== undefined) isWhole = false;
       parts.set(p.node, p);
       if (get(p.node, "$ref") !== undefined) {
@@ -107,18 +124,19 @@ class Search {
         if (this.alone) continue;
       }
       for (const key of ["allOf", "oneOf", "anyOf", "dependentSchemas"]) {
-        if (!this.canAfford(get(p.node, key))) return { parts: [], isWhole: false };
+        if (!this.canAfford(get(p.node, key))) return { parts: [], conditions, isWhole: false };
         for (const part of subs(p, key)) open.push(part);
       }
       for (const key of ["then", "else"]) open.push(...sub(p, key));
+      conditions.push(...sub(p, "if").map((c) => this.target(c)));
     }
-    return { parts: [...parts.values()].filter((p) => !this.alone || get(p.node, "$ref") === undefined), isWhole };
+    return { parts: [...parts.values()].filter((p) => !this.alone || get(p.node, "$ref") === undefined), conditions, isWhole };
   }
 
-  /** Where the names are that apiward/likely-typo reports. */
-  private typosIn(node: Node): ReadonlySet<number> {
+  /** Where the names are that apiward/likely-typo reports, and what is meant. */
+  private typosIn(node: Node): ReadonlyMap<number, string> {
     let found = this.typos.get(node);
-    if (found === undefined) this.typos.set(node, (found = new Set(requiredTypos(node, this.budget).found.map((t) => t.index))));
+    if (found === undefined) this.typos.set(node, (found = new Map(requiredTypos(node, this.budget).found.map((t) => [t.index, t.word]))));
     return found;
   }
 
@@ -128,9 +146,9 @@ class Search {
     return this.left >= 0;
   }
 
-  private judge(side: Side, parts: readonly Place[], whole: Place): void {
+  private judge(side: Side, parts: readonly Place[], conditions: readonly Place[], whole: Place): void {
     if (parts.some(({ node }) => describesAny(node))) return;
-    const maps = parts.flatMap((p) => get(p.node, "properties") ?? []);
+    const maps = [...parts, ...conditions].flatMap((p) => get(p.node, "properties") ?? []);
     for (const p of parts) {
       const required = get(p.node, "required");
       if (!isArray(required) || !canBeObject(p.node)) continue;
@@ -146,9 +164,10 @@ class Search {
       if (told === undefined) this.told.set(p.node, (told = new Set()));
       const within = p.node === whole.node ? undefined : nameOf(whole);
       for (const { n, index, name } of missing) {
-        if (typos.has(index) || told.has(name)) continue;
+        if (told.has(name)) continue;
+        const similar = typos.get(index);
         told.add(name);
-        this.found[side].push({ doc: p.doc, pointer: [...p.pointer, "required", index], node: n, name, ...(within !== undefined ? { within } : {}) });
+        this.found[side].push({ doc: p.doc, pointer: [...p.pointer, "required", index], node: n, name, ...(similar !== undefined ? { similar } : {}), ...(within !== undefined ? { within } : {}) });
       }
     }
   }
@@ -208,26 +227,30 @@ function rootsOf(ctx: RuleContext, family: Family): Record<Side, Place[]> {
   /** Where a reference leads, once for each side: thousands of operations can share a part. */
   const once = (side: Side, places: readonly Place[]) => places.map((p) => follow(ctx, p)).filter(({ node }) => !seen[side].has(node) && seen[side].add(node) !== undefined);
   const holds = (side: Side, places: readonly Place[]) => {
-    for (const p of once(side, places)) {
+    const add = (p: Place) => {
       for (const h of [p, ...once(side, subs(p, "content"))]) roots[side].push(...sub(h, "schema"), ...sub(h, "itemSchema"));
-      holds(side, subs(p, "headers"));
-    }
-  };
-  const items = (places: readonly Place[], isReverse: boolean) => {
-    const [sent, answered]: [Side, Side] = isReverse ? ["response", "request"] : ["request", "response"];
-    for (const item of once(sent, places)) {
-      holds(sent, subs(item, "parameters"));
-      for (const o of operationsOf(item.node, family)) for (const op of once(sent, sub(item, ...o.path))) {
-        holds(sent, [...subs(op, "parameters"), ...sub(op, "requestBody")]);
-        holds(answered, subs(op, "responses"));
-        for (const callback of once("response", subs(op, "callbacks"))) items(all(callback), true);
-      }
+    };
+    for (const p of once(side, places)) {
+      add(p);
+      for (const header of once(side, subs(p, "headers"))) add(header);
     }
   };
   const doc = ctx.graph.entry;
   if (doc === undefined) return roots;
   const root: Place = { doc, pointer: [], node: doc.root };
-  for (const [key, isReverse] of [["paths", false], ["webhooks", true]] as const) for (const p of sub(root, key)) items(all(p), isReverse);
+  // Not recursive: callbacks can have callbacks, thousands deep
+  const open = [["paths", false] as const, ["webhooks", true] as const].map(([key, isReverse]) => ({ places: sub(root, key).flatMap(all), isReverse }));
+  for (let next = open.pop(); next !== undefined; next = open.pop()) {
+    const [sent, answered]: [Side, Side] = next.isReverse ? ["response", "request"] : ["request", "response"];
+    for (const item of once(sent, next.places)) {
+      holds(sent, subs(item, "parameters"));
+      for (const o of operationsOf(item.node, family)) for (const op of once(sent, sub(item, ...o.path))) {
+        holds(sent, [...subs(op, "parameters"), ...sub(op, "requestBody")]);
+        holds(answered, sub(op, "responses").flatMap(all));
+        for (const callback of once("response", sub(op, "callbacks").flatMap(all))) open.push({ places: all(callback), isReverse: true });
+      }
+    }
+  }
   return roots;
 }
 
@@ -250,8 +273,11 @@ function rule(name: string, side: Side, severity: "warn" | "info", why: string):
             search.run(rootsOf(ctx, family));
             known.set(ctx.graph, (found = search));
           }
-          for (const { doc, pointer, node, name, within } of found.found[side]) {
-            ctx.reportAt(doc, pointer, node, `"${name}" is required, but no property describes it`, undefined, undefined, within === undefined ? undefined : ` (in "${within}")`);
+          for (const { doc, pointer, node, name, similar, within } of found.found[side]) {
+            // With a fix, if that rule isn't off
+            if (similar !== undefined && reportsTypos.has(ctx.graph)) continue;
+            const where = within === undefined ? "" : ` (in "${within}")`;
+            ctx.reportAt(doc, pointer, node, `"${name}" is required, but no property describes it`, undefined, undefined, similar === undefined ? where : `${where}; did you mean "${similar}"?`);
           }
           const doc = ctx.graph.entry;
           if (found.isShort && doc !== undefined) ctx.reportAt(doc, [], doc.root, "`required` wasn't checked in all schemas, as there are too many ways in which they are put together");

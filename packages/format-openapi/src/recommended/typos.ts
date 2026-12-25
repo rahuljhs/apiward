@@ -1,4 +1,4 @@
-import { closest, get, isArray, isClearTypo, isObject, isString, type Fix, type Node, type Rule, type RuleContext, type Visit } from "@apiward/engine";
+import { closest, get, isArray, isClearTypo, isObject, isString, type ApiGraph, type Fix, type Node, type Rule, type RuleContext, type Visit } from "@apiward/engine";
 import { everyField, SCHEMA_KEYWORDS } from "../rules/schema-valid.ts";
 import type { Family } from "../types.ts";
 import { recommendedMeta } from "./meta.ts";
@@ -27,6 +27,7 @@ export function likelyTypo(family: Family): Rule {
     ),
     create: (ctx) => {
       const budget = comparisons();
+      reportsTypos.add(ctx.graph);
       return {
         visit: {
           Schema: (schema, visit) => {
@@ -67,6 +68,9 @@ function keywords(ctx: RuleContext, visit: Visit, schema: Node & { kind: "object
     ctx.report(visit, { message: `"${key}" has no meaning in a schema; did you mean "${word}"?`, onKey: key, fixes });
   }
 }
+
+/** The APIs in which this rule looks for typos: it can be off. */
+export const reportsTypos = new WeakSet<ApiGraph>();
 
 /** How many names an API compares with others: a schema can require thousands, and have thousands of other properties. */
 export const comparisons = () => ({ left: 500_000 });

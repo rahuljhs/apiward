@@ -62,12 +62,16 @@ describe("apiward/required-property-described", () => {
       { ...has("x", "y"), anyOf: [needs("x"), needs("y")] },
       { ...needs("x"), oneOf: [ref("X"), has("x", "y")] },
       { oneOf: [has("x")], anyOf: [needs("x")] },
+      { ...needs("x"), if: has("x"), then: needs("x") },
+      ref("Beside"),
+      ref("ToBeside"),
       { ...ref("X"), required: ["x"] },
       { allOf: [{ properties: { a: ref("X") } }, { properties: { a: needs("x") } }] },
       { allOf: [{ items: ref("X") }, { items: needs("x") }] },
-    ]) assert.deepEqual(await inBoth(schema, { X: has("x") }), [[], []], JSON.stringify(schema));
+    ]) assert.deepEqual(await inBoth(schema, { X: has("x"), Need: needs("x"), Beside: { ...ref("Need"), ...has("x") }, ToBeside: ref("Beside") }), [[], []], JSON.stringify(schema));
     assert.deepEqual(await names(response({ allOf: [has("x"), needs("x", "y")] })), ["info y"]);
     assert.deepEqual(await names(response({ oneOf: [has("x"), needs("x")] })), ["info x"], "each has to describe its own");
+    assert.deepEqual(await names(response(ref("A"), { A: ref("B"), B: { ...ref("X"), required: ["gone"] }, X: has("x") })), ["info gone"], "what is next to a second $ref");
     // Before 3.1, nothing next to a $ref counts
     assert.deepEqual(await names(response({ ...ref("X"), required: ["y"] }, { X: has("x") }), "3.0.3"), []);
   });
@@ -75,6 +79,22 @@ describe("apiward/required-property-described", () => {
     const components = { Base: needs("kind"), Cat: { allOf: [ref("Base"), has("kind")] }, Dog: { allOf: [ref("Base"), has("bark")] } };
     assert.deepEqual(await found(RULES[1], response({ oneOf: [ref("Cat"), ref("Dog")] }, components)), ['info /components/schemas/Base/required/0: "kind" is required, but no property describes it (in "Dog")']);
     assert.deepEqual(await names(response(ref("Cat"), components)), [], "Base and Dog aren't used by themselves");
+  });
+  it("leaves clear typos to likely-typo, unless that is off", async () => {
+    const api = request({ ...needs("details"), ...has("detail") });
+    const with_ = async (typos: "warn" | "off") => {
+      const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, ...api }) });
+      const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], recommended: true, overrides: new Map([["apiward/likely-typo", typos]]) });
+      return issues.filter((i) => i.message.includes("details")).map((i) => `${i.ruleId}: ${i.message}`);
+    };
+    assert.deepEqual(await with_("warn"), ['apiward/likely-typo: "details" is required, but there is no property with this name; did you mean "detail"?']);
+    assert.deepEqual(await with_("off"), ['apiward/required-property-described: "details" is required, but no property describes it; did you mean "detail"?']);
+  });
+  it("leaves out extensions of responses and callbacks, and not headers", async () => {
+    const answer = { description: "", ...json(needs("x")) };
+    const post = (more: object) => ({ paths: { "/a": { post: { responses: {}, ...more } } } });
+    assert.deepEqual(await names(post({ responses: { "x-old": answer }, callbacks: { "x-old": { "{$request.body#/url}": { post: { requestBody: json(needs("x")), responses: {} } } } } })), []);
+    assert.deepEqual(await names(post({ responses: { 200: { description: "", headers: { "X-A": json(needs("x")) } } } })), ["info x"]);
   });
   it("leaves out names that something else describes, and what isn't about values", async () => {
     for (const schema of [
@@ -86,7 +106,6 @@ describe("apiward/required-property-described", () => {
       { "x-old": needs("x") },
       { type: "string", required: ["x"] },
       { $ref: "#/components/schemas/A" },
-      { ...needs("details"), ...has("detail") }, // likely-typo reports it
     ]) assert.deepEqual(await inBoth(schema, { A: ref("B"), B: ref("A") }), [[], []], JSON.stringify(schema));
     assert.deepEqual(await names({ components: { schemas: { Unused: needs("x") } } }), []);
     for (const more of [true, false, {}]) assert.deepEqual(await names(response({ ...needs("x"), additionalProperties: more })), ["info x"]);
@@ -105,6 +124,8 @@ describe("default-valid", () => {
   it("takes one that it allows", async () => {
     for (const schema of [{ type: "integer", default: 5 }, { default: "a" }, { type: "object", required: ["a"], default: {} }, { properties: { default: { type: "string" } } }]) assert.deepEqual(await at(schema), [], JSON.stringify(schema));
     assert.deepEqual(await at({ type: "string", nullable: true, default: null }, "3.0.3"), []);
+    for (const type of ["array", "string", "integer"]) assert.equal((await at({ type, default: {} })).length, 1, `{} isn't ${type}`);
+    assert.deepEqual(await at({ anyOf: [{ type: "string" }, needs("a")], default: {} }), []);
     const parts = { type: "object", required: ["id", "name"], properties: { id: { type: "string", readOnly: true }, name: { type: "string" } } };
     assert.deepEqual(await found("default-valid", request({ ...parts, default: { name: "x" } })), []);
     assert.equal((await at({ ...parts, default: { id: "x" } })).length, 1);

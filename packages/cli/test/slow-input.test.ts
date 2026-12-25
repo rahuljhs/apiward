@@ -732,8 +732,32 @@ describe("text made to be slow", () => {
     assert.ok(more.ms - without.ms < Math.max(1500, 7 * without.ms), `${without.ms.toFixed(0)} ms, and ${more.ms.toFixed(0)} ms with the rules`);
   });
 
+  it("circles of lists that are put together, and callbacks inside each other, for apiward:recommended", async () => {
+    const S = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+    const circle = (letter: string, size: number, make: (next: object) => object) => Object.fromEntries(Array.from({ length: size }, (_, i) => [`${letter}${i}`, make(S(`${letter}${(i + 1) % size}`))]));
+    const list = (items: object) => ({ type: "array", items });
+    const beside = (next: object) => ({ ...next, title: "x", required: ["a"] });
+    const schemas = { ...circle("A", 5000, list), ...circle("B", 5001, list), ...circle("C", 5000, beside), ...circle("D", 5000, (then) => ({ then })), ...circle("E", 10_000, (next) => next) };
+    const answer = (schema: object) => ({ description: "", content: { "application/json": { schema } } });
+    const deep = 10_000;
+    const callbacks = Object.fromEntries(Array.from({ length: deep }, (_, i) => [`c${i}`, { "{$url}": { post: { responses: {}, callbacks: { next: { $ref: `#/components/callbacks/c${(i + 1) % deep}` } } } } }]));
+    const all = { A: { allOf: [S("A0"), S("B0")] }, C: S("C0"), D: S("D0"), E: S("E0") };
+    const paths = { "/a": { post: { responses: Object.fromEntries(Object.values(all).map((s, i) => [String(200 + i), answer(s)])), callbacks: { c: { $ref: "#/components/callbacks/c0" } } } } };
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas, callbacks } }) });
+    const ids = ["required-property-described", "returned-property-described"].map((r) => `apiward/${r}`);
+    const time = async (severity: "off" | "warn") => {
+      const start = performance.now();
+      const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, recommended: true, overrides: new Map(ids.map((id) => [id, severity])) });
+      assert.deepEqual(issues.filter((i) => ids.includes(i.ruleId) && i.message.includes("crashed")), []);
+      return performance.now() - start;
+    };
+    const without = await time("off");
+    const more = (await time("warn")) - without;
+    assert.ok(more < Math.max(4000, 7 * without), `${more.toFixed(0)} ms more than without the rules (${without.toFixed(0)} ms)`);
+  });
+
   it("long descriptions of an answer that says to wait, for apiward:agents", async () => {
-    const texts = ["1,".repeat(MB / 2), "rate-limit-".repeat(MB / 11), "retry after ".repeat(MB / 12), "9 ".repeat(MB / 2), "back".repeat(MB / 4), "try 1.1".repeat(MB / 7), "requests a ".repeat(MB / 11), "in 1.".repeat(MB / 5)];
+    const texts = ["1,".repeat(MB / 2), "rate-limit-".repeat(MB / 11), "retry after ".repeat(MB / 12), "9 ".repeat(MB / 2), "back".repeat(MB / 4), "try 1.1".repeat(MB / 7), "requests a ".repeat(MB / 11), "in 1.".repeat(MB / 5), "in a a a ".repeat(MB / 9), "resets 1.1".repeat(MB / 10), "one ".repeat(MB / 4), "\n".repeat(MB)];
     for (const text of texts) {
       const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 429: { description: text, headers: { [text]: {} } } }, description: text } } } };
       const start = performance.now();
