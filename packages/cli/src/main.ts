@@ -483,6 +483,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
   for (const pattern of config.apis.flatMap((a) => a.files ?? [])) inputs?.addFolder(resolve(fileURLToPath(config.root), /^(?:[^*?[{]*\/)?/.exec(pattern)?.[0] ?? ""));
   let views = await prepare(config, opts.api ?? [], { recommended: opts.recommended === true, ...(project !== undefined ? { all: project } : {}) });
   const before = notesOf(views);
+  const limits = new Set(views.flatMap((v) => v.run.limits ?? []));
   const notes: string[] = [];
   if (opts.base !== undefined) {
     const base = revision(opts.base);
@@ -509,8 +510,8 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
     verifyGates(view.config, view.run, rules, { context, recommended: view.run.recommended || opts.recommended === true }),
   );
   // Those about rules in TypeScript are known now
-  const warnings = [...new Set([...before, ...notesOf(views)])];
-  return { result, root: files.length > 0 ? here : config.root, notes: [...warnings, ...notes], warnings, config };
+  const own = [...new Set([...before, ...notesOf(views)])];
+  return { result, root: files.length > 0 ? here : config.root, notes: [...own, ...notes], warnings: own.filter((n) => !limits.has(n)), config };
 }
 
 async function runCheck(files: string[], opts: CheckFlags): Promise<number> {

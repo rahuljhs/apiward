@@ -75,6 +75,8 @@ export interface ProjectRun {
   readonly acceptedChanges: ChangeWaiver[];
   /** Plain-language notes about the project setup (ignored baselines or waivers). */
   readonly notes: string[];
+  /** Those of the notes that aren't about a mistake: what Apiward can't take from a Spectral ruleset. */
+  readonly limits?: readonly string[];
   readonly recommended: boolean;
   /** Optional built-in packs in `extends`, such as "kong". */
   readonly optional: readonly string[];
@@ -171,6 +173,7 @@ export async function prepareProject(
     waivers,
     acceptedChanges,
     notes,
+    limits: packSet?.notes ?? [],
     recommended: packSet?.recommended ?? config.extends.includes("apiward:recommended"),
     optional: packSet?.optional ?? [],
     rules: [...byId.values()],

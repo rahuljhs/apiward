@@ -353,6 +353,13 @@ describe("warnings about the config, for programs", () => {
     assert.deepEqual(sarif(), [{ executionSuccessful: true, toolConfigurationNotifications: [{ level: "warning", message: { text: note } }] }]);
     assert.equal(sarif("--config", "good.yaml"), undefined);
   });
+  it("don't include what Apiward can't take from a Spectral ruleset", () => {
+    const spectral = project({ ".apiward.yaml": "extends: [./.spectral.yaml]\napis: { a: { entry: a.yaml } }\n", ".spectral.yaml": 'extends: ["spectral:oas"]\n', "a.yaml": SPEC() });
+    const r = run(spectral, "check", "--strict-config", "--format", "json");
+    assert.match(r.err, /no equivalent/);
+    assert.deepEqual(JSON.parse(r.out).configWarnings, []);
+    assert.notEqual(r.status, 3, r.err);
+  });
   it("fail with --strict-config, after the report", () => {
     assert.equal(run(dir, "check").status, 0);
     const strict = run(dir, "check", "--strict-config", "--format", "json");
