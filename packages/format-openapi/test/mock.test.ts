@@ -651,6 +651,29 @@ describe("mock: what the contract doesn't have", () => {
     assert.equal(call("GET", "/q?c2VjcmV0dG9rZW4=").issues?.[0]?.message, "A query parameter without a value isn't in the contract");
   });
 
+  it("compares every way to write names, and only those", async () => {
+    const json = (schema: object) => ({ post: { requestBody: { content: { "application/json": { schema } } }, ...OK } });
+    const a = { type: "object", properties: { a: {} } };
+    const form = { type: "object", properties: { m: { type: "object", additionalProperties: { type: "string" } } } };
+    const { call } = await mockOf(
+      api({
+        "/dependent": json({ ...a, dependentRequired: { a: ["b"] } }),
+        "/list": json({ anyOf: [{ type: "array", items: a }, { type: "array" }] }),
+        "/all": json({ anyOf: [a, { allOf: [{ type: "object" }] }] }),
+        "/one": json(a),
+        "/form": { post: { requestBody: { content: { "application/x-www-form-urlencoded": { schema: form, encoding: { m: { style: "form", explode: true } } } } }, ...OK } },
+        "/deep": { get: query({ name: "filter", style: "deepObject", schema: { type: "object", properties: { status: { type: "string" } } } }) },
+      }),
+      {},
+      { strict: true },
+    );
+    const post = (url: string, body: string, type = "json") => call("POST", url, { "content-type": `application/${type}` }, body).status;
+    assert.deepEqual([post("/dependent", '{"a":1,"b":2}'), post("/list", '[{"b":1}]'), post("/all", '{"z":1}'), post("/form", "k=1", "x-www-form-urlencoded")], [200, 200, 200, 200]);
+    assert.deepEqual([post("/one", '\uFEFF{"a":1}'), post("/one", '\uFEFF{"b":1}')], [200, 422]);
+    assert.equal(call("GET", "/deep?filter[status]=1").status, 200);
+    assert.equal(call("GET", "/deep?filter[stauts]=1").issues?.[0]?.message, 'Query parameter "filter[stauts]" isn\'t in the contract. Did you mean "filter[status]"?');
+  });
+
   it("properties are told at any depth, unless any are allowed or they are refused already", async () => {
     const schema = {
       type: "object",
@@ -714,6 +737,26 @@ describe("mock: generated answers take over what the request has", () => {
     const { call } = await mockOf(api({ "/pay": { post: { ...body({}), ...answer({ type: "object", properties: { items: { type: "array", items: Any }, one: Any } }) } } }));
     const sent = { items: [{ type: "t1", f1: "x", amount: 1 }, { type: "t11", f11: "y", amount: 2 }], one: { type: "t7", f7: "z", amount: 3 } };
     assert.deepEqual(call("POST", "/pay", post, JSON.stringify(sent)).json, sent);
+  });
+
+  it("keeps the name of a subtype, the entries of a map, and items that nobody describes", async () => {
+    const text = { type: "string" };
+    const Pet = { type: "object", required: ["petType"], properties: { petType: text, name: text }, discriminator: { propertyName: "petType" } };
+    const Cat = { type: "object", required: ["kind", "purrs"], properties: { kind: text, purrs: { type: "boolean" } } };
+    const Dog = { type: "object", required: ["kind", "barks"], properties: { kind: text, barks: { type: "boolean" } } };
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+    const One = { oneOf: [ref("Dog"), ref("Cat")], discriminator: { propertyName: "kind", mapping: { cat: ref("Cat").$ref, kitty: ref("Cat").$ref, dog: ref("Dog").$ref } } };
+    const many = { oneOf: Array.from({ length: 8 }, (_, i) => ({ type: "object", required: [`f${i}`], properties: { [`f${i}`]: text }, additionalProperties: false })) };
+    const map = { type: "object", additionalProperties: text };
+    const schemas: Record<string, object> = { pet: ref("Pet"), one: One, many, map, mixed: { ...map, properties: { a: text } }, open: { type: "object", properties: { data: {}, arr: { type: "array" } } } };
+    const { call } = await mockOf(api(Object.fromEntries(Object.entries(schemas).map(([name, schema]) => [`/${name}`, { post: { ...body({}), ...answer(schema) } }])), { components: { schemas: { Pet, Cat, Dog } } }));
+    for (const [name, sent] of Object.entries({ pet: { petType: "cat", name: "Tom" }, one: { kind: "kitty", purrs: true }, many: { f7: "mine" }, map: { env: "prod" }, mixed: { a: "1", env: "prod" }, open: { data: [{ a: 1 }], arr: [{ a: 1 }] } })) assert.deepEqual(call("POST", `/${name}`, post, JSON.stringify(sent)).json, sent, name);
+  });
+
+  it("puts what a list is asked for into the example of its items", async () => {
+    const Order = { type: "object", properties: { id: { type: "string" }, status: { type: "string" } }, example: { id: "1", status: "OPEN" } };
+    const { call } = await mockOf(api({ "/o": { get: { parameters: [{ name: "status", in: "query", schema: { type: "string" } }], ...answer({ type: "object", properties: { data: { type: "array", items: Order } } }) } } }));
+    assert.deepEqual([call("GET", "/o?status=DONE").json, call("GET", "/o").json], [{ data: [{ id: "1", status: "DONE" }] }, { data: [{ id: "1", status: "OPEN" }] }]);
   });
 
   it("also of what is inside itself, but not of what is very deep or large", async () => {
