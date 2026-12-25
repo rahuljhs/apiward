@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { check, MemoryHost } from "@apiward/engine";
+import { check, MemoryHost, parseWaivers } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 import { describeUploads } from "../src/mock/description.ts";
 import { OPTIONAL_PACKS } from "../src/packs.ts";
@@ -45,13 +45,16 @@ describe("the rules for our own services", () => {
     assert.deepEqual((await problems(doc)).map((p) => p.split(" ")[1]).sort(), ["agents/error-has-code", "apiward/schema-example"]);
   });
 
-  it("are those that contracts/ names, for every service, and nothing is waived there", () => {
+  it("are those that contracts/ names, for every service, and no rule is waived there", () => {
     const folder = new URL("../../../contracts/", import.meta.url);
     const config = readFileSync(new URL(".apiward.yaml", folder), "utf8");
     assert.ok(config.includes(`extends: [${["recommended", ...SETS].map((s) => `apiward:${s}`).join(", ")}]`), config);
     const files = readdirSync(folder).filter((f) => f.endsWith(".json"));
     assert.equal(files.length, Object.keys(SERVICES).length);
     for (const f of files) assert.ok(config.includes(`entry: ${f}`), f);
-    assert.equal(existsSync(new URL(".apiward", folder)), false);
+    // Intended breaking changes can be there (`change:`), but nothing that a rule finds
+    const waivers = new URL(".apiward/waivers.yaml", folder);
+    if (existsSync(waivers)) assert.deepEqual(parseWaivers(readFileSync(waivers, "utf8"), "waivers.yaml").waivers, []);
+    assert.equal(existsSync(new URL(".apiward/baselines", folder)), false);
   });
 });
