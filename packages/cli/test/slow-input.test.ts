@@ -396,13 +396,15 @@ describe("text made to be slow", () => {
       circle: { allOf: [ref("circle")], properties: { a: ref("circle") } },
       wide: { type: "object", properties: Object.fromEntries(each(20_000, (i) => [`property${i}`, { type: "string" }])) },
       lists: { type: "array", items: { anyOf: each(200, (i) => ({ type: "object", required: ["a"], properties: { a: { type: "string", minLength: i % 3 } } })) } },
+      parts: { anyOf: each(2000, (i) => ({ type: "array", items: { type: "object", properties: { [`a${i}`]: {} } } })) },
+      rows: { type: "array", items: { oneOf: each(3, () => ({ type: "object", properties: Object.fromEntries(each(20_000, (i) => [`p${i}`, { type: "string" }])) })) } },
       choice: { oneOf: each(50, (i) => ({ type: "object", required: ["kind", "list"], properties: { kind: { const: i }, list: { type: "array", items: { type: "object", properties: { a: { type: "integer" }, b: { type: "integer" } } } } } })) },
     };
     const problem = { description: "Wrong", content: { "application/json": { schema: { type: "object", properties: { message: { type: "string", maxLength: 3 }, detail: { enum: ["a"] } }, additionalProperties: false } } } };
     const responses = (name: string) => ({ 200: { description: "OK", content: { "application/json": { schema: ref(name) } } }, 400: problem });
     const names = each(5000, (i) => `parameter${i}`);
     const paths = {
-      ...Object.fromEntries(Object.keys(schemas).filter((n) => !/\d/.test(n)).map((name) => [`/${name}`, { post: { requestBody: { content: { "application/json": { schema: name === "choice" || name === "lists" ? {} : ref(name) } } }, responses: responses(name) } }])),
+      ...Object.fromEntries(Object.keys(schemas).filter((n) => !/\d/.test(n)).map((name) => [`/${name}`, { post: { requestBody: { content: { "application/json": { schema: ["choice", "lists", "rows"].includes(name) ? {} : ref(name) } } }, responses: responses(name) } }])),
       "/query": { get: { parameters: names.map((name) => ({ name, in: "query", schema: { type: "string" } })), responses: responses("wide") } },
     };
     const graph = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } }) }));
@@ -419,6 +421,8 @@ describe("text made to be slow", () => {
       ask("POST", "/circle", "", deep(400));
       ask("POST", "/wide", "", JSON.stringify(Object.fromEntries(each(20_000, (i) => [`propertx${i}`, "a"]))));
       ask("POST", "/lists", "", JSON.stringify(each(50_000, () => ({ a: "abc" }))));
+      ask("POST", "/parts", "", JSON.stringify(each(300_000, () => ({}))));
+      ask("POST", "/rows", "", JSON.stringify(each(1000, () => ({ p0: "a" }))));
       ask("POST", "/choice", "", JSON.stringify({ kind: 49, list: each(1000, (i) => ({ a: i, b: i })) }));
       ask("GET", "/query", each(5000, (i) => `parametre${i}=1`).join("&"), "");
       ask("GET", "/query", "a[".repeat(50_000), "");
