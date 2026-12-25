@@ -1,5 +1,6 @@
 import {
   compileSchema,
+  Effort,
   encodePointer,
   get,
   isObject,
@@ -16,6 +17,10 @@ import { referById, isOpenApiGraph } from "../assemble.ts";
 import { complianceMeta } from "./meta.ts";
 import { readablePath } from "./schema-valid.ts";
 import { asThree, isJson, mediaTypeName } from "./util.ts";
+
+/** For one example, and for all of them. Those of GitHub's API take 256,000 together. */
+const MOST_STEPS = 5_000_000;
+const ALL_STEPS = 50_000_000;
 
 type Direction = "input" | "output" | undefined;
 
@@ -39,6 +44,7 @@ export function examplesValid(family: Family): Rule {
       const dialect = family === "2.0" || family === "3.0" ? "oas3.0" : "2020-12"; // 2.0 differs only in what `asThree` changes
       const docValues = new Map<string, unknown>();
       const validators = new Map<string, CompiledSchema>();
+      const steps = new Effort(ALL_STEPS);
 
       const documentAt = (uri: string) => ctx.graph.documents.get(uri) ?? (isOpenApiGraph(ctx.graph) ? ctx.graph.bySelf.get(uri) : undefined);
       const anchor = (uri: string, name: string) => {
@@ -82,8 +88,12 @@ export function examplesValid(family: Family): Rule {
         direction: Direction,
         label: string,
       ) => {
-        const errors = validatorAt(schemaAt.doc, schemaAt.pointer).validate(example, direction ? { direction } : {});
+        const errors = steps.part(MOST_STEPS, (effort) => validatorAt(schemaAt.doc, schemaAt.pointer).validate(example, { effort, ...(direction ? { direction } : {}) }));
         for (const err of errors.slice(0, 5)) {
+          if (err.unchecked === true) {
+            ctx.reportAt(exampleDoc, examplePointer, example, `${label} can't be checked${errors.length > 1 ? " completely" : ""}: schemas that refer to each other in many ways take too many steps`);
+            continue;
+          }
           const where = err.instancePointer.length > 0 ? ` at ${readablePath(err.instancePointer)}` : "";
           ctx.reportAt(
             exampleDoc,

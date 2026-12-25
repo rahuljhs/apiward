@@ -1,4 +1,4 @@
-import { at, encodePointer, patternProblem, Schemas, toValue, type ApiGraph, type Document, type PointerSegment, type SchemaAt, type Target } from "@apiward/engine";
+import { at, Effort, encodePointer, patternProblem, Schemas, toValue, type ApiGraph, type Document, type PointerSegment, type SchemaAt, type Target } from "@apiward/engine";
 import { isOpenApiGraph, referById, splitRef } from "../assemble.ts";
 import { asThree, NAMED } from "../rules/util.ts";
 import type { Family } from "../types.ts";
@@ -12,6 +12,8 @@ export type Place = SchemaAt;
 /** The API's files as plain values. */
 export class Places {
   readonly schemas: Schemas;
+  /** For the examples in all forms together. */
+  readonly forms = new Effort(50_000_000);
   readonly root: Place;
   private readonly graph: ApiGraph;
   private readonly family: Family;

@@ -1,5 +1,5 @@
 /** Chooses what an operation answers: its examples, or data made from the schema. */
-import { encodePointer, type MockAnswer, type MockForm, type MockIssue, type MockRequest, type SchemaError } from "@apiward/engine";
+import { encodePointer, isUnchecked, type MockAnswer, type MockForm, type MockIssue, type MockRequest, type SchemaError } from "@apiward/engine";
 import { isJson } from "../rules/util.ts";
 import type { Family } from "../types.ts";
 import { isObj, pointerText, step, text, type Place, type Places } from "./place.ts";
@@ -56,7 +56,7 @@ interface Example {
 }
 
 /** `unwritable`: another media type may work. */
-type Body = { readonly text: string; readonly source?: MockAnswer["source"] } | { readonly failed: MockAnswer; readonly unwritable?: boolean };
+type Body = { readonly text: string; readonly source?: MockAnswer["source"]; readonly unchecked?: string } | { readonly failed: MockAnswer; readonly unwritable?: boolean };
 
 export class Responses {
   private readonly places: Places;
@@ -106,17 +106,21 @@ export class Responses {
     }
     const { status, place } = chosen;
     const headers: Record<string, string> = {};
-    const wrong = this.headers(place, wanted, headers);
+    const unchecked: string[] = [];
+    const wrong = this.headers(place, wanted, headers, unchecked);
     if (wrong !== undefined) return wrong;
     const media = status === 204 || status === 304 ? [] : this.media(place);
-    if (media.length === 0) return wanted.example === undefined ? { status, headers, body: "" } : problem(400, "The mock can't do that", `response ${status} has no example "${clip(wanted.example)}"`);
+    if (media.length === 0) return wanted.example === undefined ? { status, headers, body: "", ...(unchecked.length > 0 ? { unchecked } : {}) } : problem(400, "The mock can't do that", `response ${status} has no example "${clip(wanted.example)}"`);
     const accepted = acceptable(media, request.headers["accept"]);
     if (accepted.length === 0) return problem(406, "Not acceptable", `response ${status} can be ${media.map((m) => m.type).slice(0, 10).join(", ")}`);
     let failed: MockAnswer | undefined;
     for (const m of accepted) {
       const body = this.body(m, status, wanted);
       // What was asked for by name may be in another media type
-      if ("text" in body) return { status, headers: { ...headers, "content-type": concrete(m.type) }, body: body.text, ...(body.source !== undefined ? { source: body.source } : {}) };
+      if ("text" in body) {
+        if (body.unchecked !== undefined) unchecked.push(body.unchecked);
+        return { status, headers: { ...headers, "content-type": concrete(m.type) }, body: body.text, ...(body.source !== undefined ? { source: body.source } : {}), ...(unchecked.length > 0 ? { unchecked } : {}) };
+      }
       failed ??= body.failed;
       if (wanted.example === undefined && body.unwritable !== true) break;
     }
@@ -144,7 +148,7 @@ export class Responses {
     return [...new Set([...examples, ...produces])].map((type) => ({ type, place: response }));
   }
 
-  private headers(response: Place, wanted: Wanted, out: Record<string, string>): MockAnswer | undefined {
+  private headers(response: Place, wanted: Wanted, out: Record<string, string>, unchecked: string[]): MockAnswer | undefined {
     for (const [name, place] of this.places.entries(response, "headers")) {
       if (OWN_HEADERS.test(name) || !/^[\w!#$%&'*+.^`|~-]+$/.test(name)) continue;
       const media = this.places.entries(place, "content")[0]?.[1];
@@ -153,7 +157,8 @@ export class Responses {
       const example = given?.value;
       if (example === undefined && schema === undefined) continue;
       const { value, errors } = example !== undefined ? { value: example, errors: schema === undefined ? [] : this.places.schemas.validateExample(schema, example, "output") } : this.generate(schema as Place, wanted);
-      if (errors.length > 0) return this.mistake(`header "${name}"`, example !== undefined ? given?.place : undefined, errors, { in: "header", name });
+      if (isUnchecked(errors)) unchecked.push(`Header "${name}" of the answer: ${errors[0]?.message ?? ""}`);
+      else if (errors.length > 0) return this.mistake(`header "${name}"`, example !== undefined ? given?.place : undefined, errors, { in: "header", name });
       const written = media !== undefined ? JSON.stringify(value) : simple(value);
       if (written !== "") out[name.toLowerCase()] = written.replace(/[^\t\x20-\x7e]/g, "?");
     }
@@ -204,9 +209,11 @@ export class Responses {
       const one = this.generate(item, wanted);
       [value, errors, given] = [[one.value], one.errors, one.given];
     } else return { text: "" };
-    if (errors.length > 0) return { failed: this.mistake(`response ${status}`, example?.place, errors, { in: "response" }) };
+    const unsure = errors.find((e) => e.unchecked === true);
+    const wrong = errors.filter((e) => e.unchecked !== true);
+    if (wrong.length > 0) return { failed: this.mistake(`response ${status}`, example?.place, wrong, { in: "response" }) };
     const written = write(type, value);
-    return written !== undefined ? { text: written, source: example !== undefined ? "example" : given ? "schema-examples" : "generated" } : { unwritable: true, failed: problem(500, "The mock can't answer", `Apiward can't write ${type}; give the response an example that is the text itself`) };
+    return written !== undefined ? { text: written, source: example !== undefined ? "example" : given ? "schema-examples" : "generated", ...(unsure !== undefined ? { unchecked: `The answer: ${unsure.message}` } : {}) } : { unwritable: true, failed: problem(500, "The mock can't answer", `Apiward can't write ${type}; give the response an example that is the text itself`) };
   }
 
   private mistake(what: string, example: Place | undefined, errors: readonly SchemaError[], where: { readonly in: string; readonly name?: string }): MockAnswer {

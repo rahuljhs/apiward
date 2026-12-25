@@ -1,5 +1,5 @@
 /** Reads values that are written as text: parameters and forms. What is found is a value that fits the schema, or what comes closest. */
-import type { SchemaError, Schemas } from "@apiward/engine";
+import { isUnchecked, type SchemaError, type Schemas } from "@apiward/engine";
 import { decoded } from "./route.ts";
 import type { Place } from "./place.ts";
 
@@ -39,13 +39,13 @@ export function scalar(schemas: Schemas, schema: Place, text: string): Read {
   return best(schemas, schema, values.length > 0 ? values : [text]);
 }
 
-/** The first that fits, or else the first. */
+/** The first that fits, or else one that may fit, or else the first. */
 function best(schemas: Schemas, schema: Place, values: readonly unknown[]): Read {
   let first: Read | undefined;
   for (const value of values) {
     const read = { value, errors: schemas.validate(schema, value, "input") };
     if (read.errors.length === 0) return read;
-    first ??= read;
+    if (first === undefined || (isUnchecked(read.errors) && !isUnchecked(first.errors))) first = read;
   }
   return first as Read;
 }

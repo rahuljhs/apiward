@@ -432,6 +432,19 @@ describe("mock: the answer", () => {
     assert.equal(call("GET", "/a?__code=500").status, 500);
   });
 
+  it("refuses what is wrong for certain, lets through what takes too long to check, and chooses what it could check", async () => {
+    const ref = (i: number) => ({ $ref: `#/components/schemas/A${i}` });
+    const schemas = Object.fromEntries([...Array.from({ length: 40 }, (_, i) => [`A${i}`, { allOf: [ref(i + 1), ref(i + 1)] }]), ["A40", { type: "string" }]]);
+    const op = (id: string, schema: object) => ({ post: { operationId: id, requestBody: { content: { "application/json": { schema } } }, responses: { 200: { description: "OK", content: { "text/plain": { example: id } } } } } });
+    const { call } = await mockOf(api({ "/one": op("one", { type: "object", properties: { id: { type: "integer" }, a: ref(0) } }), "/#hard": op("hard", { properties: { a: ref(0) } }), "/#easy": op("easy", { properties: { a: { type: "string" } } }) }, { components: { schemas } }));
+    const post = (url: string, body: object) => call("POST", url, { "content-type": "application/json" }, JSON.stringify(body));
+    const wrong = post("/one", { id: "x", a: "x" });
+    assert.deepEqual([wrong.status, rules(wrong)], [422, ["body-valid body/id"]]);
+    const unsure = post("/one", { id: 1, a: "x" });
+    assert.deepEqual([unsure.status, unsure.issues, unsure.unchecked], [200, undefined, ["The body: can't be checked completely, because the schema takes too many steps"]]);
+    assert.equal(post("/", { a: "x" }).body, "easy");
+  });
+
   it("tells operations apart whose paths differ after a #", async () => {
     const op = (name: string) => ({ post: { parameters: [{ name: "X-Target", in: "header", required: true, schema: { enum: [name] } }], ...answering({ "application/json": { example: name } }) } });
     const { call } = await mockOf(api({ "/#T=a": op("a"), "/#T=b": op("b") }));

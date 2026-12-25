@@ -1,10 +1,10 @@
 /** Answers requests as an OpenAPI description says (ADR 0008). */
-import type { ApiGraph, ApiMock, MockAnswer, MockForm, MockListing, MockOperation, MockOptions, MockRequest } from "@apiward/engine";
+import { Effort, type Schemas, type ApiGraph, type ApiMock, type MockAnswer, type MockForm, type MockListing, type MockOperation, type MockOptions, type MockRequest } from "@apiward/engine";
 import type { Family } from "../types.ts";
 import { HTTP_METHODS } from "../types.ts";
 import { FormOf } from "./form.ts";
 import { Places, serverUrl, step, text, type Place } from "./place.ts";
-import { RequestCheck } from "./request.ts";
+import { RequestCheck, type Found } from "./request.ts";
 import { problem, Responses, wantedBy } from "./response.ts";
 import { match, template } from "./route.ts";
 import { missingCredentials, unknownSchemes } from "./security.ts";
@@ -34,7 +34,7 @@ export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOption
         // Paths of AWS differ only after a "#": the request that fits tells which one it is
         const same = found.flatMap((f) => (withoutMark(f.target.get(m)?.path) === withoutMark(operation.path) ? (f.target.get(m) ?? []) : []));
         const chosen = same.find((o) => o === meant);
-        const answer: MockOperation["answer"] = (request) => (chosen ?? (same.length === 1 ? operation : bestOf(same, request, hit.values))).answer(request, hit.values);
+        const answer: MockOperation["answer"] = (request) => (chosen ?? (same.length === 1 ? operation : bestOf(same, request, hit.values, places.schemas))).answer(request, hit.values);
         return { label: operation.label, answer } satisfies MockOperation;
       }
       const allow = new Set(found.flatMap((f) => [...f.target.keys()]));
@@ -44,14 +44,31 @@ export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOption
   };
 }
 
+/** For the form of one operation. */
+const FORM_STEPS = 5_000_000;
+
 /** Bodies can be large, so only a few operations look at them. */
 const MOST_BODIES = 10;
+/** To choose an operation, before the request is checked. Each gets a part, so that a slow one leaves enough for the others. */
+const CHOICE_STEPS = 20_000_000;
 
-function bestOf(operations: readonly Operation[], request: MockRequest, path: ReadonlyMap<string, string>): Operation {
-  const likely = operations.filter((o) => o.takes(request, path));
+function bestOf(operations: readonly Operation[], request: MockRequest, path: ReadonlyMap<string, string>, schemas: Schemas): Operation {
+  const steps = new Effort(CHOICE_STEPS);
+  const within = (check: () => Found) => steps.part(CHOICE_STEPS / MOST_BODIES, (effort) => schemas.together(check, effort));
+  const likely = fitting(operations, (o) => within(() => o.check.inParameters(request, path)));
   const [first = operations[0] as Operation] = likely;
   if (likely.length < 2 || request.body === "") return first;
-  return likely.slice(0, MOST_BODIES).find((o) => o.fits(request, path)) ?? first;
+  return fitting(likely.slice(0, MOST_BODIES), (o) => within(() => o.check.all(request, path)))[0] ?? first;
+}
+
+/** Without those that the request is wrong for. Those that can't be checked completely come last. */
+function fitting(operations: readonly Operation[], check: (o: Operation) => Found): Operation[] {
+  const [sure, unsure]: [Operation[], Operation[]] = [[], []];
+  for (const o of operations) {
+    const { issues, unchecked } = check(o);
+    if (issues.length === 0) (unchecked.length === 0 ? sure : unsure).push(o);
+  }
+  return [...sure, ...unsure];
 }
 
 const withoutMark = (path: string | undefined) => path?.split(/[?#]/, 1)[0];
@@ -100,6 +117,7 @@ class Operation implements MockListing {
   private readonly options: MockOptions;
   private readonly make: () => Parts;
   private made: Parts | undefined;
+  private filled: MockForm | undefined;
 
   constructor(method: string, path: string, places: Places, family: Family, item: Place, place: Place, options: MockOptions) {
     this.method = method;
@@ -123,17 +141,13 @@ class Operation implements MockListing {
     return (this.made ??= this.make());
   }
 
-  /** Whether the parameters are right. */
-  takes(request: MockRequest, path: ReadonlyMap<string, string>): boolean {
-    return this.parts.check.parameterIssues(request, path).length === 0;
+  get check(): RequestCheck {
+    return this.parts.check;
   }
 
-  fits(request: MockRequest, path: ReadonlyMap<string, string>): boolean {
-    return this.parts.check.issues(request, path).length === 0;
-  }
-
+  /** Kept, as all forms share a limit: a collection has that of each operation. */
   form(): MockForm {
-    return this.parts.form.form(this.parts.responses.choices());
+    return (this.filled ??= this.places.forms.part(FORM_STEPS, (steps) => this.places.schemas.together(() => this.parts.form.form(this.parts.responses.choices()), steps)));
   }
 
   request(fields: Parameters<MockListing["request"]>[0], body: Parameters<MockListing["request"]>[1], withPath?: boolean): MockRequest {
@@ -144,6 +158,8 @@ class Operation implements MockListing {
     const { check, responses } = this.parts;
     const wanted = wantedBy(request);
     if ("status" in wanted) return wanted;
+    const { schemas } = this.places;
+    let unchecked: readonly string[] = [];
     // Who asks for an error gets it, whatever the request is like
     if (wanted.code === undefined || wanted.code < 400) {
       const missing = missingCredentials(this.places, this.place, request);
@@ -151,15 +167,19 @@ class Operation implements MockListing {
         const status = !responses.has(401) && responses.has(403) ? 403 : 401;
         const headers: Record<string, string> = missing.challenge !== undefined && status === 401 ? { "www-authenticate": missing.challenge } : {};
         const reason = `the request has no credentials: ${missing.names.join(" and ")}`;
-        const own = responses.has(status) ? responses.answer(request, { code: status, dynamic: false }) : undefined;
+        const own = responses.has(status) ? schemas.together(() => responses.answer(request, { code: status, dynamic: false })) : undefined;
         if (own?.status !== status) return problem(status, "Credentials are missing", reason, { headers });
         return { ...own, headers: { ...headers, ...own.headers }, reason };
       }
-      const issues = check.issues(request, path);
+      const found = schemas.together(() => check.all(request, path));
+      const { issues } = found;
+      ({ unchecked } = found);
       if (issues.length > 0) return problem(this.options.invalidStatus, "The request breaks the contract", `${issues.length} problem${issues.length === 1 ? "" : "s"} in the request for ${this.label}`, { issues });
     }
     // An invalid one was refused above, as a real service does before it does anything
-    const answer = responses.answer(request, wanted);
+    const made = schemas.together(() => responses.answer(request, wanted));
+    const all = [...unchecked, ...(made.unchecked ?? [])];
+    const answer = all.length > 0 ? { ...made, unchecked: all } : made;
     // Nor is an explanation of the mock itself dropped: something has to be corrected first
     if (answer.reason !== undefined || answer.issues !== undefined) return answer;
     const asked = wanted.code !== undefined && wanted.code >= 400; // that wasn't checked
