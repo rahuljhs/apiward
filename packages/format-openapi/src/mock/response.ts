@@ -1,5 +1,6 @@
 /** Chooses what an operation answers: its examples, or data made from the schema. */
 import { encodePointer, isUnchecked, type Like, type MockAnswer, type MockForm, type MockIssue, type MockRequest, type SchemaError } from "@apiward/engine";
+import { perSecond } from "../retry.ts";
 import { isJson } from "../rules/util.ts";
 import type { Family } from "../types.ts";
 import { isObj, pointerText, step, text, type Obj, type Place, type Places } from "./place.ts";
@@ -150,9 +151,11 @@ export class Responses {
     const fitting = acceptable(media, request.headers["accept"]);
     const accepted = fitting.length === 0 && more.anyType === true ? acceptable(media, undefined) : fitting;
     if (accepted.length === 0) return problem(406, "Not acceptable", `response ${status} can be ${media.map((m) => m.type).slice(0, 10).join(", ")}`);
+    // Clients read how long to wait from either place
+    const wait = (status === 429 || status === 503) && /^\d{1,9}$/.test(headers["retry-after"] ?? "") ? Number(headers["retry-after"]) : undefined;
     let failed: MockAnswer | undefined;
     for (const m of accepted) {
-      const body = this.body(m, status, wanted, more);
+      const body = this.body(m, status, wanted, more, wait);
       // What was asked for by name may be in another media type
       if ("text" in body) {
         if (body.unchecked !== undefined) unchecked.push(body.unchecked);
@@ -202,8 +205,20 @@ export class Responses {
     return undefined;
   }
 
-  private generate(schema: Place, wanted: Wanted, like?: Like) {
-    return this.places.schemas.generate(schema, { seed: wanted.seed ?? this.seed, direction: "output", prefer: wanted.dynamic ? "generated" : "examples", ...(like !== undefined ? { like } : {}) });
+  private generate(schema: Place, wanted: Wanted, like?: Like, numbers?: (name: string) => number | undefined) {
+    return this.places.schemas.generate(schema, { seed: wanted.seed ?? this.seed, direction: "output", prefer: wanted.dynamic ? "generated" : "examples", ...(like !== undefined ? { like } : {}), ...(numbers !== undefined ? { numbers } : {}) });
+  }
+
+  /** With the seconds of `Retry-After` where the body has them too. */
+  private waiting(schema: Place, wanted: Wanted, wait: number | undefined, like?: Like) {
+    if (wait === undefined) return this.generate(schema, wanted, like);
+    const { schemas } = this.places;
+    const made = this.generate(schema, wanted, like, (name) => {
+      const factor = perSecond(name);
+      return factor === undefined ? undefined : wait * factor;
+    });
+    // The whole can have a rule against it, such as `not`. If it was only too much to check, another try is no better
+    return made.errors.length === 0 || isUnchecked(made.errors) ? made : schemas.together(() => this.generate(schema, wanted, like));
   }
 
   private explanation(status: number, { issues, title }: Refusal) {
@@ -252,7 +267,7 @@ export class Responses {
     ];
   }
 
-  private body({ type, place }: Media, status: number, wanted: Wanted, { like, refusal }: More): Body {
+  private body({ type, place }: Media, status: number, wanted: Wanted, { like, refusal }: More, wait?: number): Body {
     const schema = step(place, "schema");
     const item = this.family === "3.2" ? step(place, "itemSchema") : undefined;
     const mine = this.family === "2.0" ? step(step(place, "examples") ?? place, type) : undefined;
@@ -275,9 +290,9 @@ export class Responses {
       if (typeof value === "string" && !isJson(type)) return { text: value, source: "example" };
       if (schema !== undefined) errors = schemas.validateExample(schema, value, "output");
       else if (item !== undefined && Array.isArray(value)) errors = value.flatMap((v, i) => schemas.validateExample(item, v, "output").map((e) => ({ ...e, instancePointer: [i, ...e.instancePointer] })));
-    } else if (schema !== undefined) ({ value, errors, given } = this.generate(schema, wanted, like));
+    } else if (schema !== undefined) ({ value, errors, given } = this.waiting(schema, wanted, wait, like));
     else if (item !== undefined) {
-      const one = this.generate(item, wanted);
+      const one = this.waiting(item, wanted, wait);
       [value, errors, given] = [[one.value], one.errors, one.given];
     } else if (refusal !== undefined && isJson(type)) return { text: json(this.explanation(status, refusal)), told: true };
     else return { text: "" };

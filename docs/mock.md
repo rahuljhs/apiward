@@ -97,6 +97,10 @@ Requests that break the contract or have no credentials are refused as always, a
 - **Missing credentials** get the contract's own `401` or `403` response, or a problem if it has none. The mock can't know whether credentials are right, so any will do.
 - **An example that doesn't match its schema** gets `500` with the reason. A wrong example would teach clients the wrong contract. `apiward check` finds these too (`examples-valid`).
 
+### How long to wait
+
+`Prefer: code=429` tests whether a client waits. If a `429` or `503` describes `Retry-After` and the body has the same thing as a number, such as `retryAfter`, `retry_after_seconds` or `error.retryAfterMs`, the generated body has the value of the header. An example or a `default` in the contract stays as it is.
+
 ### Errors in the contract's own format
 
 If the operation documents a response for wrong requests, the mock answers with that one, so a client reads the same fields as with the real API. It takes the status of `--invalid-status` (default: 422), or else `400`, `422`, `4XX`, or a `default` that is next to a good response. The answer is an example or generated data, as always, and says what is wrong as far as its schema allows:

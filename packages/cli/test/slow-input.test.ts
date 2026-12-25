@@ -353,6 +353,18 @@ describe("text made to be slow", () => {
     quick("long headers and query", () => ask("/s/long", { accept: "a/b;q=1,".repeat(2000), prefer: "code=;,".repeat(2000), cookie: ";=".repeat(8000) }, "&=%".repeat(5000)));
   });
 
+  it("a mock's answer that says how long to wait in thousands of ways", async () => {
+    const names = Array.from({ length: 10_000 }, (_, i) => `retry${"_".repeat((i % 50) + 1)}after${"-".repeat(Math.floor(i / 50))}`);
+    const schema = { type: "object", required: names, properties: Object.fromEntries(names.map((name) => [name, { type: "integer" }])) };
+    const busy = { description: "Busy", headers: { "Retry-After": { schema: { type: "integer" }, example: 30 } }, content: { "application/json": { schema } } };
+    const graph = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 429: busy } } } } }) }));
+    const found = openapiPack.mock!(graph, "3.1.0", { seed: 1, invalidStatus: 422 }).find("GET", "/a");
+    assert.ok(found !== undefined && "answer" in found);
+    const { status, body } = quick("the answer", () => found.answer({ path: "/a", query: "", headers: { prefer: "code=429" }, body: "" }));
+    assert.equal(status, 429);
+    assert.deepEqual(new Set(Object.values(JSON.parse(body))), new Set([30]));
+  });
+
   it("requests to fill in for operations made to be slow", async () => {
     const n = 10_000;
     const names = Array.from({ length: n }, (_, i) => `p${i}`);
