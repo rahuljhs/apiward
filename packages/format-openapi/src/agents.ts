@@ -451,16 +451,21 @@ const MORE = /hasmore|^more|cursor|continuation|truncated|^links?$|^pages$|^page
 /** Not `nextPaymentDate`. */
 const NEXT = /next(?:$|page|cursor|token|link|ur[il]|href|offset|marker|key|start|index|skip|batch|results?$|records?$|items?$|set$|id$)/;
 /** How many there are, such as `total`, `x-total-count` and `itemsRemaining`, and not `subtotal`. */
-const TOTAL = /^(?:x|num|number|numberof|items?|results?|records?|elements?|pages?|count|query|list)?(?:total|remaining)(.*)$/;
+const TOTAL = /^(.*?)(?:total|remaining)(.*)$/;
+/** In a field: `orderTotal` is a sum. A header isn't. */
+const BEFORE_TOTAL = /^(?:x|num|number|numberof|items?|results?|records?|elements?|pages?|count|query|list|estimated|approx|approximate|overall)?$/;
 const COUNTED = /^(?:$|count|number|size|hits|found|available|matches|matched|matching|in|of|(?:item|result|record|page|element|row|entry|object)(?:s|count)?$)/;
 /** Sums and times end with an "s" too, as in `totalSales`, and `totalOrders` is a number of them. */
 const NOT_COUNTED = /(?:amount|price|cost|fee|balance|charge|payment|tax(?:e)?|sale|earning|saving|discount|refund|credit|debit|point|second|minute|hour|day|byte|buy|spent)s$/;
 
 /** Says that there is more, or how much there is. */
-function saysMoreBy(name: string): boolean {
+function saysMoreBy(name: string, isHeader = false): boolean {
   const s = simple(name);
-  const rest = TOTAL.exec(s)?.[1];
-  return MORE.test(s) || NEXT.test(s) || (rest !== undefined && (COUNTED.test(rest) || (rest.endsWith("s") && !NOT_COUNTED.test(rest))));
+  if (MORE.test(s) || NEXT.test(s)) return true;
+  const [, before = "", rest] = TOTAL.exec(s) ?? [];
+  if (rest === undefined || /(?:sub|grand)$/.test(before)) return false;
+  if (rest.endsWith("count") && !/(?:dis|ac)count$/.test(rest)) return true;
+  return (isHeader || BEFORE_TOTAL.test(before)) && (COUNTED.test(rest) || (rest.endsWith("s") && !NOT_COUNTED.test(rest)));
 }
 
 /** What can have it, one level down. */
@@ -488,7 +493,7 @@ const pageSaysMore = rule(
       return answers.includes(true) ? true : answers.includes(undefined) ? undefined : false;
     });
     const tells = perList((all) => all.some((s) => saysMore(s) !== false || inside(s) !== false));
-    const inHeaders = remember(({ node }) => entries(get(node, "headers")).some((e) => saysMoreBy(e.key) && !/rate|quota/.test(simple(e.key))));
+    const inHeaders = remember(({ node }) => entries(get(node, "headers")).some((e) => saysMoreBy(e.key, true) && !/rate|quota/.test(simple(e.key))));
     for (const o of api.operations) {
       if (o.method !== "GET") continue;
       const isPage = find(o).places.some((p) => { const schema = api.family === "2.0" ? p : child(p, "schema"); return schema === undefined || isDate(schema) === false; });
@@ -602,7 +607,8 @@ const NAMES_OTHER = new Set(["space", "storage", "bytes", "keep", "count", "numb
 const SAYS_ID = /^\W*(?:the |an? |its )?(?:unique )?(?:ids?|identifiers?|uuid)\b|\b(?:ids?|identifiers?) (?:of|for) (?:the|an?|this|its)\b/i;
 
 function isMoneyName(name: string): boolean {
-  const all = words(name.replace(/sub[_ -]?total/gi, "subtotal"));
+  const all = words(name);
+  for (let i = all.lastIndexOf("total"); i > 0 && all[i - 1] === "sub"; i = -1) all.splice(i - 1, 2, "subtotal");
   while (all.length > 1 && AFTER_MONEY.has(all.at(-1) ?? "")) all.pop();
   const last = all.at(-1) ?? "";
   // A `storage_cost` is money, whatever is stored
@@ -613,23 +619,27 @@ const descriptionOf = (node: Node) => (text(get(node, "description")) ?? "").sli
 const saysNotMoney = (description: string) => SAYS_OTHER_UNIT.test(description) || SAYS_ID.test(description);
 const saysCurrency = (description: string) => CURRENCY.test(description) || CODES_4217.test(description);
 
-/** Whether a schema with such a name holds an amount of money. */
-function moneyAsker(api: Api): (name: string, p: Place) => boolean {
-  const isType = (is: RegExp) => asker(api, ({ node }) => {
+/** Something says that a text named `price` is an amount: it is often the ID of a price, and then nothing else is said about it. */
+function saysAmount(node: Node): boolean {
+  const examples = get(node, "examples"); // those of a parameter have names
+  const all = [get(node, "example"), get(node, "default"), ...(isArray(examples) ? examples.items : entries(examples).map((e) => get(e.value, "value")))];
+  return ["description", "pattern", "format"].some((k) => get(node, k) !== undefined) || all.some((n) => /^\W*\d/.test(text(n) ?? ""));
+}
+
+/** Whether a schema with such a name holds an amount of money. A parameter can say more about it. */
+function moneyAsker(api: Api): (name: string, p: Place, parameter?: Node) => boolean {
+  const typesOf = (node: Node) => {
     const type = get(node, "type");
-    return (isArray(type) ? type.items : type === undefined ? [] : [type]).some((t) => is.test(text(t) ?? ""));
-  });
-  const [isValue, isNumber] = [isType(/^(?:number|integer|string)$/), isType(/^(?:number|integer)$/)];
+    return (isArray(type) ? type.items : type === undefined ? [] : [type]).map((t) => text(t) ?? "").filter((t) => t !== "null");
+  };
+  const isValue = asker(api, ({ node }) => typesOf(node).some((t) => /^(?:number|integer|string)$/.test(t)));
+  const isText = asker(api, ({ node }) => { const types = typesOf(node); return types.length > 0 && types.every((t) => t === "string"); });
   // `cost: { enum: [low, high] }`
   const isWord = (n: Node) => isString(n) && n.value !== "" && !/\d/.test(n.value);
   const isOther = asker(api, ({ node }) => saysNotMoney(descriptionOf(node)) || text(get(node, "format")) === "uuid" || fixed(node).some(isWord));
-  // A text named `price` is often the ID of one, and then nothing else is said about it
-  const isAmount = asker(api, ({ node }) => {
-    const examples = get(node, "examples");
-    return get(node, "description") !== undefined || ["pattern", "format"].some((k) => get(node, k) !== undefined)
-      || [get(node, "example"), get(node, "default"), ...(isArray(examples) ? examples.items : [])].some((n) => /^\W*\d/.test(text(n) ?? ""));
-  });
-  return (name, p) => isMoneyName(name) && isValue(p) === true && isOther(p) === false && (words(name).at(-1) !== "price" || isNumber(p) !== false || isAmount(p) !== false);
+  const isAmount = asker(api, ({ node }) => saysAmount(node));
+  return (name, p, parameter) => isMoneyName(name) && isValue(p) === true && isOther(p) === false
+    && (words(name).at(-1) !== "price" || isText(p) !== true || isAmount(p) !== false || (parameter !== undefined && saysAmount(parameter)));
 }
 
 interface Money extends Place {
@@ -695,14 +705,26 @@ const moneyHasCurrency = rule(
     const isAmount = remember((p) => {
       const schema = api.family === "2.0" ? p : child(p, "schema");
       const description = descriptionOf(p.node);
-      return schema !== undefined && !saysNotMoney(description) && !saysCurrency(description) && isMoney(nameOf(p), schema) && says(schema) === false;
+      return schema !== undefined && !saysNotMoney(description) && !saysCurrency(description) && isMoney(nameOf(p), schema, p.node) && says(schema) === false;
     });
-    const isCurrency = (p: Node) => simple(text(get(p, "name")) ?? "").includes("currency");
-    const find = parameterFinder(api, (p) => isCurrency(p) || (text(get(p, "in")) === "query" && isMoneyName(text(get(p, "name")) ?? "")));
+    const inList = remember((owner) => {
+      const all = [...list(owner, "parameters")].map((p) => follow(api.ctx, p));
+      return {
+        // Without an answer, nothing is reported
+        hasCurrency: all.some((p) => isLost(p) || simple(nameOf(p)).includes("currency")),
+        queries: new Set(all.filter((p) => text(get(p.node, "in")) === "query").map(nameOf)),
+        amounts: all.filter((p) => text(get(p.node, "in")) === "query" && isAmount(p)),
+      };
+    });
+    /** Those of a path that aren't reported yet: thousands of operations can share thousands. */
+    const left = new Map<Node, Place[]>();
     for (const o of api.operations) {
-      const { places, unknown } = find(o);
-      if (unknown || places.some((p) => isCurrency(p.node))) continue;
-      for (const p of places) if (isAmount(p)) tell(p, nameOf(p));
+      const [own, shared] = [inList(o), inList(o.item)];
+      if (own.hasCurrency || shared.hasCurrency) continue;
+      for (const p of own.amounts) tell(p, nameOf(p));
+      const open = left.get(o.item.node) ?? shared.amounts;
+      // The operation can have its own instead
+      left.set(o.item.node, open.filter((p) => own.queries.has(nameOf(p)) || void tell(p, nameOf(p))));
     }
   },
 );
