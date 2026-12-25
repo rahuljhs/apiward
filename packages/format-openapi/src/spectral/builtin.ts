@@ -8,8 +8,8 @@ export interface BuiltIn {
   /** Off unless the ruleset asks for all rules or turns it on. */
   readonly optional?: true;
   readonly severity?: Severity;
-  /** An `apiward:recommended` rule that checks this. */
-  readonly recommended?: string;
+  /** The `apiward:recommended` rules that check this together, mostly one. */
+  readonly recommended?: string | readonly string[];
   /** Part of Apiward's specification checks, which always run. */
   readonly compliance?: string;
   /** Written into the pack: Apiward has no rule of its own for it. */
@@ -67,7 +67,7 @@ export const BUILT_IN: Readonly<Record<string, BuiltIn>> = {
   "tag-description": { optional: true, definition: { message: "The tag needs a description", given: "$.tags[*]", then: { field: "description", function: "truthy" } } },
   "no-$ref-siblings": { severity: "error", missing: "in OpenAPI 3.1 most siblings of $ref are allowed, and Apiward doesn't check them for 3.0" },
   "array-items": { severity: "error", definition: { message: "An array schema needs items", given: "$..[?@.type == 'array']", then: { field: "items", function: "truthy" } } },
-  "typed-enum": { missing: "in Apiward this is part of apiward/enum-values-valid and apiward/schema-satisfiable, which apiward:recommended has" },
+  "typed-enum": { recommended: ["enum-values-valid", "schema-satisfiable"] },
   "oas3-api-servers": { recommended: "servers-defined" },
   "oas3-examples-value-or-externalValue": {
     definition: {
