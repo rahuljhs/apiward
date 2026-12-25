@@ -118,6 +118,27 @@ interface Ann {
   contained: Set<number> | null;
 }
 
+/** What couldn't be told. Its count is put back where that doesn't matter. */
+class Guesses {
+  private now = 0;
+  private first: { readonly pattern: string; readonly count: number } | undefined;
+
+  get count(): number {
+    return this.now;
+  }
+  set count(n: number) {
+    this.now = n;
+    if (this.first !== undefined && n < this.first.count) this.first = undefined;
+  }
+  /** The first pattern that takes too long. */
+  get slow(): string | undefined {
+    return this.first?.pattern;
+  }
+  tooSlow(pattern: string): void {
+    this.first ??= { pattern, count: this.now };
+  }
+}
+
 interface State {
   errs: SchemaError[] | null;
   readonly path: PointerSegment[];
@@ -128,7 +149,7 @@ interface State {
    * How many times a pattern that can't be read, or what there were no steps left for, was taken as met. If this grows, "valid" means "can't tell"; what is
    * invalid is so without them. What turns valid into invalid, such as `not`, has to look at it.
    */
-  readonly guesses: { count: number; /** A pattern that takes too long. */ slow?: string };
+  readonly guesses: Guesses;
   readonly effort: Effort;
   /** The `allOf` that is being looked at, and those around it. */
   whole?: Whole | undefined;
@@ -272,7 +293,7 @@ function meets(re: RegExp, text: string, st: State): boolean | undefined {
   const is = re === ANY ? undefined : matches(re.source, re, text, st.effort);
   if (is !== undefined) return is;
   st.guesses.count++;
-  if (re !== ANY && !st.effort.out) st.guesses.slow ??= re.source;
+  if (re !== ANY && !st.effort.out) st.guesses.tooSlow(re.source);
   return undefined;
 }
 
@@ -325,7 +346,7 @@ export function compileSchema(schema: unknown, options: CompileOptions): Compile
       const st = compiler.state(errs, opts);
       root(instance, st, null);
       const out = dedupe(errs);
-      const slow = st.guesses.count > 0 ? st.guesses.slow : undefined; // it can be right or wrong whatever that pattern says
+      const { slow } = st.guesses;
       if (st.effort.out || slow !== undefined) out.push({ instancePointer: [], schemaPointer: "#", keyword: "", message: `can't be checked completely, because the ${slow === undefined || st.effort.out ? "schema takes too many steps" : `pattern ${show(slow)} takes too long`}`, instance, unchecked: true });
       return out;
     },
@@ -362,7 +383,7 @@ class Compiler {
   }
 
   state(errs: SchemaError[] | null, opts: ValidateOptions | undefined): State {
-    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0, guesses: { count: 0 }, effort: opts?.effort ?? new Effort(Infinity) };
+    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0, guesses: new Guesses(), effort: opts?.effort ?? new Effort(Infinity) };
   }
 
   addRoot(schema: unknown): Validator {

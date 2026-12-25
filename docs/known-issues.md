@@ -16,6 +16,13 @@ the fix probably goes.
 - **Impact:** a rule file with such an expression keeps `check` busy for hours if an API has a value that is made for it, and `serve` until its time limit. Rule files come from people that the project trusts more than descriptions.
 - **Fix:** use `packages/engine/src/schema/match.ts` there too. It can't do flags such as `i` yet.
 
+### Some patterns with `\1` are only checked on very short texts
+
+- **Found by:** the review of the fix for slow patterns.
+- **Repro:** `pattern: ^(['"]?)(\w+\s*)+\1$` and the example `hello world foo`.
+- **Impact:** low. The issue says that the pattern takes too long to check, although this text wouldn't. None of the 728 patterns of the public descriptions that we test with refers to a group.
+- **Fix:** a better estimate of the steps in `packages/engine/src/schema/match.ts`: count the ways through this text instead of any with its length.
+
 ### A very long chain of schemas takes `diff` more than twice as long when it is twice as long
 
 - **Found by:** measuring a hostile input test for #131.

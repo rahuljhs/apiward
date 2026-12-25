@@ -13,7 +13,7 @@ type Part =
   | { readonly kind: "at"; readonly place: Place }
   | { readonly kind: "look"; readonly part: Part; readonly behind: boolean; readonly not: boolean }
   /** What only the engine of JavaScript knows, such as `\1`. */
-  | { readonly kind: "unknown" };
+  | { readonly kind: "unknown"; readonly compares: boolean };
 
 type Place = "start" | "end" | "word" | "inside";
 
@@ -113,7 +113,7 @@ function waysOf(part: Part, length: number): number {
     case "at":
       return 1;
     case "unknown":
-      return length; // it compares
+      return part.compares ? length : 1;
     case "look":
       return waysOf(part.part, length) + 1;
     case "list":
@@ -220,11 +220,13 @@ class Parser {
   }
 
   private group(): Part {
-    const start = /^\((?:\?(?::|=|!|<=|<!|<[^=!>][^>]{0,200}>))?/.exec(this.source.slice(this.at, this.at + 210))?.[0] as string;
+    const start = /^\((?:\?(?:[ims]*(?:-[ims]*)?:|=|!|<=|<!|<[^=!>][^>]{0,200}>))?/.exec(this.source.slice(this.at, this.at + 210))?.[0] as string;
     this.at += start.length;
-    if (start === "(" && this.source[this.at] === "?") throw new Unknown(); // such as `(?i:`
+    if (start === "(" && this.source[this.at] === "?") throw new Unknown();
     const part = this.alternatives();
     if (this.source[this.at++] !== ")") throw new Unknown();
+    // Inside `(?i:`, characters mean something else. It comes first, because `^` isn't always the start in `(?m:`
+    if (/^\(\?[ims-]/.test(start)) return { kind: "list", parts: [{ kind: "unknown", compares: false }, part] };
     const look = /^\(\?(<?)([=!])$/.exec(start);
     return look === null ? part : { kind: "look", part, behind: look[1] === "<", not: look[2] === "!" };
   }
@@ -236,16 +238,20 @@ class Parser {
       this.at += 2;
       return { kind: "at", place: next === "b" ? "word" : "inside" };
     }
-    const reference = /^\\(?:[1-9]\d*|k<[^>]*>)/.exec(rest)?.[0];
+    const reference = /^\\(?:[1-9]\d*|0\d+|k<[^>]*>)/.exec(rest)?.[0];
     if (reference !== undefined) {
       this.at += reference.length;
-      return { kind: "unknown" };
+      return { kind: "unknown", compares: true };
     }
-    if (next === "k" || next === "c" || /^\\0\d/.test(rest)) throw new Unknown();
-    const all = (this.unicode ? /^\\(?:x[\da-f]{2}|u\{[\da-f]+\}|u[\da-f]{4}|p\{[^}]+\}|[^])/iu : /^\\(?:x[\da-f]{2}|u[\da-f]{4}|[^])/i).exec(rest)?.[0];
+    // Without a letter, the "\" is one
+    if (next === "c" && !/^\\c[a-zA-Z]/.test(rest)) {
+      this.at++;
+      return this.atom("\\\\");
+    }
+    const all = (this.unicode ? /^\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|[pP]\{[^}]+\}|c[a-zA-Z]|[^])/u : /^\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|c[a-zA-Z]|[^])/).exec(rest)?.[0];
     if (all === undefined) throw new Unknown();
     // Two of them can be one character
-    const pair = this.unicode ? /^\\ud[89ab][\da-f]{2}\\ud[c-f][\da-f]{2}/i.exec(rest)?.[0] : undefined;
+    const pair = this.unicode ? /^\\u[dD][89abAB][\da-fA-F]{2}\\u[dD][c-fC-F][\da-fA-F]{2}/.exec(rest)?.[0] : undefined;
     this.at += (pair ?? all).length;
     return this.atom(pair ?? all);
   }

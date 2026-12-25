@@ -61,6 +61,11 @@ describe("patterns, followed in all ways at the same time", () => {
       ["^\\p{2}$", "pp", "p"],
       ["^[\\d-x]]$", "-]", "-"],
       ["^😀$", "😀", "\ud83d"],
+      ["^\\X41[\\w-.]$", "X41a", "Aa"],
+      ["^\\U0061[\\w-.]$", "U0061a", "aa"],
+      ["^\\cJ[\\w-.]$", "\na", "Ja"],
+      ["^\\c![\\w-.]$", "\\c!a", "c!a"],
+      ["^\\k[\\w-.]$", "ka", "a"],
     ] as const) assert.deepEqual([follow(pattern, right), follow(pattern, wrong)], [true, false], pattern);
   });
 
@@ -107,6 +112,8 @@ describe("patterns, followed in all ways at the same time", () => {
     // Too large to write out, references, and too deep: only short texts can be tried
     for (const pattern of ["^(ab?){60000}$", `^(?:${"a|".repeat(300_000)}a)*$`, `${a(50_000)}b`, "^(a+)+\\1$", `${"(".repeat(1000)}a${")".repeat(1000)}`]) assert.equal(try1(pattern, `${a(100_000)}!`), undefined, pattern.slice(0, 50));
     assert.equal(try1("(?=(?=(?=a*b)a*b)a*b)", a(20_000)), undefined);
+    assert.deepEqual([try1("^(?i:abc)$", "ABC"), try1("^(?i:abc)$", "xyz"), try1("(?m:^b)$", "a\nb"), try1("^\\cJ$", "\n")], [true, false, true, true]);
+    assert.equal(try1("^(?i:(a+)+)$", `${a(100)}!`), undefined);
     assert.deepEqual([try1("^(['\"]).*\\1$", "'a'"), try1("^(['\"]).*\\1$", "'a\"")], [true, false]);
   });
 });
@@ -124,6 +131,8 @@ describe("schemas with slow patterns", () => {
     assert.deepEqual(validate({ pattern: slow, maxLength: 3 }, text), ["must be at most 3 characters long (got 61)", note]);
     assert.deepEqual(validate({ not: { pattern: slow } }, text), [note]);
     for (const anyOf of [[{ pattern: slow }, { type: "string" }], [{ type: "string" }, { pattern: slow }]]) assert.deepEqual(validate({ anyOf }, text), [], "right in any case");
+    const properties = { a: { anyOf: [{ pattern: slow }, { type: "string" }] }, b: { pattern: "(" } };
+    assert.deepEqual(compileSchema({ properties }, { dialect: "2020-12", baseUri: "mem:///s", skipBadPatterns: true }).validate(fromValue({ a: text, b: "x" })), [], "another guess doesn't bring it back");
     assert.deepEqual(validate({ anyOf: [{ pattern: slow, maxLength: 1 }, { type: "integer" }] }, text), ["must be at most 1 characters long (got 61)", note], "wrong in any case");
     assert.deepEqual(validate({ patternProperties: { [slow]: { type: "string" } }, additionalProperties: false }, { [text]: 1 }), [note]);
   });
