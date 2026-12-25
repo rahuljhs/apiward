@@ -240,6 +240,25 @@ For `apiward verify`, which compares recorded requests and answers with the cont
 | [`graphql/union-members`](https://spec.graphql.org/September2025/#sec-Unions.Type-Validation) | error (locked) | compliance | Union members must be object types; interfaces, scalars and other unions can't be members. | List only object types. Replace an interface or another union with the object types it stands for. |
 | [`graphql/unique-names`](https://spec.graphql.org/September2025/#sec-Schema) | error (locked) | compliance | Every type, field, argument, enum value and directive needs a unique name; with duplicates, tools silently keep one and drop the other. | Rename or remove one of them. To add fields to a type from another file, use `extend type`. |
 
+## `apiward:recommended` for GraphQL (2 rules)
+
+| Rule | Severity | Category | Why it matters | How to fix |
+|---|---|---|---|---|
+| [`apiward/deprecated-operation-explained`](https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwarddeprecated-operation-explained) | warn | lifecycle | Deprecating something only helps if clients learn what to use instead: tools show them the reason, and without one only "No longer supported". | Add what to use instead: `@deprecated(reason: "Use orderById")`. |
+| [`apiward/operation-description`](https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardoperation-description) | warn | docs | Without a description, readers of the schema and generated clients only see a name; they have to guess what the operation does. | Add a description above the field that says in a few words what it does, such as """The orders of a customer, the newest first""". |
+
+## `apiward:agents` for GraphQL (5 rules)
+
+See [GraphQL schemas that agents use](agents.md#graphql).
+
+| Rule | Severity | Category | Why it matters | How to fix |
+|---|---|---|---|---|
+| [`agents/list-has-limit`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentslist-has-limit) | info | design | Everything that an operation answers goes into the context of an agent. A list without a limit can fill it, which is slow and expensive, or fails. | Add an argument `first` or `limit` with a default, or return a connection. If the list is always short, say so in the description: "At most 20". |
+| [`agents/money-has-currency`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentsmoney-has-currency) | info | design | Without a currency, an agent has to guess whether 1000 means dollars, cents or yen, and it guesses about somebody's money. | Add a field `currency` next to the amount, with a code of ISO 4217 such as `EUR`. If it is always the same one, name it in the description, such as "In euro cents". |
+| [`agents/money-is-exact`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentsmoney-is-exact) | info | design | `Float` is a binary floating point number, which can't hold 0.1 exactly, so sums are off by a cent sooner or later. | In a new schema, use an `Int` in the smallest unit, such as cents, or a scalar such as `Decimal` that is sent as text. Another type breaks the clients of an existing one, so turn this rule off there. |
+| [`agents/quantity-has-unit`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentsquantity-has-unit) | info | design | An agent that reads `duration: 30` can't tell seconds from milliseconds, and one that sends `timeout: 30` guesses. | Name the unit in the description, such as "In seconds". In a new schema, put it in the name too: `timeoutMs`. |
+| [`agents/type-described`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentstype-described) | info | docs | Agents learn a schema by introspection: names and descriptions are all they have to choose a field and to fill in an argument. | Add descriptions in """ above the type, its fields and their arguments. Say what the name doesn't: units, formats, limits, and when the value is null. |
+
 ## Breaking-change kinds for every format
 
 Found by comparing the project's config with the base revision's. Allowed when the base revision already marked the API `status: retired`.

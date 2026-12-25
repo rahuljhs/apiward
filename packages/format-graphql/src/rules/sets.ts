@@ -1,0 +1,248 @@
+/** The rules of `apiward:recommended` and `apiward:agents` for GraphQL. Those that mean the same as for OpenAPI have the same ID. */
+import { FACTOR, FACTORS, isCurrencyName, isMoneyName, isUnitName, LIMITS, MEASURES, namesCurrency, namesUnit, saysCurrency, saysNotMoney, saysUnit, SIZES, words, type Category, type Rule, type RuleMeta, type Severity } from "@apiward/engine";
+import { isNonNull, KIND_WORD, namedType, type Field, type InputValue, type Loc, type SchemaModel, type TypeDef } from "../model.ts";
+import { schemaRule, type Report } from "./meta.ts";
+
+const REPO = "https://github.com/rahuljhs/apiward/blob/main";
+const rule = (id: string, category: Category, severity: Severity, docs: string, why: string, howToFix: string, check: (m: SchemaModel, report: Report) => void): Rule => {
+  const meta: RuleMeta = { id, category, severity, formats: ["graphql"], why, howToFix, docs: `${REPO}/${docs}#${id.replace("/", "")}` };
+  return schemaRule(meta, check);
+};
+const RECOMMENDED = "packages/format-openapi/src/recommended/README.md";
+const AGENTS = "docs/agents.md";
+
+const has = (text: string | undefined): boolean => text !== undefined && text.trim() !== "";
+const short = (text: string | undefined): string => (text ?? "").slice(0, 2000);
+const typesOf = (m: SchemaModel) => [...m.types.values()].filter((t) => !t.builtin && t.loc !== undefined && !t.name.startsWith("__"));
+const ROOTS = ["query", "mutation", "subscription"];
+/** Federation adds these, and nobody writes them by hand. */
+const isOurs = (name: string) => !name.startsWith("_");
+
+/** The object types that operations start from. */
+const rootsOf = (m: SchemaModel): TypeDef[] => [...new Set(ROOTS.flatMap((o) => m.types.get(m.operations.get(o)?.name ?? "") ?? []))];
+const operationsOf = (m: SchemaModel) => rootsOf(m).flatMap((t) => [...t.fields.values()].filter((f) => isOurs(f.name)).map((f) => ({ field: f, label: `${t.name}.${f.name}` })));
+
+const operationDescription = rule(
+  "apiward/operation-description",
+  "docs",
+  "warn",
+  RECOMMENDED,
+  "Without a description, readers of the schema and generated clients only see a name; they have to guess what the operation does.",
+  'Add a description above the field that says in a few words what it does, such as """The orders of a customer, the newest first""".',
+  (m, report) => {
+    for (const { field, label } of operationsOf(m)) if (!has(field.description)) report(field.loc, `${label} has no description`);
+  },
+);
+
+const deprecationExplained = rule(
+  "apiward/deprecated-operation-explained",
+  "lifecycle",
+  "warn",
+  RECOMMENDED,
+  "Deprecating something only helps if clients learn what to use instead: tools show them the reason, and without one only \"No longer supported\".",
+  'Add what to use instead: `@deprecated(reason: "Use orderById")`.',
+  (m, report) => {
+    const look = (e: { readonly directives: Field["directives"]; readonly loc: Loc }, label: string) => {
+      const found = e.directives.find((d) => d.name === "deprecated");
+      if (found === undefined) return;
+      const reason = found.args.get("reason")?.node;
+      if (reason === undefined || (reason.kind === "scalar" && (reason.value === null || String(reason.value).trim() === ""))) report(e.loc, `${label} is deprecated without saying why or what replaces it`);
+    };
+    for (const t of typesOf(m)) {
+      for (const f of t.fields.values()) {
+        look(f, `${t.name}.${f.name}`);
+        for (const a of f.args.values()) look(a, `Argument "${a.name}" of ${t.name}.${f.name}`);
+      }
+      for (const f of t.inputFields.values()) look(f, `${t.name}.${f.name}`);
+      for (const v of t.values.values()) look(v, `${t.name}.${v.name}`);
+    }
+  },
+);
+
+/** Everybody knows these: the ID, and the arguments and types of pages in the Relay specification. */
+const KNOWN = new Set(["id", "first", "last", "after", "before", "node", "nodes", "edges", "cursor", "pageInfo", "clientMutationId", "__typename"]);
+const isPaging = (t: TypeDef) => t.name === "PageInfo" || /(?:Connection|Edge)$/.test(t.name);
+const MOST_NAMED = 5;
+
+const typeDescribed = rule(
+  "agents/type-described",
+  "docs",
+  "info",
+  AGENTS,
+  "Agents learn a schema by introspection: names and descriptions are all they have to choose a field and to fill in an argument.",
+  'Add descriptions in """ above the type, its fields and their arguments. Say what the name doesn\'t: units, formats, limits, and when the value is null.',
+  (m, report) => {
+    const roots = new Set(rootsOf(m));
+    for (const t of typesOf(m)) {
+      if (isPaging(t) || !isOurs(t.name)) continue;
+      const missing = [...t.fields.values(), ...t.inputFields.values()].flatMap((f) => [
+        // Those of the root types have a rule of their own
+        ...(has(f.description) || KNOWN.has(f.name) || roots.has(t) || !isOurs(f.name) ? [] : [f.name]),
+        ...("args" in f && isOurs(f.name) ? [...f.args.values()].filter((a) => !has(a.description) && !KNOWN.has(a.name)).map((a) => `${f.name}(${a.name})`) : []),
+      ]);
+      const itself = !has(t.description) && !roots.has(t);
+      if (!itself && missing.length === 0) continue;
+      const what = itself ? "has no description" : "has parts without a description";
+      const list = `${missing.slice(0, MOST_NAMED).join(", ")}${missing.length > MOST_NAMED ? ` and ${missing.length - MOST_NAMED} more` : ""}`;
+      // What is missing changes with each correction, and it stays the same problem
+      report(t.loc as Loc, `${KIND_WORD[t.kind]} ${t.name} ${what}`, undefined, missing.length === 0 ? undefined : itself ? `, and neither ${missing.length === 1 ? "has" : "have"} ${list}` : `: ${list}`);
+    }
+  },
+);
+
+type Slot = Field | InputValue;
+/** A number, also in a scalar of the schema's own such as `Decimal`. */
+const isNumber = (m: SchemaModel, type: string) => {
+  const name = namedType(type);
+  return name === "Int" || name === "Float" || (m.types.get(name)?.kind === "SCALAR" && /decimal|number|numeric|float|double|int|long/i.test(name));
+};
+const scalarSays = (m: SchemaModel, type: string) => short(m.types.get(namedType(type))?.description);
+
+function isMoney(m: SchemaModel, s: Slot): boolean {
+  const description = short(s.description);
+  if (saysNotMoney(description)) return false;
+  // A count is no `Float`, so this total is a sum
+  if (namedType(s.type) === "Float" && words(s.name).at(-1) === "total" && !namesUnit(s.name) && !saysUnit(description)) return true;
+  if (!isMoneyName(s.name)) return false;
+  if (isNumber(m, s.type)) return true;
+  // A text named `price` is often the ID of one, and then nothing else is said about it
+  return namedType(s.type) === "String" && (words(s.name).at(-1) !== "price" || has(s.description));
+}
+
+/**
+ * The fields and arguments that at least one operation leads to without a field on the way that `explains` them, such as
+ * `currency` next to `amount`. Each comes once, with the names next to it.
+ */
+function* unexplained(m: SchemaModel, explains: (name: string) => boolean): Generator<{ readonly slot: Slot; readonly label: string; readonly owner: string; readonly beside: ReadonlyMap<string, Slot> }> {
+  const seen = new Set<string>();
+  const open: string[] = [];
+  const lead = (name: string) => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    open.push(name);
+  };
+  const roots = rootsOf(m);
+  // A part of a schema, such as one service of many, can have none
+  for (const t of roots.length > 0 ? roots : typesOf(m)) lead(t.name);
+  const implementers = new Map<string, string[]>();
+  for (const t of m.types.values()) for (const i of t.interfaces) {
+    const known = implementers.get(i.name);
+    if (known === undefined) implementers.set(i.name, [t.name]);
+    else known.push(t.name);
+  }
+  for (let name = open.pop(); name !== undefined; name = open.pop()) {
+    const t = m.types.get(name);
+    if (t === undefined || t.builtin) continue;
+    for (const x of t.members) lead(x.name);
+    for (const x of implementers.get(name) ?? []) lead(x);
+    const slots: ReadonlyMap<string, Slot> = t.kind === "INPUT_OBJECT" ? t.inputFields : t.fields;
+    const explained = [...slots.keys()].some(explains);
+    for (const s of slots.values()) {
+      if (!explained) {
+        yield { slot: s, label: `${t.name}.${s.name}`, owner: t.name, beside: slots };
+        lead(namedType(s.type));
+      }
+      if (!("args" in s)) continue;
+      const { args } = s;
+      if ([...args.keys()].some(explains)) continue;
+      for (const a of args.values()) {
+        yield { slot: a, label: `${t.name}.${s.name}(${a.name})`, owner: s.name, beside: args };
+        lead(namedType(a.type));
+      }
+    }
+  }
+}
+
+/** An `amount` of these is no money. */
+const NOT_MONEY = new Set(["time", "period", "duration", "interval", "weight", "distance", "volume", "quantity", "unit", "ingredient"]);
+
+const moneyHasCurrency = rule(
+  "agents/money-has-currency",
+  "design",
+  "info",
+  AGENTS,
+  "Without a currency, an agent has to guess whether 1000 means dollars, cents or yen, and it guesses about somebody's money.",
+  'Add a field `currency` next to the amount, with a code of ISO 4217 such as `EUR`. If it is always the same one, name it in the description, such as "In euro cents".',
+  (m, report) => {
+    for (const { slot, label, owner } of unexplained(m, isCurrencyName)) {
+      // `TimePeriod.amount`
+      if (words(slot.name).length === 1 && words(owner).some((w) => NOT_MONEY.has(w))) continue;
+      if (isMoney(m, slot) && !namesCurrency(slot.name) && !saysCurrency(short(slot.description)) && !saysCurrency(scalarSays(m, slot.type))) report(slot.loc, `Nothing says which currency ${label} is in`);
+    }
+  },
+);
+
+const moneyIsExact = rule(
+  "agents/money-is-exact",
+  "design",
+  "info",
+  AGENTS,
+  "`Float` is a binary floating point number, which can't hold 0.1 exactly, so sums are off by a cent sooner or later.",
+  "In a new schema, use an `Int` in the smallest unit, such as cents, or a scalar such as `Decimal` that is sent as text. Another type breaks the clients of an existing one, so turn this rule off there.",
+  (m, report) => {
+    // Not arguments: a filter isn't added up
+    for (const t of typesOf(m)) for (const f of [...t.fields.values(), ...t.inputFields.values()]) if (namedType(f.type) === "Float" && isMoney(m, f)) report(f.loc, `${t.name}.${f.name} is money as a floating point number, which can't hold every amount exactly`);
+  },
+);
+
+const quantityHasUnit = rule(
+  "agents/quantity-has-unit",
+  "design",
+  "info",
+  AGENTS,
+  "An agent that reads `duration: 30` can't tell seconds from milliseconds, and one that sends `timeout: 30` guesses.",
+  'Name the unit in the description, such as "In seconds". In a new schema, put it in the name too: `timeoutMs`.',
+  (m, report) => {
+    /** `screen_width` isn't next to `color_depth`, but to `screen_depth`. */
+    const lasts = new Map<ReadonlyMap<string, Slot>, Set<string>>();
+    const isMeasure = (name: string, others: ReadonlyMap<string, Slot>) => {
+      const all = words(name), last = all.pop() ?? "", before = all.join(" ");
+      if (!SIZES.has(last) && last !== "interval") return MEASURES.has(last);
+      const known = lasts.get(others) ?? new Set([...others.keys()].map((k) => words(k).join(" ")));
+      lasts.set(others, known);
+      const beside = (...names: string[]) => names.some((n) => known.has(before === "" ? n : `${before} ${n}`));
+      if (SIZES.has(last)) return beside("weight", "depth");
+      return !beside("frequency", "freq");
+    };
+    for (const { slot, label, beside } of unexplained(m, isUnitName)) {
+      if (!isNumber(m, slot.type) || namesUnit(slot.name) || !isMeasure(slot.name, beside)) continue;
+      const description = short(slot.description);
+      if (saysUnit(description) || saysUnit(scalarSays(m, slot.type)) || (FACTORS.has(words(slot.name).at(-1) ?? "") && FACTOR.test(description))) continue;
+      report(slot.loc, `Nothing says which unit ${label} has`);
+    }
+  },
+);
+
+const simple = (name: string) => name.slice(0, 100).toLowerCase().replace(/[^a-z\d]/g, "");
+const isLimit = (name: string) => LIMITS.has(simple(name)) || simple(name) === "last";
+const SAYS_LIMIT = /\b(?:at most|up to|no more than|max(?:imum)?(?: of)?|the (?:first|last|latest|top)) \d/i;
+
+const listHasLimit = rule(
+  "agents/list-has-limit",
+  "design",
+  "info",
+  AGENTS,
+  "Everything that an operation answers goes into the context of an agent. A list without a limit can fill it, which is slow and expensive, or fails.",
+  'Add an argument `first` or `limit` with a default, or return a connection. If the list is always short, say so in the description: "At most 20".',
+  (m, report) => {
+    const limited = new Map<string, boolean>();
+    /** `page: { limit: 10 }` */
+    const hasLimit = (type: string) => {
+      const found = limited.get(type) ?? [...(m.types.get(type)?.inputFields.keys() ?? [])].some(isLimit);
+      limited.set(type, found);
+      return found;
+    };
+    const query = m.types.get(m.operations.get("query")?.name ?? "");
+    for (const f of query?.fields.values() ?? []) {
+      if (!f.type.startsWith("[") || !isOurs(f.name) || SAYS_LIMIT.test(short(f.description)) || m.types.get(namedType(f.type))?.kind === "ENUM") continue;
+      const args = [...f.args.values()];
+      if (args.some((a) => isLimit(a.name) || hasLimit(namedType(a.type)))) continue;
+      // `nodes(ids: [ID!]!)` answers with as many as were asked for
+      if (args.some((a) => a.type.startsWith("[") && isNonNull(a.type))) continue;
+      report(f.loc, `${query?.name}.${f.name} answers with a list, and has no argument such as \`first\` or \`limit\``);
+    }
+  },
+);
+
+export const recommendedRules: readonly Rule[] = [operationDescription, deprecationExplained];
+export const agentRules: readonly Rule[] = [listHasLimit, moneyHasCurrency, moneyIsExact, quantityHasUnit, typeDescribed];

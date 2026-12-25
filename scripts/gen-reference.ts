@@ -45,6 +45,8 @@ const oas32 = openapiPack.compliance("3.2.0");
 const recommended = [...(openapiPack.recommended?.("3.0.0") ?? []), ...(openapiPack.recommended?.("3.1.0") ?? [])];
 const kong = [...(openapiPack.optional?.["kong"]?.("2.0") ?? []), ...(openapiPack.optional?.["kong"]?.("3.0.0") ?? [])];
 const agents = openapiPack.optional?.["agents"]?.("3.1.0") ?? [];
+const gqlRecommended = graphqlPack.recommended?.(GRAPHQL_EDITION) ?? [];
+const gqlAgents = graphqlPack.optional?.["agents"]?.(GRAPHQL_EDITION) ?? [];
 const gql = graphqlPack.compliance(GRAPHQL_EDITION);
 const count = (rs: readonly Rule[]) => new Set(rs.map((r) => r.meta.id)).size;
 
@@ -102,6 +104,16 @@ const text = [
   `## GraphQL compliance (${count(gql)} rules)`,
   "",
   ...rulesTable(gql),
+  "",
+  `## \`apiward:recommended\` for GraphQL (${count(gqlRecommended)} rules)`,
+  "",
+  ...rulesTable(gqlRecommended),
+  "",
+  `## \`apiward:agents\` for GraphQL (${count(gqlAgents)} rules)`,
+  "",
+  "See [GraphQL schemas that agents use](agents.md#graphql).",
+  "",
+  ...rulesTable(gqlAgents),
   "",
   "## Breaking-change kinds for every format",
   "",

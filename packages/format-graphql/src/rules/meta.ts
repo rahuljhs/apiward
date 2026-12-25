@@ -18,7 +18,7 @@ export function meta(name: string, anchor: string, why: string): RuleMeta {
   };
 }
 
-export type Report = (loc: Loc, message: string, fixes?: () => readonly Fix[]) => void;
+export type Report = (loc: Loc, message: string, fixes?: () => readonly Fix[], detail?: string) => void;
 
 /** A name can be there twice: keep the one this is about, so that it is the one that gets marked. */
 function onlyEntry(parent: Node, value: Node): Node {
@@ -35,10 +35,10 @@ export function schemaRule(m: RuleMeta, check: (model: SchemaModel, report: Repo
     create: (ctx: RuleContext) => ({
       visit: {},
       end: () => {
-        const report: Report = (loc, message, fixes) =>
+        const report: Report = (loc, message, fixes, detail) =>
           loc.key !== undefined && loc.parent !== undefined
-            ? ctx.reportAt(loc.doc, loc.pointer.slice(0, -1), onlyEntry(loc.parent, loc.node), message, loc.key, fixes)
-            : ctx.reportAt(loc.doc, loc.pointer, loc.node, message, undefined, fixes);
+            ? ctx.reportAt(loc.doc, loc.pointer.slice(0, -1), onlyEntry(loc.parent, loc.node), message, loc.key, fixes, detail)
+            : ctx.reportAt(loc.doc, loc.pointer, loc.node, message, undefined, fixes, detail);
         check(schemaModel(ctx.graph), report);
       },
     }),

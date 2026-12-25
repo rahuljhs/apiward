@@ -1,0 +1,60 @@
+/** `apiward:recommended` and `apiward:agents` for GraphQL. */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { check, MemoryHost } from "@apiward/engine";
+import { graphqlPack } from "../src/index.ts";
+
+/** The messages of one rule. */
+async function found(rule: string, text: string, others: readonly string[] = []): Promise<string[]> {
+  const result = await check([{ id: "a", files: ["mem:///a.graphql"] }], { host: new MemoryHost({ "mem:///a.graphql": text }), packs: [graphqlPack], recommended: true, optional: ["agents"] });
+  assert.deepEqual(result.apis[0]?.toolErrors, []);
+  assert.deepEqual(result.issues.filter((i) => i.ruleId.startsWith("graphql/")).map((i) => i.ruleId), others);
+  return result.issues.filter((i) => i.ruleId === rule).map((i) => i.message);
+}
+const query = (fields: string, more = "") => `type Query { ${fields} }\n${more}`;
+
+describe("apiward:recommended for GraphQL", () => {
+  it("wants a description for each operation", async () => {
+    const text = `type Query { "All" a: Int, b: Int, _service: Int }\nextend type Query { c: Int }\ntype Mutation { d: T }\ntype T { e: Int }`;
+    assert.deepEqual(await found("apiward/operation-description", text), ["Query.b has no description", "Query.c has no description", "Mutation.d has no description"]);
+    assert.deepEqual(await found("apiward/operation-description", "schema { query: Q }\ntype Q { a: Int }"), ["Q.a has no description"]);
+  });
+  it("wants a reason for each @deprecated", async () => {
+    const text = query('a(x: Int @deprecated): Int @deprecated, b: Int @deprecated(reason: "Use a"), c: Int @deprecated(reason: " ")', "enum E { ONE @deprecated }\ninput I { x: Int @deprecated }");
+    assert.deepEqual((await found("apiward/deprecated-operation-explained", text)).map((m) => m.replace(" is deprecated without saying why or what replaces it", "")), ["Query.a", 'Argument "x" of Query.a', "Query.c", "E.ONE", "I.x"]);
+  });
+});
+
+describe("apiward:agents for GraphQL", () => {
+  it("names each type once, with what isn't described", async () => {
+    const text = query("o(id: ID!, by: Int): OrderConnection", `type Order { id: ID!, a: Int, "Said" b(c: Int): Int }\n"Said" type Fine { "Said" a: Int }\n"Said" input Part { a: Int }\ntype OrderConnection { nodes: [Order] }\nenum E { A }`);
+    assert.deepEqual(await found("agents/type-described", text), ["type Query has parts without a description: o(by)", "type Order has no description, and neither have a, b(c)", "input Part has parts without a description: a", "enum E has no description"]);
+  });
+  it("finds money as a floating point number", async () => {
+    const text = query("o(minPrice: Float): O", `type O { total: Float!, unitPriceNet: [Float], price: Int, "In hours" workTotal: Float, "In points" balance: Float, "The total number of hours" total2: Float, fee: Decimal }\nscalar Decimal`);
+    assert.deepEqual((await found("agents/money-is-exact", text)).map((m) => m.split(" ")[0]), ["O.total", "O.unitPriceNet"]);
+  });
+  it("finds money without a currency, wherever an operation leads", async () => {
+    const text = query(
+      "a: A, b: B, u: U, c(maxPrice: Int): Int, d(maxPrice: Int, currency: String): Int, e(i: In): Int",
+      `type A { amount: Int, currency: String, inner: OnlyThere }\ntype OnlyThere { amount: Int }\ntype B { amount: Int, amountCents: Int, "In euros" fee: Int, price: String, "The price" oldPrice: String, both: Both, cost: Usd, rate: RateLimit, period: TimePeriod }
+      type Both { balance: Decimal }\nscalar Decimal\n"US dollars" scalar Usd\nunion U = V\ntype V implements W { fee: Int }\ninterface W { fee: Int }\ninput In { amount: Int }\ntype Unused { amount: Int }
+      type RateLimit { "The point cost of the query" cost: Int }\ntype TimePeriod { amount: Int }`,
+    );
+    assert.deepEqual((await found("agents/money-has-currency", text)).map((m) => m.replace(/^Nothing says which currency | is in$/g, "")).sort(), ["B.amount", "B.oldPrice", "Both.balance", "In.amount", "Query.c(maxPrice)", "V.fee"]);
+    // One service of many has no Query
+    assert.deepEqual(await found("agents/money-has-currency", "type A { amount: Int }", ["graphql/root-operation-types"]), ["Nothing says which currency A.amount is in"]);
+  });
+  it("finds quantities without a unit", async () => {
+    const text = query("a(timeout: Int): A", 'type A { duration: Int, durationMs: Int, "In days" ttl: Int, interval: Int, frequency: String, "A relative weight" weight: Float, box: Box, timeout: Duration }\ntype Box { width: Int, weight: Int, weightUnit: String }\nscalar Duration');
+    assert.deepEqual((await found("agents/quantity-has-unit", text)).map((m) => m.replace(/^Nothing says which unit | has$/g, "")).sort(), ["A.duration", "Query.a(timeout)"]);
+    assert.deepEqual((await found("agents/quantity-has-unit", query("p: P, s: S", "type P { width: Int, weight: Int }\ntype S { width: Int, height: Int }"))).length, 2);
+  });
+  it("finds lists without a limit", async () => {
+    const text = query(
+      'a: [T!]!, b(first: Int): [T], c(page: Page): [T], d(ids: [ID!]!): [T], "At most 20" e: [T], f: [E!], g: C, h(filter: String): [Int], _entities: [T]',
+      "type T { inner: [T] }\ninput Page { limit: Int }\nenum E { A }\ntype C { nodes: [T] }",
+    );
+    assert.deepEqual((await found("agents/list-has-limit", text)).map((m) => m.split(" ")[0]), ["Query.a", "Query.h"]);
+  });
+});

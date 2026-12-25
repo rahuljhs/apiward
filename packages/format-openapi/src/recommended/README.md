@@ -1,6 +1,8 @@
-# `apiward:recommended` for OpenAPI
+# `apiward:recommended`
 
 Completeness and good-practice rules (FR-CP-1). They are **not** spec compliance: a spec can be valid and still fail them. Unlike the locked `oas3.x/*` rules, each one can be re-ranked or turned `off` in `.apiward.yaml`. Every finding is a `warn` or `info` by default, so the recommended set never fails CI on its own unless a project raises a severity.
+
+Two of them run on GraphQL schemas too: [`apiward/operation-description`](#apiwardoperation-description) and [`apiward/deprecated-operation-explained`](#apiwarddeprecated-operation-explained). All others are for OpenAPI.
 
 The same rules run on OpenAPI 3.0, 3.1 and 3.2. Swagger 2.0 has them too, except `request-body-content` and `media-type-schema`, which are about things that 2.0 doesn't have.
 
@@ -35,6 +37,8 @@ The same rules run on OpenAPI 3.0, 3.1 and 3.2. Swagger 2.0 has them too, except
 ## `apiward/operation-description`
 
 Every operation needs a `summary` or a `description`. Without one, docs and generated SDKs only show a method and a path.
+
+In GraphQL, the operations are the fields of `Query`, `Mutation` and `Subscription`, and each needs a description.
 
 ## `apiward/operation-id`
 
@@ -139,3 +143,5 @@ API keys in the query string end up in server logs, proxies and browser history.
 ## `apiward/deprecated-operation-explained`
 
 A deprecated operation should say why and what replaces it, in its `description`, or announce the date it stops working, with an `x-sunset` extension or a `Sunset` response header (RFC 8594).
+
+In GraphQL, every `@deprecated` needs a `reason`, on fields, arguments, input fields and enum values. Tools show it to those who use the schema, and without one only "No longer supported".
