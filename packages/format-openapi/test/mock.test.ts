@@ -542,6 +542,66 @@ it("says that a reference below an $id leads nowhere", async () => {
   assert.deepEqual(mock.problems.map((p) => p.message), ['"$ref": "gone" leads nowhere, so the mock doesn\'t have what it stands for']);
 });
 
+describe("mock: a request that breaks the contract gets the contract's own error", () => {
+  const Order = { type: "object", required: ["count"], properties: { count: { type: "integer", minimum: 1 } } };
+  const send = async (responses: object, more: object = {}, sent: object = { count: 0 }, headers: Record<string, string> = {}, options: object = {}) =>
+    (await mockOf({ ...api({ "/orders": { post: { requestBody: { required: true, content: { "application/json": { schema: Order } } }, responses: { 201: { description: "Ordered" }, ...responses } } } }), ...more }, {}, options)).call("POST", "/orders", { "content-type": "application/json", ...headers }, JSON.stringify(sent));
+  const problem = (schema: object, more: object = {}) => ({ description: "Wrong", content: { "application/problem+json": { schema, ...more } } });
+  const text = "The body at /count: must be >= 1";
+
+  it("with the first problem as its text, and all of them next to it", async () => {
+    const schema = { type: "object", required: ["code", "detail"], properties: { code: { type: "string", enum: ["INVALID", "OUT_OF_STOCK"] }, detail: { type: "string" }, status: { type: "integer" } } };
+    const a = await send({ 422: problem(schema) });
+    assert.deepEqual([a.status, a.headers["content-type"], a.json.code, a.json.detail, a.json.status], [422, "application/problem+json", "INVALID", text, 422]);
+    assert.deepEqual([a.json.issues, a.reason, a.source], [a.issues, "1 problem in the request for POST /orders", undefined]);
+    assert.equal(a.headers["x-mock-issues"], undefined);
+    const closed = await send({ 422: problem({ ...schema, additionalProperties: false }) });
+    assert.deepEqual([closed.json.detail, closed.json.issues, JSON.parse(closed.headers["x-mock-issues"] as string)], [text, undefined, closed.issues]);
+  });
+
+  it("in the forms that APIs use, also with an example", async () => {
+    const message = { type: "object", properties: { message: { type: "string" }, type: { enum: ["a"] } } };
+    assert.deepEqual((await send({ 400: problem({ type: "object", properties: { error: message } }) })).json.error, { message: text, type: "a" });
+    assert.equal((await send({ 400: problem({ type: "object", properties: { errors: { type: "array", items: message } } }) })).json.errors[0].message, text);
+    const example = await send({ 400: problem({ type: "object", properties: { code: {}, message: { type: "string" } } }, { example: { code: "E1", message: "Bad" } }) });
+    assert.deepEqual([example.status, example.json.code, example.json.message], [400, "E1", text]);
+    // A text that can't be any other one stays
+    assert.equal((await send({ 400: problem({ type: "object", properties: { message: { enum: ["Bad"] }, detail: { type: "string" } } }) })).json.message, "Bad");
+    assert.equal((await send({ 400: problem({ type: "object", properties: { message: { type: "string", maxLength: 9 } } }) })).json.message.length < 10, true);
+    const list = await send({ 400: problem({ type: "array", items: { type: "string" } }) });
+    assert.deepEqual([Array.isArray(list.json), JSON.parse(list.headers["x-mock-issues"] as string).length], [true, 1]);
+  });
+
+  it("with the status that the operation has for it", async () => {
+    const one = problem({ type: "object" });
+    const status = async (responses: object, options?: object) => (await send(responses, {}, undefined, undefined, options)).status;
+    assert.deepEqual([await status({ 400: one }), await status({ 400: one, 422: one }), await status({ "4XX": one }), await status({ 404: one }), await status({ default: one }), await status({ 400: one, 409: one }, { invalidStatus: 409 }), await status({ 422: one }, { invalidStatus: 400 })], [400, 422, 422, 422, 422, 409, 422]);
+    assert.match((await send({ 404: one })).json.title, /breaks the contract/);
+  });
+
+  it("whatever it accepts, and as a problem when the contract has no body for it or none can be made", async () => {
+    const xml = { description: "Wrong", content: { "application/xml": { schema: { type: "object" } } } };
+    assert.equal((await send({ 422: problem({ type: "object" }) }, {}, undefined, { accept: "application/json" })).headers["content-type"], "application/problem+json");
+    for (const response of [{ description: "Wrong" }, { description: "Wrong", content: { "application/json": {} } }, xml, problem({ $ref: "#/nowhere" })]) {
+      const a = await send({ 422: response });
+      assert.deepEqual([a.status, a.json.issues], [422, a.issues], JSON.stringify(response));
+    }
+    const { call } = await mockOf({ swagger: "2.0", info: { title: "A", version: "1" }, paths: { "/a": { get: { parameters: [{ name: "n", in: "query", type: "integer" }], responses: { 200: { description: "OK" }, 400: { description: "Wrong" } } } } } });
+    const old = call("GET", "/a?n=x");
+    assert.deepEqual([old.status, old.body, JSON.parse(old.headers["x-mock-issues"] as string)[0].name], [400, "", "n"]);
+  });
+
+  it("without values of the request, and with a header that isn't too long", async () => {
+    const schema = { type: "object", properties: { detail: { type: "string" } }, additionalProperties: false };
+    const sent = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`${"é".repeat(300)}${i}`, "geheim"]));
+    const { call } = await mockOf(api({ "/a": { post: { requestBody: { content: { "application/json": { schema: { type: "object", properties: { a: {} }, additionalProperties: false } } } }, responses: { 422: problem(schema) } } } }));
+    const a = call("POST", "/a", { "content-type": "application/json" }, JSON.stringify(sent));
+    const header = a.headers["x-mock-issues"] as string;
+    assert.ok(header.length <= 4000 && /^[\x20-\x7e]+$/.test(header) && JSON.parse(header).length > 0);
+    assert.doesNotMatch(JSON.stringify(a), /geheim/);
+  });
+});
+
 describe("mock: what the contract doesn't have", () => {
   const warned = (a: MockAnswer) => (a.warnings ?? []).map((w) => w.message);
   const query = (...parameters: object[]) => ({ parameters: parameters.map((p) => ({ in: "query", schema: { type: "string" }, ...p })), ...OK });

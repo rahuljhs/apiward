@@ -180,7 +180,7 @@ See [ADR 0008](adr/0008-contract-aware-mocking.md). `apiward mock` ([guide](mock
 | FR-MOCK-1 | `apiward mock <api…>` serves HTTP mocks for OpenAPI APIs defined in `.apiward.yaml`, using the same engine and config as `check`. | S |
 | FR-MOCK-2 | Responses use explicit examples first, then data generated from the schema; generation is deterministic for a given seed. | S |
 | FR-MOCK-3 | Scenario selection with `Prefer: code=<status>, example=<name>, dynamic=true`, with a query-string fallback for clients that can't set headers. | S |
-| FR-MOCK-4 | Requests are validated against the contract; violations return `422` (configurable) `application/problem+json` listing issues in the standard issue format, and are logged. | S |
+| FR-MOCK-4 | Requests are validated against the contract; violations return the operation's own error response, or else `422` (configurable) `application/problem+json`, listing issues in the standard issue format, and are logged. | S |
 | FR-MOCK-5 | Every response is validated before it is sent; an invalid example produces a clear error (with the issue) instead of an invalid response. | S |
 | FR-MOCK-6 | Several APIs and versions can be served together (mounted by server URL path or by port); deprecated APIs send `Deprecation` and `Sunset` headers. | S |
 | FR-MOCK-7 | Security schemes are honoured: a request missing the credentials an operation requires gets `401`/`403` as described in the contract. | S |

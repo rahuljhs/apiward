@@ -122,7 +122,8 @@ Options for mock:
   --port <number>              Default: 4010
   --host <address>             Default: 127.0.0.1, which only this computer can reach
   --seed <number>              Other generated data; the same seed gives the same data (default: 1)
-  --invalid-status <400-499>   Status for a request that breaks the contract (default: 422)
+  --invalid-status <400-499>   Status for a request that breaks the contract (default: 422, or the 400 that
+                               the operation documents)
   --strict                     Also refuse query parameters and properties that aren't in the contract
   --max-body <MB>              Largest request (default: 10)
   --config <file|folder>       Use this config instead of searching for .apiward.yaml

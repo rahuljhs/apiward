@@ -77,10 +77,23 @@ Requests that break the contract or have no credentials are refused as always, a
 
 ## When something breaks the contract
 
-- **A request** that doesn't match gets `422` with a list of the problems, as `application/problem+json`. `--invalid-status 400` changes the status. Path, query, header and cookie parameters are checked, and bodies in JSON, plain text and URL-encoded forms.
+- **A request** that doesn't match gets [the contract's own error](#errors-in-the-contracts-own-format), or a problem if it has none. Path, query, header and cookie parameters are checked, and bodies in JSON, plain text and URL-encoded forms.
 - **What the contract doesn't have**, such as a misspelled query parameter, is [in the log](#names-that-arent-in-the-contract).
 - **Missing credentials** get the contract's own `401` or `403` response, or a problem if it has none. The mock can't know whether credentials are right, so any will do.
 - **An example that doesn't match its schema** gets `500` with the reason. A wrong example would teach clients the wrong contract. `apiward check` finds these too (`examples-valid`).
+
+### Errors in the contract's own format
+
+If the operation documents a response for wrong requests, the mock answers with that one, so a client reads the same fields as with the real API. It takes the status of `--invalid-status` (default: 422), or else `400`, `422`, `4XX`, or a `default` that is next to a good response. The answer is an example or generated data, as always, and says what is wrong as far as its schema allows:
+
+- `detail` and `message` get the text of the first problem, also in `error` and in the first of `errors`. A number in `status` gets the status.
+- `issues` has all problems, if the schema allows other properties. Otherwise they are in the header `X-Mock-Issues`, as JSON. The header has at most 4,000 characters, so some can be missing.
+
+```json
+{ "code": "INVALID", "detail": "The body at /count: must be >= 1", "issues": [{ "ruleId": "mock/body-valid", "…": "…" }] }
+```
+
+So you can test whether a client or an agent corrects its request. If the operation documents no such response, or the mock can't make it, the answer is a list of the problems as `application/problem+json`. The log has them in any case, and none of it has values from the request.
 
 ### Names that aren't in the contract
 
@@ -148,7 +161,7 @@ curl -T openapi.yaml -H "Authorization: Bearer $APIWARD_TOKEN" http://mocks.exam
 | `--port <number>` | Default: 4010 |
 | `--host <address>` | Default: `127.0.0.1`, which only this computer can reach. In a container, use `0.0.0.0` |
 | `--seed <number>` | Default: 1 |
-| `--invalid-status <400-499>` | Default: 422. |
+| `--invalid-status <400-499>` | Default: 422. An operation that documents only `400` gets [that one](#errors-in-the-contracts-own-format) |
 | `--strict` | Also refuse [names that aren't in the contract](#names-that-arent-in-the-contract). Default: off |
 | `--max-body <MB>` | Default: 10, at most 500 |
 | `--drop <operation:count>` | Give [no answer](#test-retries) to the first valid requests for an operation. Can be repeated; not with `--uploads` |

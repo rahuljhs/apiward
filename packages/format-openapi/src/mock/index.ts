@@ -170,7 +170,7 @@ class Operation implements MockListing {
         const status = !responses.has(401) && responses.has(403) ? 403 : 401;
         const headers: Record<string, string> = missing.challenge !== undefined && status === 401 ? { "www-authenticate": missing.challenge } : {};
         const reason = `the request has no credentials: ${missing.names.join(" and ")}`;
-        const own = responses.has(status) ? schemas.together(() => responses.answer(request, { code: status, dynamic: false })) : undefined;
+        const own = responses.has(status) ? schemas.together(() => responses.answer(request, { code: status, dynamic: false }, { anyType: true })) : undefined;
         if (own?.status !== status) return problem(status, "Credentials are missing", reason, { headers });
         return { ...own, headers: { ...headers, ...own.headers }, reason };
       }
@@ -184,7 +184,10 @@ class Operation implements MockListing {
         const { invalidStatus } = this.options;
         const title = "The request breaks the contract";
         const reason = `${issues.length} problem${issues.length === 1 ? "" : "s"} in the request for ${this.label}`;
-        return { ...problem(invalidStatus, title, reason, { issues }), ...(warnings.length > 0 ? { warnings } : {}), ...(unchecked.length > 0 ? { unchecked } : {}) };
+        const own = schemas.together(() => responses.refuse(request, wanted, invalidStatus, { issues, title }));
+        const refused = own === undefined ? problem(invalidStatus, title, reason, { issues }) : { ...own, reason, issues };
+        const all = [...unchecked, ...(own?.unchecked ?? [])];
+        return { ...refused, ...(warnings.length > 0 ? { warnings } : {}), ...(all.length > 0 ? { unchecked: all } : {}) };
       }
     }
     // An invalid one was refused above, as a real service does before it does anything
