@@ -999,18 +999,19 @@ const acceptedSaysNext = rule(
 );
 
 /** Headers that say when to try again: `Retry-After`, `X-RateLimit-Reset`, and `RateLimit`, which has the seconds in it. */
-const RESETS = /^retryafter|^retryin|ratelimit$|(?:rate)?limit(?:ing)?reset|^resets?(?:at|in|after|time)?$/;
+const RESETS = /retryafter|retryin|ratelimit$|(?:rate)?limit(?:ing)?reset|^resets?(?:at|in|after|time)?$/;
 /** Properties that say it. */
 const WAITS = /retryafter|retry(?:at|in|delay|time|when)|(?:next|earliest)(?:retry|try|attempt)|(?:available|allowed)(?:at|in|after)$|resets?(?:at|in|after|time|s|ms|seconds)?$|wait(?:for|time|seconds|ms|until)|cooldown|backoff/;
-/** Words with which a description says it. A limit such as "100 per minute" does, too. */
-const SAYS_WHEN = new RegExp(
-  [
-    /\bretry[- _]?after\b|\bback(?:s|ed|ing)?[- ]?off\b|rate-?limit(?:-[a-z]{1,20}){0,3}-reset\b/,
-    /\b(?:retry|try|wait|again|resets?|available|after|within|every|per|each|for|in)\b[^.]{0,40}\b(?:\d+|an?|one|few|next)[ -]?(?:ms|milliseconds?|s|secs?|seconds?|mins?|minutes?|h|hours?|days?)\b/,
-    /\b\d[\d,]{0,15} [^.]{0,40}(?:\bper|\ban?|\bevery|\beach|\/) ?(?:second|minute|hour|day|month|s|min|h)\b/,
-  ].map((r) => r.source).join("|"),
-  "i",
-);
+const UNIT_OF_TIME = String.raw`(?:ms|milliseconds?|s|secs?|seconds?|mins?|minutes?|h|hours?|days?|months?)\b`;
+const TIME = String.raw`\b(?:\d{1,9}(?:\.\d{1,9})?|an?|one|two|three|five|ten|fifteen|thirty|sixty|(?:a )?few|(?:a )?couple of|several|next)[ -]?${UNIT_OF_TIME}`;
+/** Within a sentence; the point in 1.5 doesn't end one. */
+const NEAR = String.raw`(?:[^.]|\.\d){0,40}`;
+const EACH = String.raw`(?:\bper|\ban?|\bevery|\beach|\/) ?${UNIT_OF_TIME}`;
+const RETRY_WORDS = String.raw`\bretry[- _]?after\b|\bback(?:s|ed|ing)?[- ]?off\b|rate-?limit(?:-[a-z]{1,20}){0,3}-reset\b|\b(?:retry|try|wait|again)\b${NEAR}${TIME}`;
+/** Words with which the description of a 429 says it. A limit such as "100 per minute" does, too. */
+const SAYS_WHEN = new RegExp(String.raw`${RETRY_WORDS}|\b(?:resets?|available|after|within|every|per|each|for|in)\b${NEAR}${TIME}|\b\d[\d,]{0,15}(?: [^.]{0,40})?${EACH}`, "i");
+/** An operation can mention times for other reasons: "the weather of the next 5 days". */
+const LIMITS_USE = new RegExp(String.raw`${RETRY_WORDS}|\b(?:rate[- ]?limit(?:s|ed)?|limited to|throttled|quota)\b${NEAR}(?:${TIME}|${EACH})|\b(?:requests?|calls?|req)\b[^.]{0,20}${EACH}`, "i");
 
 const busySaysWhen = rule(
   "busy-says-when",
@@ -1037,6 +1038,7 @@ const busySaysWhen = rule(
     const hasWait = perList((all) => all.some((s) => inBody?.(s) !== false));
     const isExplained = perText((s) => SAYS_WHEN.test(s));
     const explains = (n: Node) => isExplained(text(get(n, "description")) ?? "");
+    const isLimited = perText((s) => LIMITS_USE.test(s));
     const says = remember((r) => isLost(r) || entries(get(r.node, "headers")).some((e) => RESETS.test(simple(e.key))) || explains(r.node));
     const isNew = unseen();
     const plain = perText((s) => s.toLowerCase().replace(/\s+/g, " ").trim());
@@ -1045,7 +1047,7 @@ const busySaysWhen = rule(
       for (const status of ["429", "503"]) {
         const node = get(get(o.node, "responses"), status);
         const [r] = responses(api, o, new RegExp(`^${status}$`));
-        if (node === undefined || r === undefined || says(r) || explains(o.node) || hasWait(schemas(o, r))) continue;
+        if (node === undefined || r === undefined || says(r) || isLimited(text(get(o.node, "description")) ?? "") || hasWait(schemas(o, r))) continue;
         // From OpenAPI 3.1 on, a description next to a `$ref` counts instead of the other
         if (api.family !== "2.0" && api.family !== "3.0" && explains(node)) continue;
         if (!isNew(r)) continue; // most operations share one, and that is the place to change

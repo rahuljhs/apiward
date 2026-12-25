@@ -172,7 +172,7 @@ An agent that gets `429 Too Many Requests` or `503 Service Unavailable` has to d
 
 - a header such as `Retry-After`, or one that names a reset, such as `X-RateLimit-Reset`,
 - a property in the JSON body, such as `retry_after` or `reset_at`, also inside `error`, or
-- a description, of the answer or the operation, that says how long to wait, such as "Try again in 30 seconds", "100 requests per minute" or "Use exponential backoff". "Try again later" isn't enough.
+- a description, of the answer or the operation, that says how long to wait, such as "Try again in 30 seconds", "100 requests per minute" or "Use exponential backoff". "Try again later" isn't enough, and neither is a time in the operation's description that is about something else.
 
 An answer that operations share with `$ref` is reported once. So are copies with the same description, at the first of them, with the number of other operations. `default` and ranges such as `5XX` aren't checked.
 
