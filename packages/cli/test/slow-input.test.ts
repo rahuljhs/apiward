@@ -160,6 +160,37 @@ describe("text made to be slow", () => {
     }
   });
 
+  it("changed values that are huge or deep, in a schema that thousands of operations share", async () => {
+    const each = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));
+    const deep = (n: number, inside: unknown) => each(n, () => 0).reduce<unknown>((x) => [x], inside);
+    // In a shared parameter, a change is reported for each operation
+    const api = (n: number, schema: object) =>
+      JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: Object.fromEntries(each(n, (i) => [`/p${i}`, { get: { parameters: [{ $ref: "#/components/parameters/P" }], responses: { 200: { description: "OK" } } } }])), components: { parameters: { P: { name: "p", in: "query", schema } } } });
+    const shapes: Record<string, [operations: number, make: (x: string) => object, withDetails: boolean]> = {
+      "a default just below the limit": [5000, (x) => ({ default: x.repeat(4900) }), true],
+      "a huge default": [200, (x) => ({ default: Object.fromEntries(each(50_000, (i) => [`${x}${i}`, i])) }), false],
+      "a deep default": [5000, (x) => ({ default: deep(400, x) }), false],
+      "a huge pattern": [1000, (x) => ({ pattern: x.repeat(500_000) }), false],
+      "a long enum with all values changed": [20, (x) => ({ enum: each(10_000, (i) => `${x}${i}`) }), true],
+      "an enum of huge values": [1000, (x) => ({ enum: each(5, (i) => `${x}${i}`.repeat(50_000)) }), false],
+    };
+    for (const [what, [n, make, withDetails]] of Object.entries(shapes)) {
+      const host = new MemoryHost({ "mem:///a.json": api(n, make("a")), "mem:///b.json": api(n, make("b")) });
+      const [before, after] = [await openapiPack.assemble("mem:///a.json", host), await openapiPack.assemble("mem:///b.json", host)];
+      const start = performance.now();
+      const { changes, toolErrors } = quick(what, () => diffApis(before, after, openapiPack), 5000);
+      if (process.env["SHOW"]) console.log(what, Math.round(performance.now() - start));
+      assert.deepEqual(toolErrors, [], what);
+      assert.ok(changes.length >= n, what);
+      const details = changes.flatMap((c) => c.details ?? []);
+      assert.equal(details.length > 0, withDetails, what);
+      const size = details.reduce((sum, d) => sum + [d.before, d.after].reduce<number>((n, v) => n + (JSON.stringify(v)?.length ?? 0), 0), 0);
+      assert.ok(size <= 2 * MB, `${what}: ${size} characters`);
+      // The first changes are the ones that keep theirs
+      assert.ok(changes.slice(0, details.length).every((c) => c.details !== undefined), what);
+    }
+  });
+
   it("security, servers, callbacks and anchors that thousands of operations share", async () => {
     const each = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));
     const api = (n: number, operation: (i: number) => object, rest: object = {}) =>
