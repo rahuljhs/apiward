@@ -1,7 +1,7 @@
 /** Running a project's rules, shared by the commands and the language server. */
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { builtInIds, check, mergeResults, satisfies, severityOverrides, tier3Rules, tier3Warnings, unusedRules, viewsOf, type BuiltInIds, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
+import { builtInIds, check, mergeResults, NEEDS_LIMIT, satisfies, severityOverrides, TOOLS_LIMIT, tier3Rules, tier3Warnings, unusedRules, viewsOf, type BuiltInIds, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
@@ -55,7 +55,7 @@ function unusedIn(view: ProjectConfig, apis: ProjectConfig["apis"], run: Project
   // Also those of APIs that aren't checked this time
   const defined = apis.flatMap((a) => { const set = severityOverrides(a.rules ?? {}); return Object.keys(a.rules ?? {}).filter((id) => !set.has(id)); });
   const own = new Set([...run.rules.map((r) => r.meta.id), ...run.modules.flatMap((m) => m.id ?? []), ...loaded, ...defined]);
-  const extended = new Set([...(run.recommended || recommended ? ["apiward:recommended"] : []), ...run.optional.map((name) => `apiward:${name}`)]);
+  const extended = new Set([...(run.recommended || recommended ? ["apiward:recommended"] : []), ...run.optional.map((name) => `apiward:${name}`), ...(apis.some((a) => a.maxToolCharacters !== undefined) ? [NEEDS_LIMIT] : [])]);
   const inSet = view.ruleset === undefined ? "" : `rulesets.${view.ruleset}.`;
   const file = view.uri.replace(/^.*\//, "");
   const from = { builtIn, own, extended, extendIn: `${inSet}extends` };
@@ -220,5 +220,5 @@ export function optionalRules(name: string): ReadonlyMap<string, RuleMeta> {
 
 /** Every built-in rule, by ID. */
 export function builtInRules(): Map<string, RuleMeta> {
-  return new Map([...complianceRules(), ...recommendedRules(), ...OPTIONAL_PACKS.flatMap((name) => [...optionalRules(name)])]);
+  return new Map([[TOOLS_LIMIT.id, TOOLS_LIMIT], ...complianceRules(), ...recommendedRules(), ...OPTIONAL_PACKS.flatMap((name) => [...optionalRules(name)])]);
 }

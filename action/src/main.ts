@@ -57,7 +57,7 @@ function runCli<T>(cli: string, cwd: string, args: string[], output: string): Ru
   logVerbatim(r.stderr ?? "");
   const code = r.status ?? 3;
   if (existsSync(output)) return { code, report: JSON.parse(readFileSync(output, "utf8")) as T };
-  const said = (r.stderr ?? "").replace(/^apiward: /gm, "").replace(/^Run "apiward --help" for usage\.$/gm, "").trim();
+  const said = (r.stderr ?? "").replace(/^apiward: /gm, "").replace(/^Run "apiward (?:[a-z]+ ){0,2}--help" for usage\.$/gm, "").trim();
   return { code: code === 0 ? 3 : code, failure: `apiward ${args[0]}: ${said || (r.error?.message ?? `stopped with exit code ${code}`)}` };
 }
 
