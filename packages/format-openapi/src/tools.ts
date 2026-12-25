@@ -3,8 +3,8 @@ import { get, isArray, isObject, isString, type ApiGraph, type ApiTools, type No
 import { child, entries, follow, text, type Place } from "./kong/api.ts";
 import { familyOf, operationsOf } from "./types.ts";
 
-/** Descriptions that take more steps than this aren't measured. Those of the largest public APIs take a small part of it. */
-const MOST_STEPS = 10_000_000;
+/** Descriptions that take more steps than this aren't measured. Stripe's takes 225,000. */
+const MOST_STEPS = 3_000_000;
 class TooLarge extends Error {}
 
 /** What isn't sent to a model, or is counted where a reference leads to it. */
@@ -69,13 +69,25 @@ export function toolsOf(graph: ApiGraph, version: string): ApiTools | undefined 
     return (!(old && ref) && isTrue(get(p.node, "readOnly"))) || (ref && isTrue(get(follow(ctx, p).node, "readOnly")));
   };
 
+  const NO_ANSWERS: ReadonlySet<string> = new Set();
+  const answersOf = new Map<Node, ReadonlySet<string>>();
+  /** The names of the properties that only answers have. */
+  const answersIn = (p: Place): ReadonlySet<string> => {
+    const properties = entries(get(p.node, "properties"));
+    if (properties.length === 0) return NO_ANSWERS;
+    step(properties.length);
+    let found = answersOf.get(p.node);
+    if (found === undefined) answersOf.set(p.node, (found = new Set(properties.flatMap((e) => (isAnswer({ doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value }) ? [e.key] : [])))));
+    return found;
+  };
+
   const schema = (p: Place, refs: Place[], leaveOut?: ReadonlySet<string>): number => {
     step();
     if (!isObject(p.node)) return json(p.node);
     let n = 1;
     const ref = get(p.node, "$ref");
     const at = (name: string, node: Node, ...more: (string | number)[]): Place => ({ doc: p.doc, pointer: [...p.pointer, name, ...more], node });
-    const answers = new Set(entries(get(p.node, "properties")).flatMap((e) => (isAnswer(at("properties", e.value, e.key)) ? [e.key] : [])));
+    const answers = answersIn(p);
     for (const { key: name, value } of p.node.entries) {
       if (LEFT_OUT.test(name) || leaveOut?.has(name) || (old && ref !== undefined && name !== "$ref")) continue;
       let size: number;
@@ -85,6 +97,7 @@ export function toolsOf(graph: ApiGraph, version: string): ApiTools | undefined 
         else lost.add(p.node);
         size = t === undefined ? quoted(value.value) : quoted(`#/$defs/${nameOf(t)}`);
       } else if (name === "required" && isArray(value) && answers.size > 0) {
+        step(value.items.length);
         const left = value.items.filter((v) => !answers.has(text(v) ?? ""));
         if (left.length === 0) continue;
         size = 1 + left.reduce((sum, v) => sum + json(v) + 1, 0);
