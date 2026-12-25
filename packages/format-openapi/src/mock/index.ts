@@ -44,8 +44,18 @@ export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOption
   };
 }
 
-/** Of larger bodies, an answer takes nothing over: it would be as large. */
-const LONGEST_LIKE = 1_000_000;
+/** Of larger or deeper bodies, an answer takes nothing over. With its indentation, it would be many times as large. */
+const LONGEST_LIKE = 100_000;
+const DEEPEST_LIKE = 40;
+
+function isDeep(value: unknown): boolean {
+  let level = [value];
+  for (let depth = 0; depth <= DEEPEST_LIKE; depth++) {
+    level = level.flatMap((v) => (typeof v === "object" && v !== null ? Object.values(v) : []));
+    if (level.length === 0) return false;
+  }
+  return true;
+}
 const MOST_ISSUES = 20;
 
 /** For the form of one operation. */
@@ -159,7 +169,7 @@ class Operation implements MockListing {
   }
 
   /** What the answer takes over from a request: who orders 7 lamps gets an order of 7 lamps. */
-  private likeOf(request: MockRequest, path: ReadonlyMap<string, string>): Like {
+  private likeOf(request: MockRequest, path: ReadonlyMap<string, string>): Like | undefined {
     const { check } = this.parts;
     const members = new Map<string, readonly unknown[]>();
     for (const [name, sent] of path) {
@@ -171,7 +181,8 @@ class Operation implements MockListing {
     // `?status=OPEN,DONE` lists orders with one or the other
     const items = new Map([...check.queryOf(request.query)].map(([name, value]) => [name, Array.isArray(value) ? value.slice(0, 1) : [value]]));
     const value = request.body.length > LONGEST_LIKE ? undefined : check.bodyOf(request);
-    return { members, items, ...(value !== undefined ? { value } : {}) };
+    if (members.size === 0 && items.size === 0 && value === undefined) return undefined;
+    return { members, items, ...(value !== undefined && !isDeep(value) ? { value } : {}) };
   }
 
   answer(request: MockRequest, path: ReadonlyMap<string, string>): MockAnswer {
