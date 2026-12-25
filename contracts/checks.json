@@ -658,7 +658,7 @@
           "Service"
         ],
         "summary": "List the rules",
-        "description": "The rules in use. They come from files, so there is no way to change them here.",
+        "description": "The rules in use. They come from files, so there is no way to change them here. Without `limit`, all of them at once.",
         "parameters": [
           {
             "name": "ruleset",
@@ -667,6 +667,27 @@
             "description": "Name of a rule set",
             "schema": {
               "$ref": "#/components/schemas/RulesetName"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "How many rules to answer with at most",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "Only the rules after this ID: `next` of the answer before",
+            "schema": {
+              "type": "string",
+              "minLength": 1
             }
           }
         ],
@@ -680,6 +701,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
           },
           "401": {
             "$ref": "#/components/responses/Problem401"
@@ -836,7 +860,13 @@
             ],
             "description": "The rule set. Null for the general rules"
           }
-        }
+        },
+        "examples": [
+          {
+            "revision": "6b24d9321c7b",
+            "ruleset": null
+          }
+        ]
       },
       "Issue": {
         "type": "object",
@@ -922,7 +952,21 @@
               }
             }
           }
-        }
+        },
+        "examples": [
+          {
+            "rule": "apiward/operation-description",
+            "severity": "warn",
+            "message": "GET /orders has no summary or description",
+            "why": "Summaries are what people see in lists of operations, and what they search for.",
+            "howToFix": "Add a `summary` that says in a few words what it does, such as \"List the pets of a store\".",
+            "docs": "https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardoperation-description",
+            "file": "openapi.yaml",
+            "line": 6,
+            "column": 5,
+            "pointer": "/paths/~1orders/get"
+          }
+        ]
       },
       "CheckReport": {
         "type": "object",
@@ -1014,7 +1058,38 @@
               "$ref": "#/components/schemas/Issue"
             }
           }
-        }
+        },
+        "examples": [
+          {
+            "pass": false,
+            "api": {
+              "name": "orders",
+              "format": "openapi",
+              "version": "3.1.0"
+            },
+            "summary": {
+              "errors": 0,
+              "warnings": 1,
+              "infos": 0,
+              "accepted": 0
+            },
+            "problems": [],
+            "issues": [
+              {
+                "rule": "apiward/operation-description",
+                "severity": "warn",
+                "message": "GET /orders has no summary or description",
+                "why": "Summaries are what people see in lists of operations, and what they search for.",
+                "howToFix": "Add a `summary` that says in a few words what it does, such as \"List the pets of a store\".",
+                "docs": "https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardoperation-description",
+                "file": "openapi.yaml",
+                "line": 6,
+                "column": 5,
+                "pointer": "/paths/~1orders/get"
+              }
+            ]
+          }
+        ]
       },
       "Place": {
         "type": "object",
@@ -1044,7 +1119,15 @@
             "type": "string",
             "description": "JSON pointer to the place"
           }
-        }
+        },
+        "examples": [
+          {
+            "file": "openapi.yaml",
+            "line": 8,
+            "column": 46,
+            "pointer": "/paths/~1orders/get/parameters/0/schema"
+          }
+        ]
       },
       "Change": {
         "type": "object",
@@ -1134,7 +1217,30 @@
               }
             }
           }
-        }
+        },
+        "examples": [
+          {
+            "kind": "constraint-tightened",
+            "class": "breaking",
+            "message": "The query parameter \"limit\" of GET /orders maximum changed from 100 to 50",
+            "subject": "GET /orders query limit",
+            "why": "Requests that were valid before will be rejected.",
+            "instead": "Deprecate first and remove later, or publish a new version",
+            "fails": true,
+            "before": {
+              "file": "openapi.yaml",
+              "line": 8,
+              "column": 46,
+              "pointer": "/paths/~1orders/get/parameters/0/schema"
+            },
+            "after": {
+              "file": "openapi.yaml",
+              "line": 8,
+              "column": 46,
+              "pointer": "/paths/~1orders/get/parameters/0/schema"
+            }
+          }
+        ]
       },
       "DiffReport": {
         "type": "object",
@@ -1218,7 +1324,45 @@
               "$ref": "#/components/schemas/Change"
             }
           }
-        }
+        },
+        "examples": [
+          {
+            "pass": false,
+            "from": "3.1.0",
+            "to": "3.1.0",
+            "summary": {
+              "breaking": 1,
+              "risky": 0,
+              "safe": 0,
+              "accepted": 0,
+              "failing": 1
+            },
+            "problems": [],
+            "changes": [
+              {
+                "kind": "constraint-tightened",
+                "class": "breaking",
+                "message": "The query parameter \"limit\" of GET /orders maximum changed from 100 to 50",
+                "subject": "GET /orders query limit",
+                "why": "Requests that were valid before will be rejected.",
+                "instead": "Deprecate first and remove later, or publish a new version",
+                "fails": true,
+                "before": {
+                  "file": "openapi.yaml",
+                  "line": 8,
+                  "column": 46,
+                  "pointer": "/paths/~1orders/get/parameters/0/schema"
+                },
+                "after": {
+                  "file": "openapi.yaml",
+                  "line": 8,
+                  "column": 46,
+                  "pointer": "/paths/~1orders/get/parameters/0/schema"
+                }
+              }
+            ]
+          }
+        ]
       },
       "CheckResult": {
         "description": "The answer to a check",
@@ -1250,6 +1394,43 @@
               }
             }
           }
+        ],
+        "examples": [
+          {
+            "version": 1,
+            "pass": false,
+            "api": {
+              "name": "orders",
+              "format": "openapi",
+              "version": "3.1.0"
+            },
+            "summary": {
+              "errors": 0,
+              "warnings": 1,
+              "infos": 0,
+              "accepted": 0
+            },
+            "problems": [],
+            "issues": [
+              {
+                "rule": "apiward/operation-description",
+                "severity": "warn",
+                "message": "GET /orders has no summary or description",
+                "why": "Summaries are what people see in lists of operations, and what they search for.",
+                "howToFix": "Add a `summary` that says in a few words what it does, such as \"List the pets of a store\".",
+                "docs": "https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardoperation-description",
+                "file": "openapi.yaml",
+                "line": 6,
+                "column": 5,
+                "pointer": "/paths/~1orders/get"
+              }
+            ],
+            "notChecked": [],
+            "rules": {
+              "revision": "6b24d9321c7b",
+              "ruleset": null
+            }
+          }
         ]
       },
       "DiffResult": {
@@ -1272,6 +1453,49 @@
               "rules": {
                 "$ref": "#/components/schemas/RulesUsed"
               }
+            }
+          }
+        ],
+        "examples": [
+          {
+            "version": 1,
+            "pass": false,
+            "from": "3.1.0",
+            "to": "3.1.0",
+            "summary": {
+              "breaking": 1,
+              "risky": 0,
+              "safe": 0,
+              "accepted": 0,
+              "failing": 1
+            },
+            "problems": [],
+            "changes": [
+              {
+                "kind": "constraint-tightened",
+                "class": "breaking",
+                "message": "The query parameter \"limit\" of GET /orders maximum changed from 100 to 50",
+                "subject": "GET /orders query limit",
+                "why": "Requests that were valid before will be rejected.",
+                "instead": "Deprecate first and remove later, or publish a new version",
+                "fails": true,
+                "before": {
+                  "file": "openapi.yaml",
+                  "line": 8,
+                  "column": 46,
+                  "pointer": "/paths/~1orders/get/parameters/0/schema"
+                },
+                "after": {
+                  "file": "openapi.yaml",
+                  "line": 8,
+                  "column": 46,
+                  "pointer": "/paths/~1orders/get/parameters/0/schema"
+                }
+              }
+            ],
+            "rules": {
+              "revision": "6b24d9321c7b",
+              "ruleset": null
             }
           }
         ]
@@ -1374,7 +1598,101 @@
           "rules": {
             "$ref": "#/components/schemas/RulesUsed"
           }
-        }
+        },
+        "examples": [
+          {
+            "version": 1,
+            "pass": false,
+            "reasons": [
+              "apiward/operation-description failed in 1 place",
+              "1 breaking change"
+            ],
+            "advice": [
+              "If it is intended, deprecate first and remove later, or publish a new version"
+            ],
+            "report": "✖ orders did not pass\n\napiward/operation-description\n  openapi.yaml:6:5  GET /orders has no summary or description\n",
+            "notChecked": [],
+            "gate": {
+              "mandatory": [
+                "apiward/operation-description",
+                "breaking-changes"
+              ],
+              "failed": [
+                "apiward/operation-description",
+                "breaking-changes"
+              ]
+            },
+            "check": {
+              "pass": false,
+              "api": {
+                "name": "orders",
+                "format": "openapi",
+                "version": "3.1.0"
+              },
+              "summary": {
+                "errors": 0,
+                "warnings": 1,
+                "infos": 0,
+                "accepted": 0
+              },
+              "problems": [],
+              "issues": [
+                {
+                  "rule": "apiward/operation-description",
+                  "severity": "warn",
+                  "message": "GET /orders has no summary or description",
+                  "why": "Summaries are what people see in lists of operations, and what they search for.",
+                  "howToFix": "Add a `summary` that says in a few words what it does, such as \"List the pets of a store\".",
+                  "docs": "https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardoperation-description",
+                  "file": "openapi.yaml",
+                  "line": 6,
+                  "column": 5,
+                  "pointer": "/paths/~1orders/get"
+                }
+              ]
+            },
+            "diff": {
+              "pass": false,
+              "from": "3.1.0",
+              "to": "3.1.0",
+              "summary": {
+                "breaking": 1,
+                "risky": 0,
+                "safe": 0,
+                "accepted": 0,
+                "failing": 1
+              },
+              "problems": [],
+              "changes": [
+                {
+                  "kind": "constraint-tightened",
+                  "class": "breaking",
+                  "message": "The query parameter \"limit\" of GET /orders maximum changed from 100 to 50",
+                  "subject": "GET /orders query limit",
+                  "why": "Requests that were valid before will be rejected.",
+                  "instead": "Deprecate first and remove later, or publish a new version",
+                  "fails": true,
+                  "before": {
+                    "file": "openapi.yaml",
+                    "line": 8,
+                    "column": 46,
+                    "pointer": "/paths/~1orders/get/parameters/0/schema"
+                  },
+                  "after": {
+                    "file": "openapi.yaml",
+                    "line": 8,
+                    "column": 46,
+                    "pointer": "/paths/~1orders/get/parameters/0/schema"
+                  }
+                }
+              ]
+            },
+            "rules": {
+              "revision": "6b24d9321c7b",
+              "ruleset": null
+            }
+          }
+        ]
       },
       "Verdict": {
         "type": "object",
@@ -1395,7 +1713,15 @@
               "type": "string"
             }
           }
-        }
+        },
+        "examples": [
+          {
+            "pass": false,
+            "reasons": [
+              "apiward/operation-description failed in 1 place"
+            ]
+          }
+        ]
       },
       "RulesTestResult": {
         "type": "object",
@@ -1621,7 +1947,55 @@
               }
             }
           }
-        }
+        },
+        "examples": [
+          {
+            "version": 1,
+            "pass": false,
+            "report": "✖ 1 of 1 API would start to fail\n",
+            "summary": {
+              "apis": 1,
+              "newlyFailing": 1,
+              "newlyPassing": 0,
+              "failing": 1
+            },
+            "revision": "6b24d9321c7b",
+            "rules": [
+              {
+                "ruleset": null,
+                "added": [],
+                "removed": [],
+                "mandatory": {
+                  "added": [
+                    "apiward/operation-description"
+                  ],
+                  "removed": []
+                },
+                "severity": []
+              }
+            ],
+            "notes": [],
+            "apis": [
+              {
+                "api": "orders",
+                "ruleset": null,
+                "result": "newly-fails",
+                "before": {
+                  "pass": true,
+                  "reasons": []
+                },
+                "after": {
+                  "pass": false,
+                  "reasons": [
+                    "apiward/operation-description failed in 1 place"
+                  ]
+                },
+                "newIssueCount": 0,
+                "newIssues": []
+              }
+            ]
+          }
+        ]
       },
       "GatewayOperation": {
         "type": "object",
@@ -1656,7 +2030,16 @@
             "type": "string",
             "description": "JSON pointer to the place"
           }
-        }
+        },
+        "examples": [
+          {
+            "operation": "GET /shop/returns",
+            "file": "openapi.yaml",
+            "line": 11,
+            "column": 5,
+            "pointer": "/paths/~1returns/get"
+          }
+        ]
       },
       "GatewayDifference": {
         "type": "object",
@@ -1695,7 +2078,27 @@
           "backend": {
             "$ref": "#/components/schemas/Place"
           }
-        }
+        },
+        "examples": [
+          {
+            "kind": "constraint-tightened",
+            "class": "breaking",
+            "message": "The query parameter \"limit\" of GET /orders maximum changed from 100 to 50",
+            "subject": "GET /orders query limit",
+            "gateway": {
+              "file": "openapi.yaml",
+              "line": 8,
+              "column": 46,
+              "pointer": "/paths/~1orders/get/parameters/0/schema"
+            },
+            "backend": {
+              "file": "openapi.yaml",
+              "line": 8,
+              "column": 46,
+              "pointer": "/paths/~1orders/get/parameters/0/schema"
+            }
+          }
+        ]
       },
       "GatewayResult": {
         "type": "object",
@@ -1810,7 +2213,55 @@
               "type": "string"
             }
           }
-        }
+        },
+        "examples": [
+          {
+            "version": 1,
+            "pass": false,
+            "gatewayPrefix": "/shop",
+            "backendPrefix": "",
+            "summary": {
+              "shared": 1,
+              "withoutBackend": 1,
+              "notPublished": 0,
+              "breaking": 1,
+              "outsidePrefix": 0
+            },
+            "problems": [],
+            "withoutBackend": [
+              {
+                "operation": "GET /shop/returns",
+                "file": "openapi.yaml",
+                "line": 11,
+                "column": 5,
+                "pointer": "/paths/~1returns/get"
+              }
+            ],
+            "notPublished": [],
+            "differences": [
+              {
+                "kind": "constraint-tightened",
+                "class": "breaking",
+                "message": "The query parameter \"limit\" of GET /orders maximum changed from 100 to 50",
+                "subject": "GET /orders query limit",
+                "gateway": {
+                  "file": "openapi.yaml",
+                  "line": 8,
+                  "column": 46,
+                  "pointer": "/paths/~1orders/get/parameters/0/schema"
+                },
+                "backend": {
+                  "file": "openapi.yaml",
+                  "line": 8,
+                  "column": 46,
+                  "pointer": "/paths/~1orders/get/parameters/0/schema"
+                }
+              }
+            ],
+            "security": [],
+            "outsidePrefix": []
+          }
+        ]
       },
       "UpgradeResult": {
         "type": "object",
@@ -1922,7 +2373,20 @@
               "type": "string"
             }
           }
-        }
+        },
+        "examples": [
+          {
+            "version": 1,
+            "from": "3.0.3",
+            "to": "3.1.0",
+            "files": {
+              "openapi.yaml": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n"
+            },
+            "remarks": [],
+            "newErrors": [],
+            "changesForClients": []
+          }
+        ]
       },
       "RuleList": {
         "type": "object",
@@ -1939,7 +2403,8 @@
           "rulesets",
           "ruleset",
           "gate",
-          "rules"
+          "rules",
+          "next"
         ],
         "properties": {
           "version": {
@@ -2034,7 +2499,7 @@
           },
           "rules": {
             "type": "array",
-            "description": "The rules in use",
+            "description": "The rules in use, by ID",
             "items": {
               "type": "object",
               "required": [
@@ -2101,8 +2566,55 @@
                 }
               }
             }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Send it as `after` to get the next rules. Null if there are no more"
           }
-        }
+        },
+        "examples": [
+          {
+            "version": 1,
+            "engine": "0.53.0",
+            "revision": "6b24d9321c7b",
+            "loadedAt": "2026-12-25T19:14:56.551Z",
+            "context": "ci",
+            "mistakes": [],
+            "apis": [
+              "orders"
+            ],
+            "notes": [],
+            "rulesets": [
+              "kong"
+            ],
+            "ruleset": null,
+            "gate": {
+              "mandatory": [
+                "apiward/operation-description",
+                "breaking-changes"
+              ],
+              "acceptBreaking": false,
+              "requireBase": false
+            },
+            "rules": [
+              {
+                "id": "apiward/operation-description",
+                "severity": "warn",
+                "source": "recommended",
+                "category": "docs",
+                "why": "Summaries are what people see in lists of operations, and what they search for.",
+                "docs": "https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardoperation-description",
+                "formats": [
+                  "openapi"
+                ]
+              }
+            ],
+            "next": "apiward/operation-description"
+          }
+        ]
       },
       "Health": {
         "type": "object",
@@ -2139,7 +2651,17 @@
               }
             }
           }
-        }
+        },
+        "examples": [
+          {
+            "status": "ok",
+            "version": "0.53.0",
+            "rules": {
+              "revision": "6b24d9321c7b",
+              "upToDate": true
+            }
+          }
+        ]
       },
       "Problem": {
         "type": "object",
@@ -2147,6 +2669,7 @@
         "required": [
           "title",
           "status",
+          "code",
           "detail"
         ],
         "properties": {
@@ -2159,11 +2682,50 @@
             "minimum": 0,
             "description": "The HTTP status"
           },
+          "code": {
+            "type": "string",
+            "description": "The reason, for programs. Later versions can have more:\n- `INVALID_REQUEST`: The request isn't valid JSON or UTF-8, or isn't an object\n- `UNKNOWN_FIELD`: The request has a field that this operation doesn't take\n- `MISSING_FIELD`: A field that is needed is missing\n- `INVALID_FIELD`: A field has a value that can't be used\n- `AMBIGUOUS_ENTRY`: Several files could be the description to use: name one in `entry`\n- `UNKNOWN_RULESET`: The service has no rule set with this name\n- `RULESET_NOT_ALLOWED`: The rule set can't be used for this API, or lacks rules that the request needs\n- `TOKEN_REQUIRED`: There is no token, or not the right one\n- `TOKEN_INVALID`: The access token can't be used, for example because it has expired\n- `SCOPE_MISSING`: The access token lacks a scope\n- `LOCAL_ONLY`: Without a token, the service only answers to localhost\n- `NOT_FOUND`: There is nothing at this path\n- `METHOD_NOT_ALLOWED`: The path takes another method, which is in `Allow`\n- `TOO_LARGE`: The request is larger than the service takes, or needs more memory than it has\n- `UNSUPPORTED_CONTENT_TYPE`: Another `Content-Type` is needed\n- `UNSUPPORTED_ENCODING`: The request is compressed\n- `DESCRIPTION_UNREADABLE`: The text isn't an API description, or is nested too deeply\n- `DESCRIPTION_NOT_SUPPORTED`: The operation can't be used for this kind of description\n- `UPGRADE_NOT_POSSIBLE`: The description can't be changed to this version, or already has it\n- `FORMATS_DIFFER`: `spec` and `base` are different kinds of descriptions\n- `RULES_INVALID`: The rules in the request have a mistake\n- `INTERNAL_ERROR`: Something went wrong in the service. Its log has the details\n- `BUSY`: There are too many requests. Wait as long as `Retry-After` says\n- `IDENTITY_PROVIDER_UNREACHABLE`: The token can't be checked at the moment. Wait as long as `Retry-After` says\n- `TIMEOUT`: It took longer than the service allows",
+            "enum": [
+              "INVALID_REQUEST",
+              "UNKNOWN_FIELD",
+              "MISSING_FIELD",
+              "INVALID_FIELD",
+              "AMBIGUOUS_ENTRY",
+              "UNKNOWN_RULESET",
+              "RULESET_NOT_ALLOWED",
+              "TOKEN_REQUIRED",
+              "TOKEN_INVALID",
+              "SCOPE_MISSING",
+              "LOCAL_ONLY",
+              "NOT_FOUND",
+              "METHOD_NOT_ALLOWED",
+              "TOO_LARGE",
+              "UNSUPPORTED_CONTENT_TYPE",
+              "UNSUPPORTED_ENCODING",
+              "DESCRIPTION_UNREADABLE",
+              "DESCRIPTION_NOT_SUPPORTED",
+              "UPGRADE_NOT_POSSIBLE",
+              "FORMATS_DIFFER",
+              "RULES_INVALID",
+              "INTERNAL_ERROR",
+              "BUSY",
+              "IDENTITY_PROVIDER_UNREACHABLE",
+              "TIMEOUT"
+            ]
+          },
           "detail": {
             "type": "string",
             "description": "What is wrong and what to do"
           }
-        }
+        },
+        "examples": [
+          {
+            "title": "The request can't be read",
+            "status": 400,
+            "code": "UNKNOWN_FIELD",
+            "detail": "unknown field \"files\"; check takes spec, api, ruleset, kong"
+          }
+        ]
       }
     },
     "responses": {
@@ -2238,7 +2800,17 @@
         }
       },
       "Problem503": {
-        "description": "There are too many requests; try again soon",
+        "description": "There are too many requests, or the identity provider can't be reached; try again soon",
+        "headers": {
+          "Retry-After": {
+            "required": true,
+            "description": "Seconds to wait before the next try",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
         "content": {
           "application/problem+json": {
             "schema": {

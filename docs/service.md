@@ -168,13 +168,47 @@ Extensions such as `x-kong-…` or `x-amazon-apigateway-…`, and servers, don't
 | `POST /v1/compare` | A backend, and what a gateway publishes of it |
 | `POST /v1/upgrade` | The description in a later OpenAPI version (`to`: 3.0, 3.1 or 3.2) |
 | `POST /v1/rules/test` | [What changed rules would mean](#try-changed-rules-first), before they are in use |
-| `GET /v1/rules` | The rules in use, yours included, and their revision. `?ruleset=kong` lists those of a rule set |
+| `GET /v1/rules` | The rules in use, yours included, and their revision. `?ruleset=kong` lists those of a rule set. `?limit=50` answers with the first 50, and `next`: send it as `after` for the ones that follow |
 | `GET /health` | For load balancers and containers. Until 0.43 it was `/healthz` |
 | `GET /openapi.json` | All of this in OpenAPI 3.1, to generate a client from |
 
 To see and try them in a browser, start the service with `--docs` and open `/docs`. The page needs no token, but the requests that it sends do: fill it in under **Authorization**.
 
-Problems with a request come as [problem details](https://www.rfc-editor.org/rfc/rfc9457), with a `detail` that says what to do. Unknown fields are refused, because a typo in `base` would otherwise skip the comparison.
+Problems with a request come as [problem details](https://www.rfc-editor.org/rfc/rfc9457), with a `detail` that tells people what to do and a `code` for programs. The texts can change, but a code keeps its meaning:
+
+```json
+{ "title": "The request can't be read", "status": 400, "code": "UNKNOWN_FIELD", "detail": "unknown field \"files\"; check takes spec, api, ruleset, kong" }
+```
+
+| `code` | Status | |
+|---|---|---|
+| `INVALID_REQUEST` | `400` | The request isn't valid JSON or UTF-8, or isn't an object |
+| `UNKNOWN_FIELD` | `400` | The request has a field that this operation doesn't take |
+| `MISSING_FIELD` | `400` | A field that is needed is missing |
+| `INVALID_FIELD` | `400` | A field has a value that can't be used |
+| `AMBIGUOUS_ENTRY` | `400` | Several files could be the description to use: name one in `entry` |
+| `UNKNOWN_RULESET` | `400`, `404` | The service has no rule set with this name |
+| `RULESET_NOT_ALLOWED` | `400` | The rule set can't be used for this API, or lacks rules that the request needs |
+| `TOKEN_REQUIRED` | `401` | There is no token, or not the right one |
+| `TOKEN_INVALID` | `401` | The access token can't be used, for example because it has expired |
+| `SCOPE_MISSING` | `403` | The access token lacks a scope |
+| `LOCAL_ONLY` | `403` | Without a token, the service only answers to localhost |
+| `NOT_FOUND` | `404` | There is nothing at this path |
+| `METHOD_NOT_ALLOWED` | `405` | The path takes another method, which is in `Allow` |
+| `TOO_LARGE` | `413` | The request is larger than the service takes, or needs more memory than it has |
+| `UNSUPPORTED_CONTENT_TYPE` | `415` | Another `Content-Type` is needed |
+| `UNSUPPORTED_ENCODING` | `415` | The request is compressed |
+| `DESCRIPTION_UNREADABLE` | `422` | The text isn't an API description, or is nested too deeply |
+| `DESCRIPTION_NOT_SUPPORTED` | `422` | The operation can't be used for this kind of description |
+| `UPGRADE_NOT_POSSIBLE` | `422` | The description can't be changed to this version, or already has it |
+| `FORMATS_DIFFER` | `422` | `spec` and `base` are different kinds of descriptions |
+| `RULES_INVALID` | `422` | The rules in the request have a mistake |
+| `INTERNAL_ERROR` | `500` | Something went wrong in the service. Its log has the details |
+| `BUSY` | `503` | There are too many requests. Wait as long as `Retry-After` says |
+| `IDENTITY_PROVIDER_UNREACHABLE` | `503` | The token can't be checked at the moment. Wait as long as `Retry-After` says |
+| `TIMEOUT` | `504` | It took longer than the service allows |
+
+Later versions can have more codes, so go by the status if you don't know one. Each `503` has a `Retry-After`. Unknown fields are refused, because a typo in `base` would otherwise skip the comparison.
 
 ### Sending a description
 

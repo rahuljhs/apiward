@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { ConfigProblem, displayPath } from "../project.ts";
 import { VERSION } from "../runner.ts";
 import { Inputs, nextChange } from "../watch.ts";
-import { describeService } from "./description.ts";
+import { describeService, MOST_RULES } from "./description.ts";
 import { OPERATIONS, type Operation } from "./operations.ts";
 import { DocsPage } from "../docs-page.ts";
 import { oauth, OAuthProblem, type OAuth } from "./oauth.ts";
@@ -101,7 +101,7 @@ export async function serve(options: ServeOptions): Promise<number> {
   let waiting = 0;
 
   const readBody = async (req: IncomingMessage, count: (bytes: number) => void): Promise<Uint8Array> => {
-    const tooLarge = () => new RequestProblem(413, `a request can have ${options.maxBody / 1024 / 1024} MB; "apiward serve --max-body" sets the limit`, { connection: "close" });
+    const tooLarge = () => new RequestProblem(413, "TOO_LARGE", `a request can have ${options.maxBody / 1024 / 1024} MB; "apiward serve --max-body" sets the limit`, { connection: "close" });
     if (Number(req.headers["content-length"] ?? 0) > options.maxBody) throw tooLarge();
     const chunks: Buffer[] = [];
     let size = 0;
@@ -117,17 +117,17 @@ export async function serve(options: ServeOptions): Promise<number> {
     for (const c of chunks) (body.set(c, at), (at += c.length));
     return body;
   };
-  const busy = () => new RequestProblem(503, "there are too many requests at the moment; try again soon", { "retry-after": "2", connection: "close" });
+  const busy = () => new RequestProblem(503, "BUSY", "there are too many requests at the moment; try again soon", { "retry-after": "2", connection: "close" });
 
   const respond = async (req: IncomingMessage, signal: AbortSignal, who: { client?: string | undefined }): Promise<Answer> => {
     const url = new URL(req.url ?? "/", "http://service");
     const path = url.pathname;
     const allow = (method: string) => {
-      if (req.method !== method && !(method === "GET" && req.method === "HEAD")) throw new RequestProblem(405, `${path} takes ${method}`, { allow: method === "GET" ? "GET, HEAD" : method });
+      if (req.method !== method && !(method === "GET" && req.method === "HEAD")) throw new RequestProblem(405, "METHOD_NOT_ALLOWED", `${path} takes ${method}`, { allow: method === "GET" ? "GET, HEAD" : method });
     };
     // Without a token, a web page could point its own name at this computer to get in
     if (open() && LOOPBACK.test(options.host) && !LOOPBACK.test((req.headers.host ?? "").replace(/:\d+$/, ""))) {
-      throw new RequestProblem(403, "this service only answers to localhost; set APIWARD_TOKEN or --host to use another name");
+      throw new RequestProblem(403, "LOCAL_ONLY", "this service only answers to localhost; set APIWARD_TOKEN or --host to use another name");
     }
     if (path === "/health") {
       allow("GET");
@@ -140,30 +140,38 @@ export async function serve(options: ServeOptions): Promise<number> {
     }
     if (page !== undefined && DocsPage.has(path)) {
       allow("GET");
-      const { status, headers, body } = (path === "/docs/apis.json" ? page.list([{ name: "Apiward", src: "../openapi.json", server: ".." }]) : page.file(path)) ?? { status: 404, headers: { "content-type": "application/problem+json" }, body: problemBody(404, "the documentation has no such file") };
+      const { status, headers, body } = (path === "/docs/apis.json" ? page.list([{ name: "Apiward", src: "../openapi.json", server: ".." }]) : page.file(path)) ?? { status: 404, headers: { "content-type": "application/problem+json" }, body: problemBody(404, "NOT_FOUND", "the documentation has no such file") };
       return { status, type: headers["content-type"] ?? "text/plain", headers, body };
     }
     if (auth !== undefined) who.client = await auth.check(req.headers.authorization);
     else if (secret !== undefined) {
       const given = /^Bearer +(\S+) *$/i.exec(req.headers.authorization ?? "")?.[1];
-      if (given === undefined || !timingSafeEqual(digest(given), secret)) throw new RequestProblem(401, 'send "Authorization: Bearer <token>" with the token of this service', { "www-authenticate": "Bearer", connection: "close" });
+      if (given === undefined || !timingSafeEqual(digest(given), secret)) throw new RequestProblem(401, "TOKEN_REQUIRED", 'send "Authorization: Bearer <token>" with the token of this service', { "www-authenticate": "Bearer", connection: "close" });
     }
     if (path === "/v1/rules") {
       allow("GET");
       const { snapshot, ready } = current;
       const ruleset = url.searchParams.get("ruleset");
       const names = Object.keys(ready.rules).filter((n) => n !== "");
-      if (ruleset !== null && !names.includes(ruleset)) throw new RequestProblem(404, `there is no rule set "${ruleset}"; ${names.length === 0 ? "this service has none" : `this service has ${names.join(", ")}`}`);
+      if (ruleset !== null && !names.includes(ruleset)) throw new RequestProblem(404, "UNKNOWN_RULESET", `there is no rule set "${ruleset}"; ${names.length === 0 ? "this service has none" : `this service has ${names.join(", ")}`}`);
       const gate = (ruleset === null ? snapshot.config?.gate : snapshot.config?.rulesets[ruleset]?.gate) ?? null;
-      return json(200, { version: 1, engine: VERSION, revision: snapshot.revision, loadedAt: snapshot.loadedAt, context: snapshot.context, mistakes, apis: ready.apis, notes: ready.notes, rulesets: names, ruleset, gate, rules: ready.rules[ruleset ?? ""] });
+      const rules = ready.rules[ruleset ?? ""] ?? [];
+      const [limit, after] = [url.searchParams.get("limit"), url.searchParams.get("after")];
+      if (limit !== null && !(/^\d{1,4}$/.test(limit) && Number(limit) >= 1 && Number(limit) <= MOST_RULES)) throw new RequestProblem(400, "INVALID_FIELD", `"limit" must be a number from 1 to ${MOST_RULES}`);
+      if (after === "") throw new RequestProblem(400, "INVALID_FIELD", '"after" must be the ID of a rule');
+      // They are in order, so it goes on in the right place also when that rule is gone
+      const from = after === null ? 0 : rules.findIndex((r) => r.id > after);
+      const rest = from === -1 ? [] : rules.slice(from);
+      const shown = limit === null ? rest : rest.slice(0, Number(limit));
+      return json(200, { version: 1, engine: VERSION, revision: snapshot.revision, loadedAt: snapshot.loadedAt, context: snapshot.context, mistakes, apis: ready.apis, notes: ready.notes, rulesets: names, ruleset, gate, rules: shown, next: shown.length < rest.length ? shown.at(-1)?.id : null });
     }
     const operation = /^\/v1\/([a-z]+(?:\/test)?)$/.exec(path)?.[1];
-    if (operation === undefined || !Object.hasOwn(OPERATIONS, operation)) throw new RequestProblem(404, `there is nothing at ${path}; /openapi.json describes this service`);
+    if (operation === undefined || !Object.hasOwn(OPERATIONS, operation)) throw new RequestProblem(404, "NOT_FOUND", `there is nothing at ${path}; /openapi.json describes this service`);
     allow("POST");
     const type = (req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
     const raw = RAW.test(type);
-    if (!raw && type !== "application/json") throw new RequestProblem(415, `use Content-Type: application/json, or application/yaml to send a description as it is${type === "" ? "" : `; this was ${type}`}`, { connection: "close" });
-    if ((req.headers["content-encoding"] ?? "identity") !== "identity") throw new RequestProblem(415, "compressed requests are not supported", { connection: "close" });
+    if (!raw && type !== "application/json") throw new RequestProblem(415, "UNSUPPORTED_CONTENT_TYPE", `use Content-Type: application/json, or application/yaml to send a description as it is${type === "" ? "" : `; this was ${type}`}`, { connection: "close" });
+    if ((req.headers["content-encoding"] ?? "identity") !== "identity") throw new RequestProblem(415, "UNSUPPORTED_ENCODING", "compressed requests are not supported", { connection: "close" });
     if (waiting >= MAX_WAITING) throw busy();
     let mine = 0;
     waiting++;
@@ -188,7 +196,7 @@ export async function serve(options: ServeOptions): Promise<number> {
       const known = err instanceof RequestProblem ? err : undefined;
       if (known === undefined && !gone.signal.aborted) process.stderr.write(`apiward: internal error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
       const status = known?.status ?? 500;
-      answer = { status, type: "application/problem+json", body: problemBody(status, known?.message ?? "internal error; the log of the service has the details"), ...(known ? { headers: known.headers } : {}) };
+      answer = { status, type: "application/problem+json", body: problemBody(status, known?.code ?? "INTERNAL_ERROR", known?.message ?? "internal error; the log of the service has the details"), ...(known ? { headers: known.headers } : {}) };
     }
     if (!res.destroyed) {
       res.writeHead(answer.status, { "content-type": answer.type, "content-length": Buffer.byteLength(answer.body), "cache-control": "no-store", "x-content-type-options": "nosniff", ...(stop.signal.aborted ? { connection: "close" } : {}), ...answer.headers });
