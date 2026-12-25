@@ -164,7 +164,7 @@ Extensions such as `x-kong-…` or `x-amazon-apigateway-…`, and servers, don't
 |---|---|
 | `POST /v1/precheck` | Rules and breaking changes, with one answer |
 | `POST /v1/check` | Rules. With `Accept: application/sarif+json` the result is SARIF |
-| `POST /v1/diff` | Changes from `base` to `spec`. With a rule set that extends `apiward:agents`, also [changed descriptions](breaking-changes.md#changed-descriptions), with the old and new one under `text` |
+| `POST /v1/diff` | Changes from `base` to `spec`. With a rule set that extends `apiward:agents`, also [changed descriptions](breaking-changes.md#changed-descriptions), with the old and new one under `text`. Many changes have their [old and new value](breaking-changes.md#old-and-new-values-for-scripts) under `details` |
 | `POST /v1/compare` | A backend, and what a gateway publishes of it |
 | `POST /v1/upgrade` | The description in a later OpenAPI version (`to`: 3.0, 3.1 or 3.2) |
 | `POST /v1/rules/test` | [What changed rules would mean](#try-changed-rules-first), before they are in use |
