@@ -691,6 +691,17 @@ describe("text made to be slow", () => {
     assert.ok(more.ms - without.ms < Math.max(1500, 7 * without.ms), `${without.ms.toFixed(0)} ms, and ${more.ms.toFixed(0)} ms with the rules`);
   });
 
+  it("long descriptions of an answer that says to wait, for apiward:agents", async () => {
+    const texts = ["1,".repeat(MB / 2), "rate-limit-".repeat(MB / 11), "retry after ".repeat(MB / 12), "9 ".repeat(MB / 2), "back".repeat(MB / 4)];
+    for (const text of texts) {
+      const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 429: { description: text, headers: { [text]: {} } } } } } } };
+      const start = performance.now();
+      await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": JSON.stringify(api) }), packs, optional: ["agents"] });
+      const ms = performance.now() - start;
+      assert.ok(ms < 1500, `${JSON.stringify(text.slice(0, 12))}: ${ms.toFixed(0)} ms`);
+    }
+  });
+
   it("a config with very many rules that don't exist", () => {
     const builtIn = builtInIds(packs, ["3.1.0"]);
     const settings = new Map(Array.from({ length: 100_000 }, (_, i) => [`apiward/${"a".repeat(i % 50)}${i}`, "warn" as const]));

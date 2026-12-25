@@ -1,0 +1,108 @@
+/** Checks values that a description gives, such as examples and defaults, against their schemas. */
+import {
+  compileSchema,
+  Effort,
+  encodePointer,
+  get,
+  toValue,
+  type CompiledSchema,
+  type Document,
+  type Node,
+  type PointerSegment,
+  type RuleContext,
+  type Visit,
+} from "@apiward/engine";
+import { isOpenApiGraph, referById } from "../assemble.ts";
+import type { Family } from "../types.ts";
+import { readablePath } from "./schema-valid.ts";
+import { asThree } from "./util.ts";
+
+/** For one value, and for all of them. The examples of GitHub's API take 256,000 together. */
+const MOST_STEPS = 5_000_000;
+const ALL_STEPS = 50_000_000;
+
+type Direction = "input" | "output" | undefined;
+
+interface SchemaAt {
+  readonly doc: Document;
+  readonly pointer: readonly PointerSegment[];
+}
+
+interface ValueChecker {
+  /** Where the schema of a MediaType/Parameter/Header lives (following a $ref). */
+  schemaLocation(visit: Visit, owner: Node, key: "schema" | "itemSchema"): SchemaAt | undefined;
+  /** Reports what doesn't match, `most` problems of it. `label` says what the value is, such as "Example". */
+  check(schemaAt: SchemaAt, doc: Document, pointer: readonly PointerSegment[], value: Node, direction: Direction, label: string, most?: number): void;
+}
+
+export function valueChecker(ctx: RuleContext, family: Family): ValueChecker {
+  const dialect = family === "2.0" || family === "3.0" ? "oas3.0" : "2020-12"; // 2.0 differs only in what `asThree` changes
+  const docValues = new Map<string, unknown>();
+  const validators = new Map<string, CompiledSchema>();
+  const steps = new Effort(ALL_STEPS);
+
+  const documentAt = (uri: string) => ctx.graph.documents.get(uri) ?? (isOpenApiGraph(ctx.graph) ? ctx.graph.bySelf.get(uri) : undefined);
+  const anchor = (uri: string, name: string) => {
+    const doc = documentAt(uri);
+    return doc && ctx.graph.resolve(doc, `#${name}`)?.pointer;
+  };
+  const refer = referById(ctx.graph);
+  const retrieve = (uri: string): unknown => {
+    if (!docValues.has(uri)) {
+      const doc = documentAt(uri);
+      docValues.set(uri, doc === undefined ? undefined : family === "2.0" ? asThree(toValue(doc.root)) : toValue(doc.root));
+    }
+    return docValues.get(uri);
+  };
+
+  /** Validator for the schema at (doc, pointer), with $refs resolved in document context. */
+  const validatorAt = (doc: Document, pointer: readonly PointerSegment[]): CompiledSchema => {
+    const key = `${doc.uri}#${encodePointer(pointer)}`;
+    let v = validators.get(key);
+    if (v === undefined) {
+      v = compileSchema({ $ref: key }, { dialect, baseUri: "apiward:examples", retrieve, anchor, skipBadPatterns: true, ...(refer !== undefined ? { refer } : {}) });
+      validators.set(key, v);
+    }
+    return v;
+  };
+
+  const schemaLocation: ValueChecker["schemaLocation"] = (visit, owner, key) => {
+    const schema = get(owner, key);
+    if (schema === undefined) return undefined;
+    const target = ctx.resolve(visit.doc, schema);
+    if (target !== undefined) return { doc: target.doc, pointer: target.pointer };
+    return { doc: visit.doc, pointer: [...visit.pointer, key] };
+  };
+
+  const check: ValueChecker["check"] = (schemaAt, exampleDoc, examplePointer, example, direction, label, most = 5) => {
+    const errors = steps.part(MOST_STEPS, (effort) => validatorAt(schemaAt.doc, schemaAt.pointer).validate(example, { effort, ...(direction ? { direction } : {}) }));
+    for (const err of errors.slice(0, most)) {
+      if (err.unchecked === true) {
+        ctx.reportAt(exampleDoc, examplePointer, example, `${label} ${err.message}`);
+        continue;
+      }
+      const where = err.instancePointer.length > 0 ? ` at ${readablePath(err.instancePointer)}` : "";
+      ctx.reportAt(
+        exampleDoc,
+        [...examplePointer, ...err.instancePointer],
+        err.instance,
+        `${label} doesn't match its schema${where}: ${err.message}`,
+      );
+    }
+  };
+
+  return { schemaLocation, check };
+}
+
+/** Request side (parameters, request bodies) vs response side (responses, headers). */
+export function directionOf(visit: Visit): Direction {
+  if (visit.type === "Parameter") return "input";
+  if (visit.type === "Header") return "output";
+  for (let i = visit.ancestors.length - 1; i >= 0; i--) {
+    const t = visit.ancestors[i]?.type;
+    if (t === "RequestBody") return "input";
+    if (t === "Response") return "output";
+  }
+  return undefined;
+}
+

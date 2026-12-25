@@ -61,10 +61,11 @@
       "warn apiward/servers-defined": 1,
       "warn apiward/tags-defined": 121,
       "warn apiward/unused-components": 3,
+      "warn oas3.0/default-valid": 19,
       "warn oas3.0/examples-valid": 53,
       "warn oas3.0/ignored-headers": 99
     },
-    "linesOfText": 120,
+    "linesOfText": 128,
     "diff": [
       "1f28504db12a: 244 breaking, 18 risky, 58 safe",
       "adf50b241953: 246 breaking, 33 risky, 166 safe"
@@ -96,6 +97,7 @@
       "warn apiward/error-responses": 13,
       "warn apiward/path-duplicate": 7,
       "warn apiward/path-trailing-slash": 7,
+      "warn apiward/schema-satisfiable": 10,
       "warn apiward/security-defined": 6,
       "warn apiward/tags-defined": 539,
       "warn apiward/unused-components": 481,
@@ -103,7 +105,7 @@
       "warn oas3.1/examples-valid": 140,
       "warn yaml/under-indented": 5
     },
-    "linesOfText": 504,
+    "linesOfText": 514,
     "diff": [
       "6efffc895e8d: 15 breaking, 6 risky, 423 safe",
       "b6831d464e6b: 87 breaking, 355 risky, 762 safe"
@@ -197,9 +199,10 @@
       "warn apiward/servers-defined": 1,
       "warn apiward/tags-defined": 3,
       "warn apiward/unused-components": 1210,
+      "warn oas3.0/default-valid": 5,
       "warn oas3.0/examples-valid": 60
     },
-    "linesOfText": 93,
+    "linesOfText": 106,
     "diff": [
       "ad66e234b7a4: 32 breaking, 60 risky, 188 safe",
       "3028425a8612: 809 breaking, 308 risky, 1798 safe"
@@ -241,6 +244,7 @@
       "  netbox                   contrib/openapi.json  (openapi 3.0.3)"
     ],
     "check": {
+      "info apiward/enum-values-valid": 52,
       "info apiward/info-contact": 1,
       "info apiward/info-description": 1,
       "info apiward/parameter-description": 11989,
@@ -249,7 +253,7 @@
       "warn apiward/tags-defined": 1,
       "warn apiward/unused-components": 7
     },
-    "linesOfText": 47,
+    "linesOfText": 55,
     "diff": [
       "d2df19790ff1: 758 breaking, 407 risky, 8045 safe",
       "f0ae0da1c74a: 1397 breaking, 783 risky, 11591 safe"

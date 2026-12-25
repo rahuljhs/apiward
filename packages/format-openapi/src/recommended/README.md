@@ -23,6 +23,8 @@ The same rules run on OpenAPI 3.0, 3.1 and 3.2. Swagger 2.0 has them too, except
 | [`apiward/media-type-schema`](#apiwardmedia-type-schema) | warn | design | Structured media type without `schema` |
 | [`apiward/unused-components`](#apiwardunused-components) | warn | design | Component no operation reaches |
 | [`apiward/likely-typo`](#apiwardlikely-typo) | warn | design | Word that is allowed, but one slip away from one with a meaning |
+| [`apiward/schema-satisfiable`](#apiwardschema-satisfiable) | warn | design | Schema that no value fits, such as a minimum above the maximum |
+| [`apiward/enum-values-valid`](#apiwardenum-values-valid) | info | design | Value in an `enum` that the type doesn't allow, or that is there twice |
 | [`apiward/pattern-portable`](#apiwardpattern-portable) | warn | design | Pattern with a lookahead, a lookbehind or a back reference |
 | [`apiward/path-trailing-slash`](#apiwardpath-trailing-slash) | warn | naming | Path ending in `/` |
 | [`apiward/path-duplicate`](#apiwardpath-duplicate) | warn | design | Paths that match the same requests |
@@ -99,6 +101,19 @@ Reports components (`schemas`, `responses`, `parameters`, `examples`, `requestBo
 ## `apiward/likely-typo`
 
 OpenAPI allows any word in some places, so a misspelled one is valid and does nothing: `propreties` in a 3.1 schema, `with_upload` in `required` when the property is `with_uploads`, `format: datetime`, or `scheme: baerer`. This rule reports such a word only when it is a clear typo of exactly one known word.
+
+## `apiward/schema-satisfiable`
+
+Reports a schema that contradicts itself, so that no value fits:
+
+- a lower limit above the upper one: `minimum`, `minLength`, `minItems` or `minProperties`. With `exclusiveMinimum` or `exclusiveMaximum`, equal ones are enough.
+- an `enum` without any value that the `type` allows, such as `type: string` with `enum: [1, 2]`, or such a `const`.
+
+Only what is in the same schema is compared, not the parts of an `allOf`. Limits for another type than the schema has do nothing, and aren't reported.
+
+## `apiward/enum-values-valid`
+
+Single values of an `enum` that do nothing: one that the `type` doesn't allow, and one that is there twice. `null` is fine in a schema with `nullable: true`. In Swagger 2.0, a repeated value breaks the specification, and `swagger2/schema-valid` reports it.
 
 ## `apiward/pattern-portable`
 

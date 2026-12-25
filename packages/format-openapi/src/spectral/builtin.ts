@@ -67,7 +67,7 @@ export const BUILT_IN: Readonly<Record<string, BuiltIn>> = {
   "tag-description": { optional: true, definition: { message: "The tag needs a description", given: "$.tags[*]", then: { field: "description", function: "truthy" } } },
   "no-$ref-siblings": { severity: "error", missing: "in OpenAPI 3.1 most siblings of $ref are allowed, and Apiward doesn't check them for 3.0" },
   "array-items": { severity: "error", definition: { message: "An array schema needs items", given: "$..[?@.type == 'array']", then: { field: "items", function: "truthy" } } },
-  "typed-enum": { missing: "Apiward has no rule that compares enum values with the type" },
+  "typed-enum": { missing: "in Apiward this is part of apiward/enum-values-valid and apiward/schema-satisfiable, which apiward:recommended has" },
   "oas3-api-servers": { recommended: "servers-defined" },
   "oas3-examples-value-or-externalValue": {
     definition: {

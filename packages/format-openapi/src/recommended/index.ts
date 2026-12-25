@@ -28,6 +28,7 @@ import {
   unusedComponents,
 } from "./structure.ts";
 import { patternPortable } from "./patterns.ts";
+import { enumValuesValid, schemaSatisfiable } from "./satisfiable.ts";
 import { likelyTypo } from "./typos.ts";
 
 const RULES: readonly Rule[] = [
@@ -63,7 +64,7 @@ const RULES: readonly Rule[] = [
 const ONLY_3: ReadonlySet<Rule> = new Set([requestBodyContent, mediaTypeSchema]);
 
 /** Those that look at other places in each version. */
-const own = (family: Family): readonly Rule[] => [patternPortable(family), likelyTypo(family)];
+const own = (family: Family): readonly Rule[] => [patternPortable(family), likelyTypo(family), schemaSatisfiable(family), enumValuesValid(family)];
 const OWN: Record<Family, readonly Rule[]> = { "2.0": own("2.0"), "3.0": own("3.0"), "3.1": own("3.1"), "3.2": own("3.2") };
 
 /** The `apiward:recommended` rules for OpenAPI (FR-CP-1). */
