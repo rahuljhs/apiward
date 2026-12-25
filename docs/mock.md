@@ -174,11 +174,12 @@ curl -T openapi.yaml -H "Authorization: Bearer $APIWARD_TOKEN" http://mocks.exam
   | `NOT_FOUND` | `404` | There is nothing at this path, or no mock with this name |
   | `METHOD_NOT_ALLOWED` | `405` | The path takes other methods, which are in `Allow` |
   | `REQUEST_TIMEOUT` | `408` | The body of the request didn't arrive in time |
-  | `TOO_LARGE` | `413` | The request is larger than the service takes |
+  | `TOO_LARGE` | `413` | The request is larger than the service takes, or its answer needs more memory than a mock has |
   | `UNSUPPORTED_ENCODING` | `415` | The request is compressed |
-  | `DESCRIPTION_UNREADABLE` | `422` | The text isn't an OpenAPI description that can be used |
+  | `DESCRIPTION_UNREADABLE` | `422` | The text isn't an OpenAPI description that can be used, or reading it takes too much time or memory |
   | `INTERNAL_ERROR` | `500` | Something went wrong in the service. Its log has the details |
-  | `BUSY` | `503` | There are too many requests. Wait as long as `Retry-After` says |
+  | `BUSY` | `503` | Not possible at the moment, mostly because there are too many requests. Wait as long as `Retry-After` says |
+  | `TIMEOUT` | `504` | The answer of a mock took longer than the service allows |
   | `NO_ROOM` | `507` | The service has as many mocks as it can have. Delete one first |
 
   </details>

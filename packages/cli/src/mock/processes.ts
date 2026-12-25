@@ -24,8 +24,19 @@ export interface ProcessOptions {
 
 /** A description that can't be used. */
 export class NotUsable extends Error {}
+/** The description may be fine: there was no process for it. */
+export class NotStarted extends Error {}
 
-const busy = () => problem(503, "BUSY", "Not possible at the moment", "there are too many requests; try again soon", { "retry-after": "2" });
+const busy = (detail = "there are too many requests; try again soon") => problem(503, "BUSY", "Not possible at the moment", detail, { "retry-after": "2" });
+/** Why a process ended. With "passing", the same request can work later. */
+type Cause = "memory" | "time" | "description" | "passing";
+/** For the request that a process ended with. It would end the next one too, so nothing says to try again. */
+const FAILED = {
+  memory: (why: string) => problem(413, "TOO_LARGE", "The mock stopped", why),
+  time: (why: string) => problem(504, "TIMEOUT", "The mock stopped", why),
+  description: (why: string) => problem(422, "DESCRIPTION_UNREADABLE", "The description can't be used", why),
+  passing: busy,
+} as const satisfies Record<Cause, (why: string) => MockAnswer>;
 
 export class Running {
   readonly loaded: Promise<Loaded>;
@@ -33,6 +44,7 @@ export class Running {
   private readonly waiting = new Map<number, { readonly head: MockHead; readonly body: string; readonly resolve: (answer: MockAnswer) => void }>();
   private readonly options: ProcessOptions;
   private why = "the mock of this description stopped, which happens when it needs too much memory";
+  private cause: Cause = "memory";
   private next = 0;
   private ending = false;
   private starting = true;
@@ -48,13 +60,15 @@ export class Running {
       const ended = () => {
         if (over) return;
         over = true;
+        // It has one request at a time. Without a description that is read, none can work
+        const guilty = this.starting ? this.waiting.size : 1;
         this.starting = false;
         gone();
-        reject(new NotUsable(this.why));
+        reject(this.cause === "passing" ? new NotStarted(this.why) : new NotUsable(this.why));
         clearTimeout(this.timer);
         const left = [...this.waiting.values()];
         this.waiting.clear();
-        for (const { resolve } of left) resolve(problem(503, "BUSY", "The mock stopped", this.why, { "retry-after": "2" }));
+        for (const [i, { resolve }] of left.entries()) resolve(i < guilty ? FAILED[this.cause](this.why) : busy("another request stopped the mock; try again soon"));
       };
       this.process.on("message", (message: FromChild) => {
         if ("loaded" in message) {
@@ -63,16 +77,15 @@ export class Running {
           return resolve(message.loaded);
         }
         if ("failed" in message) {
-          this.why = message.failed;
-          return this.kill();
+          return this.stop("description", message.failed);
         }
         if ("error" in message) options.error(message.error);
         this.finish(message.id, "answer" in message ? message.answer : problem(500, "INTERNAL_ERROR", "Something went wrong in the mock", "internal error; the log of the mock has the details"));
       });
       this.process.on("error", (err) => {
         options.error(String(err));
-        if (this.process.pid === undefined) this.why = "the mock can't be started at the moment; the log of the service has the details";
-        this.kill();
+        if (this.process.pid === undefined) this.stop("passing", "the mock can't be started at the moment; the log of the service has the details");
+        else this.kill();
         if (this.process.pid === undefined) ended();
       });
       this.process.on("exit", ended);
@@ -107,6 +120,13 @@ export class Running {
     this.process.kill("SIGKILL");
   }
 
+  /** Ends now, for this reason. */
+  stop(cause: Cause, why: string): void {
+    this.cause = cause;
+    this.why = why;
+    this.kill();
+  }
+
   private send(message: ToChild): void {
     // When it has stopped, "exit" tells everyone who waits
     if (this.process.connected) this.process.send(message, () => undefined);
@@ -123,8 +143,7 @@ export class Running {
 
   private watch(): void {
     const stop = () => {
-      this.why = `${this.starting ? "reading the description" : "an answer"} took longer than ${this.options.timeoutMs / 1000} seconds, so the mock was stopped; --timeout sets the limit`;
-      this.kill();
+      this.stop("time", `${this.starting ? "reading the description" : "an answer"} took longer than ${this.options.timeoutMs / 1000} seconds, so the mock was stopped; --timeout sets the limit`);
     };
     // If this process was busy, the answer may be there already: messages are read before the second timer ends
     this.timer = setTimeout(() => (this.timer = setTimeout(stop, GRACE_MS)), this.options.timeoutMs);
@@ -191,7 +210,7 @@ export class Processes {
   /** Nothing starts any more. */
   close(): void {
     this.closed = true;
-    for (const running of this.all) running.kill();
+    for (const running of this.all) running.stop("passing", "the service is stopping");
   }
 
   private forget(running: Running): void {

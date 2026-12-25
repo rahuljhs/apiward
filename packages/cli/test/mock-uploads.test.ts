@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { check, MemoryHost } from "@apiward/engine";
+import { check, MemoryHost, type MockAnswer } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
-import { describeUploads } from "../src/mock/description.ts";
-import { Processes } from "../src/mock/processes.ts";
+import { describeUploads, MOST_MOCKS } from "../src/mock/description.ts";
+import { NotStarted, Processes } from "../src/mock/processes.ts";
 import { contractOf } from "./contract.ts";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -159,6 +159,19 @@ describe("apiward mock --uploads", { concurrency: 2 }, () => {
     assert.equal(status, 403);
   });
 
+  it("has room for a number of mocks, also when several come at the same moment", async () => {
+    const dir = folder();
+    mkdirSync(dir);
+    const old = { updated: new Date().toISOString(), bases: [""], operations: 1, problems: [], text: spec(1) };
+    for (let i = 1; i < MOST_MOCKS; i++) writeFileSync(join(dir, `mock-old${i}.json`), JSON.stringify({ name: `old${i}`, ...old }));
+    const m = await start({ dir });
+    const both = await Promise.all(["a", "b"].map((name) => m.put(name, spec(1))));
+    assert.deepEqual(both.map((r) => r.status).sort(), [201, 507]);
+    assert.equal((both.find((r) => r.status === 507)?.body as { code?: string }).code, "NO_ROOM");
+    assert.equal(((await (await m.get("/mocks")).json()) as unknown[]).length, MOST_MOCKS);
+    assert.equal((await m.put("old1", spec(2))).status, 200); // one that is there can still change
+  });
+
   it("runs more mocks than it has processes", async () => {
     const m = await start();
     const names = Array.from({ length: 11 }, (_, i) => `m${i}`);
@@ -282,15 +295,16 @@ describe("apiward mock --uploads", { concurrency: 2 }, () => {
 
 // Not beside the tests above: some of them block this process for seconds
 describe("processes of uploaded mocks", () => {
+  const told = (a: MockAnswer) => [a.status, JSON.parse(a.body).code, a.headers["retry-after"]];
   it("ends what waits when a process can't be started, and counts only the time of each answer", async () => {
     const options = { seed: 1, invalidStatus: 422, timeoutMs: 20_000, most: 1, error: () => undefined };
     const real = process.execPath;
     try {
       process.execPath = join(temp, "no-such-program");
       const lost = new Processes(options);
-      for (let i = 0; i < 3; i++) await assert.rejects(lost.start("a", spec(1))?.loaded ?? Promise.resolve(), /can't be started/);
+      for (let i = 0; i < 3; i++) await assert.rejects(lost.start("a", spec(1))?.loaded ?? Promise.resolve(), (err: Error) => err instanceof NotStarted && /can't be started/.test(err.message));
       const head = { method: "GET", path: "/v1/n", query: "", headers: {} };
-      assert.equal((await lost.answer("a", async () => spec(1), head, "")).status, 503);
+      assert.deepEqual(told(await lost.answer("a", async () => spec(1), head, "")), [503, "BUSY", "2"]);
     } finally {
       process.execPath = real;
     }
@@ -312,6 +326,21 @@ describe("processes of uploaded mocks", () => {
     queue.close();
     assert.ok(answers.every((a) => a?.status === 200), answers.find((a) => a?.status !== 200)?.reason);
     assert.equal(queue.start("a", text), undefined);
+  });
+
+  it("tells only the requests that can work later to try again", { skip: process.platform === "win32" }, async () => {
+    const head = { method: "GET", path: "/v1/n", query: "", headers: {} };
+    for (const [how, first] of [["SIGSTOP", [504, "TIMEOUT", undefined]], ["SIGKILL", [413, "TOO_LARGE", undefined]]] as const) {
+      const mocks = new Processes({ seed: 1, invalidStatus: 422, timeoutMs: 3000, most: 1, error: () => undefined });
+      const mock = mocks.start("a", spec(1));
+      await mock?.loaded;
+      const { process: child } = mock as unknown as { process: ChildProcess };
+      child.kill("SIGSTOP"); // so that no answer comes before the end
+      const answers = [1, 2, 3].map(() => mock?.answer(head, ""));
+      if (how !== "SIGSTOP") child.kill("SIGKILL"); // as the system does when memory runs out
+      assert.deepEqual((await Promise.all(answers)).map((a) => a && told(a)), [first, [503, "BUSY", "2"], [503, "BUSY", "2"]], how);
+      mocks.close();
+    }
   });
 
   it("doesn't stop a mock because the server itself was busy", async () => {
