@@ -1,0 +1,7 @@
+{
+  "nested": "^(a+)+$",
+  "same": "^(a|a)*$",
+  "ahead": "^(?=(a+)+$)a",
+  "nestedReference": "^(a+)+\\1$",
+  "nestedModified": "^(?i:(a+)+)$"
+}

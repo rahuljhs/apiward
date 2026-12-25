@@ -273,28 +273,30 @@ describe("apiward serve: a team's rules", () => {
   });
 
   it("picks up new rules, and keeps the last good ones when there is a mistake", async () => {
-    const s = await start({ ".apiward.yaml": RULE }, ["--timeout", "2", "--workers", "1"]);
+    // Nothing stops the regular expression of a rule
+    const RULES = `${RULE}  acme/slow: { given: $.info, then: { field: x-slow, function: pattern, match: "^(a+)+$" }, message: "Slow" }\n`;
+    const s = await start({ ".apiward.yaml": RULES }, ["--timeout", "2", "--workers", "1"]);
     const errors = async () => (await s.call("/v1/check", spec())).body.summary.errors;
     const state = async () => (await s.call("/health")).body.rules;
     const { revision } = await state();
     assert.equal(await errors(), 1);
 
-    s.write(".apiward.yaml", RULE.replace("truthy", "no-such-function"));
+    s.write(".apiward.yaml", RULES.replace("truthy", "no-such-function"));
     await s.until(/have a mistake[^]*no-such-function/);
     assert.deepEqual([await errors(), await state()], [1, { revision, upToDate: false }]);
     assert.match((await s.call("/v1/rules")).body.mistakes[0], /^\.apiward\.yaml:\d+:\d+: .*no-such-function/);
 
     // Also in a worker that starts while the mistake is there
-    const slow = spec(`components: { schemas: { A: { type: string, pattern: "^(a+)+$", example: "${"a".repeat(60)}!" } } }\n`);
+    const slow = spec().replace("info: {", `info: { x-slow: "${"a".repeat(60)}!",`);
     const stopped = await s.call("/v1/check", slow);
     assert.deepEqual([stopped.status, stopped.type], [504, "application/problem+json"]);
     assert.equal(await errors(), 1);
 
-    s.write(".apiward.yaml", RULE.replace("severity: error", "severity: warn"));
+    s.write(".apiward.yaml", RULES.replace("severity: error", "severity: warn"));
     await s.until(/Rules loaded again/);
     assert.equal(await errors(), 0);
     assert.notEqual((await state()).revision, revision);
-    s.write(".apiward.yaml", RULE);
+    s.write(".apiward.yaml", RULES);
     await s.until(/Rules loaded again[^]*Rules loaded again/);
     assert.deepEqual(await state(), { revision, upToDate: true }, "the same rules have the same revision");
   });
