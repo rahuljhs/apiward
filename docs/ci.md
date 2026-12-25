@@ -72,6 +72,30 @@ With a [`gate`](service.md#decide-what-is-mandatory), the JSON of `check` has `m
 
 `diff` has `--format junit` too. In these reports a failed test is a problem that makes the command fail. Warnings and accepted breaking changes are skipped tests, and an API without problems is one test that passed.
 
+## What a new version of Apiward changes
+
+A new version, another rule or another severity can change the results without a change to your API. To see how, keep the JSON report of the old one and compare:
+
+```bash
+npx apiward check --format json --output before.json
+npm install --save-dev apiward@latest
+npx apiward check --compare before.json
+```
+
+```text
+agents/money-has-currency  116 → 96  20 gone
+agents/page-says-more        0 → 1   1 new
+
+Compared with before.json: 20 gone, 1 new, 312 in both (--all lists them)
+```
+
+A rule with many that are gone may have been corrected, or may have stopped working. `--all` lists each one. `--format json` has the same lists as `gone`, `new` and `severityChanged`, for example for a comment on the pull request that updates Apiward.
+
+- The exit code is 0 for any result, as this only compares. It is 3 if an API can't be checked.
+- [Baselined and waived](configuration.md#baselines) issues count too: accepting one doesn't make it go away.
+- An API that is only in one of the two runs isn't compared, and the result says so.
+- If a rule gets another name, its issues are gone under the old one and new under the new one. If your API changed in between, that shows up too, so compare on the same commit.
+
 ## Mistakes in the config
 
 Some mistakes in `.apiward.yaml` don't stop a check: a misspelled rule, a rule whose pack isn't extended, or a waiver or baseline that can't be used. `check` warns about them on stderr. The JSON report has them in `configWarnings`, and SARIF in `toolConfigurationNotifications`. JUnit reports leave them out.

@@ -3,7 +3,7 @@
 // strip types under node_modules, so the npm package is compiled JavaScript:
 // `npm run build` (scripts/build.ts) produces build/apiward/.
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -36,6 +36,7 @@ import { builtInRules, checkViews, findUnused, host, notesOf, packs, packsOf, pr
 import { isNamespace, renderPack, RulesetError } from "@apiward/format-openapi";
 import { convertFile, displaySource, findRuleset } from "./spectral.ts";
 import { affectedApis } from "./affected.ts";
+import { compareReports, comparisonText, parseReport, type EarlierReport } from "./compare.ts";
 import { checkLock, LOCK_FILE } from "./packs.ts";
 import { diffFiles, diffProject, formatDiffJunit, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
 import { explainRule } from "./explain.ts";
@@ -69,6 +70,8 @@ Options for check:
   --format <text|json|sarif|junit>  Output format (default: text)
   --output <file>              Write the report to a file instead of stdout
   --base <git-ref>             Only the APIs that changed since this revision (e.g. origin/main)
+  --compare <file>             Show what changed since an earlier "check --format json", such as with
+                               an older version of Apiward (text or json; the exit code is 0 for any result)
   --context <name>             Severity context, e.g. dev or ci (default: from config, else dev)
   --config <file|folder>       Use this config instead of searching for .apiward.yaml
   --strict-config              Fail if something in the config does nothing, such as a misspelled rule
@@ -166,6 +169,7 @@ async function main(argv: string[]): Promise<number> {
         force: { type: "boolean" },
         namespace: { type: "string" },
         base: { type: "string" },
+        compare: { type: "string" },
         to: { type: "string" },
         port: { type: "string" },
         host: { type: "string" },
@@ -264,6 +268,7 @@ interface CheckFlags {
   force?: boolean;
   namespace?: string;
   base?: string;
+  compare?: string;
   to?: string;
   port?: string;
   host?: string;
@@ -533,6 +538,8 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   const cwd = process.cwd();
   if (opts.base !== undefined && (files.length > 0 || opts.fix || opts.watch)) throw new UsageError("check --base chooses from the APIs of the project; it can't be combined with files, --fix or --watch");
   if (opts["dry-run"] && !opts.fix) throw new UsageError("--dry-run shows what --fix would change; use them together");
+  // Before the check, as --output can name the same file
+  const earlier = opts.compare === undefined ? undefined : await readReport(opts.compare, opts, format);
   if (opts.watch) {
     if (opts.fix || opts.output !== undefined || format !== "text") throw new UsageError("--watch only shows results; it can't be combined with --fix, --output or --format");
     if (opts["strict-config"]) throw new UsageError("--watch runs until it is stopped, so --strict-config has nothing to fail");
@@ -541,8 +548,11 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   const { result, root, notes, warnings, failed, config } = opts.fix ? await runFix(files, opts) : { ...(await runProject(files, opts)), failed: false };
 
   const toFile = opts.output !== undefined;
+  const compared = earlier && compareReports(earlier, result);
   const report =
-    format === "json"
+    compared !== undefined
+      ? format === "json" ? `${JSON.stringify({ version: 1, ...compared }, null, 2)}\n` : comparisonText(compared, { name: opts.compare as string, all: opts.all === true || toFile, relativize: (uri) => displayPath(uri, cwd) })
+      : format === "json"
       ? formatJson(result, { mandatory: (a) => failuresOf(config, a), configWarnings: warnings })
       : format === "sarif"
         ? formatSarif(result, { toolVersion: VERSION, root, configWarnings: warnings })
@@ -555,7 +565,23 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   else process.stdout.write(report);
   const strict = opts["strict-config"] === true && warnings.length > 0;
   if (strict) process.stderr.write(`apiward: --strict-config: ${warnings.length} warning${warnings.length === 1 ? "" : "s"} about the config, so this fails\n`);
+  if (compared !== undefined) {
+    const errors = result.apis.flatMap((a) => a.toolErrors.map((e) => `apiward: ${a.api}: ${e}\n`));
+    for (const e of errors) process.stderr.write(e);
+    return errors.length > 0 || strict ? 3 : 0;
+  }
   return failed || strict ? 3 : gatedExitCode(result, config);
+}
+
+async function readReport(file: string, opts: CheckFlags, format: string): Promise<EarlierReport> {
+  if (opts.fix || opts.watch) throw new UsageError("--compare only shows what changed; it can't be combined with --fix or --watch");
+  if (format !== "text" && format !== "json") throw new UsageError(`--compare has no ${format} format; use text or json`);
+  const bytes = await readFile(resolve(process.cwd(), file)).catch(() => {
+    throw new UsageError(`${file} can't be read; write it with "apiward check --format json --output ${file}" first`);
+  });
+  const report = parseReport(bytes);
+  if (report === undefined) throw new UsageError(`${file} isn't a report of "apiward check --format json"`);
+  return report;
 }
 
 /** The mandatory rules that an API breaks; undefined without a gate. */
