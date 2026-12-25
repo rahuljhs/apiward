@@ -32,6 +32,8 @@ export interface GenerateOptions {
   readonly direction?: "input" | "output";
   /** What the value should be like, such as the request that it answers. */
   readonly like?: Like;
+  /** Numbers that are known for properties with this name, instead of made-up ones. Examples stay, and so does what isn't valid. */
+  readonly numbers?: (name: string) => number | undefined;
 }
 
 /** Values to take over where they are valid. What has an example of its own as a whole stays as it is. */
@@ -467,8 +469,10 @@ class Run {
     const random = randomFor(this.options.seed, path);
     const fixed = parts.find((p) => Object.hasOwn(p.value, "const"));
     if (fixed !== undefined) return fixed.value["const"];
+    const known = path === "" ? undefined : this.options.numbers?.(path.slice(path.lastIndexOf("/") + 1));
     const list = parts.map((p) => p.value["enum"]).find(Array.isArray);
     if (list !== undefined && list.length > 0) {
+      if (known !== undefined && list.includes(known) && fits(known)) return known;
       const some = list.slice(0, 100);
       const start = this.options.prefer === "generated" ? Math.floor(random() * some.length) : 0;
       return [...some.slice(start), ...some.slice(0, start)].find((v) => v !== null && (parts.length === 1 || fits(v))) ?? some[0];
@@ -484,7 +488,7 @@ class Run {
         return text(parts, random, fits);
       case "number":
       case "integer":
-        return number(parts, type === "integer", random);
+        return known !== undefined && fits(known) ? known : number(parts, type === "integer", random);
       case "boolean":
         return random() < 0.5;
       case "null":
