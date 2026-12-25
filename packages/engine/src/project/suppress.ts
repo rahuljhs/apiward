@@ -1,7 +1,7 @@
 import { resolveUri } from "../host.ts";
 import { closest } from "../fix.ts";
 import type { Issue, Suppression } from "../issue.ts";
-import { encodePointer, isArray, isObject, toValue, type Document, type Node, type PointerSegment } from "../model.ts";
+import { encodePointer, get, isArray, isObject, positionAt, toValue, type Document, type Node, type PointerSegment, type Position } from "../model.ts";
 import { parseJson } from "../syntax/json.ts";
 import { parseYaml } from "../syntax/yaml/index.ts";
 
@@ -117,6 +117,8 @@ export interface Waiver {
 export interface WaiverProblem {
   readonly source: string;
   readonly message: string;
+  /** For a waiver in a description: where it is. */
+  readonly at?: { readonly uri: string; readonly start: Position };
 }
 
 /** An acknowledged breaking change (FR-BC-4): a waivers-file entry with `change` instead of `rule`. */
@@ -136,23 +138,42 @@ const WAIVER_FIELDS = ["rule", "api", "pointer", "file", "reason", "owner", "exp
 const CHANGE_FIELDS = ["change", "api", "subject", "reason", "owner", "expires"];
 const INLINE_FIELDS = ["rule", "reason", "owner", "expires"];
 
+/** Names in a description can be as long as it is, and one waiver can be in thousands of places. */
+const LONGEST_NAME = 60;
+const MOST_PROBLEMS = 20;
+
+/** A name from a description on one line, without codes that a terminal or a build log would act on. */
+const quoted = (name: string) => `"${escaped(name.length > LONGEST_NAME ? `${name.slice(0, LONGEST_NAME)}…` : name)}"`;
+const escaped = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+/** The value of an entry. An API can be called 2024.10, which is a number in YAML: its name is what is written. */
+function entryOf(item: Node, text: string): Record<string, unknown> {
+  const value = toValue(item);
+  // `- ` alone is null
+  if (typeof value !== "object" || value === null) return {};
+  const entry = value as Record<string, unknown>;
+  for (const key of ["api", "owner"]) {
+    if (typeof entry[key] !== "number") continue;
+    const { start, end } = (get(item, key) as Node).range;
+    entry[key] = text.slice(start, end);
+  }
+  return entry;
+}
+
 /** What is wrong with the fields of an entry. One that does nothing would accept more than its author meant, or for longer. */
 function fieldProblem(entry: Readonly<Record<string, unknown>>, known: readonly string[]): string | undefined {
   for (const key of Object.keys(entry)) {
     if (known.includes(key)) continue;
     if (known === INLINE_FIELDS && WAIVER_FIELDS.includes(key)) return `"${key}" is only for the waivers file: a waiver in a description is for the place that it is in`;
     const near = closest(key, known);
-    return `unknown field "${key}"; ${near.length > 0 ? `did you mean ${near.map((n) => `"${n}"`).join(" or ")}?` : `it takes ${known.join(", ")}`}`;
+    return `unknown field ${quoted(key)}; ${near.length > 0 ? `did you mean ${near.map((n) => `"${n}"`).join(" or ")}?` : `it takes ${known.join(", ")}`}`;
   }
   const { api, owner } = entry;
   if (api === null || api === "") return "api is empty; leave it out if this is for every API";
-  if (api !== undefined && !isName(api)) return "api must be the name of one API";
-  if (owner !== undefined && owner !== null && !isName(owner)) return "owner must be text";
+  if (api !== undefined && typeof api !== "string") return "api must be the name of one API";
+  if (owner !== undefined && owner !== null && typeof owner !== "string") return "owner must be text";
   return undefined;
 }
-
-/** An API can be called 2024, which YAML reads as a number. */
-const isName = (v: unknown): v is string | number => typeof v === "string" || typeof v === "number";
 
 /** Whether a text is a day that exists, as YYYY-MM-DD. */
 function isDate(text: string): boolean {
@@ -168,7 +189,7 @@ export function parseWaivers(text: string, uri: string): { waivers: Waiver[]; ch
   if (parsed.doc === undefined || parsed.diagnostics.length > 0) {
     return { waivers: [], changes: [], problems: [{ source: uri, message: parsed.diagnostics[0]?.message ?? "could not be read" }] };
   }
-  const root = parsed.doc.root;
+  const { root, text: written } = parsed.doc;
   if (!isArray(root)) return { waivers: [], changes: [], problems: [{ source: uri, message: "the waivers file must be a list" }] };
 
   // Entries with `change:` acknowledge breaking changes; the rest waive rule issues.
@@ -177,13 +198,12 @@ export function parseWaivers(text: string, uri: string): { waivers: Waiver[]; ch
   const ruleItems: Node[] = [];
   const indexOf = new Map<Node, number>();
   root.items.forEach((item, i) => {
-    const w = toValue(item);
-    if (typeof w !== "object" || w === null || !("change" in w)) {
+    const e = entryOf(item, written);
+    if (!("change" in e)) {
       ruleItems.push(item);
       indexOf.set(item, i);
       return;
     }
-    const e = w as Record<string, unknown>;
     const where = `${uri} [${i}]`;
     if (typeof e["change"] !== "string") return void problems.push({ source: where, message: "change must be a change kind, e.g. operation-removed" });
     if (typeof e["subject"] !== "string") return void problems.push({ source: where, message: "an acknowledged change needs the subject printed by apiward diff" });
@@ -199,12 +219,12 @@ export function parseWaivers(text: string, uri: string): { waivers: Waiver[]; ch
       subject: e["subject"],
       reason: e["reason"],
       source: where,
-      ...(isName(e["api"]) ? { api: String(e["api"]) } : {}),
-      ...(isName(e["owner"]) ? { owner: String(e["owner"]) } : {}),
+      ...(typeof e["api"] === "string" ? { api: e["api"] } : {}),
+      ...(typeof e["owner"] === "string" ? { owner: e["owner"] } : {}),
       ...(typeof expires === "string" ? { expires } : {}),
     });
   });
-  const rules = waiversFrom({ ...root, items: ruleItems }, uri, undefined, undefined, (i) => indexOf.get(ruleItems[i] as Node) ?? i);
+  const rules = waiversFrom({ ...root, items: ruleItems }, written, uri, undefined, undefined, (i) => indexOf.get(ruleItems[i] as Node) ?? i);
   return { waivers: rules.waivers, changes, problems: [...problems, ...rules.problems] };
 }
 
@@ -212,6 +232,7 @@ export function parseWaivers(text: string, uri: string): { waivers: Waiver[]; ch
 export function inlineWaivers(docs: Iterable<Document>, api: string): { waivers: Waiver[]; problems: WaiverProblem[] } {
   const waivers: Waiver[] = [];
   const problems: WaiverProblem[] = [];
+  let more = 0;
   for (const doc of docs) {
     if (!doc.text.includes("x-apiward-waive")) continue;
     const path: PointerSegment[] = [];
@@ -221,10 +242,12 @@ export function inlineWaivers(docs: Iterable<Document>, api: string): { waivers:
           if (e.key === "x-apiward-waive") {
             const pointer = encodePointer(path);
             const r = isArray(e.value)
-              ? waiversFrom(e.value, `${doc.uri}#${pointer}/x-apiward-waive`, pointer, api)
+              ? waiversFrom(e.value, doc.text, `${doc.uri}#${pointer}/x-apiward-waive`, pointer, api)
               : { waivers: [], problems: [{ source: `${doc.uri}#${pointer}`, message: "x-apiward-waive must be a list" }] };
-            waivers.push(...r.waivers);
-            problems.push(...r.problems);
+            for (const w of r.waivers) waivers.push(w);
+            const kept = r.problems.slice(0, MOST_PROBLEMS - problems.length);
+            more += r.problems.length - kept.length;
+            for (const p of kept) problems.push({ message: p.message, source: escaped(p.source), at: { uri: doc.uri, start: positionAt(doc, e.keyRange.start) } });
             continue;
           }
           path.push(e.key);
@@ -241,17 +264,17 @@ export function inlineWaivers(docs: Iterable<Document>, api: string): { waivers:
     };
     scan(doc.root);
   }
+  const last = problems.at(-1);
+  if (more > 0 && last !== undefined) problems.push({ ...last, message: `and ${more} more like these` });
   return { waivers, problems };
 }
 
-function waiversFrom(list: Node, source: string, pointer: string | undefined, api: string | undefined, index: (i: number) => number = (i) => i) {
+function waiversFrom(list: Node, text: string, source: string, pointer: string | undefined, api: string | undefined, index: (i: number) => number = (i) => i) {
   const waivers: Waiver[] = [];
   const problems: WaiverProblem[] = [];
   const items = isArray(list) ? list.items : [];
   items.forEach((item, i) => {
-    const value = toValue(item);
-    // `- ` alone is null
-    const w = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+    const w = entryOf(item, text);
     const where = `${source} [${index(i)}]`;
     const p = pointer ?? w["pointer"];
     if (typeof w["rule"] !== "string") return problems.push({ source: where, message: "a waiver needs a rule" });
@@ -270,7 +293,7 @@ function waiversFrom(list: Node, source: string, pointer: string | undefined, ap
       ...((api ?? w["api"]) !== undefined ? { api: String(api ?? w["api"]) } : {}),
       pointer: p,
       reason: w["reason"],
-      ...(isName(w["owner"]) ? { owner: String(w["owner"]) } : {}),
+      ...(typeof w["owner"] === "string" ? { owner: w["owner"] } : {}),
       ...(typeof expires === "string" ? { expires } : {}),
       source: where,
     });

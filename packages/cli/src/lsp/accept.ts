@@ -22,7 +22,9 @@ export function accepting(current: string, uri: string, api: string, change: Pic
   const items = isArray(doc.root) ? doc.root.items : [];
   const text = (node: (typeof items)[number], key: string) => {
     const v = get(node, key);
-    return v !== undefined && isString(v) ? v.value : undefined;
+    if (v === undefined || v.kind !== "scalar") return undefined;
+    // An API can be called 2024
+    return isString(v) ? v.value : typeof v.value === "number" ? doc.text.slice(v.range.start, v.range.end) : undefined;
   };
   if (items.some((i) => text(i, "change") === change.kind && text(i, "subject") === change.subject && (text(i, "api") ?? api) === api)) return undefined;
 
