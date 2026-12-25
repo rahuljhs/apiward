@@ -38,6 +38,12 @@ function length(req: IncomingMessage): string[] {
   return req.headers["content-length"] === undefined && !/^(?:GET|HEAD|DELETE|OPTIONS|TRACE)$/.test(req.method ?? "") ? ["Content-Length", "0"] : [];
 }
 
+export function withoutSlash(path: string): string {
+  let end = path.length;
+  while (path[end - 1] === "/") end--;
+  return path.slice(0, end);
+}
+
 /** Listens along. Undefined when it was more than `most`. */
 function copy(from: IncomingMessage, most: number): () => Buffer | undefined {
   let chunks: Buffer[] | undefined = [];
@@ -69,7 +75,7 @@ const joined = (headers: IncomingHttpHeaders): Record<string, string | undefined
 
 export function createProxy({ upstream, localOnly, maxBody, seen, failed }: ProxyOptions): Server {
   const send = upstream.protocol === "https:" ? httpsRequest : httpRequest;
-  const base = upstream.pathname.replace(/\/+$/, "");
+  const base = withoutSlash(upstream.pathname);
   const refuse = (res: ServerResponse, status: number, title: string, detail: string) => {
     if (res.headersSent) return void res.destroy();
     res.writeHead(status, { "content-type": "application/problem+json" }).end(`${JSON.stringify({ title, status, detail }, null, 2)}\n`);
@@ -97,21 +103,32 @@ export function createProxy({ upstream, localOnly, maxBody, seen, failed }: Prox
       (answer) => {
         const got = copy(answer, maxBody);
         const status = answer.statusCode ?? 502;
-        res.writeHead(status, answer.statusMessage, forwarded(answer.rawHeaders, answer.headers.connection, new Set()));
+        try {
+          res.writeHead(status, answer.statusMessage, forwarded(answer.rawHeaders, answer.headers.connection, new Set()));
+        } catch {
+          answer.destroy();
+          failed(`${req.method} ${url.split("?", 1)[0]}: the answer isn't valid HTTP, so it wasn't compared`);
+          return refuse(res, 502, "No answer", `the answer of ${upstream.origin} isn't valid HTTP`);
+        }
+        let told = false;
+        const tell = (complete: boolean) => {
+          if (told) return;
+          told = true;
+          const [body, answerBody] = [req.complete ? textOf(sent(), req.headers["content-encoding"], maxBody) : undefined, complete ? textOf(got(), answer.headers["content-encoding"], maxBody) : undefined];
+          seen({ at: `request ${number}`, method: req.method ?? "GET", origin: upstream.origin, path, query: mark === -1 ? "" : url.slice(mark + 1), headers: joined(req.headers), ...(body !== undefined ? { body } : {}), status, answerHeaders: joined(answer.headers), ...(answerBody !== undefined ? { answerBody } : {}) }, performance.now() - start);
+        };
         answer.pipe(res);
         answer.on("error", () => {
-          // Also when the client went away first, which is no fault of the API
-          if (!res.destroyed) failed(`${req.method} ${url.split("?", 1)[0]}: the answer stopped in the middle, so it wasn't compared`);
+          // A client that read enough of a stream goes away: the status and the headers were there
+          if (res.destroyed) return tell(false);
+          failed(`${req.method} ${url.split("?", 1)[0]}: the answer stopped in the middle, so it wasn't compared`);
           res.destroy();
         });
-        answer.on("end", () => {
-          const [body, answerBody] = [req.complete ? textOf(sent(), req.headers["content-encoding"], maxBody) : undefined, textOf(got(), answer.headers["content-encoding"], maxBody)];
-          seen({ at: `request ${number}`, method: req.method ?? "GET", origin: upstream.origin, path, query: mark === -1 ? "" : url.slice(mark + 1), headers: joined(req.headers), ...(body !== undefined ? { body } : {}), status, answerHeaders: joined(answer.headers), ...(answerBody !== undefined ? { answerBody } : {}) }, performance.now() - start);
-        });
+        answer.on("end", () => tell(true));
       },
     );
     out.on("error", (err: NodeJS.ErrnoException) => {
-      if (res.destroyed) return;
+      if (res.destroyed) return res.headersSent ? undefined : failed(`${req.method} ${url.split("?", 1)[0]}: the client went away before the answer`);
       failed(`${req.method} ${url.split("?", 1)[0]}: ${upstream.origin} can't be reached (${err.code ?? err.message})`);
       refuse(res, 502, "No answer", `${upstream.origin} can't be reached`);
     });

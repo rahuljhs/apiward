@@ -1,6 +1,6 @@
 /** Serves mocks of APIs over HTTP (ADR 0008). What they answer comes from the format packs. */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-export { createProxy, type ProxyOptions } from "./proxy.ts";
+export { createProxy, withoutSlash, type ProxyOptions } from "./proxy.ts";
 import type { ApiMock, MockAnswer, MockIssue, MockRequest } from "@apiward/engine";
 
 export interface MockApi {
