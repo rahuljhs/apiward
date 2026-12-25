@@ -45,6 +45,20 @@ describe("the size of an API as tools", () => {
     const one = tool("POST /a", "", object({ body: object({ a: { $ref: "#/$defs/B" }, b: { $ref: "#/$defs/B" } }) }, { $defs: { B } }));
     assert.deepEqual(found?.tools.map((t) => t.characters), [one, one]);
   });
+  it("leaves out readOnly properties, as requests shouldn't have them", async () => {
+    const put = (Thing: object, openapi = "3.1.0") => sizes({ openapi, paths: { "/a": { put: { requestBody: { content: { "application/json": { schema: { $ref: "#/components/schemas/Thing" } } } }, responses: {} } } }, components: { schemas: { Thing, Id: { type: "string", readOnly: true, description: "By the server" }, Plain: TEXT } } });
+    const size = async (...args: Parameters<typeof put>) => (await put(...args))?.characters;
+    const plain = await size(object({ name: TEXT }, { required: ["name"] }));
+    const made = { type: "string", readOnly: true, description: "When the server made it" };
+    assert.equal(await size(object({ name: TEXT, made, id: { $ref: "#/components/schemas/Id" } }, { required: ["id", "name", "made"] })), plain);
+    assert.equal(await size(object({ made }, { required: ["made"] })), await size(object({})));
+    // One that is called readOnly, one that isn't, and one next to a reference, which doesn't count before OpenAPI 3.1
+    assert.equal(await size(object({ readOnly: TEXT })), await size(object({ writeOnl: TEXT })));
+    assert.equal(await size(object({ made: { ...made, readOnly: false } })), (await size(object({ made: { ...made, readOnly: null } })) ?? 0) + 1);
+    const beside = object({ p: { $ref: "#/components/schemas/Plain", readOnly: true } });
+    assert.equal(await size(beside), await size(object({})));
+    assert.equal(await size(beside, "3.0.3"), await size(object({ p: { $ref: "#/components/schemas/Plain" } }), "3.0.3"));
+  });
   it("reads Swagger 2.0, and ignores what is next to a reference before OpenAPI 3.1", async () => {
     const parameters = [{ name: "a", in: "query", type: "string", description: "A", required: true }, { name: "b", in: "body", schema: { $ref: "#/definitions/B", description: "Not this one" } }, { name: "f", in: "formData", type: "string" }];
     const found = await sizes({ openapi: undefined, swagger: "2.0", paths: { "/a": { post: { operationId: "x", parameters, responses: {} } } }, definitions: { B: TEXT } });
