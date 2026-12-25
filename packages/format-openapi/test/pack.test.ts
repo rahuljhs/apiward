@@ -345,8 +345,8 @@ describe("openapi pack: versions and formats", () => {
   it("doesn't take a version that it can't read for a good one when it upgrades or compares", async () => {
     const api = (version: string, more = "paths: {}") => `openapi: ${version}\ninfo: { title: A, version: "1" }\n${more}\n`;
     const plan = async (version: string, to?: string) => planUpgrade("mem:///a.yaml", new MemoryHost({ "mem:///a.yaml": api(version) }), to);
-    for (const v of ["3.0", '"3.0"']) for (const to of [undefined, "3.1"]) assert.deepEqual(await plan(v, to), { failed: true, reason: "has the version 3.0, which must have three numbers, such as 3.0.4 (apiward check --fix writes that)" });
-    assert.deepEqual(await plan("3.9"), { failed: true, reason: "is OpenAPI 3.9, which Apiward can't read yet" });
+    for (const v of ["3.0", '"3.0"']) for (const to of [undefined, "3.1"]) assert.deepEqual(await plan(v, to), { failed: true, kind: "unreadable", reason: "has the version 3.0, which must have three numbers, such as 3.0.4 (apiward check --fix writes that)" });
+    assert.deepEqual(await plan("3.9"), { failed: true, kind: "unsupported", reason: "is OpenAPI 3.9, which Apiward can't read yet" });
     const compare = async (before: string, after: string) => {
       const graphs = await Promise.all([before, after].map((v) => openapiPack.assemble("mem:///a.yaml", new MemoryHost({ "mem:///a.yaml": api(v) }))));
       return diffApis(graphs[0]!, graphs[1]!, openapiPack).toolErrors;

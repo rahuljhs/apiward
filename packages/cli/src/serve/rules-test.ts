@@ -39,8 +39,8 @@ interface Checked extends Verdict {
 }
 
 export async function testRules(request: unknown, service: Service, snapshot: Snapshot): Promise<{ readonly body: unknown; readonly pass: boolean }> {
-  if (!isRecord(request)) throw bad('send a JSON object with "rules" and "specs"');
-  for (const key of Object.keys(request)) if (key !== "rules" && key !== "specs") throw bad(`unknown field "${key}"; rules/test takes rules, specs`);
+  if (!isRecord(request)) throw bad("INVALID_REQUEST", 'send a JSON object with "rules" and "specs"');
+  for (const key of Object.keys(request)) if (key !== "rules" && key !== "specs") throw bad("UNKNOWN_FIELD", `unknown field "${key}"; rules/test takes rules, specs`);
   const files = readRules(request["rules"]);
   const specs = await readSpecs(request["specs"]);
   const { service: changed, notes } = await load(files, snapshot);
@@ -84,13 +84,17 @@ const keyOf = (i: Checked["issues"][number]) => `${i.rule}\0${i.file}\0${i.point
 // Input
 
 function readRules(value: unknown): ReadonlyMap<string, string> {
-  if (value === undefined || value === null) throw bad('"rules" is missing: the text of the changed .apiward.yaml, or { "files": { ".apiward.yaml": "…" } } if it uses other files');
-  const files = typeof value === "string" ? { ".apiward.yaml": value } : isRecord(value) && Object.keys(value).every((k) => k === "files") ? value["files"] : undefined;
-  if (!isRecord(files)) throw bad('"rules" must be the text of .apiward.yaml, or { "files": { ".apiward.yaml": "…" } }');
+  if (value === undefined || value === null) throw bad("MISSING_FIELD", '"rules" is missing: the text of the changed .apiward.yaml, or { "files": { ".apiward.yaml": "…" } } if it uses other files');
+  const shape = '"rules" must be the text of .apiward.yaml, or { "files": { ".apiward.yaml": "…" } }';
+  const extra = isRecord(value) ? Object.keys(value).find((k) => k !== "files") : undefined;
+  if (extra !== undefined) throw bad("UNKNOWN_FIELD", `unknown field "${extra}" in "rules"; ${shape}`);
+  if (isRecord(value) && (value["files"] === undefined || value["files"] === null)) throw bad("MISSING_FIELD", `"files" is missing in "rules"; ${shape}`);
+  const files = typeof value === "string" ? { ".apiward.yaml": value } : isRecord(value) ? value["files"] : undefined;
+  if (!isRecord(files)) throw bad("INVALID_FIELD", shape);
   const out = new Map<string, string>();
   for (const [path, text] of Object.entries(files)) {
-    if (typeof text !== "string") throw bad(`"${path}" in "rules" must have the text of the file`);
-    if (/^[/\\]|^[a-z][a-z0-9+.-]*:|[\\\0]/i.test(path) || path.split("/").some((s) => s === ".." || s === "." || s === "")) throw bad(`"${path}" in "rules" must be a path relative to the folder of the rules, with "/"`);
+    if (typeof text !== "string") throw bad("INVALID_FIELD", `"${path}" in "rules" must have the text of the file`);
+    if (/^[/\\]|^[a-z][a-z0-9+.-]*:|[\\\0]/i.test(path) || path.split("/").some((s) => s === ".." || s === "." || s === "")) throw bad("INVALID_FIELD", `"${path}" in "rules" must be a path relative to the folder of the rules, with "/"`);
     out.set(resolve(FOLDER, path), text);
   }
   return out;
@@ -98,15 +102,16 @@ function readRules(value: unknown): ReadonlyMap<string, string> {
 
 async function readSpecs(value: unknown): Promise<Wanted[]> {
   const shape = '"specs" must be a list of the descriptions to try the rules on: [{ "api": "orders", "spec": "…" }]';
-  if (!Array.isArray(value) || value.length === 0) throw bad(shape);
+  if (value === undefined || value === null) throw bad("MISSING_FIELD", `"specs" is missing: ${shape}`);
+  if (!Array.isArray(value) || value.length === 0) throw bad("INVALID_FIELD", shape);
   return Promise.all(
     value.map(async (item: unknown, i): Promise<Wanted> => {
-      if (!isRecord(item)) throw bad(shape);
-      for (const key of Object.keys(item)) if (!["api", "ruleset", "spec"].includes(key)) throw bad(`unknown field "${key}" in "specs[${i}]"; it takes api, ruleset, spec`);
+      if (!isRecord(item)) throw bad("INVALID_FIELD", shape);
+      for (const key of Object.keys(item)) if (!["api", "ruleset", "spec"].includes(key)) throw bad("UNKNOWN_FIELD", `unknown field "${key}" in "specs[${i}]"; it takes api, ruleset, spec`);
       const text = (key: string) => {
         const v = item[key];
         if (v === undefined || v === null) return undefined;
-        if (typeof v !== "string" || v === "") throw bad(`"${key}" in "specs[${i}]" must be a text`);
+        if (typeof v !== "string" || v === "") throw bad("INVALID_FIELD", `"${key}" in "specs[${i}]" must be a text`);
         return v;
       };
       const [api, ruleset] = [text("api"), text("ruleset")];
@@ -117,7 +122,7 @@ async function readSpecs(value: unknown): Promise<Wanted[]> {
 
 async function load(files: ReadonlyMap<string, string>, snapshot: Snapshot): Promise<{ service: Service; notes: readonly string[] }> {
   const name = CONFIG_FILES.find((n) => files.has(resolve(FOLDER, n)));
-  if (name === undefined) throw bad('"rules" has no .apiward.yaml');
+  if (name === undefined) throw bad("MISSING_FIELD", '"rules" has no .apiward.yaml');
   const path = resolve(FOLDER, name);
   try {
     const { config: read, errors } = loadConfig(files.get(path) as string, pathToFileURL(path).href, { settingsOnly: true });
@@ -148,7 +153,7 @@ async function load(files: ReadonlyMap<string, string>, snapshot: Snapshot): Pro
     return { service, notes: [...new Set(views.flatMap((v) => v.run.notes))] };
   } catch (err) {
     if (!(err instanceof ConfigProblem)) throw err;
-    throw new RequestProblem(422, `the rules have a mistake: ${err.errors.map(shown).join("; ")}`);
+    throw new RequestProblem(422, "RULES_INVALID", `the rules have a mistake: ${err.errors.map(shown).join("; ")}`);
   }
 }
 

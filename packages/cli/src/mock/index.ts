@@ -115,7 +115,7 @@ export function openPage(): DocsPage {
 }
 
 /** Methods other than GET don't get this far in a browser, except by mistake. */
-export const onlyGet = ({ method, path }: MockHead): MockAnswer | undefined => (method === "GET" || method === "HEAD" ? undefined : problem(405, "Method not allowed", `${path} takes GET, HEAD`, { allow: "GET, HEAD" }));
+export const onlyGet = ({ method, path }: MockHead): MockAnswer | undefined => (method === "GET" || method === "HEAD" ? undefined : problem(405, "METHOD_NOT_ALLOWED", "Method not allowed", `${path} takes GET, HEAD`, { allow: "GET, HEAD" }));
 
 function pageFile(page: DocsPage, head: MockHead, mounts: readonly Mount[], described: ReadonlyMap<string, DescribedFiles>): MockAnswer {
   const refused = onlyGet(head) ?? page.file(head.path);
@@ -127,7 +127,7 @@ function pageFile(page: DocsPage, head: MockHead, mounts: readonly Mount[], desc
   const [, id = "", file = ""] = /^\/docs\/api\/([^/]+)\/(.+)$/s.exec(head.path) ?? [];
   // Only what the descriptions were made of
   const text = described.get(decoded(id))?.read(file);
-  return text === undefined ? problem(404, "Not found", "the documentation has no such file") : page.description(text);
+  return text === undefined ? problem(404, "NOT_FOUND", "Not found", "the documentation has no such file") : page.description(text);
 }
 
 function explain(err: unknown, cwd: string): string {
