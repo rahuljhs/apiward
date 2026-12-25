@@ -914,7 +914,7 @@ describe("text made to be slow", () => {
   it("GraphQL: thousands of fields, types and arguments for the rules of agents", async () => {
     const n = 5000;
     const each = (f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i)).join("\n");
-    const text = `scalar Decimal\ninput Page {\n${each((i) => `p${i}: Int`)}\n}\ninterface I { amount: Decimal }\ntype Query {\n${each((i) => `a${i}(page: Page): [T${i}]`)}\nwide(${each((i) => `x${i}Interval: Int`)}): Wide\n}\ntype Wide {\n${each((i) => `x${i}Width: Int`)}\n${each((i) => `y${i}Interval: Int`)}\n}\n${each((i) => `type T${i} implements I { amount: Decimal, next: T${(i + 1) % n}, i: I }`)}`;
+    const text = `scalar Decimal\ninput Page {\n${each((i) => `p${i}: Int`)}\n}\ninterface I { amount: Decimal }\ntype Query {\n${each((i) => `a${i}(page: Page): [T${i}]`)}\nwide(${each((i) => `x${i}Interval: Int`)}): Wide\n}\ntype Wide {\n${Array.from({ length: 60_000 }, (_, i) => `f${i}: Int @deprecated`).join("\n")}\n${each((i) => `x${i}Width: Int`)}\n${each((i) => `y${i}Interval: Int`)}\n}\n${each((i) => `type T${i} implements I { amount: Decimal, next: T${(i + 1) % n}, i: I }`)}`;
     const host = new MemoryHost({ "mem:///a.graphql": text });
     const start = performance.now();
     const plain = await check([{ id: "a", files: ["mem:///a.graphql"] }], { host, packs: [graphqlPack] });

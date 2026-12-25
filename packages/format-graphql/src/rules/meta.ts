@@ -1,4 +1,4 @@
-import type { Fix, Node, Rule, RuleContext, RuleMeta } from "@apiward/engine";
+import type { Entry, Fix, Node, Rule, RuleContext, RuleMeta } from "@apiward/engine";
 import { HOW_TO_FIX } from "./advice.ts";
 import { schemaModel, type Loc, type SchemaModel } from "../model.ts";
 
@@ -20,9 +20,16 @@ export function meta(name: string, anchor: string, why: string): RuleMeta {
 
 export type Report = (loc: Loc, message: string, fixes?: () => readonly Fix[], detail?: string) => void;
 
+const entries = new WeakMap<Node, ReadonlyMap<Node, Entry>>();
+
 /** A name can be there twice: keep the one this is about, so that it is the one that gets marked. */
 function onlyEntry(parent: Node, value: Node): Node {
-  return parent.kind === "object" ? { ...parent, entries: parent.entries.filter((e) => e.value === value) } : parent;
+  if (parent.kind !== "object") return parent;
+  // A type can have thousands of fields, and each can have a finding
+  let known = entries.get(parent);
+  if (known === undefined) entries.set(parent, (known = new Map(parent.entries.map((e) => [e.value, e]))));
+  const entry = known.get(value);
+  return { ...parent, entries: entry === undefined ? [] : [entry] };
 }
 
 /**
