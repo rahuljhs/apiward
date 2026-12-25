@@ -55,7 +55,7 @@ GET /orders/42    {"id": 42, "productId": "cedar", "count": 86}
 - Properties with the name of a path parameter come from the path. The name has to be the same: `/orders/{orderId}` sets `orderId`, not `id`.
 - In a list, items get the values of query parameters: `GET /orders?status=DONE` has orders with that `status`. The list can be the answer itself, or a property of it.
 
-Examples stay as they are: those of a response, and those of the schema of a whole answer. An `example` of a single property gives way to the request. Nothing is taken over into errors, or from bodies of more than 100,000 characters or 40 levels.
+Examples stay as they are: those of a response, and those of the schema of a whole answer. An `example` of a part, such as a property or an item of a list, gives way to the request. Nothing is taken over into errors, or from bodies of more than 100,000 characters or 40 levels.
 
 Without a wish, it answers with the first `2xx` response. The client can ask for something else:
 
