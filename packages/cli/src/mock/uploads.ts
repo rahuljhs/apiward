@@ -111,7 +111,8 @@ export async function uploads(command: UploadsCommand): Promise<number> {
       if (text.trim() === "") return problem(400, "NOTHING_SENT", "Nothing was sent", "send the OpenAPI description as the body of the request");
       const known = store.get(name) !== undefined;
       // Others can be on their way at the same moment
-      if (!known && store.size + arriving >= MOST_MOCKS) return problem(507, "NO_ROOM", "There is no room", `this service has ${MOST_MOCKS} mocks, which is the most it can have; delete one first`);
+      if (!known && store.size < MOST_MOCKS && store.size + arriving >= MOST_MOCKS) return problem(503, "BUSY", "Not possible at the moment", "other uploads could take the last places; try again soon", { "retry-after": "2" });
+      if (!known && store.size >= MOST_MOCKS) return problem(507, "NO_ROOM", "There is no room", `this service has ${MOST_MOCKS} mocks, which is the most it can have; delete one first`);
       const running = processes.start(name, text);
       if (running === undefined) return problem(503, "BUSY", "Not possible at the moment", "all mocks are busy; try again soon", { "retry-after": "2" });
       if (!known) arriving++;

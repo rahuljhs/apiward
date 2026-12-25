@@ -29,22 +29,32 @@ export class NotStarted extends Error {}
 
 const busy = (detail = "there are too many requests; try again soon") => problem(503, "BUSY", "Not possible at the moment", detail, { "retry-after": "2" });
 /** Why a process ended. With "passing", the same request can work later. */
-type Cause = "memory" | "time" | "description" | "passing";
+type Cause = "memory" | "time" | "description" | "crash" | "passing";
 /** For the request that a process ended with. It would end the next one too, so nothing says to try again. */
 const FAILED = {
   memory: (why: string) => problem(413, "TOO_LARGE", "The mock stopped", why),
   time: (why: string) => problem(504, "TIMEOUT", "The mock stopped", why),
   description: (why: string) => problem(422, "DESCRIPTION_UNREADABLE", "The description can't be used", why),
+  crash: (why: string) => problem(500, "INTERNAL_ERROR", "Something went wrong in the mock", why),
   passing: busy,
 } as const satisfies Record<Cause, (why: string) => MockAnswer>;
+
+/** Why a process ended by itself, or because somebody else ended it. */
+function causeOf(code: number | null, signal: string | null): { readonly cause: Cause; readonly why: string } {
+  // An error that nobody caught, which the log has
+  if (code === 0 || code === 1) return { cause: "crash", why: "internal error; the log of the service has the details" };
+  // V8 aborts when it has no memory left. Windows has only a code for that
+  if (signal === "SIGABRT" || code !== null) return { cause: "memory", why: "the mock of this description stopped, which happens when it needs too much memory" };
+  return { cause: "passing", why: `something else on the computer ended the mock (${signal ?? "no reason is known"}); try again soon` };
+}
 
 export class Running {
   readonly loaded: Promise<Loaded>;
   private readonly process: ChildProcess;
   private readonly waiting = new Map<number, { readonly head: MockHead; readonly body: string; readonly resolve: (answer: MockAnswer) => void }>();
   private readonly options: ProcessOptions;
-  private why = "the mock of this description stopped, which happens when it needs too much memory";
-  private cause: Cause = "memory";
+  /** Set when this process ends it. */
+  private stopped?: { readonly cause: Cause; readonly why: string };
   private next = 0;
   private ending = false;
   private starting = true;
@@ -57,18 +67,19 @@ export class Running {
     this.loaded = new Promise((resolve, reject) => {
       let over = false;
       // A process that can't be started has an "error", and no "exit"
-      const ended = () => {
+      const ended = (code: number | null, signal: string | null) => {
         if (over) return;
         over = true;
+        const { cause, why } = this.stopped ?? causeOf(code, signal);
         // It has one request at a time. Without a description that is read, none can work
         const guilty = this.starting ? this.waiting.size : 1;
         this.starting = false;
         gone();
-        reject(this.cause === "passing" ? new NotStarted(this.why) : new NotUsable(this.why));
+        reject(cause === "passing" ? new NotStarted(why) : cause === "crash" ? new Error(why) : new NotUsable(why));
         clearTimeout(this.timer);
         const left = [...this.waiting.values()];
         this.waiting.clear();
-        for (const [i, { resolve }] of left.entries()) resolve(i < guilty ? FAILED[this.cause](this.why) : busy("another request stopped the mock; try again soon"));
+        for (const [i, { resolve }] of left.entries()) resolve(i < guilty ? FAILED[cause](why) : busy("another request stopped the mock; try again soon"));
       };
       this.process.on("message", (message: FromChild) => {
         if ("loaded" in message) {
@@ -86,7 +97,7 @@ export class Running {
         options.error(String(err));
         if (this.process.pid === undefined) this.stop("passing", "the mock can't be started at the moment; the log of the service has the details");
         else this.kill();
-        if (this.process.pid === undefined) ended();
+        if (this.process.pid === undefined) ended(null, null);
       });
       this.process.on("exit", ended);
     });
@@ -122,8 +133,7 @@ export class Running {
 
   /** Ends now, for this reason. */
   stop(cause: Cause, why: string): void {
-    this.cause = cause;
-    this.why = why;
+    this.stopped ??= { cause, why };
     this.kill();
   }
 

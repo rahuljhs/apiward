@@ -166,8 +166,9 @@ describe("apiward mock --uploads", { concurrency: 2 }, () => {
     for (let i = 1; i < MOST_MOCKS; i++) writeFileSync(join(dir, `mock-old${i}.json`), JSON.stringify({ name: `old${i}`, ...old }));
     const m = await start({ dir });
     const both = await Promise.all(["a", "b"].map((name) => m.put(name, spec(1))));
-    assert.deepEqual(both.map((r) => r.status).sort(), [201, 507]);
-    assert.equal((both.find((r) => r.status === 507)?.body as { code?: string }).code, "NO_ROOM");
+    assert.deepEqual(both.map((r) => r.status).sort(), [201, 503]);
+    const third = await m.put("c", spec(1));
+    assert.deepEqual([third.status, (third.body as { code?: string }).code], [507, "NO_ROOM"]);
     assert.equal(((await (await m.get("/mocks")).json()) as unknown[]).length, MOST_MOCKS);
     assert.equal((await m.put("old1", spec(2))).status, 200); // one that is there can still change
   });
@@ -330,14 +331,16 @@ describe("processes of uploaded mocks", () => {
 
   it("tells only the requests that can work later to try again", { skip: process.platform === "win32" }, async () => {
     const head = { method: "GET", path: "/v1/n", query: "", headers: {} };
-    for (const [how, first] of [["SIGSTOP", [504, "TIMEOUT", undefined]], ["SIGKILL", [413, "TOO_LARGE", undefined]]] as const) {
+    for (const [how, first] of [["SIGSTOP", [504, "TIMEOUT", undefined]], ["SIGABRT", [413, "TOO_LARGE", undefined]], ["SIGKILL", [503, "BUSY", "2"]]] as const) {
       const mocks = new Processes({ seed: 1, invalidStatus: 422, timeoutMs: 3000, most: 1, error: () => undefined });
       const mock = mocks.start("a", spec(1));
       await mock?.loaded;
       const { process: child } = mock as unknown as { process: ChildProcess };
       child.kill("SIGSTOP"); // so that no answer comes before the end
       const answers = [1, 2, 3].map(() => mock?.answer(head, ""));
-      if (how !== "SIGSTOP") child.kill("SIGKILL"); // as the system does when memory runs out
+      // As V8 does when it has no memory left, and the system when others have taken it
+      if (how !== "SIGSTOP") child.kill(how);
+      if (how === "SIGABRT") child.kill("SIGCONT");
       assert.deepEqual((await Promise.all(answers)).map((a) => a && told(a)), [first, [503, "BUSY", "2"], [503, "BUSY", "2"]], how);
       mocks.close();
     }
