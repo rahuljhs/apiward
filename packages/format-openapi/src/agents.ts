@@ -998,18 +998,22 @@ const acceptedSaysNext = rule(
   },
 );
 
+/** When a limit is over: `reset_at` and `quotaReset`, and not `password_reset` or `offset`. */
+const RESET = String.raw`(?:^|(?:limit|limiting|quota|throttle|throttling|window|usage|budget|credits?|tokens?|requests?))resets?`;
 /** Headers that say when to try again: `Retry-After`, `X-RateLimit-Reset`, and `RateLimit`, which has the seconds in it. */
-const RESETS = /retryafter|retryin|ratelimit$|(?:rate)?limit(?:ing)?reset|^resets?(?:at|in|after|time)?$/;
-/** Properties that say it. */
-const WAITS = /retryafter|retry(?:at|in|delay|time|when)|(?:next|earliest)(?:retry|try|attempt)|(?:available|allowed)(?:at|in|after)$|resets?(?:at|in|after|time|s|ms|seconds)?$|wait(?:for|time|seconds|ms|until)|cooldown|backoff/;
-const UNIT_OF_TIME = String.raw`(?:ms|milliseconds?|s|secs?|seconds?|mins?|minutes?|h|hours?|days?|months?)\b`;
-const TIME = String.raw`\b(?:\d{1,9}(?:\.\d{1,9})?|an?|one|two|three|five|ten|fifteen|thirty|sixty|(?:a )?few|(?:a )?couple of|several|next)[ -]?${UNIT_OF_TIME}`;
+const RESETS = new RegExp(String.raw`retryafter|retryin(?!g)|ratelimit$|${RESET}`);
+/** Properties that say it. `retry_attempts` and `retrying` don't. */
+const WAITS = new RegExp(String.raw`retryafter|retry(?:at(?!t)|in(?!g)|delay|time(?!s)|when)|(?:next|earliest)(?:retry|try|attempt)|(?:available|allowed)(?:at|in|after)$|${RESET}(?:at|in|after|time|s|ms|seconds)?$|wait(?:for|time|seconds|ms|until)|cooldown|backoff`);
+/** Not in "a second time", "an hour-long session" or "within a month of signup". */
+const UNIT_OF_TIME = String.raw`(?:ms|milliseconds?|s|secs?|seconds?|mins?|minutes?|h|hours?|days?|months?)\b(?!-| (?:of|time|attempt|try|retry|request|call)\b)`;
+const COUNT = String.raw`\d{1,9}(?:\.\d{1,9})?|one|two|three|five|ten|fifteen|thirty|sixty`;
+const TIME = String.raw`\b(?:${COUNT}|an?|(?:a )?few|(?:a )?couple of|several|next)[ -]?${UNIT_OF_TIME}`;
 /** Within a sentence; the point in 1.5 doesn't end one. */
 const NEAR = String.raw`(?:[^.]|\.\d){0,40}`;
 const EACH = String.raw`(?:\bper|\ban?|\bevery|\beach|\/) ?${UNIT_OF_TIME}`;
 const RETRY_WORDS = String.raw`\bretry[- _]?after\b|\bback(?:s|ed|ing)?[- ]?off\b|rate-?limit(?:-[a-z]{1,20}){0,3}-reset\b|\b(?:retry|try|wait|again)\b${NEAR}${TIME}`;
 /** Words with which the description of a 429 says it. A limit such as "100 per minute" does, too. */
-const SAYS_WHEN = new RegExp(String.raw`${RETRY_WORDS}|\b(?:resets?|available|after|within|every|per|each|for|in)\b${NEAR}${TIME}|\b\d[\d,]{0,15}(?: [^.]{0,40})?${EACH}`, "i");
+const SAYS_WHEN = new RegExp(String.raw`${RETRY_WORDS}|\b(?:resets?|available)\b${NEAR}(?:${TIME}|${EACH})|\b(?:after|within|every|per|each|for|in)(?: [a-z]{1,12}){0,3} ${TIME}|\b(?:\d[\d,]{0,15}|${COUNT})(?: [^.]{0,40})?${EACH}`, "i");
 /** An operation can mention times for other reasons: "the weather of the next 5 days". */
 const LIMITS_USE = new RegExp(String.raw`${RETRY_WORDS}|\brate[- ]?limit(?:s|ed)?\b${NEAR}${TIME}|\b(?:limit(?:s|ed)?|throttled|quota)\b${NEAR}${EACH}|\b(?:requests?|calls?|req)\b[^.]{0,20}${EACH}`, "i");
 
@@ -1036,9 +1040,9 @@ const busySaysWhen = rule(
       });
     }
     const hasWait = perList((all) => all.some((s) => inBody?.(s) !== false));
-    const isExplained = perText((s) => SAYS_WHEN.test(s));
+    const isExplained = perText((s) => SAYS_WHEN.test(s.replace(/\s+/g, " ")));
     const explains = (n: Node) => isExplained(text(get(n, "description")) ?? "");
-    const isLimited = perText((s) => LIMITS_USE.test(s));
+    const isLimited = perText((s) => LIMITS_USE.test(s.replace(/\s+/g, " ")));
     const says = remember((r) => isLost(r) || entries(get(r.node, "headers")).some((e) => RESETS.test(simple(e.key))) || explains(r.node));
     const isNew = unseen();
     const plain = perText((s) => s.toLowerCase().replace(/\s+/g, " ").trim());
