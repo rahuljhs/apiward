@@ -589,6 +589,22 @@ describe("text made to be slow", () => {
     }
   });
 
+  it("thousands of operations that share thousands of amounts as parameters, for apiward:agents", async () => {
+    const many = 10_000;
+    const parameters = Array.from({ length: many }, (_, i) => ({ name: `a${i}_amount`, in: "query", schema: { type: "number" } }));
+    const additionalOperations = Object.fromEntries(Array.from({ length: many }, (_, i) => [`M${i}`, { responses: {} }]));
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.2.0", info: { title: "A", version: "1" }, paths: { "/a": { parameters, additionalOperations } } }) });
+    const time = async (optional: string[]) => {
+      const start = performance.now();
+      const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, optional });
+      return { ms: performance.now() - start, found: issues.filter((i) => i.ruleId === "agents/money-has-currency").length };
+    };
+    const without = await time([]);
+    const more = await time(["agents"]);
+    assert.equal(more.found, many);
+    assert.ok(more.ms - without.ms < 2500, `${without.ms.toFixed(0)} ms, and ${more.ms.toFixed(0)} ms with the rules`);
+  });
+
   it("schemas with amounts that all refer to each other, for apiward:agents", async () => {
     const n = 200;
     const ref = (i: number) => ({ $ref: `#/components/schemas/S${i}` });

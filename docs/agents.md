@@ -65,10 +65,10 @@ All that an operation answers goes into the context of the agent, and a long lis
 
 An agent often takes the first page for the whole list, and then adds up or reports a part of it. A `GET` with a query parameter for a position, such as `cursor`, `page`, `offset` or `starting_after`, and a list in its answer needs a sign that there is more:
 
-- a property such as `next_cursor`, `has_more`, `total` or `links`, next to the list or in an object such as `meta` or `pagination`, or
+- a property such as `next_cursor`, `has_more`, `total`, `totalOrders` or `links`, next to the list or in an object such as `meta` or `pagination`, or
 - a described response header such as `Link` or `X-Total-Count`.
 
-If the API sends such a header already, describing it is enough. What counts as a list is the same as for [`agents/list-has-limit`](#agentslist-has-limit).
+A sum or a date isn't one, such as `totalAmount` or `nextPaymentDate`. If the API sends such a header already, describing it is enough. What counts as a list is the same as for [`agents/list-has-limit`](#agentslist-has-limit).
 
 ## `agents/body-refuses-unknown`
 
@@ -84,15 +84,17 @@ Headers aren't reported, and neither are fields that are `readOnly`. Many APIs c
 
 ## `agents/money-has-currency`
 
-Without a currency, an agent has to guess whether `1000` means dollars, cents or yen. A number or string whose name is or ends with `amount`, `price`, `cost`, `fee` or `balance`, such as `unitPrice` or `total_amount`, needs one of these:
+Without a currency, an agent has to guess whether `1000` means dollars, cents or yen. A number or string whose name is or ends with `amount`, `price`, `cost`, `fee`, `balance` or `subtotal`, such as `unitPrice`, needs one of these. A word such as `net`, `due` or `max` can follow, as in `amountDue`.
 
 - a property with `currency` in its name next to it, or in an object around it, or
 - a currency, or a word such as "cents", in its name or description.
 
-A schema that is used in several places is reported if one of them has no currency. If a part of the object can't be read, nothing is reported. Points, miles and percentages aren't money, and neither are names such as `space_amount` or fixed values such as `low` and `high`. Other names, such as `total`, aren't checked, as they are often a count.
+The same goes for query parameters such as `minAmount`: there, another parameter with `currency` in its name counts.
+
+A schema that is used in several places is reported if one of them has no currency. If a part of the object can't be read, nothing is reported. Points, miles and percentages aren't money, and neither are names such as `space_amount` or fixed values such as `low` and `high`. A `price` can also be the ID of one: a text is only checked if it has a description that doesn't say so, a `pattern`, a `format`, or an example that starts with a digit. Other names, such as `total`, aren't checked, as they are often a count.
 
 ## `agents/money-is-exact`
 
-Most clients read `type: number` as a binary floating point number. It can't hold 0.1 exactly, so sums are off by a cent sooner or later. An integer in the smallest unit, such as cents, or a string such as `"12.50"` is safe. The rule looks at the same properties as [`agents/money-has-currency`](#agentsmoney-has-currency).
+Most clients read `type: number` as a binary floating point number. It can't hold 0.1 exactly, so sums are off by a cent sooner or later. An integer in the smallest unit, such as cents, or a string such as `"12.50"` is safe. The rule looks at the same names as [`agents/money-has-currency`](#agentsmoney-has-currency), but not at query parameters, as a filter isn't added up.
 
 Another type breaks the clients of an existing API, and `apiward diff` says so. Turn the rule off there: `rules: { agents/money-is-exact: off }`.

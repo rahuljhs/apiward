@@ -310,10 +310,14 @@ describe("agents/page-says-more", () => {
   it("takes one in the answer, one level down, or in a header", async () => {
     for (const name of ["next", "next_cursor", "hasMore", "total", "totalCount", "links", "_links", "count", "isLastPage"]) assert.deepEqual(await found(RULE, get(page({ [name]: {} }))), [], name);
     for (const name of ["meta", "pagination", "page_info"]) assert.deepEqual(await found(RULE, get(page({ [name]: { type: "object", properties: { total: {} } } }))), [], name);
-    for (const name of ["Link", "X-Total-Count", "X-Next-Page"]) assert.deepEqual(await found(RULE, get(LIST, undefined, { headers: { [name]: { schema: { type: "string" } } } })), [], name);
+    for (const name of ["Link", "X-Total-Count", "X-Next-Page", "X-WP-Total", "X-WP-TotalPages", "X-Pagination-Total-Count"]) assert.deepEqual(await found(RULE, get(LIST, undefined, { headers: { [name]: { schema: { type: "string" } } } })), [], name);
     assert.deepEqual(await found(RULE, get(LIST, undefined, { headers: { "X-RateLimit-Remaining": { schema: { type: "integer" } } } })), MESSAGE, "that is about requests");
     const schemas = { Page: { type: "object", properties: { has_more: { type: "boolean" } } } };
     assert.deepEqual(await found(RULE, { ...get({ allOf: [{ $ref: "#/components/schemas/Page" }, page({})] }), components: { schemas } }), []);
+  });
+  it("doesn't take a sum or a date for one", async () => {
+    for (const name of ["totalAmount", "nextPaymentDate", "remainingBalance", "subtotal", "grandTotal", "totalSales", "total_tax", "totalFees", "context", "totalDiscount", "orderTotal"]) assert.deepEqual(await found(RULE, get(page({ [name]: {} }))), MESSAGE, name);
+    for (const name of ["totalOrders", "total_items", "itemsTotal", "remaining", "remaining_count", "nextPageUri", "@odata.nextLink", "endCursor", "nextpagetoken", "totalResults", "totalOrderCount", "totalUsersCount", "estimatedTotal"]) assert.deepEqual(await found(RULE, get(page({ [name]: {} }))), [], name);
   });
   it("leaves out what isn't a page of a list, and what can't be read", async () => {
     assert.deepEqual(await found(RULE, get(LIST, [at("limit")])), []);
@@ -360,6 +364,37 @@ describe("agents/money-has-currency and agents/money-is-exact", () => {
   it("leaves out what isn't money", async () => {
     const all = props({ space_amount: number, keepLastAmount: number, days_since_low_balance: number, pointsBalance: number, coffee: number, total: number, price: { type: "object" }, balance: { ...number, description: "Loyalty points" }, cost: { type: "string", enum: ["low", "high"] }, fee: { ...number, description: "The fee in percent" } });
     assert.deepEqual([await found(CURRENCY, api(all)), await found(EXACT, api(all))], [[], []]);
+  });
+  it("takes a text named price for the ID of one, unless something says that it is an amount", async () => {
+    const text = { type: "string" };
+    for (const price of [text, { ...text, description: "The ID of the price object" }, { ...text, description: "Identifier of a price", example: "1" }, { ...text, format: "uuid" }, { ...text, example: "price_1Mo" }]) assert.deepEqual(await found(CURRENCY, api(props({ price, default_price: price }))), [], JSON.stringify(price));
+    for (const price of [{ ...text, description: "What it costs" }, { ...text, pattern: "^\\d+$" }, { ...text, format: "decimal" }, { ...text, example: "12.50" }, { ...text, examples: ["-1.00"] }]) assert.deepEqual(await names(CURRENCY, api(props({ price }))), ["price"], JSON.stringify(price));
+  });
+  it("doesn't take it for an ID if it can be a number", async () => {
+    for (const price of [{ anyOf: [number, { type: "string" }] }, { type: ["number", "string"] }]) assert.deepEqual(await names(CURRENCY, api(props({ price }))), ["price"], JSON.stringify(price));
+    assert.deepEqual(await found(CURRENCY, api(props({ price: { type: ["string", "null"] } }))), []);
+  });
+  it("knows subtotals, and words after the noun", async () => {
+    const all = ["subtotal", "sub_total", "unitPriceNet", "amountDue", "price_max", "balanceAfter", "amount_paid", "orderSubtotal", "cartSubTotal"];
+    assert.deepEqual(await names(CURRENCY, api(props(Object.fromEntries(all.map((k) => [k, number]))))), all);
+    assert.deepEqual(await names(EXACT, api(props({ total: number, tax: number, max: number, paid: number, price_id: number }))), []);
+  });
+  it("wants a currency for query parameters too", async () => {
+    const query = (name: string, more: object = {}, schema: object = number) => ({ name, in: "query", schema, ...more });
+    const op = (...parameters: object[]) => ({ paths: { "/a": { get: { parameters, responses: {} } } } });
+    assert.deepEqual(await found(CURRENCY, op(query("minAmount"), query("limit"))), ['info /paths/~1a/get/parameters/0: Nothing says which currency "minAmount" is in']);
+    assert.deepEqual(await names(CURRENCY, op(query("price_max"), { ...query("amount"), in: "header" })), ["price_max"]);
+    assert.deepEqual(await found(EXACT, op(query("minAmount"))), [], "a filter isn't added up");
+    for (const all of [[query("minAmount"), query("currency")], [query("minAmount", { description: "In cents" })], [query("minAmount", {}, { ...number, description: "In EUR" })], [query("price", { description: "The ID of a price" }, { type: "string" })], [query("price", { description: "Filter for those that contain this recurring price ID." }, { type: "string" })], [query("minAmount"), { $ref: "https://example.com/c.json#/P" }]]) assert.deepEqual(await found(CURRENCY, op(...all)), [], JSON.stringify(all));
+    const text = { type: "string" };
+    for (const more of [{ description: "Highest price" }, { example: "12.50" }, { examples: { one: { value: "9.99" } } }]) assert.deepEqual(await names(CURRENCY, op(query("maxPrice", more, text))), ["maxPrice"], JSON.stringify(more));
+    assert.deepEqual(await found(CURRENCY, op(query("price", {}, text))), []);
+    const own = query("minAmount", { description: "In cents" });
+    const shared = (...ops: object[]) => ({ paths: { "/a": { parameters: [query("minAmount")], ...Object.fromEntries(ops.map((o, i) => [["get", "delete"][i], { responses: {}, ...o }])) } } });
+    assert.deepEqual(await found(CURRENCY, shared({ parameters: [own] })), [], "its own counts instead");
+    assert.equal((await found(CURRENCY, shared({ parameters: [own] }, {}))).length, 1);
+    const old = { openapi: undefined, swagger: "2.0", paths: { "/a": { get: { parameters: [{ name: "minAmount", in: "query", type: "number" }], responses: {} } } } };
+    assert.deepEqual(await names(CURRENCY, old), ["minAmount"]);
   });
   it("reports a shared schema once, if one of its places has no currency", async () => {
     const Item = props({ price: number, parent: { $ref: "#/components/schemas/Item" } });
