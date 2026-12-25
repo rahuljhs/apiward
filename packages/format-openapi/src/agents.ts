@@ -462,7 +462,7 @@ const pageSaysMore = rule(
       return answers.includes(true) ? true : answers.includes(undefined) ? undefined : false;
     });
     const tells = perList((all) => all.some((s) => saysMore(s) !== false || inside(s) !== false));
-    const inHeaders = remember(({ node }) => entries(get(node, "headers")).some((e) => SAYS_MORE.test(simple(e.key))));
+    const inHeaders = remember(({ node }) => entries(get(node, "headers")).some((e) => SAYS_MORE.test(simple(e.key)) && !/rate|quota/.test(simple(e.key))));
     for (const o of api.operations) {
       if (o.method !== "GET") continue;
       const isPage = find(o).places.some((p) => { const schema = api.family === "2.0" ? p : child(p, "schema"); return schema === undefined || isDate(schema) === false; });
@@ -559,16 +559,20 @@ const argumentHasSimpleName = rule(
 /** Words of a name: "unitPrice" and "unit_price" are "unit" and "price". */
 const words = (name: string) => name.slice(0, 200).replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z\d]+/).filter((w) => w !== "");
 const MONEY = new Set(["amount", "price", "cost", "fee", "balance"]);
-const CURRENCY = /currenc|\b(?:cents?|pence|pennies|dollars?|euros?|yen|rupees?|iso[ -]?4217|(?:minor|smallest|subunit)s? (?:currency )?units?|usd|eur|gbp|jpy|cny|inr|chf|cad|aud|brl|mxn|sek|nok|dkk|pln|btc|eth)\b|[$€£¥₹]/i;
+const CURRENCY = /currenc|\b(?:cents?|pence|penn(?:y|ies)|dollars?|euros?|pounds?|francs?|pesos?|yen|yuan|renminbi|rupees?|rupiah|reais|rand|lira|krone[rn]?|kron(?:a|or)|zloty|dirhams?|riyals?|shekels?|baht|ringgit|bitcoins?|satoshis?|iso[ -]?4217|(?:minor|smallest|subunit)s? (?:currency )?units?|usd|eur|gbp|jpy|cny|inr|chf|cad|aud|brl|mxn|sek|nok|dkk|pln|btc|eth)\b|[$€£¥₹₩₽₺₪฿₫₱]/i;
+/** ISO 4217, in upper case as some of them are words. */
+const CODES_4217 = new RegExp(`\\b(?:${"AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG".replaceAll(" ", "|")})\\b`);
 /** Points of a loyalty card have a balance too, and a fee can be a part of an amount. */
-const NOT_MONEY = /\b(?:points?|miles|stars|percent(?:age)?|basis points)\b|%/i;
+const OTHER_UNIT = new Set(["point", "points", "miles", "stars", "percent", "percentage"]);
+/** What the value itself is, and not only "including 19% VAT". */
+const SAYS_OTHER_UNIT = /\b(?:in|as an?|number of|amount of) (?:loyalty |reward |bonus |basis )?(?:points|miles|stars|percent(?:age)?|bytes)\b|^\W*(?:the |an? )?(?:(?:loyalty|reward|bonus|basis) points|percentage)\b/i;
 
 /** "space_amount" is in bytes, and "days_since_low_balance" in days. */
 const NAMES_OTHER = new Set(["space", "storage", "bytes", "keep", "count", "number", "quantity", "token", "tokens", "days", "hours", "minutes", "seconds"]);
 
 interface Money extends Place {
   readonly name: string;
-  /** A property next to it, or of an object around it, says which currency it is. */
+  /** A property next to it, or of an object around it, says which currency it is, or can: a part of the object isn't known. */
   readonly hasCurrency: boolean;
 }
 
@@ -581,7 +585,9 @@ function* money(api: Api): Generator<Money> {
     const type = get(node, "type");
     return (isArray(type) ? type.items : type === undefined ? [] : [type]).some((t) => /^(?:number|integer|string)$/.test(text(t) ?? ""));
   });
-  const isOther = asker(api, ({ node }) => NOT_MONEY.test((text(get(node, "description")) ?? "").slice(0, 2000)));
+  // `cost: { enum: [low, high] }`
+  const isWord = (n: Node) => isString(n) && n.value !== "" && !/\d/.test(n.value);
+  const isOther = asker(api, ({ node }) => SAYS_OTHER_UNIT.test((text(get(node, "description")) ?? "").slice(0, 2000)) || fixed(node).some(isWord));
   const seen = { with: unseen(), without: unseen() };
   const lists = new Set<Schemas>();
   for (const o of api.operations) {
@@ -593,7 +599,7 @@ function* money(api: Api): Generator<Money> {
     const open: Item[] = schemas.map((at) => ({ at, around: false }));
     for (let item = open.pop(); item !== undefined; item = open.pop()) {
       const { at: p } = item;
-      const around = item.around || own(p) === true;
+      const around = item.around || own(p) !== false;
       if (!(around ? seen.with : seen.without)(p)) continue;
       const add = (at: Place | undefined) => {
         if (at !== undefined && isObject(at.node)) open.push({ at, around });
@@ -606,7 +612,10 @@ function* money(api: Api): Generator<Money> {
       for (const e of entries(get(p.node, "properties"))) {
         const at: Place = { doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value };
         const all = words(e.key);
-        if (MONEY.has(all.at(-1) ?? "") && isValue(at) === true && isOther(at) === false && !NOT_MONEY.test(all.join(" ")) && !all.some((w) => NAMES_OTHER.has(w))) yield { ...at, name: e.key, hasCurrency: around };
+        const last = all.at(-1) ?? "";
+        // A `storage_cost` is money, whatever is stored
+        const isNamedOther = all.some((w) => OTHER_UNIT.has(w) || ((last === "amount" || last === "balance") && NAMES_OTHER.has(w)));
+        if (MONEY.has(last) && !isNamedOther && isValue(at) === true && isOther(at) === false) yield { ...at, name: e.key, hasCurrency: around };
         add(at);
       }
       for (const key of ["allOf", "anyOf", "oneOf", "prefixItems"]) for (const part of list(p, key)) add(part);
@@ -622,7 +631,10 @@ const moneyHasCurrency = rule(
   "Without a currency, an agent has to guess whether 1000 means dollars, cents or yen, and it guesses about somebody's money.",
   "Add a property `currency` next to the amount, with a code of ISO 4217 such as `EUR`. If it is always the same one, name it in the description, such as \"In euro cents\".",
   (api) => {
-    const says = asker(api, ({ node }) => CURRENCY.test((text(get(node, "description")) ?? "").slice(0, 2000)));
+    const says = asker(api, ({ node }) => {
+      const description = (text(get(node, "description")) ?? "").slice(0, 2000);
+      return CURRENCY.test(description) || CODES_4217.test(description);
+    });
     const isNew = unseen();
     for (const m of money(api)) {
       if (m.hasCurrency || says(m) !== false || CURRENCY.test(words(m.name).join(" ")) || !isNew(m)) continue;

@@ -89,7 +89,7 @@ Without a currency, an agent has to guess whether `1000` means dollars, cents or
 - a property with `currency` in its name next to it, or in an object around it, or
 - a currency, or a word such as "cents", in its name or description.
 
-A schema that is used in several places is reported if one of them has no currency. Points, miles and percentages aren't money, and neither are names such as `space_amount`. Other names, such as `total`, aren't checked, as they are often a count.
+A schema that is used in several places is reported if one of them has no currency. If a part of the object can't be read, nothing is reported. Points, miles and percentages aren't money, and neither are names such as `space_amount` or fixed values such as `low` and `high`. Other names, such as `total`, aren't checked, as they are often a count.
 
 ## `agents/money-is-exact`
 
