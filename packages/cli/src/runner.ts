@@ -68,7 +68,7 @@ function unusedIn(view: ProjectConfig, apis: ProjectConfig["apis"], run: Project
     }),
     ...unusedRules(severityOverrides(view.rules), { ...from, where: `${inSet}rules in ${file}` }),
     ...view.apis.flatMap((a) => unusedRules(severityOverrides(a.rules ?? {}), { ...from, where: `apis.${a.id}.rules in ${file}` })),
-  ].map((u) => u.note).concat(unusedSets([...(run.recommended ? ["recommended"] : []), ...run.optional], apis, packs, VERSIONS));
+  ].map((u) => u.note).concat(unusedSets(packSet.own, apis, packs, VERSIONS));
 }
 
 /** The notes of all views: what is about the project as a whole comes once. */

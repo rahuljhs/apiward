@@ -36,6 +36,8 @@ export interface PackSet {
   readonly recommended: boolean;
   /** Built-in packs that only some need: "kong" for apiward:kong. */
   readonly optional: string[];
+  /** The built-in packs, "recommended" too, that the project itself extends, and not a pack from npm. */
+  readonly own: string[];
   /** Dependency order: a pack's own `extends` come before it. */
   readonly packs: ResolvedPack[];
   /** Rule maps in layer order (packs first, in dependency order). */
@@ -70,9 +72,10 @@ export const LOCK_FILE = "apiward.lock";
 
 /** Resolve `extends` (FR-RU-8, D5): apiward:recommended, local folders, npm packages. */
 export async function resolvePacks(config: ProjectConfig, engineVersion: string, files: PackFiles = DISK): Promise<PackSet> {
-  const set: { recommended: boolean; optional: string[]; packs: ResolvedPack[]; layers: RuleLayer[]; modules: string[]; notes: string[]; files: string[]; errors: ConfigError[] } = {
+  const set: { recommended: boolean; optional: string[]; own: string[]; packs: ResolvedPack[]; layers: RuleLayer[]; modules: string[]; notes: string[]; files: string[]; errors: ConfigError[] } = {
     recommended: false,
     optional: [],
+    own: [],
     packs: [],
     layers: [],
     modules: [],
@@ -82,17 +85,22 @@ export async function resolvePacks(config: ProjectConfig, engineVersion: string,
   };
   const done = new Set<string>();
   const visiting: string[] = [];
+  /** Manifests from npm, and of the folders that those extend. */
+  const foreign = new Set<string>();
   const configDir = fileURLToPath(config.root);
 
   const visit = async (ref: string, fromDir: string, citedBy: { uri: string; pointer: string }): Promise<void> => {
     const fail = (message: string) => set.errors.push({ uri: citedBy.uri, pointer: citedBy.pointer, message });
+    const own = (name: string) => void (!foreign.has(citedBy.uri) && !set.own.includes(name) && set.own.push(name));
     if (ref === "apiward:recommended") {
+      own("recommended");
       set.recommended = true;
       return;
     }
     if (ref.startsWith("apiward:")) {
       const name = ref.slice("apiward:".length);
       if (!OPTIONAL_PACKS.includes(name)) return void fail(`unknown built-in pack "${ref}" (available: ${["recommended", ...OPTIONAL_PACKS].map((n) => `apiward:${n}`).join(", ")})`);
+      own(name);
       if (!set.optional.includes(name)) set.optional.push(name);
       return;
     }
@@ -134,6 +142,7 @@ export async function resolvePacks(config: ProjectConfig, engineVersion: string,
       return void fail(`${manifest.name}@${manifest.version} needs Apiward ${manifest.engine}; this is Apiward ${engineVersion}`);
     }
 
+    if (source === "npm" || foreign.has(citedBy.uri)) foreign.add(uri);
     visiting.push(dir);
     for (let i = 0; i < manifest.extends.length; i++) {
       await visit(manifest.extends[i] as string, dir, { uri, pointer: `/extends/${i}` });
