@@ -1,6 +1,6 @@
 # APIs that AI agents use
 
-Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules (one is an error, one a warning, and four are suggestions):
+Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules (one is an error, one a warning, and seven are suggestions):
 
 ```yaml
 # .apiward.yaml
@@ -61,6 +61,15 @@ An agent decides by the error what to do next: correct the request, wait, or ask
 
 All that an operation answers goes into the context of the agent, and a long list can fill it. A `GET` that answers with a list needs a query parameter such as `limit` or `page_size` with a `maximum`, or `maxItems` on the list. A list inside a page counts when its property has a usual name, such as `data`, `items` or `results`, or the name of the last part of the path, such as `locations` in `GET /v2/locations`.
 
+## `agents/page-says-more`
+
+An agent often takes the first page for the whole list, and then adds up or reports a part of it. A `GET` with a query parameter for a position, such as `cursor`, `page`, `offset` or `starting_after`, and a list in its answer needs a sign that there is more:
+
+- a property such as `next_cursor`, `has_more`, `total` or `links`, next to the list or in an object such as `meta` or `pagination`, or
+- a described response header such as `Link` or `X-Total-Count`.
+
+If the API sends such a header already, describing it is enough. What counts as a list is the same as for [`agents/list-has-limit`](#agentslist-has-limit).
+
 ## `agents/body-refuses-unknown`
 
 Agents sometimes make up a field, or misspell one. If the API ignores it, the agent never learns that a part of its request was lost. A JSON or form request body with described fields needs `additionalProperties: false`, or `unevaluatedProperties: false` from OpenAPI 3.1 on. Before 3.1, a body with `allOf` isn't reported, because `additionalProperties: false` would refuse the fields of its parts. Only the body itself is checked, not the objects in it. A schema under `additionalProperties` is fine, as other fields are then what the body is for.
@@ -72,3 +81,18 @@ If the API ignored unknown fields before, refusing them breaks clients that send
 The names of query and path parameters, form fields and fields in the request body become the names of a tool's arguments. Not every model can write every name: with some, each call of a tool with an argument such as `order.key` fails. This rule reports names with other characters than letters, digits and `_`, such as `filter[name]`, `$top` or `order-key`, also in objects inside the body or a parameter.
 
 Headers aren't reported, and neither are fields that are `readOnly`. Many APIs can't rename a parameter any more. There, turn the rule off, and let whatever makes the tools choose simpler names.
+
+## `agents/money-has-currency`
+
+Without a currency, an agent has to guess whether `1000` means dollars, cents or yen. A number or string whose name is or ends with `amount`, `price`, `cost`, `fee` or `balance`, such as `unitPrice` or `total_amount`, needs one of these:
+
+- a property with `currency` in its name next to it, or in an object around it, or
+- a currency, or a word such as "cents", in its name or description.
+
+A schema that is used in several places is reported if one of them has no currency. If a part of the object can't be read, nothing is reported. Points, miles and percentages aren't money, and neither are names such as `space_amount` or fixed values such as `low` and `high`. Other names, such as `total`, aren't checked, as they are often a count.
+
+## `agents/money-is-exact`
+
+Most clients read `type: number` as a binary floating point number. It can't hold 0.1 exactly, so sums are off by a cent sooner or later. An integer in the smallest unit, such as cents, or a string such as `"12.50"` is safe. The rule looks at the same properties as [`agents/money-has-currency`](#agentsmoney-has-currency).
+
+Another type breaks the clients of an existing API, and `apiward diff` says so. Turn the rule off there: `rules: { agents/money-is-exact: off }`.

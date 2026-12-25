@@ -293,3 +293,80 @@ describe("agents/argument-has-simple-name", () => {
     assert.deepEqual(await names({ openapi: undefined, swagger: "2.0", paths: { "/a": { post: { parameters, responses: {} }, put: { parameters: body, responses: {} } } } }), ["a-b", "c-d"]);
   });
 });
+
+describe("agents/page-says-more", () => {
+  const RULE = "page-says-more";
+  const LIST = { type: "array", items: { type: "object" } };
+  const at = (name: string, schema: object = { type: "string" }) => ({ name, in: "query", schema });
+  const get = (schema: object, parameters: object[] = [at("cursor")], more: object = {}) => ({ paths: { "/a": { get: { parameters, responses: { 200: { description: "", ...json(schema), ...more } } } } } });
+  const page = (more: object) => ({ type: "object", properties: { data: LIST, ...more } });
+  const MESSAGE = ["info /paths/~1a/get: This answers with a page of a list, and nothing in the answer says whether there is more"];
+
+  it("wants a sign that there is more", async () => {
+    for (const name of ["cursor", "page", "offset", "starting_after", "page_token", "page[number]", "$skip"]) assert.deepEqual(await found(RULE, get(LIST, [at(name)])), MESSAGE, name);
+    assert.deepEqual(await found(RULE, get(page({ object: { type: "string" } }))), MESSAGE);
+    assert.deepEqual(await found(RULE, get(page({ meta: { type: "object", properties: { request_id: {} } } }))), MESSAGE);
+  });
+  it("takes one in the answer, one level down, or in a header", async () => {
+    for (const name of ["next", "next_cursor", "hasMore", "total", "totalCount", "links", "_links", "count", "isLastPage"]) assert.deepEqual(await found(RULE, get(page({ [name]: {} }))), [], name);
+    for (const name of ["meta", "pagination", "page_info"]) assert.deepEqual(await found(RULE, get(page({ [name]: { type: "object", properties: { total: {} } } }))), [], name);
+    for (const name of ["Link", "X-Total-Count", "X-Next-Page"]) assert.deepEqual(await found(RULE, get(LIST, undefined, { headers: { [name]: { schema: { type: "string" } } } })), [], name);
+    assert.deepEqual(await found(RULE, get(LIST, undefined, { headers: { "X-RateLimit-Remaining": { schema: { type: "integer" } } } })), MESSAGE, "that is about requests");
+    const schemas = { Page: { type: "object", properties: { has_more: { type: "boolean" } } } };
+    assert.deepEqual(await found(RULE, { ...get({ allOf: [{ $ref: "#/components/schemas/Page" }, page({})] }), components: { schemas } }), []);
+  });
+  it("leaves out what isn't a page of a list, and what can't be read", async () => {
+    assert.deepEqual(await found(RULE, get(LIST, [at("limit")])), []);
+    assert.deepEqual(await found(RULE, get({ type: "object", properties: { id: {}, output: LIST } }, [at("starting_after")])), [], "a stream");
+    assert.deepEqual(await found(RULE, get(LIST, [at("after", { type: "string", format: "date-time" })])), []);
+    assert.deepEqual(await found(RULE, get(page({ meta: { type: "object" } }))), [], "nothing says what is in it");
+    assert.deepEqual(await found(RULE, get({ allOf: [page({}), { $ref: "https://example.com/common.json#/Page" }] })), []);
+  });
+  it("reads Swagger 2.0", async () => {
+    const api = (headers: object) => ({ openapi: undefined, swagger: "2.0", paths: { "/a": { get: { parameters: [{ name: "page", in: "query", type: "integer" }], responses: { 200: { description: "", schema: LIST, headers } } } } } });
+    assert.deepEqual(await found(RULE, api({})), MESSAGE);
+    assert.deepEqual(await found(RULE, api({ Link: { type: "string" } })), []);
+  });
+});
+
+describe("agents/money-has-currency and agents/money-is-exact", () => {
+  const [CURRENCY, EXACT] = ["money-has-currency", "money-is-exact"];
+  const props = (properties: object) => ({ type: "object", properties });
+  const api = (schema: object, more: object = {}) => ({ paths: { "/a": { get: { responses: { 200: { description: "", ...json(schema) } } } } }, ...more });
+  const names = async (rule: string, a: object) => (await found(rule, a)).map((m) => /"(.*?)"/.exec(m)?.[1]);
+  const number = { type: "number" };
+
+  it("wants a currency next to an amount, around it or in its description", async () => {
+    assert.deepEqual(await found(CURRENCY, api(props({ price: number }))), ['info /paths/~1a/get/responses/200/content/application~1json/schema/properties/price: Nothing says which currency "price" is in']);
+    assert.deepEqual(await names(CURRENCY, api(props({ unitPrice: { type: "integer" }, total_amount: { type: "string" }, fee: { type: ["number", "null"] } }))), ["unitPrice", "total_amount", "fee"]);
+    for (const key of ["currency", "currencyCode", "price_currency"]) assert.deepEqual(await found(CURRENCY, api(props({ price: number, [key]: { type: "string" } }))), [], key);
+    for (const description of ["In euro cents", "The price in USD", "In the smallest currency unit", "Costs in €", "Price in SGD", "In Swiss francs"]) assert.deepEqual(await found(CURRENCY, api(props({ price: { ...number, description } }))), [], description);
+    assert.deepEqual(await found(CURRENCY, api(props({ currency: {}, lines: { type: "array", items: props({ price: number }) } }))), []);
+    assert.deepEqual(await found(CURRENCY, api({ allOf: [props({ currency: {} }), props({ price: number })] })), []);
+  });
+  it("says nothing about the currency when a part can't be read", async () => {
+    const all = { allOf: [{ $ref: "https://example.com/common.json#/Money" }, props({ price: number })] };
+    assert.deepEqual([await found(CURRENCY, api(all)), await names(EXACT, api(all))], [[], ["price"]]);
+  });
+  it("finds money whose name or description also has something else", async () => {
+    const all = props({ storage_cost: number, token_price: number, price: { ...number, description: "Price including 19% VAT" }, fee: { ...number, description: "You earn points for it" } });
+    for (const rule of [CURRENCY, EXACT]) assert.deepEqual(await names(rule, api(all)), ["storage_cost", "token_price", "price", "fee"], rule);
+  });
+  it("wants a type that holds every amount", async () => {
+    const all = props({ price: number, cost: { type: ["number", "null"] }, fee: { type: "integer" }, balance: { type: "string" }, currency: {} });
+    assert.deepEqual(await names(EXACT, api(all)), ["price", "cost"]);
+    assert.deepEqual(await names(EXACT, { paths: { "/a": { post: { requestBody: json(props({ amount: number })), responses: {} } } } }), ["amount"]);
+  });
+  it("leaves out what isn't money", async () => {
+    const all = props({ space_amount: number, keepLastAmount: number, days_since_low_balance: number, pointsBalance: number, coffee: number, total: number, price: { type: "object" }, balance: { ...number, description: "Loyalty points" }, cost: { type: "string", enum: ["low", "high"] }, fee: { ...number, description: "The fee in percent" } });
+    assert.deepEqual([await found(CURRENCY, api(all)), await found(EXACT, api(all))], [[], []]);
+  });
+  it("reports a shared schema once, if one of its places has no currency", async () => {
+    const Item = props({ price: number, parent: { $ref: "#/components/schemas/Item" } });
+    const ref = { $ref: "#/components/schemas/Item" };
+    const more = { components: { schemas: { Item } } };
+    assert.deepEqual(await found(CURRENCY, api(props({ currency: {}, item: ref }), more)), []);
+    assert.deepEqual((await found(CURRENCY, api({ oneOf: [props({ currency: {}, item: ref }), props({ item: ref, other: ref })] }, more))).length, 1);
+    assert.equal((await found(EXACT, api(props({ a: ref, b: ref }), more))).length, 1);
+  });
+});

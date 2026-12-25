@@ -11,7 +11,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildDocs } from "./build-docs.ts";
-import { inFolder, openChrome, serve } from "./chrome.ts";
+import { inFolder, openChrome, serve, notYet } from "./chrome.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const OUT = join(ROOT, "build", "docs");
@@ -71,7 +71,7 @@ const expect = (ok: boolean, label: string, detail: unknown = "") => {
 };
 const waitFor = async (expression: string, what: string) => {
   for (let i = 0; i < 100; i++) {
-    const r = await page<{ result: { value: unknown }; exceptionDetails?: unknown }>("Runtime.evaluate", { expression, returnByValue: true });
+    const r = await page<{ result: { value: unknown }; exceptionDetails?: unknown }>("Runtime.evaluate", { expression, returnByValue: true }).catch(notYet);
     if (r.exceptionDetails === undefined && Boolean(r.result.value)) return;
     await new Promise((r) => setTimeout(r, 100));
   }

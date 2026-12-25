@@ -7,6 +7,12 @@ import { extname, join, normalize } from "node:path";
 
 const PLACES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"];
 
+/** For a question that is asked again: the page can be on its way to the next one. */
+export function notYet(err: Error): { result: { value: unknown }; exceptionDetails?: unknown } {
+  if (/navigated or closed|context was destroyed|Cannot find context/i.test(err.message)) return { result: { value: false } };
+  throw err;
+}
+
 export interface Chrome {
   /** A command of the protocol, for the page. */
   page<T = Record<string, unknown>>(method: string, params?: Record<string, unknown>): Promise<T>;

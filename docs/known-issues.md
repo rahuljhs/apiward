@@ -34,7 +34,7 @@ the fix probably goes.
 
 | Fixed in | Issue | Found by |
 |---|---|---|
-| 0.49.2 | A `pattern` such as `^(a+)+$` could keep `check` or the mock busy for hours, and `serve` until its time limit | The limit on the steps of a validation |
+| 0.50.0 | A `pattern` such as `^(a+)+$` could keep `check` or the mock busy for hours, and `serve` until its time limit | The limit on the steps of a validation |
 | 0.49.1 | Schemas that refer to the next one twice took twice as long at each level, so a small file could keep `check` or the mock busy for hours, and `serve` until its time limit | Review of the fix for #125 |
 | 0.45.0 | A `pattern` that isn't a regular expression wasn't reported, made `examples-valid` crash when there was an example, and gave the mock's callers a 500 and then a wrong 422 | [#125](https://github.com/rahuljhs/apiward/issues/125) |
 | 0.43.0 | OpenAPI 3.1: references that are relative to an `$id` weren't followed, and `$ref: "#"` below one meant the whole file | Review of 0.42.0 |
