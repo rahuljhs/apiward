@@ -61,6 +61,35 @@ describe("apiward tools", () => {
     assert.equal(run("tools", "--config", "limits.yaml", "--max-characters", "9999999").status, 0);
     for (const bad of ["0", "x", "1.5"]) assert.equal(run("tools", "a.json", "--max-characters", bad).status, 3, bad);
   });
+  it("check fails above the limit of an API too", () => {
+    const config = (more: string, limit = 100) => writeFileSync(join(dir, "check.yaml"), `extends: []\napis: { a: { entry: a.json, tools: { maxCharacters: ${limit} } }, b: { entry: b.json }, g: { files: [g.graphql], tools: { maxCharacters: 1 } } }\n${more}`);
+    const check = (...more: string[]) => {
+      const r = run("check", "--config", "check.yaml", "--format", "json", ...more);
+      return { status: r.status, issues: r.status === 3 ? [] : (JSON.parse(r.out).issues as { ruleId: string; api: string; severity: string; message: string; fingerprint: string; suppressed?: object }[]), err: r.err };
+    };
+    config("");
+    const { status, issues } = check();
+    assert.deepEqual([status, issues.map((i) => [i.ruleId, i.api, i.severity])], [1, [["apiward/tools-limit", "a", "error"]]]);
+    assert.match(issues[0]!.message, /^As tools for an AI agent, the API is larger than its limit of 100 characters: it has [\d,]+\. The largest: GET \/a11 \(\d+\), GET \/a10 \(\d+\), GET \/a9 \(\d+\)$/);
+    config("", 9_999_999);
+    assert.deepEqual([check().status, check().issues], [0, []]);
+    config("rules: { apiward/tools-limit: warn }\n");
+    assert.deepEqual([check("--strict-config").status, check().issues[0]?.severity], [0, "warn"]);
+    config("gate: { mandatory: [specification] }\n");
+    assert.deepEqual([check().status, check().issues.length], [0, 1]);
+    config("gate: { mandatory: [apiward/tools-limit] }\n");
+    assert.equal(check().status, 1);
+    // An edit changes the size, not the problem
+    config("");
+    assert.equal(run("baseline", "--config", "check.yaml").status, 0);
+    writeFileSync(join(dir, "a.json"), spec(12, "Texts. "));
+    assert.equal(check().status, 0);
+    config("", 101);
+    assert.equal(check().status, 1);
+    writeFileSync(join(dir, "a.json"), files["a.json"]);
+    rmSync(join(dir, ".apiward"), { recursive: true, force: true });
+    assert.match(run("explain", "apiward/tools-limit").out, /How to fix: Shorten/);
+  });
   it("shows which operations changed since an earlier result", () => {
     const api = (paths: object) => JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths });
     const get = (summary: string) => ({ get: { summary, responses: {} } });

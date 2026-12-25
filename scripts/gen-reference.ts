@@ -7,7 +7,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { API_REMOVED, type ChangeKind, type Rule, type RuleMeta } from "@apiward/engine";
+import { API_REMOVED, TOOLS_LIMIT, type ChangeKind, type Rule, type RuleMeta } from "@apiward/engine";
 import { GRAPHQL_CHANGE_KINDS, GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { OPENAPI_CHANGE_KINDS, openapiPack } from "@apiward/format-openapi";
 
@@ -16,7 +16,7 @@ const OUT = fileURLToPath(new URL("../docs/reference.md", import.meta.url));
 const cell = (s: string) => s.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").split("\n").map((l) => l.trim()).filter((l) => l !== "").join(" ");
 const sev = (m: RuleMeta) => (typeof m.severity === "string" ? m.severity : Object.entries(m.severity).map(([c, v]) => `${c}: ${v}`).join(", "));
 
-function rulesTable(rules: readonly Rule[]): string[] {
+function rulesTable(rules: readonly Pick<Rule, "meta">[]): string[] {
   const rows = [...new Map(rules.map((r) => [r.meta.id, r.meta])).values()].sort((a, b) => (a.id < b.id ? -1 : 1));
   return [
     "| Rule | Severity | Category | Why it matters | How to fix |",
@@ -87,6 +87,12 @@ const text = [
   "",
   ...rulesTable(agents),
   "",
+  "## A limit of your own",
+  "",
+  "It runs for each OpenAPI description that has `tools.maxCharacters` in `.apiward.yaml`. See [a limit for CI](agents.md#a-limit-for-ci).",
+  "",
+  ...rulesTable([{ meta: TOOLS_LIMIT }]),
+  "",
   `## GraphQL compliance (${count(gql)} rules)`,
   "",
   ...rulesTable(gql),
@@ -123,5 +129,5 @@ if (process.argv.includes("--check")) {
   process.stdout.write("✔ docs/reference.md is up to date\n");
 } else {
   writeFileSync(OUT, text);
-  process.stdout.write(`✔ wrote docs/reference.md (${count(swagger2) + count(oas30) + count(oas31) + count(oas32) + count(recommended) + count(kong) + count(agents) + count(gql)} rules, ${OPENAPI_CHANGE_KINDS.length + GRAPHQL_CHANGE_KINDS.length + 1} change kinds)\n`);
+  process.stdout.write(`✔ wrote docs/reference.md (${count(swagger2) + count(oas30) + count(oas31) + count(oas32) + count(recommended) + count(kong) + count(agents) + 1 + count(gql)} rules, ${OPENAPI_CHANGE_KINDS.length + GRAPHQL_CHANGE_KINDS.length + 1} change kinds)\n`);
 }

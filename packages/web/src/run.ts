@@ -386,6 +386,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
         if (api.format !== undefined) spec.format = api.format;
         if (api.entry !== undefined) spec.entry = api.entry;
         if (api.kong !== undefined) spec.companions = api.kong;
+        if (api.maxToolCharacters !== undefined) spec.maxToolCharacters = api.maxToolCharacters;
         if (api.files !== undefined) {
           const base = pathOf(config.root);
           const matchers = api.files.map((g) => globRegex(joinPath(base, g)));

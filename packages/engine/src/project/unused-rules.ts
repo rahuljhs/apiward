@@ -2,12 +2,13 @@
 import { closest } from "../fix.ts";
 import type { FormatPack } from "../format.ts";
 import type { SeveritySetting } from "../rules.ts";
+import { TOOLS_LIMIT } from "../tools-limit.ts";
 
 /** Every built-in rule by ID, with what has to be in `extends` for it; undefined for those that always run. */
 export type BuiltInIds = ReadonlyMap<string, string | undefined>;
 
 export function builtInIds(packs: readonly FormatPack[], versions: readonly string[]): BuiltInIds {
-  const ids = new Map<string, string | undefined>();
+  const ids = new Map<string, string | undefined>([[TOOLS_LIMIT.id, undefined]]);
   const add = (rules: readonly { readonly meta: { readonly id: string } }[], pack?: string) => {
     for (const { meta } of rules) if (!ids.has(meta.id)) ids.set(meta.id, pack);
   };
