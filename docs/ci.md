@@ -10,7 +10,7 @@ npx apiward diff --base origin/main
 | Exit code | Meaning |
 |---:|---|
 | 0 | Fine |
-| 1 | `check` found errors |
+| 1 | `check` found errors, or an API is larger than the [limit of `tools`](agents.md#a-limit-for-ci) |
 | 2 | `diff` found breaking changes that weren't accepted |
 | 3 | Nothing was checked: invalid configuration, a file that can't be read, an unknown base, or an `--api` that doesn't exist. With `--strict-config` also [a mistake in the config](#mistakes-in-the-config); then everything was checked, and there is a report |
 

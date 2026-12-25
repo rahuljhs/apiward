@@ -20,7 +20,7 @@ export interface Comparison {
   readonly notCompared: readonly { readonly api: string; readonly reason: string }[];
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isPlace = (v: unknown) => isRecord(v) && typeof v["line"] === "number" && typeof v["column"] === "number";
 
 function isIssue(v: unknown): v is Issue {
@@ -30,15 +30,19 @@ function isIssue(v: unknown): v is Issue {
   return typeof location["uri"] === "string" && isRecord(location["range"]) && isPlace(location["range"]["start"]);
 }
 
-/** Undefined if the file isn't such a report. */
-export function parseReport(file: Uint8Array): EarlierReport | undefined {
-  let raw: unknown;
+/** Undefined if the file isn't JSON. */
+export function parseJsonFile(file: Uint8Array): unknown {
   try {
     // `>` in Windows PowerShell writes UTF-16. A decoder leaves out the mark at the start
-    raw = JSON.parse(new TextDecoder(file[0] === 0xff && file[1] === 0xfe ? "utf-16le" : "utf-8").decode(file));
+    return JSON.parse(new TextDecoder(file[0] === 0xff && file[1] === 0xfe ? "utf-16le" : "utf-8").decode(file));
   } catch {
     return undefined;
   }
+}
+
+/** Undefined if the file isn't such a report. */
+export function parseReport(file: Uint8Array): EarlierReport | undefined {
+  const raw = parseJsonFile(file);
   if (!isRecord(raw) || raw["version"] !== 1 || !Array.isArray(raw["apis"]) || !Array.isArray(raw["issues"])) return undefined;
   const { apis, issues } = raw as { apis: unknown[]; issues: unknown[] };
   if (!apis.every((a) => isRecord(a) && typeof a["api"] === "string" && Array.isArray(a["toolErrors"])) || !issues.every(isIssue)) return undefined;

@@ -33,6 +33,39 @@ shop: 11 operations, 13,900 characters
 
 This is the length of `{"name", "description", "inputSchema"}` for each operation, as JSON without spaces. The parameters are fields of the input, and the request body is the field `body`. A shared schema is counted once in each tool that uses it. Answers, examples, cookies and `readOnly` fields aren't counted. What makes your tools can do some of this differently, so compare versions of an API rather than trust the exact number. How many tokens it is depends on the model.
 
+### A limit for CI
+
+With a limit, a pull request that makes the API much larger fails, with exit code 1 and the largest operations in the output:
+
+```bash
+npx apiward tools --max-characters 40000
+```
+
+Or give each API its own, and run `npx apiward tools`:
+
+```yaml
+# .apiward.yaml
+apis:
+  shop: { entry: openapi.yaml, tools: { maxCharacters: 40000 } }
+```
+
+`--max-characters` counts instead of those. An API that is too large to measure is over any limit. GraphQL isn't measured, so a limit does nothing there.
+
+To see which operations grew, keep an earlier result and compare:
+
+```bash
+npx apiward tools --format json --output before.json
+npx apiward tools --compare before.json
+```
+
+```text
+shop: 11 → 12 operations, 13,900 → 15,250 characters (+10%)
+  +910            new  POST /orders/{id}/refunds  createRefund
+  +440  2,770 → 3,210  POST /orders  createOrder
+```
+
+Without a limit, the exit code is 0 for any change. `--format json` has the same as `compared`. Operations are compared by method and path, so one with another path is gone and new.
+
 `apiward diff` shows how the size changed, next to the [changed descriptions](breaking-changes.md#changed-descriptions). GraphQL schemas aren't measured.
 
 To give an agent Apiward's own checks as tools, see [AI agents](mcp.md).

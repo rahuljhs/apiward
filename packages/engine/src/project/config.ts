@@ -57,6 +57,8 @@ export interface ApiConfig {
   readonly gate?: Gate;
   /** The rule set that is used instead of the project's rules. */
   readonly ruleset?: string;
+  /** The largest size for `apiward tools`. */
+  readonly maxToolCharacters?: number;
   readonly generated: boolean;
 }
 
@@ -157,6 +159,7 @@ export function loadConfig(text: string, uri: string, options: { readonly settin
       ...(a.rules !== undefined ? { rules: a.rules } : {}),
       ...(a.gate !== undefined ? { gate: gateFrom(a.gate) } : {}),
       ...(a.ruleset !== undefined ? { ruleset: a.ruleset } : {}),
+      ...(a.tools?.maxCharacters !== undefined ? { maxToolCharacters: a.tools.maxCharacters } : {}),
       generated: a.generated ?? false,
     });
   }
@@ -261,6 +264,7 @@ interface RawApi {
   rules?: Record<string, unknown>;
   gate?: RawGate;
   ruleset?: string;
+  tools?: { maxCharacters?: number };
   generated?: boolean;
 }
 

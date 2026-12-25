@@ -96,6 +96,8 @@ Options for tools:
   --api <id>                   Only this API from .apiward.yaml (repeatable)
   --format <text|json>         Output format (default: text)
   --output <file>              Write the result to a file instead of stdout
+  --max-characters <number>    Exit code 1 if an API is larger (default: tools.maxCharacters of the API, if set)
+  --compare <file>             Show which operations changed since an earlier "tools --format json"
   --all                        List every operation (normally the 10 largest)
 
 Options for upgrade:
@@ -170,6 +172,7 @@ async function main(argv: string[]): Promise<number> {
         namespace: { type: "string" },
         base: { type: "string" },
         compare: { type: "string" },
+        "max-characters": { type: "string" },
         to: { type: "string" },
         port: { type: "string" },
         host: { type: "string" },
@@ -269,6 +272,7 @@ interface CheckFlags {
   namespace?: string;
   base?: string;
   compare?: string;
+  "max-characters"?: string;
   to?: string;
   port?: string;
   host?: string;
@@ -302,7 +306,7 @@ async function loadProject(opts: CheckFlags): Promise<ProjectConfig | undefined>
   return path === undefined ? undefined : readConfig(path);
 }
 
-const numbers = (opts: CheckFlags) => (name: "port" | "timeout" | "max-body" | "workers" | "seed" | "invalid-status" | "keep", fallback: number, min: number, max: number) => {
+const numbers = (opts: CheckFlags) => (name: "port" | "timeout" | "max-body" | "workers" | "seed" | "invalid-status" | "keep" | "max-characters", fallback: number, min: number, max: number) => {
   const value = opts[name] === undefined ? fallback : Number(opts[name]);
   if (!Number.isInteger(value) || value < min || value > max) throw new UsageError(`--${name} must be a whole number from ${min} to ${max}`);
   return value;
@@ -573,13 +577,16 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   return failed || strict ? 3 : gatedExitCode(result, config);
 }
 
+async function readEarlier(file: string, command: "check" | "tools"): Promise<Uint8Array> {
+  return readFile(resolve(process.cwd(), file)).catch(() => {
+    throw new UsageError(`${file} can't be read; write it with "apiward ${command} --format json --output ${file}" first`);
+  });
+}
+
 async function readReport(file: string, opts: CheckFlags, format: string): Promise<EarlierReport> {
   if (opts.fix || opts.watch) throw new UsageError("--compare only shows what changed; it can't be combined with --fix or --watch");
   if (format !== "text" && format !== "json") throw new UsageError(`--compare has no ${format} format; use text or json`);
-  const bytes = await readFile(resolve(process.cwd(), file)).catch(() => {
-    throw new UsageError(`${file} can't be read; write it with "apiward check --format json --output ${file}" first`);
-  });
-  const report = parseReport(bytes);
+  const report = parseReport(await readEarlier(file, "check"));
   if (report === undefined) throw new UsageError(`${file} isn't a report of "apiward check --format json"`);
   return report;
 }
@@ -710,7 +717,8 @@ async function runTools(files: string[], opts: CheckFlags): Promise<number> {
   if (!["text", "json"].includes(format)) throw new UsageError(`unknown format for tools: ${format}`);
   if (files.length > 0 && opts.api !== undefined) throw new UsageError("--api selects APIs from .apiward.yaml; don't combine it with file arguments");
   const cwd = process.cwd();
-  let apis: Pick<ApiSpec, "id" | "entry" | "format">[];
+  const max = opts["max-characters"] === undefined ? undefined : numbers(opts)("max-characters", 0, 1, Number.MAX_SAFE_INTEGER);
+  let apis: (Pick<ApiSpec, "id" | "entry" | "format"> & { readonly maxToolCharacters?: number })[];
   if (files.length > 0) apis = files.map((f) => ({ id: displayPath(pathToFileURL(resolve(cwd, f)).href, cwd), entry: pathToFileURL(resolve(cwd, f)).href }));
   else {
     const config = await loadProject(opts);
@@ -719,12 +727,16 @@ async function runTools(files: string[], opts: CheckFlags): Promise<number> {
     if (unknown !== undefined) throw new UsageError(`no API "${unknown}" in ${displayPath(config.uri, cwd)}`);
     apis = config.apis.filter((a) => opts.api === undefined || opts.api.includes(a.id));
   }
-  const { measureTools, toolsReport } = await import("./tools.ts");
-  const sizes = await measureTools(apis, packs, host);
+  const { measureTools, parseSizes, toolsReport, withEarlier, withLimit } = await import("./tools.ts");
+  // Before the rest, as --output can name the same file
+  const earlier = opts.compare === undefined ? undefined : parseSizes(await readEarlier(opts.compare, "tools"));
+  if (opts.compare !== undefined && earlier === undefined) throw new UsageError(`${opts.compare} isn't a result of "apiward tools --format json"`);
+  const limits = new Map(apis.map((a) => [a.id, max ?? a.maxToolCharacters]));
+  const sizes = (await measureTools(apis, packs, host)).map((s) => withLimit(earlier === undefined ? s : withEarlier(s, earlier.get(s.api)), limits.get(s.api)));
   const out = format === "json" ? `${JSON.stringify({ version: 1, apis: sizes }, null, 2)}\n` : toolsReport(sizes, opts.all === true);
   if (opts.output !== undefined) await writeFile(resolve(cwd, opts.output), out);
   else process.stdout.write(out);
-  return sizes.some((s) => s.failed) ? 3 : 0;
+  return sizes.some((s) => s.failed) ? 3 : sizes.some((s) => s.overLimit) ? 1 : 0;
 }
 
 /** Write APIs in a later version of OpenAPI. */
