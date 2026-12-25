@@ -22,8 +22,12 @@ const MOST_NATIVE = 1_000_000;
 /** For each character, if there are few ways through a text: it can be long. */
 const NATIVE_EACH = 16;
 const MOST_NESTED = 100;
-/** Repeats such as `{1,2048}` are written out. */
-const MOST_CODES = 20_000;
+/** Repeats such as `{1,2048}` are written out for texts that are longer. */
+const MOST_CODES = 50_000;
+/** So many alternatives that are one character are put into one. */
+const MOST_JOINED = 1000;
+/** A larger one is written again for each text, as many of them would fill the memory. */
+const KEPT_CODES = 1000;
 const KEPT_PATTERNS = 1000;
 const KEPT_CHARACTERS = 5000;
 
@@ -40,10 +44,12 @@ const patterns = new Map<string, Pattern>();
 
 /** One character, a class or an escape. The engine of JavaScript says what it is, so that it means the same. */
 class Atom {
+  readonly source: string;
   private readonly one: RegExp;
   private readonly known = new Map<string, boolean>();
 
   constructor(source: string, unicode: boolean) {
+    this.source = source;
     this.one = new RegExp(`^(?:${source})$`, unicode ? "u" : "");
   }
 
@@ -62,8 +68,8 @@ export class Pattern {
   private readonly tree: Part | undefined;
   private readonly unicode: boolean;
   private readonly anchored: boolean;
-  /** `null` if it has something unknown, or is too large. */
-  private program: Program | null | undefined;
+  /** The last one, for texts that are shorter than `longer`. */
+  private kept: { readonly longer: number; readonly program: Program } | undefined;
 
   constructor(source: string, unicode: boolean) {
     this.unicode = unicode;
@@ -73,7 +79,7 @@ export class Pattern {
 
   test(native: RegExp, text: string, effort: Effort): boolean | undefined {
     const length = text.length + 1;
-    const steps = this.tree === undefined ? Infinity : waysOf(this.tree, length) * Math.min(length, sizeOf(this.tree)) * (this.anchored ? 1 : length);
+    const steps = this.tree === undefined ? Infinity : waysOf(this.tree, length) * Math.max(1, Math.min(length, sizeOf(this.tree))) * (this.anchored ? 1 : length);
     if (steps <= Math.max(MOST_NATIVE, NATIVE_EACH * length)) {
       effort.spend(1 + Math.max(steps, length) / 32);
       return effort.out ? undefined : native.test(text);
@@ -83,11 +89,19 @@ export class Pattern {
 
   /** All ways at the same time. */
   follow(text: string, effort: Effort): boolean | undefined {
-    if (this.program === undefined) this.program = this.tree === undefined ? null : programOf(this.tree, this.anchored);
-    if (this.program === null) return undefined;
-    effort.spend(this.program.codes.length + text.length / 32);
+    if (this.tree === undefined) return undefined;
+    // A few sizes are enough
+    const longer = 2 ** Math.ceil(Math.log2(text.length + 16));
+    let program = this.kept?.longer === longer ? this.kept.program : null;
+    if (program === null) {
+      program = programOf(this.tree, this.anchored, longer, this.unicode);
+      effort.spend(program?.codes.length ?? MOST_CODES);
+      if (program === null) return undefined;
+      if (program.codes.length <= KEPT_CODES) this.kept = { longer, program };
+    }
+    effort.spend(program.codes.length + text.length / 32);
     if (effort.out) return undefined;
-    const found = new Search(this.unicode ? [...text] : text.split(""), effort).from(this.program, 0);
+    const found = new Search(this.unicode ? [...text] : text.split(""), effort).from(program, 0);
     return effort.out ? undefined : found;
   }
 }
@@ -121,7 +135,7 @@ function sizeOf(part: Part): number {
     case "list":
       return part.parts.reduce((n, p) => n + sizeOf(p), 0);
     case "any":
-      return Math.max(...part.of.map(sizeOf));
+      return part.of.reduce((n, p) => Math.max(n, sizeOf(p)), 0);
     case "repeat":
       return sizeOf(part.part) * Math.max(1, part.min);
     case "look":
@@ -154,6 +168,7 @@ function parse(source: string, unicode: boolean): Part | undefined {
 class Parser {
   private at = 0;
   private depth = 0;
+  private readonly atoms = new Map<string, Atom>();
   private readonly source: string;
   private readonly unicode: boolean;
 
@@ -236,7 +251,9 @@ class Parser {
   }
 
   private atom(source: string): Part {
-    return { kind: "atom", atom: new Atom(source, this.unicode) };
+    let atom = this.atoms.get(source);
+    if (atom === undefined) this.atoms.set(source, (atom = new Atom(source, this.unicode)));
+    return { kind: "atom", atom };
   }
 
   private repeated(part: Part): Part {
@@ -263,16 +280,22 @@ interface Program {
   readonly anchored: boolean;
 }
 
-function programOf(tree: Part, anchored: boolean): Program | null {
+function programOf(tree: Part, anchored: boolean, longer: number, unicode: boolean): Program | null {
   try {
-    return write(tree, anchored, { left: MOST_CODES });
+    return write(tree, anchored, { left: MOST_CODES, longer, unicode });
   } catch (err) {
     if (err instanceof Unknown) return null;
     throw err;
   }
 }
 
-function write(tree: Part, anchored: boolean, room: { left: number }): Program {
+/** The only character of a part. */
+function single(part: Part): Atom | undefined {
+  while (part.kind === "list" && part.parts.length === 1) part = part.parts[0] as Part;
+  return part.kind === "atom" ? part.atom : undefined;
+}
+
+function write(tree: Part, anchored: boolean, room: { left: number; readonly longer: number; readonly unicode: boolean }): Program {
   const codes: Code[] = [];
   const add = <T extends Code>(code: T): T => {
     if (--room.left < 0) throw new Unknown();
@@ -294,6 +317,11 @@ function write(tree: Part, anchored: boolean, room: { left: number }): Program {
         part.parts.forEach(put);
         return;
       case "any": {
+        const atoms = part.of.length <= MOST_JOINED ? part.of.map(single) : [];
+        if (atoms.length > 0 && atoms.every((a) => a !== undefined)) {
+          add({ kind: "atom", atom: new Atom(atoms.map((a) => a.source).join("|"), room.unicode) });
+          return;
+        }
         const start = add({ kind: "go", to: [] as number[] });
         const ends = part.of.map((p) => {
           start.to.push(codes.length);
@@ -304,11 +332,14 @@ function write(tree: Part, anchored: boolean, room: { left: number }): Program {
         return;
       }
       case "repeat": {
-        for (let i = 0; i < part.min; i++) {
+        // The text has no room for more of them, unless they are empty, and then it doesn't matter how many there are
+        const min = Math.min(part.min, room.longer);
+        const max = part.max >= room.longer ? Infinity : part.max;
+        for (let i = 0; i < min; i++) {
           add({ kind: "go", to: [codes.length + 1] }); // so that repeating nothing comes to an end too
           put(part.part);
         }
-        if (part.max === Infinity) {
+        if (max === Infinity) {
           const from = codes.length;
           const start = add({ kind: "go", to: [from + 1] });
           put(part.part);
@@ -317,7 +348,7 @@ function write(tree: Part, anchored: boolean, room: { left: number }): Program {
           return;
         }
         const starts: { readonly to: number[] }[] = [];
-        for (let i = part.min; i < part.max; i++) {
+        for (let i = min; i < max; i++) {
           starts.push(add({ kind: "go", to: [codes.length + 1] }));
           put(part.part);
         }

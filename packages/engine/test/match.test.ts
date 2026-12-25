@@ -69,6 +69,18 @@ describe("patterns, followed in all ways at the same time", () => {
     for (const [pattern, text, is] of [["[^a]$", "😀", true], ["^.$", "😀", true], ["^.{2}$", "😀", false], ["^\\ud83d\\ude00$", "😀", true], ["^\\u{1f600}+$", "😀😀", true]] as const) assert.equal(follow(pattern, text), is, pattern);
   });
 
+  it("know large repeats, for short and long texts", () => {
+    const wide = "^(\\w|-){1,4096}$";
+    const a = (n: number) => "a-".repeat(n / 2);
+    for (const [text, is] of [["", false], [`${a(24)}!`, false], [a(24), true], [a(4094), true], [a(4096), true], [a(4098), false], [a(10_000), false]] as const) assert.equal(follow(wide, text), is, String(text.length));
+    for (const n of [15, 16, 17, 31, 32, 33, 40]) {
+      const text = "ab".repeat(n);
+      // Known, as JavaScript would try 2^33 ways
+      assert.equal(follow("^(ab?b?){20,33}$", text), n >= 20 && n <= 33, String(n));
+      for (const pattern of ["^(?:(a|b)(a|b)){16}$", "^(?:a|b){32,64}$", "^(?:(?:ab)?){40}$", "^(?:(?:ab|)){17,}$"]) assert.equal(follow(pattern, text), compile(pattern).test(text), `${pattern} on ${n}`);
+    }
+  });
+
   it("take no time for what takes JavaScript hours", () => {
     const a = (n: number) => "a".repeat(n);
     const try1 = (pattern: string, text: string) => {
@@ -89,10 +101,11 @@ describe("patterns, followed in all ways at the same time", () => {
       [`^${"a*".repeat(9)}$`, `${a(3000)}!`],
       ["a+$", `${a(100_000)}!`],
       ["^((((a{100}){100}){100}){100})$", a(100)],
+      [`${"(?:|)".repeat(40)}(?!)`, "a"],
     ] as const) assert.equal(try1(pattern, text), false, pattern);
     assert.equal(try1("^[A-Za-z0-9+/]*={0,2}$", a(10_000_000)), true, "a long text isn't a hard one");
     // Too large to write out, references, and too deep: only short texts can be tried
-    for (const pattern of ["^(a{1,1000}){1,1000}$", `${a(50_000)}b`, "^(a+)+\\1$", `${"(".repeat(1000)}a${")".repeat(1000)}`]) assert.equal(try1(pattern, `${a(100_000)}!`), undefined, pattern.slice(0, 50));
+    for (const pattern of ["^(ab?){60000}$", `^(?:${"a|".repeat(300_000)}a)*$`, `${a(50_000)}b`, "^(a+)+\\1$", `${"(".repeat(1000)}a${")".repeat(1000)}`]) assert.equal(try1(pattern, `${a(100_000)}!`), undefined, pattern.slice(0, 50));
     assert.equal(try1("(?=(?=(?=a*b)a*b)a*b)", a(20_000)), undefined);
     assert.deepEqual([try1("^(['\"]).*\\1$", "'a'"), try1("^(['\"]).*\\1$", "'a\"")], [true, false]);
   });
@@ -110,6 +123,8 @@ describe("schemas with slow patterns", () => {
     const text = `${"a".repeat(60)}!`;
     assert.deepEqual(validate({ pattern: slow, maxLength: 3 }, text), ["must be at most 3 characters long (got 61)", note]);
     assert.deepEqual(validate({ not: { pattern: slow } }, text), [note]);
+    for (const anyOf of [[{ pattern: slow }, { type: "string" }], [{ type: "string" }, { pattern: slow }]]) assert.deepEqual(validate({ anyOf }, text), [], "right in any case");
+    assert.deepEqual(validate({ anyOf: [{ pattern: slow, maxLength: 1 }, { type: "integer" }] }, text), ["must be at most 1 characters long (got 61)", note], "wrong in any case");
     assert.deepEqual(validate({ patternProperties: { [slow]: { type: "string" } }, additionalProperties: false }, { [text]: 1 }), [note]);
   });
 });

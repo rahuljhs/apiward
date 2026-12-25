@@ -325,7 +325,7 @@ export function compileSchema(schema: unknown, options: CompileOptions): Compile
       const st = compiler.state(errs, opts);
       root(instance, st, null);
       const out = dedupe(errs);
-      const { slow } = st.guesses;
+      const slow = st.guesses.count > 0 ? st.guesses.slow : undefined; // it can be right or wrong whatever that pattern says
       if (st.effort.out || slow !== undefined) out.push({ instancePointer: [], schemaPointer: "#", keyword: "", message: `can't be checked completely, because the ${slow === undefined || st.effort.out ? "schema takes too many steps" : `pattern ${show(slow)} takes too long`}`, instance, unchecked: true });
       return out;
     },
