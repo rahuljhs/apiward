@@ -517,6 +517,12 @@ const pageSaysMore = rule(
 /** How the answer looks, and not what is in it. */
 const LOOKS = new Set(["sort", "order", "dir", "direction", "sortdirection", "sortorder", "orderby", "sortby", "ordering", "field", "fields", "fieldmask", "select", "format", "view", "locale", "lang", "language", "timezone", "tz", "pretty", "prettyprint", "alt", "callback", "version", "apiversion", "key", "apikey", "accesstoken", "before", "last", "total"]);
 
+/** Such as `include_total` or `with_counts`, but not `within` or `show_id`. */
+function saysWhatToShow(name: string): boolean {
+  const all = words(name);
+  return /^(?:includes?|with|expand|embed|show)$/.test(all[0] ?? "") && !(all.length > 1 && /^ids?$/.test(all.at(-1) ?? ""));
+}
+
 const listCanBeNarrowed = rule(
   "list-can-be-narrowed",
   "design",
@@ -531,7 +537,7 @@ const listCanBeNarrowed = rule(
       const name = simple(nameOf(p));
       const schema = api.family === "2.0" ? p : child(p, "schema");
       if (schema !== undefined && isDate(schema) !== false) return true;
-      return !(isPosition(p) || LIMITS.has(name) || LOOKS.has(name) || /^(?:include|with|expand|embed|show)/.test(name));
+      return !(isPosition(p) || LIMITS.has(name) || LOOKS.has(name) || saysWhatToShow(nameOf(p)));
     });
     // In OpenAPI 3.2, one parameter can be the whole query
     const find = parameterFinder(api, (p) => /^query(?:string)?$/.test(text(get(p, "in")) ?? ""));
@@ -820,10 +826,10 @@ const moneyIsExact = rule(
 const MEASURES = new Set(["duration", "timeout", "ttl", "interval", "weight", "distance", "volume"]);
 /** Those of an image or a screen are in pixels. Next to `weight` or `depth` they are those of a parcel. */
 const SIZES = new Set(["width", "height"]);
-const UNIT = /\b(?:(?:milli|micro|nano)?seconds?|(?:milli|micro|nano)s|m?secs?|ms|ns|µs|us|minutes?|mins|hours?|hrs?|days?|weeks?|months?|years?|(?:kilo|milli)?gram(?:me)?s?|[km]g|kgs|lbs?|pounds?|oz|ounces?|tons?|tonnes?|(?:kilo|centi|milli)?met(?:er|re)s?|[kcm]m|miles?|ft|feet|foot|inch(?:es)?|yards?|(?:milli)?lit(?:er|re)s?|ml|gallons?|cubic|pixels?|px|percent(?:age)?|decibels?|db|ticks?|frames?|blocks?|shares?|units?|uom)\b|%|\b(?:in|unit:?) [smhgl]\b|\([smhgl]\)/i;
+const UNIT = /\b(?:(?:milli|micro|nano)?seconds?|(?:milli|micro|nano)s|m?secs?|ms|ns|minutes?|mins|hours?|hrs?|days?|weeks?|months?|years?|(?:kilo|milli)?gram(?:me)?s?|[km]g|kgs|lbs?|pounds?|oz|ounces?|tons?|tonnes?|(?:kilo|centi|milli)?met(?:er|re)s?|[kcm]m|miles?|ft|feet|foot|inch(?:es)?|yards?|(?:milli)?lit(?:er|re)s?|ml|gallons?|cubic|pixels?|px|percent(?:age)?|decibels?|db|ticks?|frames?|blocks?|shares?|units?|uom)\b|%|(?<![a-z])[µμ]s\b|\b(?:in|unit:?) (?:[smhgl]|us|min)\b|\((?:[smhgl]|us|min)\)|\d ?(?:[mnuµμ]?s|secs?|min|[mhdgl]|[km]g|lbs?|oz|[kcm]m|ml)\b/i;
 /** These can also be a factor, or say how alike two things are. That has no unit. */
 const FACTORS = new Set(["weight", "volume", "distance"]);
-const FACTOR = /\b(?:relative|similar(?:ity)?|threshold|factor|ratio|multiplier|multiplied|proportion(?:al)?|probability|importance|scor(?:e|es|ing)|rank(?:s|ed|ing)?|priority|weighted|weighting|(?:from|between) 0(?:\.0)? (?:to|and|through)|[01](?:\.0)? ?(?:-|–|to) ?1(?:\.0|00)?)\b/i;
+const FACTOR = /\b(?:relative|similar(?:ity)?|threshold|factor|ratio|multiplier|multiplied|proportion(?:al)?|probability|importance|scor(?:e|es|ing)|rank(?:s|ed|ing)?|priority|weighted|weighting|[01](?:\.0)? ?(?:-|–|to|and|through) ?1(?:\.0|00)?)\b(?!\.?\d)/i;
 
 const quantityHasUnit = rule(
   "quantity-has-unit",
@@ -833,7 +839,8 @@ const quantityHasUnit = rule(
   "Name the unit in the description, such as \"In seconds\". In a new API, put it in the name too: `timeout_ms`.",
   (api) => {
     const lastOf = (name: string) => words(name).at(-1) ?? "";
-    const isUnit = (name: string) => words(name).some((w) => /^(?:units?|uom)$/.test(w));
+    // Not `unit_price`, `units_sold` or `business_unit`
+    const isUnit = (name: string) => /(?:^|(?<!business|organi[sz]ation|organi[sz]ational|org) )(?:units?|uom|unit of measure(?:ment)?)$/.test(words(name).join(" "));
     const isNumeric = asker(api, ({ node }) => {
       const type = get(node, "type");
       return (isArray(type) ? type.items : [type]).some((t) => /^(?:number|integer)$/.test((t && text(t)) ?? ""));

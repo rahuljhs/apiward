@@ -432,8 +432,11 @@ describe("agents/quantity-has-unit", () => {
   });
   it("finds the unit in the name, the description, or next to it", async () => {
     assert.deepEqual(await inAnswer({ timeout_ms: integer, durationSeconds: integer, weightKg: number, weight_in_grams: number }), []);
-    for (const description of ["In seconds", "How long it took (ms)", "Kilometres from here", "Weight in lbs.", "In g", "Days until it ends"]) assert.deepEqual(await inAnswer({ distance: { ...number, description } }), [], description);
+    for (const description of ["In seconds", "How long it took (ms)", "Kilometres from here", "Weight in lbs.", "In g", "Days until it ends", "Timeout in µs", "Duration (us)", "Defaults to 500ms", "Default is 30s", "Duration in min"]) assert.deepEqual(await inAnswer({ distance: { ...number, description } }), [], description);
     assert.deepEqual(await inAnswer({ weight: number, weight_unit: { type: "string" } }), []);
+    for (const description of ["Shipping weight for US orders", "Contact us to raise this", "Weight of the parcel, from 0 to 5000", "From 0 to 1000"]) assert.deepEqual(await inAnswer({ weight: { ...number, description } }), ["weight"], description);
+    for (const other of ["unit_price", "units_sold", "businessUnit", "organizational_unit"]) assert.deepEqual(await inAnswer({ weight: number, [other]: {} }), ["weight"], other);
+    for (const unit of ["weightUnit", "uom", "unit_of_measure", "units"]) assert.deepEqual(await inAnswer({ weight: number, [unit]: {} }), [], unit);
     assert.deepEqual(await inAnswer({ unit: { type: "string" }, parcel: props({ weight: number }) }), []);
     assert.deepEqual(await inAnswer({ timeout: { type: "integer", oneOf: [{ title: "ONE_MINUTE", const: 60 }] } }), []);
     assert.deepEqual(await inQuery({ name: "distance", in: "query", schema: number }, { name: "unit", in: "query", schema: { type: "string" } }), []);
@@ -460,7 +463,7 @@ describe("agents/list-can-be-narrowed", () => {
     for (const names of [["cursor"], ["page", "per_page", "sort", "order"], ["offset", "limit", "fields", "expand[]", "include_total"]]) assert.deepEqual(await narrowed(api(...names)), ["This list has pages, and no parameter to find something in it"], names.join());
   });
   it("counts any other query parameter, and a date", async () => {
-    for (const p of ["status", "q", "from", "created[gte]", { name: "before", in: "query", schema: { type: "string", format: "date-time" } }]) assert.deepEqual(await narrowed(api("cursor", p)), [], JSON.stringify(p));
+    for (const p of ["status", "q", "from", "within", "show_id", "created[gte]", { name: "before", in: "query", schema: { type: "string", format: "date-time" } }]) assert.deepEqual(await narrowed(api("cursor", p)), [], JSON.stringify(p));
     assert.equal((await narrowed(api("cursor", { name: "X-Status", in: "header", schema: {} }))).length, 1);
   });
   it("says nothing without pages, or when a parameter can't be read", async () => {
