@@ -1,5 +1,5 @@
 /** `apiward:agents`: rules for APIs whose operations become the tools of AI agents. */
-import { get, isArray, isObject, isString, type Category, type Node, type Rule, type RuleContext, type SeveritySetting } from "@apiward/engine";
+import { FACTOR, FACTORS, get, isArray, isCurrencyName, isMoneyName, isObject, isString, isUnitName, LIMITS, MEASURES, namesCurrency, namesUnit, saysCurrency, saysNotMoney, saysUnit, SIZES, words, type Category, type Node, type Rule, type RuleContext, type SeveritySetting } from "@apiward/engine";
 import { child, entries, follow, text, type Place } from "./kong/api.ts";
 import { operationsOf, type Family } from "./types.ts";
 
@@ -395,7 +395,6 @@ function fixed(node: Node): readonly Node[] {
 
 /** Names of the property with the list, in an answer that has more than the list. */
 const LISTS = new Set(["data", "items", "results", "values", "records", "entries", "list", "content", "elements", "rows", "hits", "matches"]);
-const LIMITS = new Set(["limit", "pagelimit", "pagesize", "perpage", "maxresults", "maxitems", "maxresultcount", "size", "count", "top", "first", "take", "resultsperpage", "itemsperpage", "maxpagesize"]);
 
 /** Schemas that are a list, or can be one. */
 function listAsker(api: Api): (p: Place) => Answer {
@@ -678,38 +677,7 @@ const argumentHasSimpleName = rule(
   },
 );
 
-/** Words of a name: "unitPrice" and "unit_price" are "unit" and "price". */
-const words = (name: string) => name.slice(0, 200).replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z\d]+/).filter((w) => w !== "");
-const MONEY = new Set(["amount", "price", "cost", "fee", "balance", "subtotal"]);
-/** What can follow, as in `unitPriceNet` and `amountDue`. */
-const AFTER_MONEY = new Set(["net", "gross", "due", "paid", "min", "max", "before", "after", "total"]);
-const CURRENCY = /currenc|\b(?:cents?|pence|penn(?:y|ies)|dollars?|euros?|pounds?|francs?|pesos?|yen|yuan|renminbi|rupees?|rupiah|reais|rand|lira|krone[rn]?|kron(?:a|or)|zloty|dirhams?|riyals?|shekels?|baht|ringgit|bitcoins?|satoshis?|iso[ -]?4217|(?:minor|smallest|subunit)s? (?:currency )?units?|usd|eur|gbp|jpy|cny|inr|chf|cad|aud|brl|mxn|sek|nok|dkk|pln|btc|eth)\b|[$€£¥₹₩₽₺₪฿₫₱]/i;
-/** ISO 4217, in upper case as some of them are words. */
-const CODES_4217 = new RegExp(`\\b(?:${"AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG".replaceAll(" ", "|")})\\b`);
-/** Points of a loyalty card have a balance too, and a fee can be a part of an amount. */
-const OTHER_UNIT = new Set(["point", "points", "miles", "stars", "percent", "percentage"]);
-/** What the value itself is, and not only "including 19% VAT". */
-const SAYS_OTHER_UNIT = /\b(?:in|as an?|number of|amount of) (?:loyalty |reward |bonus |basis )?(?:points|miles|stars|percent(?:age)?|bytes)\b|^\W*(?:the |an? )?(?:(?:loyalty|reward|bonus|basis) points|percentage)\b/i;
-
-/** "space_amount" is in bytes, and "days_since_low_balance" in days. */
-const NAMES_OTHER = new Set(["space", "storage", "bytes", "keep", "count", "number", "quantity", "token", "tokens", "days", "hours", "minutes", "seconds"]);
-
-/** "The ID of the price object", or "Only those with this price ID" */
-const SAYS_ID = /^\W*(?:the |an? |its )?(?:unique )?(?:ids?|identifiers?|uuid)\b|\b(?:ids?|identifiers?) (?:of|for) (?:the|an?|this|its)\b|\b(?:price|cost|fee|balance|amount)(?: object)?(?:'s)? (?:ids?|identifiers?)\b/i;
-
-function isMoneyName(name: string): boolean {
-  const all = words(name);
-  for (let i = all.lastIndexOf("total"); i > 0 && all[i - 1] === "sub"; i = -1) all.splice(i - 1, 2, "subtotal");
-  while (all.length > 1 && AFTER_MONEY.has(all.at(-1) ?? "")) all.pop();
-  const last = all.at(-1) ?? "";
-  // A `storage_cost` is money, whatever is stored
-  return MONEY.has(last) && !all.some((w) => OTHER_UNIT.has(w) || ((last === "amount" || last === "balance") && NAMES_OTHER.has(w)));
-}
-
 const descriptionOf = (node: Node) => (text(get(node, "description")) ?? "").slice(0, 2000);
-const saysNotMoney = (description: string) => SAYS_OTHER_UNIT.test(description) || SAYS_ID.test(description);
-const saysCurrency = (description: string) => CURRENCY.test(description) || CODES_4217.test(description);
-
 /** Something says that a text named `price` is an amount: it is often the ID of a price, and then nothing else is said about it. */
 function saysAmount(node: Node): boolean {
   const examples = get(node, "examples"); // those of a parameter have names
@@ -825,18 +793,17 @@ const moneyHasCurrency = rule(
   (api) => {
     const says = asker(api, ({ node }) => saysCurrency(descriptionOf(node)));
     const isMoney = moneyAsker(api);
-    const isCurrency = (name: string) => simple(name).includes("currency");
     const isNew = unseen();
     const tell = (p: Place, name: string) => {
-      if (!CURRENCY.test(words(name).join(" ")) && isNew(p)) report(api, p, `Nothing says which currency "${name}" is in`);
+      if (!namesCurrency(name) && isNew(p)) report(api, p, `Nothing says which currency "${name}" is in`);
     };
     const look = (lists: Iterable<Schemas>) => {
-      for (const f of fieldsIn(api, lists, isCurrency)) if (!f.explained && isMoney(f.name, f) && says(f) === false) tell(f, f.name);
+      for (const f of fieldsIn(api, lists, isCurrencyName)) if (!f.explained && isMoney(f.name, f) && says(f) === false) tell(f, f.name);
     };
     look(bodies(api));
     // An agent that looks for orders above 50 dollars sends 50 or 5000, and a wrong guess only gives a wrong list
     const inside: Schemas[] = [];
-    for (const p of unexplainedParameters(api, /^query(?:string)?$/, isCurrency)) {
+    for (const p of unexplainedParameters(api, /^query(?:string)?$/, isCurrencyName)) {
       const description = descriptionOf(p.node);
       if (saysCurrency(description)) continue;
       const schemas = parameterSchemas(api, p);
@@ -864,18 +831,6 @@ const moneyIsExact = rule(
   },
 );
 
-/** What needs a unit. `quantity` mostly counts pieces, and `length`, `depth` and `temperature` mostly mean something else. */
-const MEASURES = new Set(["duration", "timeout", "ttl", "interval", "weight", "distance", "volume"]);
-/** Those of an image or a screen are in pixels. Next to `weight` or `depth` they are those of a parcel. */
-const SIZES = new Set(["width", "height"]);
-const UNIT = /\b(?:(?:milli|micro|nano)?seconds?|(?:milli|micro|nano)s|m?secs?|ms|ns|minutes?|mins|hours?|hrs?|days?|weeks?|months?|years?|(?:kilo|milli)?gram(?:me)?s?|[km]g|kgs|lbs?|pounds?|oz|ounces?|tons?|tonnes?|(?:kilo|centi|milli)?met(?:er|re)s?|[kcm]m|miles?|ft|feet|foot|inch(?:es)?|yards?|(?:milli)?lit(?:er|re)s?|ml|gallons?|cubic|pixels?|px|percent(?:age)?|decibels?|db|ticks?|frames?|blocks?|shares?|units?|uom)\b|%|(?<![a-z])[µμ]s\b|\b(?:in|unit:?) (?:[smhgl]|us|min)\b|\((?:[smhgl]|us|min)\)|\d ?(?:[mnuµμ]?s|secs?|min|[mhdgl]|[km]g|lbs?|oz|[kcm]m|ml)\b/i;
-/** Says what the value counts, as in "The number of billing cycles", and not "Time to wait before the number of retries is reset". */
-const COUNTS = /(?:^|[.;:(]|\b(?:in|as|is)\s)\s*(?:(?:the|total|max|min|maximum|minimum)\s+){0,3}(?:number of|count of|how many)\b/i;
-const saysUnit = (description: string) => UNIT.test(description) || COUNTS.test(description);
-/** These can also be a factor, or say how alike two things are. That has no unit. */
-const FACTORS = new Set(["weight", "volume", "distance"]);
-const FACTOR = /\b(?:relative|similar(?:ity)?|threshold|factor|ratio|multiplier|multiplied|proportion(?:al)?|probability|importance|scor(?:e|es|ing)|rank(?:s|ed|ing)?|priority|weighted|weighting|[01](?:\.0)? ?(?:-|–|to|and|through) ?1(?:\.0|00)?)\b(?!\.?\d)/i;
-
 const quantityHasUnit = rule(
   "quantity-has-unit",
   "design",
@@ -884,14 +839,12 @@ const quantityHasUnit = rule(
   "Name the unit in the description, such as \"In seconds\". In a new API, put it in the name too: `timeout_ms`.",
   (api) => {
     const lastOf = (name: string) => words(name).at(-1) ?? "";
-    // Not `unit_price`, `units_sold` or `business_unit`
-    const isUnit = (name: string) => /(?:^|(?<!business|organi[sz]ation|organi[sz]ational|org) )(?:units?|uom|unit of measure(?:ment)?)$/.test(words(name).join(" "));
     const isNumeric = asker(api, ({ node }) => {
       const type = get(node, "type");
       return (isArray(type) ? type.items : [type]).some((t) => /^(?:number|integer)$/.test((t && text(t)) ?? ""));
     });
     // Also titles, such as `ONE_MINUTE` for 60
-    const says = asker(api, ({ node }) => saysUnit(descriptionOf(node)) || UNIT.test(words(text(get(node, "title")) ?? "").join(" ")));
+    const says = asker(api, ({ node }) => saysUnit(descriptionOf(node)) || namesUnit(text(get(node, "title")) ?? ""));
     // `weight: { maximum: 1 }`, and the volume of a sound
     const isFactor = asker(api, ({ node }) => {
       const most = get(node, "maximum");
@@ -899,7 +852,7 @@ const quantityHasUnit = rule(
       return number <= 1 || number === 100 || FACTOR.test(descriptionOf(node));
     });
     const needs = (name: string, p: Place) => {
-      if (UNIT.test(words(name).join(" ")) || isNumeric(p) !== true || says(p) !== false) return false;
+      if (namesUnit(name) || isNumeric(p) !== true || says(p) !== false) return false;
       return !FACTORS.has(lastOf(name)) || isFactor(p) === false;
     };
     const isNew = unseen();
@@ -925,13 +878,13 @@ const quantityHasUnit = rule(
       return MEASURES.has(last) && !(last === "interval" && (beside()?.has("frequency") === true || beside()?.has("freq") === true));
     };
     const look = (lists: Iterable<Schemas>) => {
-      for (const f of fieldsIn(api, lists, isUnit)) {
+      for (const f of fieldsIn(api, lists, isUnitName)) {
         if (!f.explained && isMeasure(f) && needs(f.name, f)) tell(f, f.name);
       }
     };
     look(bodies(api));
     const inside: Schemas[] = [];
-    for (const p of unexplainedParameters(api, /^(?:query|querystring|header|path|formData)$/, isUnit)) {
+    for (const p of unexplainedParameters(api, /^(?:query|querystring|header|path|formData)$/, isUnitName)) {
       const description = descriptionOf(p.node);
       if (saysUnit(description)) continue;
       const schemas = parameterSchemas(api, p);
