@@ -324,6 +324,15 @@ describe("gate: the commands", () => {
     const off = folder(`${RULES.replace("acme/summary: { severity: warn", "acme/summary: { severity: off")}gate: { mandatory: [acme/summary] }\napis:\n  orders: { entry: openapi.yaml }\n`);
     writeFileSync(join(off, "openapi.yaml"), spec());
     assert.match(run(off, "check").err, /"acme\/summary" is turned off, so it can't be mandatory/);
+    // A wildcard leaves out what is off by default, but not what the project turned off
+    const agents = (rules: string, entry: string) => {
+      const at = folder(`extends: [apiward:agents]\n${rules}gate: { mandatory: ["${entry}"] }\napis:\n  orders: { entry: openapi.yaml }\n`);
+      writeFileSync(join(at, "openapi.yaml"), spec());
+      return run(at, "check").err;
+    };
+    assert.doesNotMatch(agents("", "agents/*"), /mandatory/);
+    assert.match(agents("", "agents/list-can-be-narrowed"), /"agents\/list-can-be-narrowed" is turned off/);
+    assert.match(agents("rules: { agents/list-has-limit: off }\n", "agents/*"), /"agents\/list-has-limit" is turned off/);
     const offHere = folder(`${RULES}gate: { mandatory: [acme/summary] }\napis:\n  orders: { entry: openapi.yaml, rules: { acme/summary: off } }\n`);
     writeFileSync(join(offHere, "openapi.yaml"), spec());
     assert.match(run(offHere, "check").err, /"acme\/summary" is turned off for orders/);

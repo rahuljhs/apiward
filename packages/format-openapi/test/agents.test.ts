@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { check, MemoryHost } from "@apiward/engine";
+import { check, MemoryHost, type SeveritySetting } from "@apiward/engine";
 import { openapiPack } from "../src/index.ts";
 
-async function found(rule: string, api: object, files: Record<string, object> = {}): Promise<string[]> {
+async function found(rule: string, api: object, files: Record<string, object> = {}, severity?: SeveritySetting): Promise<string[]> {
   const host = new MemoryHost(Object.fromEntries(Object.entries({ "a.json": { openapi: "3.1.0", info: { title: "A", version: "1" }, ...api }, ...files }).map(([k, v]) => [`mem:///${k}`, JSON.stringify(v)])));
-  const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], optional: ["agents"] });
+  const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], optional: ["agents"], ...(severity !== undefined ? { overrides: new Map([[`agents/${rule}`, severity]]) } : {}) });
   return issues.filter((i) => i.ruleId === `agents/${rule}`).map((i) => `${i.severity} ${i.location.pointer}: ${i.message}`);
 }
 const json = (schema: object, type = "application/json") => ({ content: { [type]: { schema } } });
@@ -365,6 +365,19 @@ describe("agents/money-has-currency and agents/money-is-exact", () => {
     const all = props({ space_amount: number, keepLastAmount: number, days_since_low_balance: number, pointsBalance: number, coffee: number, total: number, price: { type: "object" }, balance: { ...number, description: "Loyalty points" }, cost: { type: "string", enum: ["low", "high"] }, fee: { ...number, description: "The fee in percent" } });
     assert.deepEqual([await found(CURRENCY, api(all)), await found(EXACT, api(all))], [[], []]);
   });
+  it("looks inside query parameters that are lists or objects", async () => {
+    const get = (parameters: object[], shared: object[] = []) => ({ paths: { "/a": { parameters: shared, get: { parameters, responses: {} } } } });
+    const lines = { name: "lines", in: "query", schema: { type: "array", items: props({ unitAmount: { type: "integer" } }) } };
+    const refund = { name: "refund", in: "query", style: "deepObject", schema: props({ amount: { type: "integer" } }) };
+    const filter = { name: "filter", in: "query", content: { "application/json": { schema: props({ min: props({ price: number }) }) } } };
+    const minPrice = { name: "minPrice", in: "query", content: { "application/json": { schema: number } } };
+    const currency = { name: "currency", in: "query", schema: { type: "string" } };
+    assert.deepEqual((await names(CURRENCY, get([lines, refund, filter, minPrice]))).sort(), ["amount", "minPrice", "price", "unitAmount"]);
+    assert.deepEqual(await names(CURRENCY, get([], [lines])), ["unitAmount"]);
+    for (const a of [get([lines, refund, filter, currency]), get([lines], [currency]), get([currency], [lines]), get([{ ...lines, in: "header" }]), get([{ ...lines, description: "Amounts are in euro cents" }])]) assert.deepEqual(await names(CURRENCY, a), []);
+    assert.deepEqual(await names(CURRENCY, get([{ ...refund, schema: props({ amount: number, currency: {} }) }])), []);
+    assert.deepEqual(await names(EXACT, get([filter, minPrice])), [], "a filter isn't added up");
+  });
   it("takes a text named price for the ID of one, unless something says that it is an amount", async () => {
     const text = { type: "string" };
     for (const price of [text, { ...text, description: "The ID of the price object" }, { ...text, description: "Identifier of a price", example: "1" }, { ...text, format: "uuid" }, { ...text, example: "price_1Mo" }]) assert.deepEqual(await found(CURRENCY, api(props({ price, default_price: price }))), [], JSON.stringify(price));
@@ -403,5 +416,57 @@ describe("agents/money-has-currency and agents/money-is-exact", () => {
     assert.deepEqual(await found(CURRENCY, api(props({ currency: {}, item: ref }), more)), []);
     assert.deepEqual((await found(CURRENCY, api({ oneOf: [props({ currency: {}, item: ref }), props({ item: ref, other: ref })] }, more))).length, 1);
     assert.equal((await found(EXACT, api(props({ a: ref, b: ref }), more))).length, 1);
+  });
+});
+
+describe("agents/quantity-has-unit", () => {
+  const props = (properties: object) => ({ type: "object", properties });
+  const names = async (a: object) => (await found("quantity-has-unit", a)).map((m) => /"(.*?)"/.exec(m)?.[1]);
+  const inAnswer = (properties: object) => names({ paths: { "/a": { get: { responses: { 200: { description: "", ...json(props(properties)) } } } } } });
+  const inQuery = (...parameters: object[]) => names({ paths: { "/a": { get: { parameters, responses: {} } } } });
+  const [number, integer] = [{ type: "number" }, { type: "integer" }];
+
+  it("wants a unit for a number that measures something", async () => {
+    assert.deepEqual(await inAnswer({ duration: { ...number, description: "Time spent delivering." }, max_timeout: integer, cacheTtl: { type: ["integer", "null"] }, distance: { ...number, maximum: 5000 } }), ["duration", "max_timeout", "cacheTtl", "distance"]);
+    assert.deepEqual(await inQuery({ name: "timeout", in: "query", description: "Timeout for the operation", schema: integer }, { name: "X-Timeout", in: "header", schema: integer }, { name: "opts", in: "query", schema: props({ interval: integer }) }), ["timeout", "X-Timeout", "interval"]);
+  });
+  it("finds the unit in the name, the description, or next to it", async () => {
+    assert.deepEqual(await inAnswer({ timeout_ms: integer, durationSeconds: integer, weightKg: number, weight_in_grams: number }), []);
+    for (const description of ["In seconds", "How long it took (ms)", "Kilometres from here", "Weight in lbs.", "In g", "Days until it ends", "Timeout in µs", "Duration (us)", "Defaults to 500ms", "Default is 30s", "Duration in min"]) assert.deepEqual(await inAnswer({ distance: { ...number, description } }), [], description);
+    assert.deepEqual(await inAnswer({ weight: number, weight_unit: { type: "string" } }), []);
+    for (const description of ["Shipping weight for US orders", "Contact us to raise this", "Weight of the parcel, from 0 to 5000", "From 0 to 1000"]) assert.deepEqual(await inAnswer({ weight: { ...number, description } }), ["weight"], description);
+    for (const other of ["unit_price", "units_sold", "businessUnit", "organizational_unit"]) assert.deepEqual(await inAnswer({ weight: number, [other]: {} }), ["weight"], other);
+    for (const unit of ["weightUnit", "uom", "unit_of_measure", "units"]) assert.deepEqual(await inAnswer({ weight: number, [unit]: {} }), [], unit);
+    assert.deepEqual(await inAnswer({ unit: { type: "string" }, parcel: props({ weight: number }) }), []);
+    assert.deepEqual(await inAnswer({ timeout: { type: "integer", oneOf: [{ title: "ONE_MINUTE", const: 60 }] } }), []);
+    assert.deepEqual(await inQuery({ name: "distance", in: "query", schema: number }, { name: "unit", in: "query", schema: { type: "string" } }), []);
+    assert.deepEqual(await inQuery({ name: "timeout", in: "query", description: "In seconds", schema: integer }), []);
+  });
+  it("leaves out texts, factors and names that mostly count", async () => {
+    assert.deepEqual(await inAnswer({ duration: { type: "string", format: "duration" }, quantity: integer, length: integer, depth: integer, temperature: number }), []);
+    for (const more of [{ maximum: 1 }, { maximum: 100 }, { description: "Relative weight of this rule" }, { description: "In the range 1-100." }]) assert.deepEqual(await inAnswer({ weight: { ...number, ...more }, volume: { ...number, ...more } }), [], JSON.stringify(more));
+    assert.deepEqual(await inAnswer({ frequency: { type: "string" }, interval: integer }), []);
+  });
+  it("checks width and height only for what has a weight or a depth", async () => {
+    assert.deepEqual(await inAnswer({ width: integer, height: integer, screen_width: integer, color_depth: integer }), []);
+    assert.deepEqual(await inAnswer({ width: number, height: number, depth: number }), ["width", "height"]);
+    assert.deepEqual(await inAnswer({ box_width: number, box_weight: number }), ["box_width", "box_weight"]);
+  });
+});
+
+describe("agents/list-can-be-narrowed", () => {
+  const list = json({ type: "object", properties: { data: { type: "array", items: { type: "object" } } } });
+  const api = (...names: (string | object)[]) => ({ paths: { "/a": { get: { parameters: names.map((n) => (typeof n === "string" ? { name: n, in: "query", schema: { type: "string" } } : n)), responses: { 200: { description: "", ...list } } } } } });
+  const narrowed = async (a: object) => (await found("list-can-be-narrowed", a, {}, "info")).map((m) => m.replace(/^.*?: /, ""));
+  it("is off by default", async () => assert.deepEqual(await found("list-can-be-narrowed", api("cursor")), []));
+  it("reports a list with pages and nothing to find something in it", async () => {
+    for (const names of [["cursor"], ["page", "per_page", "sort", "order"], ["offset", "limit", "fields", "expand[]", "include_total"]]) assert.deepEqual(await narrowed(api(...names)), ["This list has pages, and no parameter to find something in it"], names.join());
+  });
+  it("counts any other query parameter, and a date", async () => {
+    for (const p of ["status", "q", "from", "within", "show_id", "created[gte]", { name: "before", in: "query", schema: { type: "string", format: "date-time" } }]) assert.deepEqual(await narrowed(api("cursor", p)), [], JSON.stringify(p));
+    assert.equal((await narrowed(api("cursor", { name: "X-Status", in: "header", schema: {} }))).length, 1);
+  });
+  it("says nothing without pages, or when a parameter can't be read", async () => {
+    assert.deepEqual([await narrowed(api("limit")), await narrowed(api("cursor", { $ref: "https://example.com/p.json" }))], [[], []]);
   });
 });

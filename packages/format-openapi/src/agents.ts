@@ -1,5 +1,5 @@
 /** `apiward:agents`: rules for APIs whose operations become the tools of AI agents. */
-import { get, isArray, isObject, isString, type Category, type Node, type Rule, type RuleContext, type Severity } from "@apiward/engine";
+import { get, isArray, isObject, isString, type Category, type Node, type Rule, type RuleContext, type SeveritySetting } from "@apiward/engine";
 import { child, entries, follow, text, type Place } from "./kong/api.ts";
 import { operationsOf, type Family } from "./types.ts";
 
@@ -25,7 +25,7 @@ interface Api {
 /** `undefined`: a part of it isn't known, such as a file that wasn't loaded. */
 type Answer = boolean | undefined;
 
-function rule(name: string, category: Category, severity: Severity, why: string, howToFix: string, run: (api: Api) => void): (family: Family) => Rule {
+function rule(name: string, category: Category, severity: SeveritySetting, why: string, howToFix: string, run: (api: Api) => void): (family: Family) => Rule {
   return (family) => ({
     meta: { id: `agents/${name}`, category, severity, formats: ["openapi"], why, howToFix, docs: `${DOCS}#agents${name}` },
     create: (ctx) => ({ visit: {}, end: () => run({ ctx, family, operations: operations(ctx, family) }) }),
@@ -471,6 +471,18 @@ function saysMoreBy(name: string, isHeader = false): boolean {
 /** What can have it, one level down. */
 const ABOUT_PAGE = new Set(["meta", "metadata", "responsemetadata", "pagination", "paging", "page", "pageinfo", "pageinformation", "paginator"]);
 
+/** Whether a parameter says where a page starts. `after` can also be a date to search from. */
+function positionAsker(api: Api): (p: Place) => boolean {
+  const isDate = asker(api, ({ node }) => /^date/.test(text(get(node, "format")) ?? ""));
+  return remember((p) => {
+    if (!POSITIONS.has(simple(nameOf(p)))) return false;
+    const schema = api.family === "2.0" ? p : child(p, "schema");
+    return schema === undefined || isDate(schema) === false;
+  });
+}
+
+const nameOf = (p: Place): string => text(get(p.node, "name")) ?? "";
+
 const pageSaysMore = rule(
   "page-says-more",
   "design",
@@ -478,8 +490,7 @@ const pageSaysMore = rule(
   "An agent often takes the first page for the whole list, and then adds up or reports a part of it. Only the answer can tell it that there is more.",
   "Add a property such as `next_cursor` or `has_more` to the answer, or describe the `Link` header if the API sends one.",
   (api) => {
-    // `after` can also be a date to search from
-    const isDate = asker(api, ({ node }) => /^date/.test(text(get(node, "format")) ?? ""));
+    const isPosition = positionAsker(api);
     const find = parameterFinder(api, (p) => text(get(p, "in")) === "query" && POSITIONS.has(simple(text(get(p, "name")) ?? "")));
     const isList = listAsker(api);
     const hasList = listFinder(api, (p) => isList(p) === true);
@@ -496,10 +507,48 @@ const pageSaysMore = rule(
     const inHeaders = remember(({ node }) => entries(get(node, "headers")).some((e) => saysMoreBy(e.key, true) && !/rate|quota/.test(simple(e.key))));
     for (const o of api.operations) {
       if (o.method !== "GET") continue;
-      const isPage = find(o).places.some((p) => { const schema = api.family === "2.0" ? p : child(p, "schema"); return schema === undefined || isDate(schema) === false; });
-      if (!isPage) continue;
+      if (!find(o).places.some(isPosition)) continue;
       const pages = responses(api, o, /^2..$/).filter((r) => hasList(o, schemas(o, r)));
       if (pages.length > 0 && pages.every((r) => !inHeaders(r) && !tells(schemas(o, r)))) report(api, o, "This answers with a page of a list, and nothing in the answer says whether there is more");
+    }
+  },
+);
+
+/** How the answer looks, and not what is in it. */
+const LOOKS = new Set(["sort", "order", "dir", "direction", "sortdirection", "sortorder", "orderby", "sortby", "ordering", "field", "fields", "fieldmask", "select", "format", "view", "locale", "lang", "language", "timezone", "tz", "pretty", "prettyprint", "alt", "callback", "version", "apiversion", "key", "apikey", "accesstoken", "before", "last", "total"]);
+
+/** Such as `include_total` or `with_counts`, but not `within` or `show_id`. */
+function saysWhatToShow(name: string): boolean {
+  const all = words(name);
+  return /^(?:includes?|with|expand|embed|show)$/.test(all[0] ?? "") && !(all.length > 1 && /^ids?$/.test(all.at(-1) ?? ""));
+}
+
+const listCanBeNarrowed = rule(
+  "list-can-be-narrowed",
+  "design",
+  // Off by default: many lists are short in practice, and a description doesn't say so. Ten large APIs have about 300 of these.
+  "off",
+  "An agent that looks for one thing in a list reads page after page if it can't filter, and all of them go into its context. That is expensive, and it gets more answers wrong.",
+  "Add a parameter that fits the list, such as `status`, `from` and `to`, or a text to search for.",
+  (api) => {
+    const isPosition = positionAsker(api);
+    const isDate = asker(api, ({ node }) => /^date/.test(text(get(node, "format")) ?? ""));
+    const isFilter = remember((p) => {
+      const name = simple(nameOf(p));
+      const schema = api.family === "2.0" ? p : child(p, "schema");
+      if (schema !== undefined && isDate(schema) !== false) return true;
+      return !(isPosition(p) || LIMITS.has(name) || LOOKS.has(name) || saysWhatToShow(nameOf(p)));
+    });
+    // In OpenAPI 3.2, one parameter can be the whole query
+    const find = parameterFinder(api, (p) => /^query(?:string)?$/.test(text(get(p, "in")) ?? ""));
+    const isList = listAsker(api);
+    const hasList = listFinder(api, (p) => isList(p) === true);
+    const schemas = schemaFinder(api, "response");
+    for (const o of api.operations) {
+      if (o.method !== "GET") continue;
+      const { places, unknown } = find(o);
+      if (unknown || !places.some(isPosition) || places.some(isFilter)) continue;
+      if (responses(api, o, /^2..$/).some((r) => hasList(o, schemas(o, r)))) report(api, o, "This list has pages, and no parameter to find something in it");
     }
   },
 );
@@ -642,33 +691,39 @@ function moneyAsker(api: Api): (name: string, p: Place, parameter?: Node) => boo
     && (words(name).at(-1) !== "price" || isText(p) !== true || isAmount(p) !== false || (parameter !== undefined && saysAmount(parameter)));
 }
 
-interface Money extends Place {
+interface Field extends Place {
   readonly name: string;
-  /** A property next to it, or of an object around it, says which currency it is, or can: a part of the object isn't known. */
-  readonly hasCurrency: boolean;
+  /** The object that has it. */
+  readonly owner: Place;
+  /** That object, or one around it, has what was looked for, or can have it: a part of it isn't known. */
+  readonly explained: boolean;
 }
 
-/** The properties of requests and answers that are amounts of money. One that is in several objects can come twice, with and without a currency. Without `withCurrency`, that isn't looked for. */
-function* money(api: Api, withCurrency: boolean): Generator<Money> {
+/** The schemas of all requests and answers. */
+function bodies(api: Api): Set<Schemas> {
   const bodiesOf = bodyFinder(api, () => true);
   const answers = schemaFinder(api, "response", () => true);
-  const own = asker(api, ({ node }) => entries(get(node, "properties")).some((e) => simple(e.key).includes("currency")));
-  const isMoney = moneyAsker(api);
-  const seen = { with: unseen(), without: unseen() };
   const lists = new Set<Schemas>();
   for (const o of api.operations) {
     lists.add(bodiesOf(o) ?? NONE);
     for (const r of responses(api, o, /./)) lists.add(answers(o, r));
   }
-  type Item = { readonly at: Place; readonly around: boolean };
+  return lists;
+}
+
+/** All properties in these schemas. One that is in several objects can come twice: with and without a property next to it that `explains`. */
+function* fieldsIn(api: Api, lists: Iterable<Schemas>, explains?: (name: string) => boolean): Generator<Field> {
+  const own = asker(api, ({ node }) => explains !== undefined && entries(get(node, "properties")).some((e) => explains(e.key)));
+  const seen = { with: unseen(), without: unseen() };
+  type Item = { readonly at: Place; readonly explained: boolean };
   for (const schemas of lists) {
-    const open: Item[] = schemas.map((at) => ({ at, around: false }));
+    const open: Item[] = schemas.map((at) => ({ at, explained: false }));
     for (let item = open.pop(); item !== undefined; item = open.pop()) {
       const { at: p } = item;
-      const around = item.around || (withCurrency && own(p) !== false);
-      if (!(around ? seen.with : seen.without)(p)) continue;
+      const explained = item.explained || (explains !== undefined && own(p) !== false);
+      if (!(explained ? seen.with : seen.without)(p)) continue;
       const add = (at: Place | undefined) => {
-        if (at !== undefined && isObject(at.node)) open.push({ at, around });
+        if (at !== undefined && isObject(at.node)) open.push({ at, explained });
       };
       if (isString(get(p.node, "$ref"))) {
         const target = targetOf(api, p);
@@ -677,12 +732,45 @@ function* money(api: Api, withCurrency: boolean): Generator<Money> {
       }
       for (const e of entries(get(p.node, "properties"))) {
         const at: Place = { doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value };
-        if (isMoney(e.key, at)) yield { ...at, name: e.key, hasCurrency: around };
+        yield { ...at, name: e.key, owner: p, explained };
         add(at);
       }
       for (const key of ["allOf", "anyOf", "oneOf", "prefixItems"]) for (const part of list(p, key)) add(part);
       for (const key of ["items", "additionalProperties"]) add(child(p, key));
     }
+  }
+}
+
+/** The schemas of a parameter: in Swagger 2.0 it is one itself, and it can have `content`. */
+function parameterSchemas(api: Api, p: Place): Schemas {
+  if (api.family === "2.0") return [p];
+  const schema = child(p, "schema");
+  if (schema !== undefined) return [schema];
+  return entries(get(p.node, "content")).flatMap((e) => child(follow(api.ctx, { doc: p.doc, pointer: [...p.pointer, "content", e.key], node: e.value }), "schema") ?? []);
+}
+
+/**
+ * The parameters in these places that at least one operation has without another one next to it that `explains`. Each comes
+ * once: thousands of operations can share thousands with their path. With one that isn't known, nothing is said about the others.
+ */
+function* unexplainedParameters(api: Api, isIn: RegExp, explains: (name: string) => boolean): Generator<Place> {
+  const keyOf = (p: Place) => `${text(get(p.node, "in"))} ${nameOf(p)}`;
+  const inList = remember((owner) => {
+    const all = [...list(owner, "parameters")].map((p) => follow(api.ctx, p));
+    return { explained: all.some((p) => isLost(p) || explains(nameOf(p))), keys: new Set(all.map(keyOf)), found: all.filter((p) => isIn.test(text(get(p.node, "in")) ?? "")) };
+  });
+  const isNew = unseen();
+  const left = new Map<Node, readonly Place[]>();
+  for (const o of api.operations) {
+    const [own, shared] = [inList(o), inList(o.item)];
+    if (own.explained || shared.explained) continue;
+    for (const p of own.found) if (isNew(p)) yield p;
+    const later: Place[] = [];
+    for (const p of left.get(o.item.node) ?? shared.found) {
+      if (own.keys.has(keyOf(p))) later.push(p); // the operation has its own instead
+      else if (isNew(p)) yield p;
+    }
+    left.set(o.item.node, later);
   }
 }
 
@@ -694,38 +782,26 @@ const moneyHasCurrency = rule(
   "Add a property `currency` next to the amount, with a code of ISO 4217 such as `EUR`. If it is always the same one, name it in the description, such as \"In euro cents\".",
   (api) => {
     const says = asker(api, ({ node }) => saysCurrency(descriptionOf(node)));
+    const isMoney = moneyAsker(api);
+    const isCurrency = (name: string) => simple(name).includes("currency");
     const isNew = unseen();
     const tell = (p: Place, name: string) => {
       if (!CURRENCY.test(words(name).join(" ")) && isNew(p)) report(api, p, `Nothing says which currency "${name}" is in`);
     };
-    for (const m of money(api, true)) if (!m.hasCurrency && says(m) === false) tell(m, m.name);
+    const look = (lists: Iterable<Schemas>) => {
+      for (const f of fieldsIn(api, lists, isCurrency)) if (!f.explained && isMoney(f.name, f) && says(f) === false) tell(f, f.name);
+    };
+    look(bodies(api));
     // An agent that looks for orders above 50 dollars sends 50 or 5000, and a wrong guess only gives a wrong list
-    const nameOf = (p: Place) => text(get(p.node, "name")) ?? "";
-    const isMoney = moneyAsker(api);
-    const isAmount = remember((p) => {
-      const schema = api.family === "2.0" ? p : child(p, "schema");
+    const inside: Schemas[] = [];
+    for (const p of unexplainedParameters(api, /^query(?:string)?$/, isCurrency)) {
       const description = descriptionOf(p.node);
-      return schema !== undefined && !saysNotMoney(description) && !saysCurrency(description) && isMoney(nameOf(p), schema, p.node) && says(schema) === false;
-    });
-    const inList = remember((owner) => {
-      const all = [...list(owner, "parameters")].map((p) => follow(api.ctx, p));
-      return {
-        // Without an answer, nothing is reported
-        hasCurrency: all.some((p) => isLost(p) || simple(nameOf(p)).includes("currency")),
-        queries: new Set(all.filter((p) => text(get(p.node, "in")) === "query").map(nameOf)),
-        amounts: all.filter((p) => text(get(p.node, "in")) === "query" && isAmount(p)),
-      };
-    });
-    /** Those of a path that aren't reported yet: thousands of operations can share thousands. */
-    const left = new Map<Node, Place[]>();
-    for (const o of api.operations) {
-      const [own, shared] = [inList(o), inList(o.item)];
-      if (own.hasCurrency || shared.hasCurrency) continue;
-      for (const p of own.amounts) tell(p, nameOf(p));
-      const open = left.get(o.item.node) ?? shared.amounts;
-      // The operation can have its own instead
-      left.set(o.item.node, open.filter((p) => own.queries.has(nameOf(p)) || void tell(p, nameOf(p))));
+      if (saysCurrency(description)) continue;
+      const schemas = parameterSchemas(api, p);
+      if (!saysNotMoney(description) && schemas.some((s) => isMoney(nameOf(p), s, p.node) && says(s) === false)) tell(p, nameOf(p));
+      inside.push(schemas);
     }
+    look(inside);
   },
 );
 
@@ -741,11 +817,88 @@ const moneyIsExact = rule(
       return text(type) === "number" || (isArray(type) && type.items.some((t) => text(t) === "number"));
     });
     const isNew = unseen();
-    for (const m of money(api, false)) if (isFloat(m) === true && isNew(m)) report(api, m, `"${m.name}" is money as a floating point number, which can't hold every amount exactly`);
+    const isMoney = moneyAsker(api);
+    for (const f of fieldsIn(api, bodies(api))) if (isMoney(f.name, f) && isFloat(f) === true && isNew(f)) report(api, f, `"${f.name}" is money as a floating point number, which can't hold every amount exactly`);
   },
 );
 
-const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact];
+/** What needs a unit. `quantity` mostly counts pieces, and `length`, `depth` and `temperature` mostly mean something else. */
+const MEASURES = new Set(["duration", "timeout", "ttl", "interval", "weight", "distance", "volume"]);
+/** Those of an image or a screen are in pixels. Next to `weight` or `depth` they are those of a parcel. */
+const SIZES = new Set(["width", "height"]);
+const UNIT = /\b(?:(?:milli|micro|nano)?seconds?|(?:milli|micro|nano)s|m?secs?|ms|ns|minutes?|mins|hours?|hrs?|days?|weeks?|months?|years?|(?:kilo|milli)?gram(?:me)?s?|[km]g|kgs|lbs?|pounds?|oz|ounces?|tons?|tonnes?|(?:kilo|centi|milli)?met(?:er|re)s?|[kcm]m|miles?|ft|feet|foot|inch(?:es)?|yards?|(?:milli)?lit(?:er|re)s?|ml|gallons?|cubic|pixels?|px|percent(?:age)?|decibels?|db|ticks?|frames?|blocks?|shares?|units?|uom)\b|%|(?<![a-z])[µμ]s\b|\b(?:in|unit:?) (?:[smhgl]|us|min)\b|\((?:[smhgl]|us|min)\)|\d ?(?:[mnuµμ]?s|secs?|min|[mhdgl]|[km]g|lbs?|oz|[kcm]m|ml)\b/i;
+/** These can also be a factor, or say how alike two things are. That has no unit. */
+const FACTORS = new Set(["weight", "volume", "distance"]);
+const FACTOR = /\b(?:relative|similar(?:ity)?|threshold|factor|ratio|multiplier|multiplied|proportion(?:al)?|probability|importance|scor(?:e|es|ing)|rank(?:s|ed|ing)?|priority|weighted|weighting|[01](?:\.0)? ?(?:-|–|to|and|through) ?1(?:\.0|00)?)\b(?!\.?\d)/i;
+
+const quantityHasUnit = rule(
+  "quantity-has-unit",
+  "design",
+  "info",
+  "An agent that reads `duration: 30` can't tell seconds from milliseconds, and one that sends `timeout: 30` guesses.",
+  "Name the unit in the description, such as \"In seconds\". In a new API, put it in the name too: `timeout_ms`.",
+  (api) => {
+    const lastOf = (name: string) => words(name).at(-1) ?? "";
+    // Not `unit_price`, `units_sold` or `business_unit`
+    const isUnit = (name: string) => /(?:^|(?<!business|organi[sz]ation|organi[sz]ational|org) )(?:units?|uom|unit of measure(?:ment)?)$/.test(words(name).join(" "));
+    const isNumeric = asker(api, ({ node }) => {
+      const type = get(node, "type");
+      return (isArray(type) ? type.items : [type]).some((t) => /^(?:number|integer)$/.test((t && text(t)) ?? ""));
+    });
+    // Also titles, such as `ONE_MINUTE` for 60
+    const says = asker(api, ({ node }) => UNIT.test(descriptionOf(node)) || UNIT.test(words(text(get(node, "title")) ?? "").join(" ")));
+    // `weight: { maximum: 1 }`, and the volume of a sound
+    const isFactor = asker(api, ({ node }) => {
+      const most = get(node, "maximum");
+      const number = most?.kind === "scalar" && most.value !== null ? Number(most.value) : NaN;
+      return number <= 1 || number === 100 || FACTOR.test(descriptionOf(node));
+    });
+    const needs = (name: string, p: Place) => {
+      if (UNIT.test(words(name).join(" ")) || isNumeric(p) !== true || says(p) !== false) return false;
+      return !FACTORS.has(lastOf(name)) || isFactor(p) === false;
+    };
+    const isNew = unseen();
+    const tell = (p: Place, name: string) => {
+      if (isNew(p)) report(api, p, `Nothing says which unit "${name}" has`);
+    };
+    /** `screen_width` isn't next to `color_depth`, but to `screen_depth`. */
+    const lasts = remember((p) => {
+      const found = new Map<string, Set<string>>();
+      for (const e of entries(get(p.node, "properties"))) {
+        const all = words(e.key), last = all.pop() ?? "", before = all.join(" ");
+        const known = found.get(before);
+        if (known === undefined) found.set(before, new Set([last]));
+        else known.add(last);
+      }
+      return found;
+    });
+    const isMeasure = (f: Field) => {
+      const last = lastOf(f.name);
+      const beside = () => lasts(f.owner).get(words(f.name).slice(0, -1).join(" "));
+      if (SIZES.has(last)) return beside()?.has("weight") === true || beside()?.has("depth") === true;
+      // An event that repeats: `frequency: weekly, interval: 2`
+      return MEASURES.has(last) && !(last === "interval" && (beside()?.has("frequency") === true || beside()?.has("freq") === true));
+    };
+    const look = (lists: Iterable<Schemas>) => {
+      for (const f of fieldsIn(api, lists, isUnit)) {
+        if (!f.explained && isMeasure(f) && needs(f.name, f)) tell(f, f.name);
+      }
+    };
+    look(bodies(api));
+    const inside: Schemas[] = [];
+    for (const p of unexplainedParameters(api, /^(?:query|querystring|header|path|formData)$/, isUnit)) {
+      const description = descriptionOf(p.node);
+      if (UNIT.test(description)) continue;
+      const schemas = parameterSchemas(api, p);
+      const last = lastOf(nameOf(p));
+      if (MEASURES.has(last) && !(FACTORS.has(last) && FACTOR.test(description)) && schemas.some((s) => needs(nameOf(p), s))) tell(p, nameOf(p));
+      inside.push(schemas);
+    }
+    look(inside);
+  },
+);
+
+const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, listCanBeNarrowed, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact, quantityHasUnit];
 const rulesOf = (family: Family): readonly Rule[] => ALL.map((make) => make(family));
 const RULES: Record<Family, readonly Rule[]> = { "2.0": rulesOf("2.0"), "3.0": rulesOf("3.0"), "3.1": rulesOf("3.1"), "3.2": rulesOf("3.2") };
 

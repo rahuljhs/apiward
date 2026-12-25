@@ -605,6 +605,23 @@ describe("text made to be slow", () => {
     assert.ok(more.ms - without.ms < 2500, `${without.ms.toFixed(0)} ms, and ${more.ms.toFixed(0)} ms with the rules`);
   });
 
+  it("thousands of operations that share parameters with many amounts and sizes in them, for apiward:agents", async () => {
+    const many = 3000;
+    const properties = Object.fromEntries(Array.from({ length: many }, (_, i) => [[`a${i}_amount`, { type: "number" }], [`a${i}_width`, { type: "number" }], [`a${i}_weight`, { type: "number", description: "0 ".repeat(200) }]]).flat());
+    const parameters = [{ name: "cursor", in: "query", schema: { type: "string" } }, ...Array.from({ length: 20 }, (_, i) => ({ name: `p${i}`, in: "query", schema: { $ref: "#/components/schemas/S" } }))];
+    const paths = Object.fromEntries(Array.from({ length: many }, (_, i) => [`/a${i}`, { get: { parameters, responses: { 200: { description: "OK", content: { "application/json": { schema: { $ref: "#/components/schemas/S" } } } } } } }]));
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas: { S: { type: "object", properties } } } }) });
+    const time = async (optional: string[]) => {
+      const start = performance.now();
+      const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, optional, overrides: new Map([["agents/list-can-be-narrowed", "info"]]) });
+      return { ms: performance.now() - start, found: (rule: string) => issues.filter((i) => i.ruleId === `agents/${rule}`).length };
+    };
+    const without = await time([]);
+    const more = await time(["agents"]);
+    assert.deepEqual([more.found("money-has-currency"), more.found("quantity-has-unit")], [many, 2 * many]);
+    assert.ok(more.ms - without.ms < 4000, `${without.ms.toFixed(0)} ms, and ${more.ms.toFixed(0)} ms with the rules`);
+  });
+
   it("schemas with amounts that all refer to each other, for apiward:agents", async () => {
     const n = 200;
     const ref = (i: number) => ({ $ref: `#/components/schemas/S${i}` });
