@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { apiIdFor } from "@apiward/engine";
+import { expandGlobs } from "../src/project.ts";
 import { sandboxUnsupported } from "../src/sandbox/index.ts";
 
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -140,6 +141,31 @@ describe("apiward project workflow (init → check → baseline → waivers)", (
 });
 
 describe("GraphQL file-set APIs", () => {
+  it("skips folders such as vendor, unless the config names them", async () => {
+    const g = mkdtempSync(join(tmpdir(), "apiward-globs-"));
+    try {
+      for (const dir of ["vendor/shop/dist", "src", "dist"]) mkdirSync(join(g, dir), { recursive: true });
+      for (const file of ["vendor/shop/a.graphql", "vendor/shop/dist/b.graphql", "src/c.graphql", "dist/d.graphql"]) writeFileSync(join(g, file), "type Query { a: Int }\n");
+      const root = pathToFileURL(`${g}/`).href;
+      const found = async (...patterns: string[]) => (await expandGlobs(root, patterns)).map((uri) => uri.slice(root.length));
+      assert.deepEqual(await found("**/*.graphql"), ["src/c.graphql"]);
+      assert.deepEqual(await found("vendor/shop/a.graphql"), ["vendor/shop/a.graphql"]);
+      assert.deepEqual(await found("vendor/**/*.graphql"), ["vendor/shop/a.graphql"]);
+      // Only where it starts: a package's own packages, and names that merely fit, are skipped
+      mkdirSync(join(g, "vendor/shop/vendor"));
+      writeFileSync(join(g, "vendor/shop/vendor/e.graphql"), "type Query { a: Int }\n");
+      assert.deepEqual(await found("vendor/shop/**/*.graphql"), ["vendor/shop/a.graphql"]);
+      for (const pattern of ["!(node_modules)/*.graphql", "[!_]*/**/*.graphql", "?*/*.graphql", "**/{c,dist}.graphql"]) assert.deepEqual(await found(pattern), ["src/c.graphql"], pattern);
+      // The project itself can be in such a folder
+      const inside = async (pattern: string) => (await expandGlobs(`${root}dist/`, [pattern])).map((uri) => uri.slice(root.length));
+      assert.deepEqual([await inside("*.graphql"), await inside("../src/**/*.graphql"), await inside("../**/*.graphql")], [["dist/d.graphql"], ["src/c.graphql"], ["src/c.graphql"]]);
+      // One pattern doesn't open a folder for the others
+      assert.deepEqual(await found("dist/*.graphql", "**/*.graphql"), ["dist/d.graphql", "src/c.graphql"]);
+      assert.deepEqual(await found(`${g.split(sep).join("/")}/vendor/shop/a.graphql`), ["vendor/shop/a.graphql"]);
+    } finally {
+      rmSync(g, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    }
+  });
   it("checks a schema split across files with extend type, at the right file and line", () => {
     const g = mkdtempSync(join(tmpdir(), "apiward-gql-"));
     try {

@@ -28,6 +28,7 @@ the fix probably goes.
 | Fixed in | Issue | Found by |
 |---|---|---|
 | 0.53.0 | `apiward/likely-typo` took 20 seconds for a schema that requires 5,000 names and has 5,000 other properties | A hostile input test for #187 |
+| 0.53.0 | `files: [vendor/shop.graphql]` found no file: folders such as `vendor`, `dist` and `build` were skipped even if the config named them | Trying the GraphQL rules on public schemas |
 | 0.50.1 | `function: casing` with `type: camel` or `pascal` took hours for a name with 60 digits, and so did a regular expression such as `^(a+)+$` in a rule file | The fix for the `pattern` of a schema |
 | 0.50.1 | A rule with `function: schema` and its own `message` said that a value was wrong when the schema only took too long to check | The same |
 | 0.50.0 | A `pattern` such as `^(a+)+$` could keep `check` or the mock busy for hours, and `serve` until its time limit | The limit on the steps of a validation |

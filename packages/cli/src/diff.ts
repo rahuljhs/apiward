@@ -1,5 +1,5 @@
-import { execFile, execFileSync } from "node:child_process";
-import { matchesGlob, relative, sep } from "node:path";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { matchesGlob, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
@@ -21,7 +21,7 @@ import {
   type ProjectConfig,
 } from "@apiward/engine";
 import { GitFiles } from "./git-files.ts";
-import { ConfigProblem, expandGlobs } from "./project.ts";
+import { ConfigProblem, expandGlobs, skipsFor } from "./project.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -68,19 +68,29 @@ export class GitRevisionHost implements Host {
     }
   }
 
-  /** Files at the revision matching globs relative to `rootUri`. */
-  listFiles(rootUri: string, patterns: readonly string[]): string[] {
+  /** Files at the revision matching globs relative to `rootUri`. The files of rule packs are found in `every` folder. */
+  listFiles(rootUri: string, patterns: readonly string[], every = false): string[] {
     const root = fileURLToPath(rootUri);
     const all = execFileSync("git", ["ls-tree", "-r", "-z", "--name-only", this.rev], { cwd: this.repoRoot, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })
       .split("\0")
       .filter(Boolean);
+    // `./schema/*.graphql` and absolute patterns, as paths from the root
+    const wanted = patterns.map((pattern) => ({ pattern: relative(root, resolve(root, pattern)).split(sep).join("/"), skips: every ? () => false : skipsFor(root, pattern) }));
     const out: string[] = [];
     for (const f of all) {
       const abs = `${this.repoRoot}${sep}${f.split("/").join(sep)}`;
       const rel = relative(root, abs).split(sep).join("/");
-      if (patterns.some((p) => matchesGlob(rel, p))) out.push(pathToFileURL(abs).href);
+      // The same folders are skipped as on the disk, or their files would look removed
+      if (wanted.some(({ pattern, skips }) => matchesGlob(rel, pattern) && !skips(abs))) out.push(pathToFileURL(abs).href);
     }
     return out.sort();
+  }
+
+  /** Whether git ignores one of these files, so that no revision has it. */
+  ignoresAny(uris: readonly string[]): boolean {
+    const paths = uris.flatMap((uri) => this.relPath(uri) ?? []);
+    // Exit code 0: at least one. Files that are committed all the same don't count
+    return paths.length > 0 && spawnSync("git", ["check-ignore", "-z", "--stdin"], { cwd: this.repoRoot, input: paths.join("\0"), stdio: ["pipe", "ignore", "ignore"] }).status === 0;
   }
 
   private relPath(uri: string): string | undefined {
@@ -150,6 +160,11 @@ export async function diffProject(
     }
 
     const previous = await findPrevious(config, baseApis, api, base);
+    if (previous === undefined && headFiles !== undefined && baseApis.some((b) => b.id === api.id) && base.ignoresAny(headFiles)) {
+      // Not new: "no breaking changes" would be wrong
+      out.push({ api: api.id, note: `git ignores its files, so ${base.rev} has no version to compare with; commit them, or compare two files with apiward diff <old> <new>`, failed: true });
+      continue;
+    }
     if (previous === undefined) {
       out.push({ api: api.id, note: `new API (not in ${base.rev})` });
       continue;
@@ -180,7 +195,9 @@ export async function findPrevious(
 ): Promise<{ source: ApiConfig; files?: string[]; lineage: Lineage } | undefined> {
   const at = async (source: ApiConfig, lineage: Lineage) => {
     if (source.files === undefined) return (await exists(base, source.entry)) ? { source, lineage } : undefined;
-    const files = base.listFiles(config.root, source.files);
+    const usual = base.listFiles(config.root, source.files);
+    // The old pattern can have named a folder that is skipped, which is why it was corrected
+    const files = usual.length > 0 ? usual : base.listFiles(config.root, source.files, true);
     return files.length > 0 ? { source, files, lineage } : undefined;
   };
   const sameId = baseApis.find((b) => b.id === api.id);
@@ -260,7 +277,8 @@ export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: b
   for (const d of diffs) {
     const title = d.against ? `${d.api} (compared with ${d.against}, its predecessor: breaking changes allowed)` : d.api;
     if (d.result === undefined) {
-      lines.push(`${title}: ${d.note ?? "nothing to compare"}`, "");
+      if (d.failed) unread++;
+      lines.push(`${d.failed ? "✖ " : ""}${title}: ${d.note ?? "nothing to compare"}`, "");
       continue;
     }
     const r = d.result;
