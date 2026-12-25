@@ -510,6 +510,21 @@ describe("text made to be slow", () => {
     assert.ok(ms < 5000, `${ms.toFixed(0)} ms`);
   });
 
+  it("references into each level of a deep schema with very many properties, for the size as tools", async () => {
+    for (const readOnly of [true, false]) {
+      const names = Array.from({ length: 20_000 }, (_, i) => `p${i}`);
+      let deep: object = { required: names, properties: Object.fromEntries(names.map((n) => [n, { readOnly }])) };
+      const levels = 900;
+      for (let i = 0; i < levels; i++) deep = { items: deep };
+      const all = Array.from({ length: levels }, (_, i) => ({ $ref: `#/components/schemas/D${"/items".repeat(i)}` }));
+      const graph = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { put: { requestBody: { content: { "application/json": { schema: { allOf: all } } } }, responses: {} } } }, components: { schemas: { D: deep } } }) }));
+      const start = performance.now();
+      assert.equal(openapiPack.tools?.(graph, "3.1.0"), undefined, "too large to measure");
+      const ms = performance.now() - start;
+      assert.ok(ms < 4000, `${ms.toFixed(0)} ms`);
+    }
+  });
+
   it("operations that share very long texts and names, for the size as tools", async () => {
     const long = "x".repeat(1_000_000);
     const many = 20_000;
