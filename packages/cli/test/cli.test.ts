@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -260,5 +260,31 @@ describe("apiward CLI", () => {
     assert.equal(run("check").status, 3);
     assert.equal(run("check", "clean.json", "--format", "xml").status, 3);
     assert.equal(run("frobnicate").status, 3);
+  });
+
+  it("has help for each command, with what belongs to it", () => {
+    const all = run("--help").stdout;
+    const commands = [...all.matchAll(/^ {2}([a-z]+(?: [a-z]+)?) {2}/gm)].map((m) => m[1] as string);
+    // Those that the command line knows
+    const source = readFileSync(main, "utf8");
+    const known = [...source.matchAll(/^ {4}case "([a-z]+)":/gm)].map((m) => m[1] as string);
+    assert.deepEqual([...new Set(commands.map((c) => c.split(" ")[0]))].sort(), known.sort());
+    const texts = commands.map((c) => run(...c.split(" "), "--help"));
+    for (const [i, r] of texts.entries()) {
+      assert.deepEqual([r.status, r.stderr], [0, ""]);
+      assert.match(r.stdout, new RegExp(`^apiward ${commands[i]}: .+\\n[^]*\\nUsage:\\n[^]*\\nExamples?:\\n {2}[^]*\\nExit codes: .+\\nGuide: https:`));
+      const [, guide = ""] = /docs\/(\S+)\n$/.exec(r.stdout) ?? [];
+      assert.ok(existsSync(fileURLToPath(new URL(`../../../docs/${guide}`, import.meta.url))), guide);
+    }
+    // No option without a place where one can read about it. --recommended is only there for old scripts
+    const options = /\n {6}options: \{\n([^]*?)\n {6}\},/.exec(source)?.[1] ?? "";
+    const missing = [...options.matchAll(/^ {8}"?([a-z-]+)"?: \{/gm)].map((m) => m[1] as string).filter((o) => !["recommended", "color", "help", "version"].includes(o) && !texts.some((t) => t.stdout.includes(`--${o}`)));
+    assert.deepEqual(missing, []);
+    assert.doesNotMatch(run("init", "--help").stdout, /--port/);
+    assert.equal(run("help", "mock").stdout, run("mock", "--help").stdout);
+    assert.equal(run("rules", "--help").stdout, run("rules", "test", "--help").stdout);
+    const typo = run("moc", "--help");
+    assert.deepEqual([typo.status, typo.stderr], [3, 'apiward: unknown command: moc; did you mean mock?\nRun "apiward --help" for usage.\n']);
+    assert.match(run("mock", "--port", "x").stderr, /Run "apiward mock --help" for usage/);
   });
 });

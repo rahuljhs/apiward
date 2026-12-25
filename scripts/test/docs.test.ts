@@ -45,15 +45,16 @@ describe("docs: links", () => {
 });
 
 describe("docs: commands", () => {
-  const help = cli(dir, "--help").out;
-  const commands = new Set([...help.matchAll(/^  apiward ([a-z]+(?: (?:test|spectral)(?= ))?)/gm)].map((m) => m[1] as string));
+  const commands = [...cli(dir, "--help").out.matchAll(/^  ([a-z]+(?: (?:test|spectral))?) {2}/gm)].map((m) => m[1] as string);
+  const help = new Map(commands.map((c) => [c, cli(dir, ...c.split(" "), "--help").out]));
   for (const file of USER_DOCS) {
     it(file, () => {
       const wrong: string[] = [];
       for (const [line, rest] of read(file).matchAll(/(?:npx (?:--yes )?)apiward ([a-z][^`\n#|]*)/g)) {
         const words = (rest as string).trim().split(/\s+/);
-        if (!commands.has(words[0] as string) && !commands.has(words.slice(0, 2).join(" "))) wrong.push(line);
-        for (const w of words) if (w.startsWith("--") && !help.includes(w)) wrong.push(line);
+        const own = help.get(words[0] as string) ?? help.get(words.slice(0, 2).join(" "));
+        if (own === undefined) wrong.push(line);
+        for (const w of words) if (w.startsWith("--") && !new RegExp(`^  .*${w.replace(/=.*/, "")}\\b`, "m").test(own ?? "")) wrong.push(line);
       }
       assert.deepEqual(wrong, []);
     });
