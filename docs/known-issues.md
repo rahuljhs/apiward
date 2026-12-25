@@ -9,13 +9,6 @@ the fix probably goes.
 
 ## Open
 
-### Schemas that refer to the next one twice take twice as long at each level
-
-- **Found by:** review of the fix for #125.
-- **Repro:** 40 schemas `A0` to `A39`, each `{ allOf: [{ $ref: A(i+1) }, { $ref: A(i+1) }] }`, `A40` is `{ type: string }`, and an `example` for `A0`. The same with `anyOf` if the value is wrong, with `oneOf`, and with `anyOf` or `if` if a `pattern` below isn't a regular expression.
-- **Impact:** a small file that is made for this keeps `check`, the mock or `serve` busy for hours. Real descriptions don't have it.
-- **Fix:** in `packages/engine/src/schema/compile.ts`, a limit on the steps of a validation. Keeping results doesn't work, as they depend on the path, the dynamic scope, the `allOf` around them, what is evaluated and the depth. The limit has to count the work of `enum`, `const`, `uniqueItems`, `patternProperties` and long names, errors that were found have to stay, and what wasn't checked must be said, in `check` and in the mock, and must not count as valid where the mock chooses.
-
 ### A very long chain of schemas takes `diff` more than twice as long when it is twice as long
 
 - **Found by:** measuring a hostile input test for #131.
@@ -27,6 +20,7 @@ the fix probably goes.
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.49.1 | Schemas that refer to the next one twice took twice as long at each level, so a small file could keep `check`, the mock or `serve` busy for hours | Review of the fix for #125 |
 | 0.45.0 | A `pattern` that isn't a regular expression wasn't reported, made `examples-valid` crash when there was an example, and gave the mock's callers a 500 and then a wrong 422 | [#125](https://github.com/rahuljhs/apiward/issues/125) |
 | 0.43.0 | OpenAPI 3.1: references that are relative to an `$id` weren't followed, and `$ref: "#"` below one meant the whole file | Review of 0.42.0 |
 | 0.43.0 | `ctx.resolve` in a TypeScript rule found other files only if another rule had selected something in them | [#108](https://github.com/rahuljhs/apiward/issues/108) |

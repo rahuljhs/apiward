@@ -494,6 +494,34 @@ describe("text made to be slow", () => {
     assert.ok(all.ms - without.ms < 1500, `${(all.ms - without.ms).toFixed(0)} ms more than without the pack (${without.ms.toFixed(0)} ms)`);
   });
 
+  it("examples whose schemas refer to the next one twice, in each place", async () => {
+    const levels = 40;
+    const ref = (i: number) => ({ $ref: `#/components/schemas/A${i}` });
+    const schemas = Object.fromEntries([...Array.from({ length: levels }, (_, i) => [`A${i}`, { allOf: [ref(i + 1), ref(i + 1)] }]), [`A${levels}`, { type: "string" }]]);
+    const media = { "application/json": { schema: ref(0), example: "x" } };
+    const paths = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`/a${i}`, { post: { requestBody: { content: media }, responses: { 200: { description: "OK", content: media } } } }]));
+    const other = { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: { type: "string" }, example: 1 } } } } } };
+    const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/first": { post: paths["/a0"]?.post }, "/other": other, ...paths }, components: { schemas } };
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api) });
+    const start = performance.now();
+    const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs });
+    const ms = performance.now() - start;
+    const found = issues.filter((i) => i.ruleId.endsWith("/examples-valid"));
+    assert.equal(found.filter((i) => /^Example can't be checked: /.test(i.message)).length, 2002);
+    assert.deepEqual(found.filter((i) => !/can't be checked/.test(i.message)).map((i) => i.message), ["Example doesn't match its schema: must be string (got integer)"], "one of others is still found");
+    assert.ok(ms < 5000, `${ms.toFixed(0)} ms`);
+
+    const graph = await openapiPack.assemble("mem:///a.json", host);
+    const mock = openapiPack.mock?.(graph, "3.1.0", { seed: 1, invalidStatus: 422 });
+    quick("the mock", () => {
+      const operation = mock?.find("POST", "/a1");
+      assert.ok(operation !== undefined && "answer" in operation);
+      const { status, unchecked } = operation.answer({ path: "/a1", query: "", headers: { "content-type": "application/json" }, body: '"x"' });
+      assert.deepEqual([status, unchecked?.map((u) => u.split(":", 1)[0])], [200, ["The body", "The answer"]]);
+    }, 2000);
+    quick("all forms", () => mock?.operations.forEach((o) => o.form()), 5000);
+  });
+
   it("operations whose schemas all refer to each other, for the size as tools", async () => {
     const measure = async (many: number) => {
       const ref = (i: number) => ({ $ref: `#/components/schemas/S${i % many}` });
