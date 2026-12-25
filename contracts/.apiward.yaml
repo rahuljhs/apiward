@@ -1,5 +1,5 @@
 # The contracts of Apiward's own services. The JSON files are generated: npm run contracts
-extends: [apiward:recommended]
+extends: [apiward:recommended, apiward:agents]
 apis:
   checks: { entry: checks.json } # apiward serve
   mocks: { entry: mocks.json } # apiward mock --uploads

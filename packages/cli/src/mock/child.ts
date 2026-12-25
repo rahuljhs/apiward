@@ -59,7 +59,7 @@ process.on("message", (message: ToChild) => {
     try {
       const answer = await answerFrom(mounts, head, async () => body);
       const size = Buffer.byteLength(answer.body) + JSON.stringify([answer.headers, answer.issues ?? [], answer.warnings ?? []]).length;
-      send({ id, answer: size <= LARGEST_ANSWER ? answer : problem(500, "The mock can't answer", `the answer has more than ${LARGEST_ANSWER / 1024 / 1024} MB`) });
+      send({ id, answer: size <= LARGEST_ANSWER ? answer : problem(500, "INTERNAL_ERROR", "The mock can't answer", `the answer has more than ${LARGEST_ANSWER / 1024 / 1024} MB`) });
     } catch (err) {
       send({ id, error: err instanceof Error ? (err.stack ?? err.message) : String(err) });
     }

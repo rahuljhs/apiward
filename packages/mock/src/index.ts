@@ -1,5 +1,7 @@
 /** Serves mocks of APIs over HTTP (ADR 0008). What they answer comes from the format packs. */
+import { type MockCode } from "./codes.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+export { MOCK_CODES, type MockCode } from "./codes.ts";
 export { createProxy, withoutSlash, type ProxyOptions } from "./proxy.ts";
 import type { ApiMock, MockAnswer, MockIssue, MockRequest } from "@apiward/engine";
 
@@ -83,10 +85,10 @@ export async function answerFrom(mounts: readonly Mount[], { method, path, query
   if (allow.size > 0) {
     const methods = [...allow].join(", ");
     if (method === "OPTIONS") return { status: 204, headers: { allow: methods }, body: "" };
-    return problem(405, "Method not allowed", `the API has no ${method} for this path; it has ${methods}`, { allow: methods });
+    return problem(405, "METHOD_NOT_ALLOWED", "Method not allowed", `the API has no ${method} for this path; it has ${methods}`, { allow: methods });
   }
   const places = [...new Set(mounts.map((m) => `${m.base}/`))].slice(0, 20).join(", ");
-  return problem(404, "Not found", here.length > 0 ? "the API has no such path" : `there is no API here; the paths of this mock start with ${places}`);
+  return problem(404, "NOT_FOUND", "Not found", here.length > 0 ? "the API has no such path" : `there is no API here; the paths of this mock start with ${places}`);
 }
 
 const keyOf = (req: IncomingMessage) => {
@@ -106,14 +108,14 @@ export function createAnswerServer(options: MockServerOptions, answer: (req: Inc
     try {
       const method = req.method ?? "GET";
       const headers = Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : v]));
-      if (options.localOnly && !isLocal(req.headers.host)) result = problem(403, "Not allowed", "this mock only answers to localhost; --host makes it answer to other names");
+      if (options.localOnly && !isLocal(req.headers.host)) result = problem(403, "LOCAL_ONLY", "Not allowed", "this mock only answers to localhost; --host makes it answer to other names");
       // A browser asks first whether a page may call the API. That isn't a request for the API's own OPTIONS
       else if (method === "OPTIONS" && req.headers["access-control-request-method"] !== undefined && localOrigin(req) !== undefined && pages(path)) result = { status: 204, headers: {}, body: "" };
       else result = await answer(req, { method, path, query: at === -1 ? "" : url.slice(at + 1), headers }, res);
     } catch (err) {
       if (res.destroyed) return; // the client went away
       options.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
-      result = problem(500, "Something went wrong in the mock", "internal error; the log of the mock has the details");
+      result = problem(500, "INTERNAL_ERROR", "Something went wrong in the mock", "internal error; the log of the mock has the details");
     }
     const empty = result.status === 204 || result.status === 304;
     // Who can read the answers is up to the mock, not to the API's gateway
@@ -140,8 +142,8 @@ export function createAnswerServer(options: MockServerOptions, answer: (req: Inc
   });
 }
 
-export function problem(status: number, title: string, detail: string, headers: Readonly<Record<string, string>> = {}): MockAnswer {
-  return { status, headers: { "content-type": "application/problem+json", ...headers }, body: `${JSON.stringify({ title, status, detail }, null, 2)}\n`, reason: detail };
+export function problem(status: number, code: MockCode, title: string, detail: string, headers: Readonly<Record<string, string>> = {}): MockAnswer {
+  return { status, headers: { "content-type": "application/problem+json", ...headers }, body: `${JSON.stringify({ title, status, code, detail }, null, 2)}\n`, reason: detail };
 }
 
 const line = (issue: MockIssue) => `${issue.severity === "warn" ? "⚠" : "✖"} ${visible(issue.message)}  ${issue.ruleId}`;
@@ -168,10 +170,10 @@ export async function readBody(req: IncomingMessage, most: number): Promise<stri
   }
 }
 
-const tooLarge = (most: number) => problem(413, "The request is too large", `a request can have ${most / 1024 / 1024} MB; --max-body sets the limit`, { connection: "close" });
+const tooLarge = (most: number) => problem(413, "TOO_LARGE", "The request is too large", `a request can have ${most / 1024 / 1024} MB; --max-body sets the limit`, { connection: "close" });
 
 export async function readBytes(req: IncomingMessage, { most, room, timeoutMs }: ReadLimits): Promise<Buffer | MockAnswer> {
-  if ((req.headers["content-encoding"] ?? "identity") !== "identity") return problem(415, "Unsupported encoding", "the mock doesn't read compressed requests", { connection: "close" });
+  if ((req.headers["content-encoding"] ?? "identity") !== "identity") return problem(415, "UNSUPPORTED_ENCODING", "Unsupported encoding", "the mock doesn't read compressed requests", { connection: "close" });
   if (Number(req.headers["content-length"] ?? 0) > most) return tooLarge(most);
   let chunks: Buffer[] = [];
   let size = 0;
@@ -184,12 +186,12 @@ export async function readBytes(req: IncomingMessage, { most, room, timeoutMs }:
       chunks = [];
       resolve(why);
     };
-    if (timeoutMs !== undefined) timer = setTimeout(() => refuse(problem(408, "The request took too long", `the body of the request didn't arrive within ${timeoutMs / 1000} seconds`, { connection: "close" })), timeoutMs);
+    if (timeoutMs !== undefined) timer = setTimeout(() => refuse(problem(408, "REQUEST_TIMEOUT", "The request took too long", `the body of the request didn't arrive within ${timeoutMs / 1000} seconds`, { connection: "close" })), timeoutMs);
     req.on("data", (chunk: Buffer) => {
       if (refused) return;
       size += chunk.length;
       if (size > most) refuse(tooLarge(most));
-      else if (room?.(chunk.length) === false) refuse(problem(503, "Not possible at the moment", "there are too many requests; try again soon", { "retry-after": "2", connection: "close" }));
+      else if (room?.(chunk.length) === false) refuse(problem(503, "BUSY", "Not possible at the moment", "there are too many requests; try again soon", { "retry-after": "2", connection: "close" }));
       else chunks.push(chunk);
     });
     req.on("end", () => resolve(Buffer.concat(chunks)));
