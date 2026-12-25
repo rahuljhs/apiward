@@ -32,7 +32,9 @@ export function comparesMandatory(gate: Gate | undefined): boolean {
   return gate === undefined || gate.mandatory.includes(BREAKING_CHANGES);
 }
 
-const covers = (entry: string, rule: string) => entry === rule || (entry.endsWith("/*") && rule.startsWith(entry.slice(0, -1)));
+/** What `traffic/*` leaves out: no recording has every documented answer. */
+const ONLY_BY_NAME: ReadonlySet<string> = new Set(Object.values(TRAFFIC_RULES).flatMap((r) => (r.severity === "info" ? [r.id] : [])));
+const covers = (entry: string, rule: string) => entry === rule || (entry.endsWith("/*") && rule.startsWith(entry.slice(0, -1)) && !ONLY_BY_NAME.has(rule));
 
 /** Accepted by the owner of the rules. A description can't excuse itself from a mandatory rule with `x-apiward-waive`. */
 const accepted = (i: Issue) => i.suppressed !== undefined && !/\/x-apiward-waive \[\d+\]$/.test(i.suppressed.source ?? "");

@@ -92,8 +92,11 @@ export function operationsIn(places: Places, item: Place, family: Family): (read
 }
 
 /** The paths of the servers. Those of single paths and operations don't count. */
-export function basesOf(places: Places, family: Family): string[] {
-  const urls = family === "2.0" ? [text(places.root, "basePath") ?? ""] : places.list(places.root, "servers").map((server) => serverUrl(places, server));
+function basesOf(places: Places, family: Family): string[] {
+  return pathsOfServers(family === "2.0" ? [text(places.root, "basePath") ?? ""] : places.list(places.root, "servers").map((server) => serverUrl(places, server)));
+}
+
+export function pathsOfServers(urls: readonly string[]): string[] {
   const bases = urls.map((url) => {
     const start = /^[a-z][a-z\d+.-]{0,30}:\/\//i.exec(url)?.[0].length ?? (url.startsWith("//") ? 2 : 0);
     const rest = url.slice(start).split(/[?#]/, 1)[0] as string;

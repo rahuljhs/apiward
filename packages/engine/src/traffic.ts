@@ -60,16 +60,23 @@ export interface Compared {
   readonly unchecked: readonly string[];
 }
 
-export interface ApiTraffic {
-  readonly operations: readonly TrafficOperation[];
-  /** The paths of its servers: "" or "/v1". */
+/** Operations with the same servers: a path can have others than the rest of the API. */
+export interface TrafficSite {
+  /** The paths of the servers: "" or "/v1". */
   readonly bases: readonly string[];
-  /** The addresses of its servers that have a host, such as "https://api.example.com". */
+  /** The addresses of the servers that have a host, such as "https://api.example.com". */
   readonly origins: readonly string[];
-  /** Where all paths are. */
-  readonly paths: TrafficPlace;
   /** `path`: below the server. Without an operation for it, the path as the contract has it, if it has the path at all. */
   compare(exchange: Exchange, path: string): Compared | { readonly path?: string };
+}
+
+export interface ApiTraffic {
+  readonly operations: readonly TrafficOperation[];
+  readonly sites: readonly TrafficSite[];
+  /** Where all paths are. */
+  readonly paths: TrafficPlace;
+  /** What can't be compared, whatever is sent, such as a pattern that can't be read. */
+  readonly problems: readonly { readonly uri: string; readonly message: string }[];
 }
 
 const DOCS = "https://github.com/rahuljhs/apiward/blob/main/docs/verify.md#what-it-reports";
@@ -129,9 +136,9 @@ export class TrafficCheck {
     this.traffic = traffic;
   }
 
-  /** False if the API has no such operation. */
-  add(exchange: Exchange, path: string): boolean {
-    const result = this.traffic.compare(exchange, path);
+  /** False if there is no such operation. */
+  add(exchange: Exchange, path: string, site: TrafficSite): boolean {
+    const result = site.compare(exchange, path);
     if (!("operation" in result)) return false;
     this.requests++;
     if (result.refused) this.refused++;
@@ -143,14 +150,15 @@ export class TrafficCheck {
     return true;
   }
 
-  /** A request for the API that the contract doesn't have. An API that says so itself is right. */
-  addUnknown(exchange: Exchange, path: string): void {
-    if ([404, 405, 501].includes(exchange.status)) return;
-    const known = this.traffic.compare(exchange, path);
-    if ("operation" in known) return;
+  /** A request for the API that the contract doesn't have. False if the API doesn't have it either. */
+  addUnknown(exchange: Exchange, path: string, site: TrafficSite): boolean {
+    if ([404, 405, 501].includes(exchange.status)) return false;
+    const known = site.compare(exchange, path);
     this.requests++;
-    const shown = known.path ?? path.split("/").map((s) => (/\d|%/.test(s) || s.length > 30 ? "{…}" : s)).join("/");
+    // Only what looks like a fixed name: the rest can be about a person
+    const shown = ("path" in known ? known.path : undefined) ?? path.split("/").map((s) => (s === "" || /^(?:[a-z][a-z_-]{0,29}|v\d{1,3})$/i.test(s) ? s : "{…}")).join("/");
     this.collect({ rule: "operation-documented", place: this.traffic.paths, message: `The API has ${exchange.method} ${shown}, and the contract doesn't`, detail: `; it answered ${exchange.status}` }, exchange);
+    return true;
   }
 
   private collect(d: Deviation, exchange: Exchange): void {

@@ -36,7 +36,7 @@ Each problem is listed once, at its place in the contract, however many requests
 | `traffic/header-documented` | info | A header that the contract doesn't have there. Usual headers of HTTP and gateways aren't reported, such as `Date` or `ETag` |
 | `traffic/not-covered` | info | Operations and documented answers that no request got. `default` isn't one of them |
 
-Messages have names of fields, but no values from requests or answers, as those can be secret. In `/*/id`, the `*` stands for any item of a list.
+Messages have names of fields, but no values from requests or answers, as those can be secret. In `/*/id`, the `*` stands for any item of a list, or a name that the schema doesn't have. For an operation that the contract doesn't have, the message shows the parts of the path that are plain words, and `{…}` for the rest.
 
 Change severities in [`.apiward.yaml`](configuration.md) as for other rules, or turn one off:
 
@@ -48,7 +48,7 @@ rules:
   traffic/header-documented: off
 ```
 
-Waivers work too. With a [gate](configuration.md), a rule has to be in `mandatory` to fail, such as `traffic/*`.
+Waivers work too. With a [gate](configuration.md), a rule has to be in `mandatory` to fail, such as `traffic/*`. That leaves out the two `info` rules, as no recording has every documented answer; name them if they have to pass, too.
 
 ## Recordings
 
@@ -81,7 +81,7 @@ Start your tests when `curl` gets an answer from it, or after a moment. Nothing 
 
 ## Which requests count
 
-Tests often call an API at another host than the contract says. So a request counts if its path is below that of one of the contract's `servers`, at any host. If some requests went to a host in `servers`, only those count. When the API is at another path, name it:
+Tests often call an API at another host than the contract says. So a request counts if its path is below that of one of the contract's `servers`, at any host. If some requests went to a host in `servers`, only those count. Paths and operations can have `servers` of their own. When the API is at another path, name it:
 
 ```bash
 npx apiward verify traffic.har --server http://localhost:3000
@@ -119,5 +119,6 @@ Exit codes: 0 no errors, 1 the API breaks its contract, 3 something couldn't be 
 - Send requests of its own. It only sees what your tests do; `traffic/not-covered` says what they don't.
 - Check credentials: recordings often leave them out. The same goes for required cookies if there is no `Cookie` header.
 - Look into multipart forms, XML, event streams and binary bodies. The report counts them.
+- Report `readOnly` fields that a request has, because a server may ignore them.
 - Report fields of an answer that the schema doesn't mention, unless it forbids them.
 - GraphQL.

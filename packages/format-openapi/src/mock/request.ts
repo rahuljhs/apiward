@@ -140,9 +140,10 @@ export class RequestCheck {
   }
 
   /** What is wrong with a header of an answer, which is written as one of a request. */
-  wrongHeader(name: string, place: Place, sent: string): string[] {
+  wrongHeader(name: string, place: Place, sent: string): { readonly wrong: readonly string[]; readonly unchecked: boolean } {
     const read = this.single({ name, place, in: "header" }, sent);
-    return read === "unchecked" ? [] : read.errors.filter((e) => e.unchecked !== true).map((e) => about(`header "${name}"`, e));
+    if (read === "unchecked") return { wrong: [], unchecked: true };
+    return { wrong: read.errors.filter((e) => e.unchecked !== true).map((e) => about(`header "${name}"`, e)), unchecked: read.errors.some((e) => e.unchecked === true) };
   }
 
   private separator(p: Parameter): string {

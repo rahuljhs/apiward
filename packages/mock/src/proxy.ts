@@ -32,6 +32,12 @@ function forwarded(raw: readonly string[], connection: string | undefined, witho
   return out;
 }
 
+/** Without a length, Node would send an empty body in chunks, which some servers refuse. */
+function length(req: IncomingMessage): string[] {
+  if (req.headers["transfer-encoding"] !== undefined) return ["Transfer-Encoding", "chunked"];
+  return req.headers["content-length"] === undefined && !/^(?:GET|HEAD|DELETE|OPTIONS|TRACE)$/.test(req.method ?? "") ? ["Content-Length", "0"] : [];
+}
+
 /** Listens along. Undefined when it was more than `most`. */
 function copy(from: IncomingMessage, most: number): () => Buffer | undefined {
   let chunks: Buffer[] | undefined = [];
@@ -86,14 +92,18 @@ export function createProxy({ upstream, localOnly, maxBody, seen, failed }: Prox
         ...(upstream.port !== "" ? { port: upstream.port } : {}),
         method: req.method,
         path: base + url,
-        headers: ["Host", upstream.host, ...forwarded(req.rawHeaders, req.headers.connection, new Set(["host"])), ...(req.headers["transfer-encoding"] !== undefined ? ["Transfer-Encoding", "chunked"] : [])] as unknown as Record<string, string>,
+        headers: ["Host", upstream.host, ...forwarded(req.rawHeaders, req.headers.connection, new Set(["host"])), ...length(req)] as unknown as Record<string, string>,
       },
       (answer) => {
         const got = copy(answer, maxBody);
         const status = answer.statusCode ?? 502;
         res.writeHead(status, answer.statusMessage, forwarded(answer.rawHeaders, answer.headers.connection, new Set()));
         answer.pipe(res);
-        answer.on("error", () => res.destroy());
+        answer.on("error", () => {
+          // Also when the client went away first, which is no fault of the API
+          if (!res.destroyed) failed(`${req.method} ${url.split("?", 1)[0]}: the answer stopped in the middle, so it wasn't compared`);
+          res.destroy();
+        });
         answer.on("end", () => {
           const [body, answerBody] = [req.complete ? textOf(sent(), req.headers["content-encoding"], maxBody) : undefined, textOf(got(), answer.headers["content-encoding"], maxBody)];
           seen({ at: `request ${number}`, method: req.method ?? "GET", origin: upstream.origin, path, query: mark === -1 ? "" : url.slice(mark + 1), headers: joined(req.headers), ...(body !== undefined ? { body } : {}), status, answerHeaders: joined(answer.headers), ...(answerBody !== undefined ? { answerBody } : {}) }, performance.now() - start);

@@ -2,12 +2,13 @@
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { applyBaseline, applyWaivers, compareIssues, createBaseline, inlineWaivers, parseBaseline, severityFor, TRAFFIC_RULES, versionless, type ApiSpec, type CheckResult, type Exchange, type Issue, type ProjectConfig, type SeveritySetting, type TrafficSummary, type Waiver } from "@apiward/engine";
+import { applyBaseline, applyWaivers, compareIssues, createBaseline, inlineWaivers, parseBaseline, severityFor, TRAFFIC_RULES, versionless, type ApiSpec, type Baseline, type CheckResult, type Exchange, type ProjectConfig, type SeveritySetting, type TrafficSummary, type Waiver } from "@apiward/engine";
 import { createProxy, isLocal, visible } from "@apiward/mock";
 import { listen } from "../mock/listen.ts";
 import { MockProblem } from "../mock/load.ts";
 import { displayPath } from "../project.ts";
-import { host, prepare, today } from "../runner.ts";
+import { findUnused, host, notesOf, prepare, today, withProjectRules } from "../runner.ts";
+import { verifyGates } from "../gate.ts";
 import { loadTrafficApi, sortTraffic, type Server, type TrafficApi } from "./apis.ts";
 import { readRecording, RecordingProblem } from "./recorded.ts";
 
@@ -22,6 +23,8 @@ export interface VerifyCommand {
   readonly context: string;
   /** Where the API was called, if the contract doesn't say so. */
   readonly server?: string;
+  /** The baselines are written anew, so the old ones don't matter. */
+  readonly renews?: boolean;
 }
 
 /** An API, and how its issues are judged. */
@@ -31,6 +34,7 @@ export interface Judged {
   readonly waivers: readonly Waiver[];
   /** The file with what was accepted; undefined without a project. */
   readonly baseline?: string;
+  readonly accepted?: Baseline;
 }
 
 export interface Verified {
@@ -47,7 +51,16 @@ export async function loadApis(command: VerifyCommand): Promise<{ readonly apis:
     if ("other" in api) {
       if (named) throw new VerifyProblem(api.other);
       notes.push(`${api.other}, so it is left out`);
-    } else apis.push({ api: "failed" in api ? { id: spec.id, failed: api.failed } : api, ...rest });
+      return;
+    }
+    if ("check" in api) {
+      const { problems } = api.check.traffic;
+      notes.push(...problems.slice(0, 10).map((p) => `${displayPath(p.uri, cwd)}: ${p.message}`));
+      if (problems.length > 10) notes.push(`${api.id} has ${problems.length - 10} more such problems; apiward check shows them`);
+    }
+    // Before anything runs: a mistake in it would lose the report of a long test run
+    const accepted = command.renews === true ? undefined : await readBaseline(spec.id, rest.baseline);
+    apis.push({ api: "failed" in api ? { id: spec.id, failed: api.failed } : api, ...rest, ...(accepted !== undefined ? { accepted } : {}) });
   };
   if (command.specs.length > 0) {
     for (const f of command.specs) {
@@ -58,13 +71,19 @@ export async function loadApis(command: VerifyCommand): Promise<{ readonly apis:
   }
   const { config } = command;
   if (config === undefined) throw new VerifyProblem('no .apiward.yaml found here or in a parent folder; name the description: "apiward verify traffic.har --spec openapi.yaml"');
-  for (const { run } of await prepare(config, command.only)) {
+  const views = await prepare(config, command.only);
+  for (const view of views) {
+    const { run } = view;
+    // A mandatory rule with a typo would be none. Those in TypeScript have to be loaded to be known
+    if (view.config.gate !== undefined || view.config.apis.some((a) => a.gate !== undefined)) await withProjectRules(run, async (rules) => verifyGates(view.config, run, rules, { context: command.context, recommended: run.recommended }));
+    else await findUnused(run);
     for (const spec of run.apis) {
       const own = config.apis.find((a) => a.id === spec.id);
       if (own === undefined || (own.status === "retired" && command.only.length === 0)) continue;
       await load(spec, command.only.length > 0, { overrides: new Map([...run.overrides, ...(spec.overrides ?? [])]), waivers: run.waivers, baseline: own.baseline.replace(/(?:\.json)?$/, ".traffic.json") });
     }
   }
+  notes.unshift(...notesOf(views));
   if (apis.length === 0) throw new VerifyProblem(["there is no API to compare with the traffic", ...notes].join("\n  "));
   return { apis, root: config.root, notes };
 }
@@ -135,11 +154,15 @@ export async function verifyProxy(command: VerifyCommand, proxy: ProxyCommand): 
   for (const n of notes) tell(`apiward: ${n}`);
   let left = 0;
   let all = 0;
+  let lost = 0;
   const listener = createProxy({
     upstream,
     localOnly: isLocal(proxy.host.includes(":") ? `[${proxy.host}]` : proxy.host),
     maxBody: proxy.maxBody,
-    failed: (what) => tell(`apiward: ${what}`),
+    failed: (what) => {
+      lost++;
+      tell(`apiward: ${what}`);
+    },
     seen(exchange, ms) {
       all++;
       tell(`${exchange.method} ${exchange.path} ${exchange.status} ${Math.round(ms)} ms`);
@@ -155,9 +178,12 @@ export async function verifyProxy(command: VerifyCommand, proxy: ProxyCommand): 
   });
   tell("Ctrl-C to stop, and to see the report");
   await stopped(() => {});
-  if (all === 0) throw new VerifyProblem("there were no requests, so nothing was compared");
-  if (left === all) throw new VerifyProblem(`none of the ${all.toLocaleString("en-US")} requests was below a path of the contract's servers (${[...new Set(usable.flatMap((a) => a.check.traffic.bases.map((b) => `${b}/`)))].slice(0, 5).join(", ")}); if the API is at another one, name it: --server ${origin}`);
-  return { ...(await judge(apis, root, command.context)), root, notes: left > 0 ? [`${left.toLocaleString("en-US")} of the ${all.toLocaleString("en-US")} requests ${left === 1 ? "wasn't" : "weren't"} for ${usable.length > 1 ? "these APIs" : "this API"}, so nothing is said about ${left === 1 ? "it" : "them"}`] : [], judged: apis };
+  if (all === 0) throw new VerifyProblem(`there were no ${lost > 0 ? "answers" : "requests"}, so nothing was compared`);
+  if (usable.every(untouched)) throw new VerifyProblem(`none of the ${all.toLocaleString("en-US")} requests fits an operation; the contract has paths below ${basesIn(usable)}. If the API is at another one, name it: --server ${origin}`);
+  return { ...judge(apis, root, command.context), root, notes: [
+    ...(left > 0 ? [`${left.toLocaleString("en-US")} of the ${all.toLocaleString("en-US")} requests ${left === 1 ? "wasn't" : "weren't"} for an operation that the contract or the API has, so nothing is said about ${left === 1 ? "it" : "them"}`] : []),
+    ...(lost > 0 ? [`${count(lost, "request")} got no complete answer, so ${lost === 1 ? "it wasn't" : "they weren't"} compared`] : []),
+  ], judged: apis };
 }
 
 /** Compares recorded traffic with the APIs. */
@@ -167,28 +193,31 @@ export async function verifyRecordings(command: VerifyCommand, files: readonly s
   const { apis, root, notes: loaded } = await loadApis(command);
   const usable = apis.flatMap(({ api }) => ("failed" in api ? [] : [api]));
   const left = sortTraffic(exchanges, usable, server);
-  if (usable.length > 0 && usable.every((a) => a.check.summary().requests === 0)) throw new VerifyProblem(nothingFits(exchanges, usable, server));
-  const count = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+  if (usable.length > 0 && usable.every(untouched)) throw new VerifyProblem(nothingFits(exchanges, usable, server));
+  const either = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
   const notes = [
     ...loaded,
-    ...(left > 0 ? [`${count(left, "request isn't for this API", "requests aren't for this API")}${usable.length > 1 ? " or the others" : ""}, so nothing is said about ${left === 1 ? "it" : "them"}`] : []),
-    ...(unanswered > 0 ? [`${count(unanswered, "request has", "requests have")} no answer in the recording`] : []),
+    ...(left > 0 ? [`${either(left, "request isn't for this API", "requests aren't for this API")}${usable.length > 1 ? " or the others" : ""}, so nothing is said about ${left === 1 ? "it" : "them"}`] : []),
+    ...(unanswered > 0 ? [`${either(unanswered, "request has", "requests have")} no answer in the recording`] : []),
   ];
-  return { ...(await judge(apis, root, command.context)), root, notes, judged: apis };
+  return { ...judge(apis, root, command.context), root, notes, judged: apis };
 }
 
+const untouched = (a: TrafficApi) => a.check.summary().operations.covered === 0;
+const basesIn = (apis: readonly TrafficApi[]) => [...new Set(apis.flatMap((a) => a.check.traffic.sites.flatMap((s) => s.bases.map((b) => `${b}/`))))].slice(0, 5).join(", ");
+
 function nothingFits(exchanges: readonly Exchange[], apis: readonly TrafficApi[], server: Server | undefined): string {
-  const places = [...new Set(apis.flatMap((a) => a.check.traffic.bases.map((b) => `${b}/`)))].slice(0, 5).join(", ");
+  const places = basesIn(apis);
   const seen = [...new Set(exchanges.flatMap((e) => e.origin ?? []))].slice(0, 5).join(", ");
   const what = exchanges.length === 0 ? "there are no requests with an answer in the recording" : `none of the ${exchanges.length.toLocaleString("en-US")} requests fits an operation`;
   return `${what}${exchanges.length === 0 ? "" : server !== undefined ? ` at ${server.origin}${server.base}; the requests went to ${seen || "no host"}` : `; the contract has paths below ${places}. If the API was called at another path, name it: --server ${seen.split(", ")[0] || "http://localhost:3000"}`}`;
 }
 
 /** The issues of all APIs, with what was accepted. */
-export async function judge(apis: readonly Judged[], root: string, context: string): Promise<Verified> {
+export function judge(apis: readonly Judged[], root: string, context: string): Verified {
   const results: CheckResult["apis"][number][] = [];
   const traffic: { api: string; summary: TrafficSummary }[] = [];
-  for (const { api, overrides, waivers, baseline } of apis) {
+  for (const { api, overrides, waivers, accepted } of apis) {
     if ("failed" in api) {
       results.push({ api: api.id, issues: [], toolErrors: [api.failed], stats: { documents: 0, nodesVisited: 0 } });
       continue;
@@ -204,7 +233,7 @@ export async function judge(apis: readonly Judged[], root: string, context: stri
       api: api.id,
       format: api.pack.id,
       version: api.version,
-      issues: await withBaseline(waived.issues, api.id, baseline),
+      issues: accepted === undefined ? waived.issues : applyBaseline(waived.issues, accepted).issues,
       toolErrors: [],
       stats: { documents: api.graph.documents.size, nodesVisited: 0 },
       ...(waived.expired.length > 0 ? { expiredWaivers: waived.expired } : {}),
@@ -213,12 +242,12 @@ export async function judge(apis: readonly Judged[], root: string, context: stri
   return { result: { apis: results, issues: results.flatMap((r) => r.issues).sort(compareIssues) }, traffic };
 }
 
-async function withBaseline(issues: Issue[], api: string, uri: string | undefined): Promise<readonly Issue[]> {
+async function readBaseline(api: string, uri: string | undefined): Promise<Baseline | undefined> {
   const text = uri === undefined ? undefined : await host.readText(uri).catch(() => undefined);
-  if (text === undefined || uri === undefined) return issues;
+  if (text === undefined || uri === undefined) return undefined;
   const { baseline, error } = parseBaseline(text, uri);
   if (baseline?.api !== api) throw new VerifyProblem(`${displayPath(uri, process.cwd())} ${error ?? `belongs to API "${baseline?.api}"`}`);
-  return applyBaseline(issues, baseline).issues;
+  return baseline;
 }
 
 /** Accepts what is wrong now. What no request covered isn't a problem to accept. */

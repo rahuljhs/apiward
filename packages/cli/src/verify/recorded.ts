@@ -94,8 +94,10 @@ function fromHar(entry: Record<string, unknown>, at: string): Exchange | "unansw
   };
 }
 
-function harRequestBody({ postData, bodySize }: Record<string, unknown>): Body {
-  if (!isRecord(postData)) return typeof bodySize === "number" && bodySize > 0 ? {} : { body: "" };
+/** A size of -1, or none, means that nobody knows. */
+function harRequestBody({ method, postData, bodySize }: Record<string, unknown>): Body {
+  const none: Body = bodySize === 0 || (!(typeof bodySize === "number" && bodySize > 0) && /^(?:GET|HEAD|DELETE|OPTIONS|TRACE)$/i.test(String(method))) ? { body: "" } : {};
+  if (!isRecord(postData)) return none;
   const { text, params, mimeType, encoding } = postData;
   if (typeof text === "string" && text !== "") return encoding === "base64" ? decoded(text) : { body: text };
   // Forms can have their fields instead of the text
@@ -103,7 +105,7 @@ function harRequestBody({ postData, bodySize }: Record<string, unknown>): Body {
     if (typeof mimeType !== "string" || !/^application\/x-www-form-urlencoded/i.test(mimeType)) return {};
     return { body: params.flatMap((p) => (isRecord(p) && typeof p["name"] === "string" ? [`${encodeURIComponent(p["name"])}=${encodeURIComponent(String(p["value"] ?? ""))}`] : [])).join("&") };
   }
-  return typeof bodySize === "number" && bodySize > 0 ? {} : { body: "" };
+  return none;
 }
 
 function harAnswerBody({ text, encoding, size }: Record<string, unknown>): Body {

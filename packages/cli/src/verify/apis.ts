@@ -47,14 +47,17 @@ export interface Server {
 export function sortTraffic(exchanges: readonly Exchange[], apis: readonly TrafficApi[], server: Server | undefined, sure = false): number {
   const seen = new Set(exchanges.map((e) => e.origin));
   const places = apis
-    .flatMap((api) => {
-      const { bases, origins } = api.check.traffic;
-      const own = server !== undefined ? [server.origin] : origins.filter((o) => seen.has(o));
-      return (server !== undefined ? [server.base] : bases).map((base) => ({ api, base, own: new Set(own) }));
-    })
+    .flatMap((api) =>
+      api.check.traffic.sites.flatMap((site) => {
+        const own = new Set(server !== undefined ? [server.origin] : site.origins.filter((o) => seen.has(o)));
+        return (server !== undefined ? [server.base] : site.bases).map((base) => ({ api, site, base, own }));
+      }),
+    )
     .sort((a, b) => b.base.length - a.base.length);
+  // A host that a contract names is that API's, and not that of another one with the same paths
+  const taken = new Set(places.flatMap((p) => [...p.own]));
   const at = new Map<TrafficApi, Set<string | undefined>>();
-  const unknown: { readonly exchange: Exchange; readonly api: TrafficApi; readonly path: string }[] = [];
+  const unknown: { readonly exchange: Exchange; readonly place: (typeof places)[number]; readonly path: string }[] = [];
   let none = 0;
   for (const e of exchanges) {
     // A browser asks first whether a page may call the API
@@ -62,17 +65,21 @@ export function sortTraffic(exchanges: readonly Exchange[], apis: readonly Traff
       none++;
       continue;
     }
-    const here = places.filter(({ base, own }) => (own.size === 0 || e.origin === undefined || own.has(e.origin)) && (e.path === base || e.path.startsWith(`${base}/`)));
+    const here = places.filter(({ base, own }) => (e.origin === undefined || (own.size === 0 ? !taken.has(e.origin) : own.has(e.origin))) && (e.path === base || e.path.startsWith(`${base}/`)));
     const below = (base: string) => e.path.slice(base.length) || "/";
-    const hit = here.find(({ api, base }) => api.check.add(e, below(base)));
+    const hit = here.find(({ api, site, base }) => api.check.add(e, below(base), site));
     if (hit !== undefined) at.set(hit.api, (at.get(hit.api) ?? new Set()).add(e.origin));
-    else if (here[0] !== undefined) unknown.push({ exchange: e, api: here[0].api, path: below(here[0].base) });
-    else none++;
+    else {
+      // One that has the path with another method says more about it
+      const place = here.find(({ site, base }) => "path" in site.compare(e, below(base))) ?? here[0];
+      if (place === undefined) none++;
+      else unknown.push({ exchange: e, place, path: below(place.base) });
+    }
   }
-  for (const { exchange, api, path } of unknown) {
+  for (const { exchange, place: { api, site }, path } of unknown) {
     // Only where the API is for certain: a recording of a browser has other sites, too
-    if ((sure || at.get(api)?.has(exchange.origin) === true) && !PAGES.test(exchange.answerHeaders["content-type"] ?? "")) api.check.addUnknown(exchange, path);
-    else none++;
+    const known = (sure || at.get(api)?.has(exchange.origin) === true) && !PAGES.test(exchange.answerHeaders["content-type"] ?? "");
+    if (!known || !api.check.addUnknown(exchange, path, site)) none++;
   }
   return none;
 }

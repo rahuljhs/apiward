@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -149,6 +149,64 @@ describe("apiward verify: recorded traffic", () => {
     assert.deepEqual([all.status, /g is not an OpenAPI description, and only those can be compared with traffic, so it is left out/.test(all.err)], [1, true]);
     rmSync(join(dir, ".apiward.yaml"));
   });
+  it("takes the API that names the host, and the servers of a path", () => {
+    const small = (server: string, type: string, more: object = {}) => ({ openapi: "3.1.0", info: { title: "A", version: "1" }, servers: [{ url: server }], paths: { "/health": { get: { responses: { 200: { description: "", content: json({ type }) } } } }, ...more } });
+    put("billing.json", small("https://billing.example.com/v1", "array"));
+    put("shop.json", small("https://shop.example.com/v1", "object", { "/upload": { servers: [{ url: "https://files.example.com/up" }], post: { responses: { 200: { description: "", content: json({ type: "object" }) } } } } }));
+    put("t.jsonl", lines({ url: "https://shop.example.com/v1/health", answer: {} }, { method: "POST", url: "https://files.example.com/up/upload", answer: [] }));
+    const r = run("t.jsonl", "--spec", "billing.json", "--spec", "shop.json", "--format", "json");
+    const { issues, traffic } = JSON.parse(r.out);
+    assert.deepEqual(issues.filter((i: Found) => i.severity === "error").map((i: Found) => i.message), ["The 200 of POST /upload breaks its schema: must be object (got array) (line 2 of t.jsonl)"]);
+    assert.deepEqual(traffic.map((t: { summary: { requests: number } }) => t.summary.requests), [0, 2]);
+  });
+  it("knows a problem again when names in the answer are IDs", () => {
+    const map = { type: "object", additionalProperties: { $ref: "#/components/schemas/T" } };
+    put("map.json", { ...API, servers: [], paths: { "/m": { get: { responses: { 200: { description: "", content: json(map) } } }, put: { requestBody: { content: json(map) }, responses: { 204: { description: "" } } } } }, components: { schemas: { T: { type: "object", additionalProperties: false, properties: { total: { type: "integer" }, id: { readOnly: true } } } } } });
+    const { issues } = found(lines({ url: "/m", answer: { 1001: { total: "5" }, x1: { total: "5", extra: 1 } } }, { method: "PUT", url: "/m", status: 204, body: { 7: { total: "x", id: 3 } } }), "--spec", "map.json");
+    assert.deepEqual(issues.map((i) => i.message.replace(/ \([^()]*of t.jsonl\)$/, "")).sort(), ["PUT /m accepts a wrong request: The body at /*/total: must be integer (got string); it answered 204", 'The 200 of GET /m breaks its schema at /*/total: must be integer (got string)', 'The 200 of GET /m breaks its schema at /*: property "extra" is not allowed'].sort());
+  });
+  it("takes the media type with the same parameters", () => {
+    const versions = { "application/json;v=1": { schema: { type: "array" } }, "application/json; v=2": { schema: { type: "object" } } };
+    put("media.json", { ...API, servers: [], paths: { "/m": { get: { responses: { 200: { description: "", content: versions } } } } } });
+    const of = (type: string, answer: unknown) => found(lines({ url: "/m", answerHeaders: { "content-type": type }, answer }), "--spec", "media.json").issues.length;
+    assert.deepEqual([of("application/json;v=2", {}), of("application/json;v=2; charset=utf-8", []), of("application/json", {}), of("application/json", "1")], [0, 1, 0, 1]);
+  });
+  it("says what wasn't looked into", () => {
+    const upload = { requestBody: { required: true, content: { "multipart/form-data": { schema: { type: "object" } } } }, responses: { 200: { description: "", content: json({ properties: { a: { pattern: "(?i)^a" }, b: { $ref: "#/none" } } }) } } };
+    put("open.json", { ...API, servers: [], paths: { "/u": { post: upload, get: { responses: upload.responses } } } });
+    const post = (more: object) => JSON.stringify({ request: { method: "POST", url: "/u", headers: { "content-type": "multipart/form-data" }, ...more }, response: { status: 200, body: { b: 1 } } });
+    const { summary, issues, open, err } = found([post({ body: "--x" }), post({ body: null }), JSON.stringify({ request: { method: "HEAD", url: "/u" }, response: { status: 200, headers: {} } })].join("\n"), "--spec", "open.json");
+    assert.deepEqual([issues, summary.unchecked], [[], { "bodies whose schema has a reference that leads nowhere": 2, "request bodies in multipart/form-data": 1, "request bodies that the recording leaves out": 1 }]);
+    assert.match(err, /open\.json: pattern "\(\?i\)\^a" isn't a valid regular expression .*, so it isn't checked/);
+    // A HEAD says nothing about the body of the GET
+    assert.deepEqual(open.map((i) => i.message), ["No answer 200 from GET /u"]);
+    const har = (bodySize?: number) => found(JSON.stringify({ log: { entries: [{ request: { method: "POST", url: "/u", headers: [], ...(bodySize !== undefined ? { bodySize } : {}) }, response: { status: 200, headers: [], content: { size: -1 } } }] } }), "--spec", "open.json").issues.length;
+    assert.deepEqual([har(-1), har(), har(0)], [0, 0, 1]);
+  });
+  it("doesn't take a gate with a typo, and never needs all answers", () => {
+    const config = (text: string) => put("gate.yaml", `extends: []\napis: { shop: { entry: api.json } }\n${text}`);
+    put("t.jsonl", lines(LIST));
+    config("gate: { mandatory: [traffic/*] }\n");
+    assert.equal(run("t.jsonl", "--config", "gate.yaml").status, 0);
+    config("gate: { mandatory: [traffic/*, traffic/not-covered] }\n");
+    assert.equal(run("t.jsonl", "--config", "gate.yaml").status, 1);
+    config("gate: { mandatory: [trafic/*] }\n");
+    const typo = run("t.jsonl", "--config", "gate.yaml");
+    assert.deepEqual([typo.status, /there is no rule "trafic\/\*"/.test(typo.err)], [3, true]);
+    config("rules: { traffic/body-vald: off }\n");
+    assert.match(run("t.jsonl", "--config", "gate.yaml").err, /there is no rule "traffic\/body-vald", so this does nothing; did you mean traffic\/body-valid/);
+    config("");
+    mkdirSync(join(dir, ".apiward/baselines"), { recursive: true });
+    put(".apiward/baselines/shop.traffic.json", "<<<<<<<");
+    assert.equal(run("t.jsonl", "--config", "gate.yaml").status, 3);
+    assert.equal(run("t.jsonl", "--config", "gate.yaml", "--write-baseline").status, 0);
+    assert.equal(run("t.jsonl", "--config", "gate.yaml").status, 0);
+    rmSync(join(dir, ".apiward"), { recursive: true });
+  });
+  it("hides parts of an unknown path that can be about a person", () => {
+    const { issues } = found(lines(LIST, { url: "/v1/users/alice@example.com/keys" }));
+    assert.match(issues[0]!.message, /^The API has GET \/users\/\{…\}\/keys,/);
+  });
   it("has SARIF and JUnit reports", () => {
     put("t.jsonl", lines({ ...LIST, answer: [{ id: "1" }] }));
     const sarif = run("t.jsonl", "--spec", "api.json", "--format", "sarif");
@@ -236,6 +294,24 @@ describe("apiward verify --proxy", { skip: process.platform === "win32" ? "a sig
       assert.doesNotMatch(out + err, /hidden/);
     }
   });
+  it("counts what was cut off, sends no chunks of its own, and doesn't pass if nothing fits", async () => {
+    const got: string[][] = [];
+    const api = createServer((req, res) => {
+      got.push(req.rawHeaders.map((h) => h.toLowerCase()));
+      if (req.url!.includes("cut")) return void (res.writeHead(200, { "content-length": "50" }), res.write("["), setTimeout(() => res.destroy(), 20));
+      res.writeHead(404).end();
+    });
+    const proxy = await proxied(await start(api));
+    const plain = connect(Number(new URL(proxy.address).port), "127.0.0.1");
+    plain.write("POST /v1/other/cancel HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    plain.resume();
+    await once(plain, "close");
+    assert.ok(!got[0]!.includes("transfer-encoding") && got[0]!.includes("content-length"));
+    await assert.rejects(fetch(`${proxy.address}/v1/orders?cut`).then((r) => r.text()));
+    const { status, err } = await proxy.stop();
+    api.close();
+    assert.deepEqual([status, /the answer stopped in the middle/.test(err), /none of the 1 requests fits an operation/.test(err)], [3, true, true]);
+  });
   it("says when the API can't be reached, or nothing was compared", async () => {
     const gone = createServer();
     const upstream = await start(gone);
@@ -243,7 +319,7 @@ describe("apiward verify --proxy", { skip: process.platform === "win32" ? "a sig
     const proxy = await proxied(upstream);
     assert.equal((await fetch(`${proxy.address}/v1/orders`)).status, 502);
     const { status, err } = await proxy.stop();
-    assert.deepEqual([status, /can't be reached \(ECONNREFUSED\)[^]*there were no requests, so nothing was compared/.test(err)], [3, true]);
+    assert.deepEqual([status, /can't be reached \(ECONNREFUSED\)[^]*there were no answers, so nothing was compared/.test(err)], [3, true]);
     assert.ok(!existsSync(join(dir, ".apiward")));
     for (const bad of ["localhost:3000", "ftp://a", "http://u:p@a"]) assert.equal(run("--proxy", bad, "--spec", "api.json").status, 3, bad);
     assert.equal(run("t.jsonl", "--port", "1", "--spec", "api.json").status, 3);

@@ -672,7 +672,7 @@ async function runVerify(files: string[], opts: CheckFlags): Promise<number> {
   const config = specs.length > 0 ? undefined : await loadProject(opts);
   // Loaded only here: other commands start faster without it
   const { trafficText, VerifyProblem, verifyProxy, verifyRecordings, writeBaselines } = await import("./verify/index.ts");
-  const command = { specs, only: opts.api ?? [], context: opts.context ?? config?.context ?? "dev", ...(config !== undefined ? { config } : {}), ...(opts.server !== undefined ? { server: opts.server } : {}) };
+  const command = { specs, only: opts.api ?? [], context: opts.context ?? config?.context ?? "dev", ...(config !== undefined ? { config } : {}), ...(opts.server !== undefined ? { server: opts.server } : {}), ...(opts["write-baseline"] ? { renews: true } : {}) };
   const run = await (proxy === undefined ? verifyRecordings(command, files) : verifyProxy(command, proxy)).catch((err: unknown) => {
     throw err instanceof VerifyProblem ? new UsageError(err.message) : err;
   });
