@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-17
-- Built so far: the mock server (FR-MOCK-1 to 8), and a service that takes descriptions (FR-MOCK-15). The proxy and everything after it is planned.
+- Built so far: the mock server (FR-MOCK-1 to 8), and a service that takes descriptions (FR-MOCK-15). `apiward verify` compares real traffic with the contract, from a recording or as a proxy (FR-MOCK-9 and 10). It is a command of its own, because it takes recordings too, and reports like `check`.
 
 ## Context
 

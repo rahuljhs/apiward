@@ -1,7 +1,7 @@
 /** Running a project's rules, shared by the commands and the language server. */
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { builtInIds, check, mergeResults, NEEDS_LIMIT, satisfies, severityOverrides, TOOLS_LIMIT, tier3Rules, tier3Warnings, unusedRules, viewsOf, type BuiltInIds, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
+import { builtInIds, check, mergeResults, NEEDS_LIMIT, satisfies, severityOverrides, TOOLS_LIMIT, TRAFFIC_RULES, tier3Rules, tier3Warnings, unusedRules, viewsOf, type BuiltInIds, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
@@ -220,5 +220,5 @@ export function optionalRules(name: string): ReadonlyMap<string, RuleMeta> {
 
 /** Every built-in rule, by ID. */
 export function builtInRules(): Map<string, RuleMeta> {
-  return new Map([[TOOLS_LIMIT.id, TOOLS_LIMIT], ...complianceRules(), ...recommendedRules(), ...OPTIONAL_PACKS.flatMap((name) => [...optionalRules(name)])]);
+  return new Map([[TOOLS_LIMIT.id, TOOLS_LIMIT], ...Object.values(TRAFFIC_RULES).map((r) => [r.id, r] as const), ...complianceRules(), ...recommendedRules(), ...OPTIONAL_PACKS.flatMap((name) => [...optionalRules(name)])]);
 }

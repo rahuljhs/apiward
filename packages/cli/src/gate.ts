@@ -2,7 +2,7 @@
  * What decides whether an API passes (`gate:` in the config). The owner of the rules lists the mandatory ones;
  * everything else is reported and doesn't fail anything. Without a gate, errors and breaking changes do.
  */
-import { severityFor, TOOLS_LIMIT, viewPointer, type CheckResult, type ConfigError, type DiffResult, type Gate, type Issue, type ProjectConfig, type Rule } from "@apiward/engine";
+import { severityFor, TOOLS_LIMIT, TRAFFIC_RULES, viewPointer, type CheckResult, type ConfigError, type DiffResult, type Gate, type Issue, type ProjectConfig, type Rule } from "@apiward/engine";
 import { ConfigProblem, type ProjectRun } from "./project.ts";
 import { OPTIONAL_PACKS } from "./packs.ts";
 import { complianceRules, optionalRules, recommendedRules } from "./runner.ts";
@@ -32,7 +32,12 @@ export function comparesMandatory(gate: Gate | undefined): boolean {
   return gate === undefined || gate.mandatory.includes(BREAKING_CHANGES);
 }
 
-const covers = (entry: string, rule: string) => entry === rule || (entry.endsWith("/*") && rule.startsWith(entry.slice(0, -1)));
+/** What `traffic/*` leaves out: no recording has every documented answer. */
+const ONLY_BY_NAME: ReadonlySet<string> = new Set(Object.values(TRAFFIC_RULES).flatMap((r) => (r.severity === "info" ? [r.id] : [])));
+const covers = (entry: string, rule: string) => entry === rule || (entry.endsWith("/*") && rule.startsWith(entry.slice(0, -1)) && !ONLY_BY_NAME.has(rule));
+
+/** The mandatory rules that only `apiward verify` looks at. */
+export const trafficRulesIn = (gate: Gate | undefined): readonly string[] => (gate?.mandatory ?? []).filter((m) => m.startsWith("traffic/"));
 
 /** Accepted by the owner of the rules. A description can't excuse itself from a mandatory rule with `x-apiward-waive`. */
 const accepted = (i: Issue) => i.suppressed !== undefined && !/\/x-apiward-waive \[\d+\]$/.test(i.suppressed.source ?? "");
@@ -73,7 +78,7 @@ export function verifyGates(config: ProjectConfig, run: ProjectRun, custom: read
   const compliance = complianceRules();
   const recommended = recommendedRules();
   const packs = new Map<string, ReadonlyMap<string, unknown>>([["recommended", recommended], ...OPTIONAL_PACKS.map((name) => [name, optionalRules(name)] as const)]);
-  const settings = new Map([...compliance, ...(options.recommended ? recommended : []), ...run.optional.flatMap((name) => [...optionalRules(name)]), ...custom.map((r) => [r.meta.id, r.meta] as const)].map(([id, meta]) => [id, meta.severity]));
+  const settings = new Map([...Object.values(TRAFFIC_RULES).map((r) => [r.id, r] as const), ...compliance, ...(options.recommended ? recommended : []), ...run.optional.flatMap((name) => [...optionalRules(name)]), ...custom.map((r) => [r.meta.id, r.meta] as const)].map(([id, meta]) => [id, meta.severity]));
   const limited = (api: ProjectConfig["apis"][number] | undefined) => api?.maxToolCharacters !== undefined && api.files === undefined;
   const verify = (gate: Gate, at: readonly string[], api?: ProjectRun["apis"][number]) => {
     const known = new Map(settings);

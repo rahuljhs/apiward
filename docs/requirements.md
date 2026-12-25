@@ -173,7 +173,7 @@ See [ADR 0007](adr/0007-format-packs.md).
 
 ### 4.10 Contract-aware mocking
 
-See [ADR 0008](adr/0008-contract-aware-mocking.md). `apiward mock` ([guide](mock.md)) has FR-MOCK-1 to FR-MOCK-8 and FR-MOCK-15. The playground answers requests that are made in its docs, without a Service Worker, so other pages can't call it (FR-MOCK-12). The rest is planned.
+See [ADR 0008](adr/0008-contract-aware-mocking.md). `apiward mock` ([guide](mock.md)) has FR-MOCK-1 to FR-MOCK-8 and FR-MOCK-15, and `apiward verify` ([guide](verify.md)) FR-MOCK-9 and FR-MOCK-10. The playground answers requests that are made in its docs, without a Service Worker, so other pages can't call it (FR-MOCK-12). The rest is planned.
 
 | ID | Requirement | Pri |
 |---|---|---|
@@ -185,7 +185,7 @@ See [ADR 0008](adr/0008-contract-aware-mocking.md). `apiward mock` ([guide](mock
 | FR-MOCK-6 | Several APIs and versions can be served together (mounted by server URL path or by port); deprecated APIs send `Deprecation` and `Sunset` headers. | S |
 | FR-MOCK-7 | Security schemes are honoured: a request missing the credentials an operation requires gets `401`/`403` as described in the contract. | S |
 | FR-MOCK-8 | Mocks reload when the spec changes. | S |
-| FR-MOCK-9 | **Validation proxy:** `--proxy <upstream>` forwards traffic unchanged and reports every request and response that breaks the contract (live log plus JSON/SARIF summary). | S |
+| FR-MOCK-9 | **Validation of traffic:** `apiward verify` compares recorded traffic, or with `--proxy <upstream>` forwards traffic unchanged and reports every request and response that breaks the contract (live log plus JSON/SARIF summary). | S |
 | FR-MOCK-10 | Proxy findings use rule IDs and fingerprints, so baselines and waivers apply to them as to lint issues. | L |
 | FR-MOCK-11 | Latency and failure injection (fixed or random delay, error rate per operation). | L |
 | FR-MOCK-12 | In-browser mocks in the web app via a Service Worker. | L |

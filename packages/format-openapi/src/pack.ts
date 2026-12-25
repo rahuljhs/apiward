@@ -3,6 +3,7 @@ import { agentRules } from "./agents.ts";
 import { hasAnchors } from "./assemble.ts";
 import { openapiChangeCatalog } from "./diff/catalog.ts";
 import { kongRules } from "./kong/index.ts";
+import { trafficOpenApi } from "./mock/traffic.ts";
 import { recommendedRules } from "./recommended/index.ts";
 import { complianceRules } from "./rules/index.ts";
 import { toolsOf } from "./tools.ts";
@@ -55,5 +56,6 @@ export const openapiPack: FormatPack = {
   optional: { kong: (version) => kongRules(family(version)), agents: (version) => agentRules(family(version)) },
   diff: openapiChangeCatalog,
   tools: toolsOf,
+  traffic: (graph, version) => trafficOpenApi(graph, family(version)),
   resolveName,
 };

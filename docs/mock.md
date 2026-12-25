@@ -196,4 +196,4 @@ Web pages from `localhost` can call the mock (CORS). Pages from elsewhere can't 
 - Write XML from a schema. Give the response an example that is the XML text.
 - Make text for patterns with lookaheads, `\b`, `\p{…}` or back references. Give the schema an example.
 - Use the `servers` of a single path or operation.
-- Forward requests to a real API and check them. That is planned.
+- Forward requests to a real API and check them. [`apiward verify --proxy`](verify.md) does that.

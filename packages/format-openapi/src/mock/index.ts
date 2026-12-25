@@ -44,6 +44,10 @@ export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOption
   };
 }
 
+interface Checked {
+  readonly check: RequestCheck;
+}
+
 /** Of larger or deeper bodies, an answer takes nothing over. With its indentation, it would be many times as large. */
 const LONGEST_LIKE = 100_000;
 const DEEPEST_LIKE = 40;
@@ -66,18 +70,18 @@ const MOST_BODIES = 10;
 /** To choose an operation, before the request is checked. Each gets a part, so that a slow one leaves enough for the others. */
 const CHOICE_STEPS = 20_000_000;
 
-function bestOf(operations: readonly Operation[], request: MockRequest, path: ReadonlyMap<string, string>, schemas: Schemas): Operation {
+export function bestOf<O extends Checked>(operations: readonly O[], request: MockRequest, path: ReadonlyMap<string, string>, schemas: Schemas): O {
   const steps = new Effort(CHOICE_STEPS);
   const within = (check: () => Found) => steps.part(CHOICE_STEPS / MOST_BODIES, (effort) => schemas.together(check, effort));
   const likely = fitting(operations, (o) => within(() => o.check.inParameters(request, path)));
-  const [first = operations[0] as Operation] = likely;
+  const [first = operations[0] as O] = likely;
   if (likely.length < 2 || request.body === "") return first;
   return fitting(likely.slice(0, MOST_BODIES), (o) => within(() => o.check.all(request, path)))[0] ?? first;
 }
 
 /** Without those that the request is wrong for. Those that can't be checked completely come last. */
-function fitting(operations: readonly Operation[], check: (o: Operation) => Found): Operation[] {
-  const [sure, unsure]: [Operation[], Operation[]] = [[], []];
+function fitting<O>(operations: readonly O[], check: (o: O) => Found): O[] {
+  const [sure, unsure]: [O[], O[]] = [[], []];
   for (const o of operations) {
     const { issues, unchecked } = check(o);
     if (issues.length === 0) (unchecked.length === 0 ? sure : unsure).push(o);
@@ -103,7 +107,10 @@ export function operationsIn(places: Places, item: Place, family: Family): (read
 
 /** The paths of the servers. Those of single paths and operations don't count. */
 function basesOf(places: Places, family: Family): string[] {
-  const urls = family === "2.0" ? [text(places.root, "basePath") ?? ""] : places.list(places.root, "servers").map((server) => serverUrl(places, server));
+  return pathsOfServers(family === "2.0" ? [text(places.root, "basePath") ?? ""] : places.list(places.root, "servers").map((server) => serverUrl(places, server)));
+}
+
+export function pathsOfServers(urls: readonly string[]): string[] {
   const bases = urls.map((url) => {
     const start = /^[a-z][a-z\d+.-]{0,30}:\/\//i.exec(url)?.[0].length ?? (url.startsWith("//") ? 2 : 0);
     const rest = url.slice(start).split(/[?#]/, 1)[0] as string;

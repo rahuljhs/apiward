@@ -8,6 +8,8 @@ import { normalizeTemplate } from "../../format-openapi/src/diff/catalog.ts";
 import { packs } from "../src/runner.ts";
 import { openSession, parseMarkdown, readPage } from "@apiward/docs";
 import { namesOf, sameOperation } from "../../docs/src/apis.ts";
+import { readRecording } from "../src/verify/recorded.ts";
+import { loadTrafficApi, sortTraffic, type TrafficApi } from "../src/verify/apis.ts";
 import { textFor } from "../../engine/src/schema/pattern.ts";
 
 /** Text built to make regular expressions backtrack. Each is read in about the time it takes to read it (code scanning alerts). */
@@ -807,5 +809,28 @@ describe("text made to be slow", () => {
     const compiled = compileSchema(schema, { dialect: "2020-12", baseUri: "mem:///s", skipBadPatterns: true });
     assert.equal(quick("invalid", () => compiled.validate(fromValue({ a: "x" }))).length > 0, true);
     assert.equal(quick("valid", () => compiled.validate(fromValue({ a: "x", b: 1 }))).length, 0);
+  });
+
+  it("recorded traffic: thousands of requests with new problems each, and bodies that are hard to read", async () => {
+    const schema = { type: "object", additionalProperties: false, properties: { a: { enum: [" (got 1".repeat(20_000)] }, next: { $ref: "#/components/schemas/S" } } };
+    const paths = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`/p${i}/{id}`, { get: { responses: { 200: { description: "", content: { "application/json": { schema: { $ref: "#/components/schemas/S" } } } } } } }]));
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas: { S: schema } } }) });
+    const line = (i: number, body: string) => `{"request":{"method":"GET","url":"/p${i % 1000}/${i}"},"response":{"status":200,"headers":{"content-type":"application/json","x-${i}":"1"},"body":${JSON.stringify(body)}}}`;
+    const text = [...Array.from({ length: 5000 }, (_, i) => line(i, `{"k${i}":1,"a":2}`)), line(0, "[".repeat(200_000)), line(0, `${'{"next":'.repeat(5000)}{}${"}".repeat(5000)}`), line(0, `{${Array.from({ length: 50_000 }, (_, i) => `"x${i}":1`).join(",")}}`)].join("\n");
+    const api = (await loadTrafficApi({ id: "a", entry: "mem:///a.json" }, host)) as TrafficApi;
+    const { exchanges } = quick("read", () => readRecording(new TextEncoder().encode(text), "t"));
+    assert.equal(quick("compare", () => sortTraffic(exchanges, [api], undefined), 5000), 0);
+    assert.ok(quick("issues", () => api.check.issues({ api: "a", format: "openapi", context: "dev" })).length < 7000);
+    assert.ok(api.check.summary().notListed > 3000);
+  });
+
+  it("recorded traffic: a request with a very long name that looks like a message", async () => {
+    const operation = { requestBody: { content: { "application/json": { schema: { type: "object", additionalProperties: { type: "integer" } } } } }, responses: { 200: { description: "" } } };
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/p": { post: operation } } }) });
+    const api = (await loadTrafficApi({ id: "a", entry: "mem:///a.json" }, host)) as TrafficApi;
+    const body = JSON.stringify({ [': property "'.repeat(50_000)]: "x" });
+    const { exchanges } = readRecording(new TextEncoder().encode(JSON.stringify({ request: { method: "POST", url: "/p", headers: { "content-type": "application/json" }, body }, response: { status: 200 } })), "t");
+    assert.equal(quick("compare", () => sortTraffic(exchanges, [api], undefined)), 0);
+    assert.equal(api.check.issues({ api: "a", format: "openapi", context: "dev" })[0]?.message.slice(0, 80), "POST /p accepts a wrong request: The body at /*: must be integer (got string); i");
   });
 });

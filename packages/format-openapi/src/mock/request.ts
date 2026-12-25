@@ -1,5 +1,5 @@
 /** Checks a request against its operation. */
-import { parseJson, toValue, type MockIssue, type MockRequest, type SchemaError } from "@apiward/engine";
+import { parseJson, toValue, type Diagnostic, type MockIssue, type MockRequest, type SchemaError } from "@apiward/engine";
 import { isJson } from "../rules/util.ts";
 import type { Family } from "../types.ts";
 import { flag, isObj, pointerText, step, text, type Place, type Places } from "./place.ts";
@@ -28,6 +28,15 @@ export interface Found {
   /** What takes too long to check. */
   readonly unchecked: readonly string[];
 }
+
+/** Of ranges such as `text/*` and the one for everything, the closest one counts. */
+export const closest = <M extends { readonly type: string }>(media: readonly M[], type: string): M | undefined => {
+  const all = media.filter((m) => covers(m.type, type));
+  return all.find((m) => !m.type.startsWith("*")) ?? all[0];
+};
+
+/** Programs take the last of two equal names, so that is no mistake in the syntax. */
+export const isWrongJson = (d: Diagnostic): boolean => (d.severity ?? "error") === "error" && d.ruleId !== "json/duplicate-key";
 
 /** What a request to one operation must have. */
 export class RequestCheck {
@@ -62,9 +71,10 @@ export class RequestCheck {
     }
   }
 
-  all(request: MockRequest, path: ReadonlyMap<string, string>): Found {
+  /** `keep`: what counts, before the list is shortened. */
+  all(request: MockRequest, path: ReadonlyMap<string, string>, keep: (issue: MockIssue) => boolean = () => true): Found {
     const [parameters, body] = [this.inParameters(request, path), this.inBody(request.body, mediaType(request.headers["content-type"]))];
-    return { issues: [...parameters.issues, ...body.issues].slice(0, MOST_ISSUES), unchecked: [...parameters.unchecked, ...body.unchecked].slice(0, MOST_ISSUES) };
+    return { issues: [...parameters.issues, ...body.issues].filter(keep).slice(0, MOST_ISSUES), unchecked: [...parameters.unchecked, ...body.unchecked].slice(0, MOST_ISSUES) };
   }
 
   /**
@@ -183,9 +193,9 @@ export class RequestCheck {
   }
 
   /** The media type that a body is, or undefined if it can't be told. */
-  private mediaFor(type: string | undefined): Media | undefined {
+  mediaFor(type: string | undefined): Media | undefined {
     const media = this.body?.media ?? [];
-    return type === undefined ? (media.length === 1 ? media[0] : undefined) : (media.find((m) => mediaType(m.type) === type) ?? media.find((m) => covers(m.type, type)));
+    return type === undefined ? (media.length === 1 ? media[0] : undefined) : (media.find((m) => mediaType(m.type) === type) ?? closest(media, type));
   }
 
   inParameters(request: MockRequest, path: ReadonlyMap<string, string>): Found {
@@ -197,7 +207,7 @@ export class RequestCheck {
     const form = this.family === "2.0" && type === "application/x-www-form-urlencoded" ? new Sent(pairsOf(request.body)) : undefined;
     for (const p of this.parameters) {
       if (p.in === "body" || (p.in === "formData" && form === undefined && request.body !== "")) continue; // files and such aren't looked into
-      const sent = p.in === "path" ? path.get(p.name) : p.in === "header" ? request.headers[p.name.toLowerCase()] : undefined;
+      const sent = p.in === "path" ? path.get(p.name) : p.in === "header" ? headerOf(request.headers, p.name) : undefined;
       const pairs = p.in === "query" ? query : p.in === "cookie" ? cookies : p.in === "formData" ? (form ?? NOTHING) : undefined;
       const read = p.in === "querystring" ? this.wholeQuery(p, request.query) : pairs !== undefined ? this.pairs(p, pairs) : sent === undefined ? "missing" : this.single(p, sent);
       const where = { in: p.in, name: p.name };
@@ -223,12 +233,13 @@ export class RequestCheck {
     const schema = media && step(media[1], "schema");
     if (media === undefined || schema === undefined) return "unchecked";
     if (/^application\/x-www-form-urlencoded/i.test(media[0])) return this.form(media[1], schema, pairsOf(value)) ?? "unchecked";
-    return isJson(media[0]) ? this.json(schema, plain(value)) : "unchecked";
+    // A header is sent as it is
+    return isJson(media[0]) ? this.json(schema, p.in === "header" ? value : plain(value)) : "unchecked";
   }
 
   private json(schema: Place, value: string): Read {
     const { doc, diagnostics } = parseJson(value, "request:body");
-    const wrong = diagnostics.find((d) => (d.severity ?? "error") === "error");
+    const wrong = diagnostics.find(isWrongJson);
     if (doc === undefined || wrong !== undefined) return { value: undefined, errors: [{ instancePointer: [], schemaPointer: "", keyword: "json", message: `is not valid JSON: ${wrong?.message ?? "it can't be read"}`, instance: { kind: "scalar", value: null, range: { file: "", start: 0, end: 0 } } }] };
     return { value: undefined, errors: this.places.schemas.validateNode(schema, doc.root, "input") };
   }
@@ -243,7 +254,7 @@ export class RequestCheck {
     const { schemas } = this.places;
     const decode = p.in === "path" ? decoded : (t: string) => t.trim();
     const schema = this.schemaOf(p);
-    if (schema === undefined) return this.content(p, sent.replaceAll("+", "%2B"));
+    if (schema === undefined) return this.content(p, p.in === "header" ? sent : sent.replaceAll("+", "%2B"));
     const { types } = schemas.shape(schema);
     const style = text(p.place, "style") ?? "simple";
     const explode = flag(p.place, "explode");
@@ -264,6 +275,13 @@ export class RequestCheck {
       return record(schemas, schema, grouped(pairs, decode));
     }
     return scalar(schemas, schema, decode(value));
+  }
+
+  /** What is wrong with a header of an answer, which is written as one of a request. */
+  wrongHeader(name: string, place: Place, sent: string): { readonly wrong: readonly SchemaError[]; readonly unchecked: boolean } {
+    const read = this.single({ name, place, in: "header" }, sent);
+    if (read === "unchecked") return { wrong: [], unchecked: true };
+    return { wrong: read.errors.filter((e) => e.unchecked !== true), unchecked: read.errors.some((e) => e.unchecked === true) };
   }
 
   private separator(p: Parameter): string {
@@ -456,6 +474,9 @@ function jsonValue(text: string): { readonly value: unknown } | undefined {
   const { doc, diagnostics } = parseJson(text, "request:body");
   return doc === undefined || diagnostics.some((d) => (d.severity ?? "error") === "error") ? undefined : { value: toValue(doc.root) };
 }
+
+/** Not what every object has, such as `constructor`. */
+export const headerOf = (headers: Readonly<Record<string, string | undefined>>, name: string): string | undefined => (Object.hasOwn(headers, name.toLowerCase()) ? headers[name.toLowerCase()] : undefined);
 
 /** Without what was sent: the log has these messages too. */
 const about = (label: string, e: SchemaError) => `${label}${e.instancePointer.length > 0 ? ` at ${pointerText(e.instancePointer)}` : ""}: ${e.message.replace(/ \(got -?[\d.][^)]*\)$/, "")}`;

@@ -7,7 +7,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { API_REMOVED, TOOLS_LIMIT, type ChangeKind, type Rule, type RuleMeta } from "@apiward/engine";
+import { API_REMOVED, TOOLS_LIMIT, TRAFFIC_RULES, type ChangeKind, type Rule, type RuleMeta } from "@apiward/engine";
 import { GRAPHQL_CHANGE_KINDS, GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { OPENAPI_CHANGE_KINDS, openapiPack } from "@apiward/format-openapi";
 
@@ -93,6 +93,12 @@ const text = [
   "",
   ...rulesTable([{ meta: TOOLS_LIMIT }]),
   "",
+  `## Traffic of a running API (${Object.keys(TRAFFIC_RULES).length} rules)`,
+  "",
+  "For `apiward verify`, which compares recorded requests and answers with the contract. See [Does the API do what its contract says?](verify.md)",
+  "",
+  ...rulesTable(Object.values(TRAFFIC_RULES).map((meta) => ({ meta }))),
+  "",
   `## GraphQL compliance (${count(gql)} rules)`,
   "",
   ...rulesTable(gql),
@@ -129,5 +135,5 @@ if (process.argv.includes("--check")) {
   process.stdout.write("✔ docs/reference.md is up to date\n");
 } else {
   writeFileSync(OUT, text);
-  process.stdout.write(`✔ wrote docs/reference.md (${count(swagger2) + count(oas30) + count(oas31) + count(oas32) + count(recommended) + count(kong) + count(agents) + 1 + count(gql)} rules, ${OPENAPI_CHANGE_KINDS.length + GRAPHQL_CHANGE_KINDS.length + 1} change kinds)\n`);
+  process.stdout.write(`✔ wrote docs/reference.md (${count(swagger2) + count(oas30) + count(oas31) + count(oas32) + count(recommended) + count(kong) + count(agents) + 1 + Object.keys(TRAFFIC_RULES).length + count(gql)} rules, ${OPENAPI_CHANGE_KINDS.length + GRAPHQL_CHANGE_KINDS.length + 1} change kinds)\n`);
 }

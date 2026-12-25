@@ -8,7 +8,7 @@ export const say = (line: string) => void process.stdout.write(`${line}\n`);
 export const warn = (line: string) => void process.stderr.write(`apiward: ${line}\n`);
 
 /** `stopped` waits until the process is told to stop, and closes the server. */
-export async function listen(server: Server, { host, port }: { readonly host: string; readonly port: number }): Promise<{ readonly address: string; stopped(first: () => void): Promise<void> }> {
+export async function listen(server: Server, { host, port }: { readonly host: string; readonly port: number }, { what = "mocks", tell = say }: { readonly what?: string; readonly tell?: (line: string) => void } = {}): Promise<{ readonly address: string; stopped(first: () => void): Promise<void> }> {
   const signal = new Promise<void>((done) => {
     for (const name of ["SIGINT", "SIGTERM"] as const) process.once(name, () => done());
   });
@@ -20,12 +20,12 @@ export async function listen(server: Server, { host, port }: { readonly host: st
   });
   const at = server.address() as AddressInfo;
   const address = `http://${at.family === "IPv6" ? `[${at.address}]` : at.address}:${at.port}`;
-  say(`Apiward ${VERSION} mocks on ${address}`);
+  tell(`Apiward ${VERSION} ${what} on ${address}`);
   return {
     address,
     async stopped(first) {
       await signal;
-      say("Stopping");
+      tell("Stopping");
       first();
       const closed = new Promise<void>((done) => server.close(() => done()));
       server.closeIdleConnections();

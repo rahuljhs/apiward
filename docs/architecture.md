@@ -65,7 +65,7 @@ apiward/
 │   ├── format-openapi/  # OpenAPI 2.0/3.0/3.1/3.2: types, $ref resolution, compliance, change catalog
 │   ├── format-asyncapi/ # (later) reuses syntax/ and schema/
 │   ├── format-graphql/  # (later) own SDL parser, types, compliance, change catalog
-│   ├── mock/            # @apiward/mock: mock server (node:http); the validation proxy is planned
+│   ├── mock/            # @apiward/mock: mock server (node:http), and the proxy of `apiward verify`
 │   ├── docs/            # @apiward/docs: documentation in three panels, for the playground and other pages (ADR 0010)
 │   ├── cli/             # @apiward/cli: NodeHost, commands, watch, single binary
 │   ├── lsp/             # @apiward/lsp: hand-written JSON-RPC + LSP subset
@@ -246,7 +246,7 @@ Mocking is a separate package, `@apiward/mock`, that the CLI loads only for `api
  client ◀─response──   │   + Deprecation / Sunset headers from API lineage │
                        └────────────────────────────────────────────────┘
 
- Proxy mode (planned):  client ──▶ apiward mock --proxy ──▶ real upstream
+ Proxy mode:  client ──▶ apiward verify --proxy ──▶ real upstream
                           validates both directions, reports issues, never alters traffic
 ```
 

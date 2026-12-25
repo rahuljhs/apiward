@@ -1,5 +1,6 @@
 /** Serves mocks of APIs over HTTP (ADR 0008). What they answer comes from the format packs. */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+export { createProxy, withoutSlash, type ProxyOptions } from "./proxy.ts";
 import type { ApiMock, MockAnswer, MockIssue, MockRequest } from "@apiward/engine";
 
 export interface MockApi {
@@ -146,7 +147,7 @@ export function problem(status: number, title: string, detail: string, headers: 
 const line = (issue: MockIssue) => `${issue.severity === "warn" ? "⚠" : "✖"} ${visible(issue.message)}  ${issue.ruleId}`;
 
 /** Text from a request or a description can't move the cursor or make lines of its own. */
-const visible = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+export const visible = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 export interface ReadLimits {
   readonly most: number;
