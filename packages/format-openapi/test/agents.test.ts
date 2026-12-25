@@ -444,9 +444,9 @@ describe("agents/quantity-has-unit", () => {
   });
   it("finds the unit in the name, the description, or next to it", async () => {
     assert.deepEqual(await inAnswer({ timeout_ms: integer, durationSeconds: integer, weightKg: number, weight_in_grams: number }), []);
-    for (const description of ["In seconds", "How long it took (ms)", "Kilometres from here", "Weight in lbs.", "In g", "Days until it ends", "Timeout in µs", "Duration (us)", "Defaults to 500ms", "Default is 30s", "Duration in min"]) assert.deepEqual(await inAnswer({ distance: { ...number, description } }), [], description);
+    for (const description of ["In seconds", "How long it took (ms)", "Kilometres from here", "Weight in lbs.", "In g", "Days until it ends", "Timeout in µs", "Duration (us)", "Defaults to 500ms", "Default is 30s", "Duration in min", "The number of billing cycles the subscription will be paused", "How many periods it lasts", "Count of retries"]) assert.deepEqual(await inAnswer({ distance: { ...number, description } }), [], description);
     assert.deepEqual(await inAnswer({ weight: number, weight_unit: { type: "string" } }), []);
-    for (const description of ["Shipping weight for US orders", "Contact us to raise this", "Weight of the parcel, from 0 to 5000", "From 0 to 1000"]) assert.deepEqual(await inAnswer({ weight: { ...number, description } }), ["weight"], description);
+    for (const description of ["Shipping weight for US orders", "Contact us to raise this", "Weight of the parcel, from 0 to 5000", "From 0 to 1000", "Used for a number of reasons", "Accepts any number of formats"]) assert.deepEqual(await inAnswer({ weight: { ...number, description } }), ["weight"], description);
     for (const other of ["unit_price", "units_sold", "businessUnit", "organizational_unit"]) assert.deepEqual(await inAnswer({ weight: number, [other]: {} }), ["weight"], other);
     for (const unit of ["weightUnit", "uom", "unit_of_measure", "units"]) assert.deepEqual(await inAnswer({ weight: number, [unit]: {} }), [], unit);
     assert.deepEqual(await inAnswer({ unit: { type: "string" }, parcel: props({ weight: number }) }), []);

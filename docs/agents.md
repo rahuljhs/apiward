@@ -116,7 +116,7 @@ Another type breaks the clients of an existing API, and `apiward diff` says so. 
 An agent that reads `duration: 30` can't tell seconds from milliseconds, and one that sends `timeout: 30` guesses. A number whose name is or ends with `duration`, `timeout`, `ttl`, `interval`, `weight`, `distance` or `volume` needs a unit:
 
 - in its name, such as `timeout_ms` or `durationSeconds`,
-- in its description, such as "In seconds", or
+- in its description, such as "In seconds" or "The number of billing cycles", or
 - in a property next to it that is or ends with `unit`, such as `weight_unit`, or in an object around it. For a parameter, another parameter counts.
 
 `width` and `height` are checked only next to a `weight` or `depth`, as with a parcel, because those of an image are in pixels. A `weight`, `volume` or `distance` with a `maximum` of 1 or 100, or with a description such as "relative weight", is a factor and has no unit. An `interval` next to `frequency` counts what that says. Other names, such as `length` or `quantity`, aren't checked, as they mostly count something.

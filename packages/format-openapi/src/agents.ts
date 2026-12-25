@@ -868,6 +868,9 @@ const MEASURES = new Set(["duration", "timeout", "ttl", "interval", "weight", "d
 /** Those of an image or a screen are in pixels. Next to `weight` or `depth` they are those of a parcel. */
 const SIZES = new Set(["width", "height"]);
 const UNIT = /\b(?:(?:milli|micro|nano)?seconds?|(?:milli|micro|nano)s|m?secs?|ms|ns|minutes?|mins|hours?|hrs?|days?|weeks?|months?|years?|(?:kilo|milli)?gram(?:me)?s?|[km]g|kgs|lbs?|pounds?|oz|ounces?|tons?|tonnes?|(?:kilo|centi|milli)?met(?:er|re)s?|[kcm]m|miles?|ft|feet|foot|inch(?:es)?|yards?|(?:milli)?lit(?:er|re)s?|ml|gallons?|cubic|pixels?|px|percent(?:age)?|decibels?|db|ticks?|frames?|blocks?|shares?|units?|uom)\b|%|(?<![a-z])[µμ]s\b|\b(?:in|unit:?) (?:[smhgl]|us|min)\b|\((?:[smhgl]|us|min)\)|\d ?(?:[mnuµμ]?s|secs?|min|[mhdgl]|[km]g|lbs?|oz|[kcm]m|ml)\b/i;
+/** "The number of billing cycles" says what is counted, and "for a number of reasons" doesn't. */
+const COUNTS = /(?<!\b(?:an?|any|large|small|great|limited|certain) )\bnumber of\b|\bcount of\b|\bhow many\b/i;
+const saysUnit = (description: string) => UNIT.test(description) || COUNTS.test(description);
 /** These can also be a factor, or say how alike two things are. That has no unit. */
 const FACTORS = new Set(["weight", "volume", "distance"]);
 const FACTOR = /\b(?:relative|similar(?:ity)?|threshold|factor|ratio|multiplier|multiplied|proportion(?:al)?|probability|importance|scor(?:e|es|ing)|rank(?:s|ed|ing)?|priority|weighted|weighting|[01](?:\.0)? ?(?:-|–|to|and|through) ?1(?:\.0|00)?)\b(?!\.?\d)/i;
@@ -887,7 +890,7 @@ const quantityHasUnit = rule(
       return (isArray(type) ? type.items : [type]).some((t) => /^(?:number|integer)$/.test((t && text(t)) ?? ""));
     });
     // Also titles, such as `ONE_MINUTE` for 60
-    const says = asker(api, ({ node }) => UNIT.test(descriptionOf(node)) || UNIT.test(words(text(get(node, "title")) ?? "").join(" ")));
+    const says = asker(api, ({ node }) => saysUnit(descriptionOf(node)) || UNIT.test(words(text(get(node, "title")) ?? "").join(" ")));
     // `weight: { maximum: 1 }`, and the volume of a sound
     const isFactor = asker(api, ({ node }) => {
       const most = get(node, "maximum");
@@ -929,7 +932,7 @@ const quantityHasUnit = rule(
     const inside: Schemas[] = [];
     for (const p of unexplainedParameters(api, /^(?:query|querystring|header|path|formData)$/, isUnit)) {
       const description = descriptionOf(p.node);
-      if (UNIT.test(description)) continue;
+      if (saysUnit(description)) continue;
       const schemas = parameterSchemas(api, p);
       const last = lastOf(nameOf(p));
       if (MEASURES.has(last) && !(FACTORS.has(last) && FACTOR.test(description)) && schemas.some((s) => needs(nameOf(p), s))) tell(p, nameOf(p));
