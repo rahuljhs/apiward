@@ -29,7 +29,7 @@ npm run test:web            # the playground and the documentation for other pag
 npm run docs:images         # its screenshots in docs/images, after a visible change
 
 npm run bench:fetch         # download the pinned Stripe and GitHub specs (once)
-npm run bench               # check them against the performance budgets
+npm run bench               # check them against the performance budgets, and show where the time goes
 npm run bench:ui            # the same for the documentation, in Chrome
 ```
 
