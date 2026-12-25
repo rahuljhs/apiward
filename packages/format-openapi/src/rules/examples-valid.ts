@@ -91,7 +91,7 @@ export function examplesValid(family: Family): Rule {
         const errors = steps.part(MOST_STEPS, (effort) => validatorAt(schemaAt.doc, schemaAt.pointer).validate(example, { effort, ...(direction ? { direction } : {}) }));
         for (const err of errors.slice(0, 5)) {
           if (err.unchecked === true) {
-            ctx.reportAt(exampleDoc, examplePointer, example, `${label} can't be checked${errors.length > 1 ? " completely" : ""}: schemas that refer to each other in many ways take too many steps`);
+            ctx.reportAt(exampleDoc, examplePointer, example, `${label} ${err.message}`);
             continue;
           }
           const where = err.instancePointer.length > 0 ? ` at ${readablePath(err.instancePointer)}` : "";
