@@ -36,7 +36,7 @@ export class RequestCheck {
   private readonly operation: Place;
   readonly parameters: readonly Parameter[];
   readonly body: { readonly required: boolean; readonly media: readonly Media[] } | undefined;
-  /** Names that can be in the query, and what they can start with. Undefined if there can be any. */
+  /** Names that can be in the query, and those that can have any names in brackets. Undefined if there can be any. */
   private names: { readonly known: ReadonlySet<string>; readonly nested: ReadonlySet<string> } | undefined | "not yet" = "not yet";
 
   constructor(places: Places, family: Family, item: Place, operation: Place) {
@@ -114,7 +114,7 @@ export class RequestCheck {
     if (this.names === "not yet") this.names = this.queryNames(url);
     if (this.names === undefined) return [];
     const { known, nested } = this.names;
-    return unknownNames(sentNames(query), (name) => known.has(name) || PREFERENCES.includes(name) || (name.includes("[") && nested.has(name.slice(0, name.indexOf("[")))), known, "query");
+    return unknownNames(sentNames(query), (name) => known.has(name) || PREFERENCES.includes(name) || (name.includes("[") && (nested.has(name.slice(0, name.indexOf("["))) || known.has(name.slice(0, name.indexOf("]") + 1)))), known, "query");
   }
 
   private queryNames(url: string): Exclude<RequestCheck["names"], "not yet"> {
@@ -126,7 +126,11 @@ export class RequestCheck {
       const schema = this.schemaOf(p);
       const style = text(p.place, "style") ?? "form";
       const { types } = schema === undefined || this.family === "2.0" ? { types: new Set<string>() } : this.places.schemas.shape(schema);
-      if (style === "deepObject") nested.add(p.name);
+      if (style === "deepObject") {
+        const inside = schema === undefined ? undefined : descriptionsOf(this.places).of(schema);
+        if (inside === undefined || inside.open || !types.has("object")) nested.add(p.name);
+        else for (const name of [...inside.names.keys(), ...inside.named]) known.add(`${p.name}[${name}]`);
+      }
       if (schema !== undefined && types.has("object") && style !== "deepObject" && (choice(p.place, "explode") ?? style === "form")) {
         // Its properties are the parameters
         const { names, open } = descriptionsOf(this.places).of(schema);
@@ -134,7 +138,7 @@ export class RequestCheck {
         for (const name of names.keys()) known.add(name);
         // It can also be something else, under its own name
         if (types.size > 1) known.add(p.name);
-      } else known.add(p.name);
+      } else if (style !== "deepObject") known.add(p.name);
     }
     // Credentials are asked for in another place, and can be sent to operations that don't need them
     const { root } = this.places;
@@ -169,7 +173,12 @@ export class RequestCheck {
     const known = new Set([...names.keys(), ...named]);
     // An object can be written as its properties
     const encoding = this.places.at(chosen.place, "encoding");
-    if (isObj(encoding?.value)) for (const name of Object.keys(encoding.value)) for (const place of names.get(name) ?? []) for (const inner of described.of(place).names.keys()) known.add(inner);
+    if (isObj(encoding?.value)) for (const name of Object.keys(encoding.value)) for (const place of names.get(name) ?? []) {
+      const inner = described.of(place);
+      // Of an object that can have any
+      if (inner.open && this.places.schemas.shape(place).types.has("object")) return [];
+      for (const n of inner.names.keys()) known.add(n);
+    }
     return unknownNames(sentNames(request.body), (name) => known.has(name) || known.has(name.split("[", 1)[0] as string), known, "body");
   }
 
@@ -430,7 +439,7 @@ function choice(place: Place | undefined, key: string): boolean | undefined {
 /** Without the places of its values, which the checks have already looked at. */
 function parsed(json: string): unknown {
   try {
-    return JSON.parse(json);
+    return JSON.parse(json.replace(/^\uFEFF/, ""));
   } catch {
     return undefined;
   }

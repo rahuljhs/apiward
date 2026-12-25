@@ -13,6 +13,8 @@ interface Described {
   readonly named: ReadonlySet<string>;
   /** Any name is right. */
   readonly open: boolean;
+  /** A list can have any items. */
+  readonly anyItems: boolean;
 }
 
 /** Schemas that count together for one value. */
@@ -26,7 +28,11 @@ const LONGEST_NAME = 100;
 
 const VARIANTS = ["allOf", "oneOf", "anyOf"];
 /** With one of these, a schema isn't for just any object. */
-const DESCRIBING = ["$ref", "$dynamicRef", "properties", "additionalProperties", "patternProperties", "unevaluatedProperties", "allOf", "oneOf", "anyOf", "enum", "const", "not", "if", "dependentRequired", "dependentSchemas"];
+const EITHER = ["$ref", "$dynamicRef", "oneOf", "anyOf", "enum", "const", "not", "if"];
+const DESCRIBING = {
+  object: [...EITHER, "properties", "additionalProperties", "patternProperties", "unevaluatedProperties", "dependentRequired", "dependentSchemas"],
+  array: [...EITHER, "items", "prefixItems", "unevaluatedItems"],
+};
 const MORE = ["if", "then", "else", "not"];
 
 /** Kept for each API, by the value of the schema. */
@@ -62,6 +68,7 @@ class Descriptions {
     const prefix: Place[][] = [];
     const named = new Set<string>();
     let open = false;
+    let anyItems = false;
     const seen = new Set<unknown>();
     /** `extended` is a schema that another one has in its `allOf`. */
     interface Look { readonly at: Place; readonly extended: boolean }
@@ -93,13 +100,17 @@ class Descriptions {
         if (list !== undefined && Array.isArray(list.value)) for (let i = 0; i < Math.min(list.value.length, MOST_PARTS); i++) {
           const one = step(list, i) as Place;
           push(one, extended || key === "allOf");
-          if (key !== "allOf" && this.isFree(one, isObj(value["properties"]))) open = true;
+          if (key === "allOf") continue;
+          if (this.isFree(one, "object", isObj(value["properties"]))) open = true;
+          if (this.isFree(one, "array", false)) anyItems = true;
         }
       }
       for (const key of MORE) add(key);
       const dependent = step(at, "dependentSchemas");
       if (isObj(dependent?.value)) for (const name of Object.keys(dependent.value)) push(step(dependent, name) as Place);
       if (Array.isArray(value["required"])) for (const name of value["required"]) if (typeof name === "string") named.add(name);
+      const dependentNames = value["dependentRequired"];
+      if (isObj(dependentNames)) for (const list of Object.values(dependentNames)) if (Array.isArray(list)) for (const name of list) if (typeof name === "string") named.add(name);
       const says = value["discriminator"];
       const tag = isObj(says) ? says["propertyName"] : says;
       if (typeof tag === "string") named.add(tag);
@@ -126,17 +137,20 @@ class Descriptions {
       const first = step(at, "prefixItems");
       if (first !== undefined && Array.isArray(first.value)) for (let i = 0; i < Math.min(first.value.length, MOST_PARTS); i++) (prefix[i] ??= []).push(step(first, i) as Place);
     }
-    return { names, named, rest, items, prefix, open: open || names.size === 0 };
+    return { names, named, rest, items, prefix, open: open || names.size === 0, anyItems };
   }
 
-  /** Whether a variant can be an object with any properties. `shared`: next to the variants there are properties for all of them. */
-  private isFree(variant: Place, shared: boolean): boolean {
-    const value = this.places.at(variant)?.value;
+  /** Whether a variant can be an object with any properties, or a list with any items. `shared`: next to the variants there are properties for all of them. */
+  private isFree(variant: Place, kind: "object" | "array", shared: boolean, depth = 0): boolean {
+    const place = this.places.at(variant);
+    const value = place?.value;
     if (value === true) return true;
-    if (!isObj(value) || DESCRIBING.some((key) => Object.hasOwn(value, key))) return false;
+    if (place === undefined || !isObj(value) || depth > 5 || DESCRIBING[kind].some((key) => Object.hasOwn(value, key) && value[key] !== true)) return false;
     const { type } = value;
-    const object = type === "object" || (Array.isArray(type) && type.includes("object"));
-    return object ? !(shared && Object.hasOwn(value, "required")) : type === undefined && !Object.hasOwn(value, "required");
+    if (type !== undefined && type !== kind && !(Array.isArray(type) && type.includes(kind))) return false;
+    if (Object.hasOwn(value, "required") && (shared || type === undefined)) return false;
+    const all = step(place, "allOf");
+    return all === undefined || (Array.isArray(all.value) && all.value.length <= 20 && all.value.every((_, i) => this.isFree(step(all, i) as Place, kind, shared, depth + 1)));
   }
 
   /** Properties at any depth of a value that no schema describes. */
@@ -164,6 +178,7 @@ class Descriptions {
         if (typeof v === "object" && v !== null && to.length > 0) left.push({ value: v, schemas: to, key, up: from });
       };
       if (Array.isArray(value)) {
+        if (described.some((d) => d.anyItems)) continue;
         const items = distinct(described.flatMap((d) => d.items));
         const first = described.flatMap((d) => (d.prefix.length > 0 ? [d.prefix.length] : []));
         for (const [i, v] of value.entries()) {
