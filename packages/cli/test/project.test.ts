@@ -151,6 +151,7 @@ describe("GraphQL file-set APIs", () => {
       assert.deepEqual(await found("**/*.graphql"), ["src/c.graphql"]);
       assert.deepEqual(await found("vendor/shop/a.graphql"), ["vendor/shop/a.graphql"]);
       assert.deepEqual(await found("vendor/**/*.graphql"), ["vendor/shop/a.graphql"]);
+      for (const pattern of ["{vendor,src}/**/*.graphql", "{vendor/shop,src}/*.graphql", "vend*/**/*.graphql"]) assert.ok((await found(pattern)).includes("vendor/shop/a.graphql"), pattern);
       // One pattern doesn't open a folder for the others
       assert.deepEqual(await found("dist/*.graphql", "**/*.graphql"), ["dist/d.graphql", "src/c.graphql"]);
       assert.deepEqual(await found(`${g.split(sep).join("/")}/vendor/shop/a.graphql`), ["vendor/shop/a.graphql"]);

@@ -50,6 +50,25 @@ describe("apiward diff", () => {
   });
   after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 
+  it("skips the same folders in both versions of a GraphQL schema", () => {
+    const root = mkdtempSync(join(tmpdir(), "apiward-folders-"));
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=test@example.invalid", "-c", "user.name=test", ...args], { cwd: root, stdio: "ignore" });
+    try {
+      mkdirSync(join(root, "vendor/shop/dist"), { recursive: true });
+      writeFileSync(join(root, "vendor/shop/a.graphql"), "type Query { a: Int }\n");
+      writeFileSync(join(root, "vendor/shop/dist/b.graphql"), "type Copy { a: Int }\n");
+      writeFileSync(join(root, ".apiward.yaml"), "apis:\n  shop: { files: ['vendor/**/*.graphql'] }\n");
+      git("init", "-q");
+      git("add", "-A");
+      git("commit", "-qm", "base");
+      const r = spawnSync(process.execPath, [main, "diff", "--base", "HEAD", "--format", "json"], { cwd: root, encoding: "utf8" });
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.doesNotMatch(r.stdout, /Copy/);
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    }
+  });
+
   it("lists changed descriptions with --descriptions, and always for APIs that extend apiward:agents", () => {
     const text = (summary: string) => JSON.stringify({ openapi: "3.1.0", info: { title: "T", version: "1" }, paths: { "/a": { get: { summary, responses: { "200": { description: "ok" } } } } } });
     const root = mkdtempSync(join(tmpdir(), "apiward-texts-"));

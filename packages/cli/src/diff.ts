@@ -21,7 +21,7 @@ import {
   type ProjectConfig,
 } from "@apiward/engine";
 import { GitFiles } from "./git-files.ts";
-import { ConfigProblem, expandGlobs } from "./project.ts";
+import { ConfigProblem, expandGlobs, ignoredBy } from "./project.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -68,17 +68,19 @@ export class GitRevisionHost implements Host {
     }
   }
 
-  /** Files at the revision matching globs relative to `rootUri`. */
-  listFiles(rootUri: string, patterns: readonly string[]): string[] {
+  /** Files at the revision matching globs relative to `rootUri`. The files of rule packs are found in `every` folder. */
+  listFiles(rootUri: string, patterns: readonly string[], every = false): string[] {
     const root = fileURLToPath(rootUri);
     const all = execFileSync("git", ["ls-tree", "-r", "-z", "--name-only", this.rev], { cwd: this.repoRoot, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })
       .split("\0")
       .filter(Boolean);
+    const skips = patterns.map((pattern) => ({ pattern, ignored: every ? new Set<string>() : ignoredBy(pattern) }));
     const out: string[] = [];
     for (const f of all) {
       const abs = `${this.repoRoot}${sep}${f.split("/").join(sep)}`;
       const rel = relative(root, abs).split(sep).join("/");
-      if (patterns.some((p) => matchesGlob(rel, p))) out.push(pathToFileURL(abs).href);
+      // The same folders are skipped as on the disk, or their files would look removed
+      if (skips.some(({ pattern, ignored }) => matchesGlob(rel, pattern) && !rel.split("/").some((part) => ignored.has(part)))) out.push(pathToFileURL(abs).href);
     }
     return out.sort();
   }

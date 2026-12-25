@@ -1,6 +1,6 @@
 import { existsSync, glob } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, matchesGlob, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import type { PackSet, RuleLayer } from "./packs.ts";
@@ -39,6 +39,12 @@ const globAsync = promisify(glob) as (pattern: string | string[], options: { cwd
 
 /** Directories that `init` never searches, and file globs only if they name them. */
 export const IGNORED_DIRS = new Set(["node_modules", ".git", ".apiward", "dist", "build", "vendor", ".venv", "target", "local"]);
+
+/** Those that this pattern skips. Who writes `vendor/shop/*.graphql` or `{vendor,src}/*.graphql` means that folder. */
+export function ignoredBy(pattern: string): ReadonlySet<string> {
+  const parts = pattern.split(/[/\\{},]/).filter((part) => /[^*]/.test(part));
+  return new Set([...IGNORED_DIRS].filter((dir) => !parts.some((part) => matchesGlob(dir, part))));
+}
 
 export class ConfigProblem extends Error {
   readonly errors: readonly ConfigError[];
@@ -215,9 +221,8 @@ export async function expandGlobs(rootUri: string, patterns: readonly string[]):
   const cwd = fileURLToPath(rootUri);
   const files = await Promise.all(
     patterns.map((pattern) => {
-      // Who writes `vendor/shop/*.graphql` means that folder
-      const named = new Set(pattern.split(/[/\\]/));
-      return globAsync(pattern, { cwd, exclude: (p) => p.split(sep).some((seg) => IGNORED_DIRS.has(seg) && !named.has(seg)) });
+      const ignored = ignoredBy(pattern);
+      return globAsync(pattern, { cwd, exclude: (p) => p.split(sep).some((seg) => ignored.has(seg)) });
     }),
   );
   return [...new Set(files.flat().map((f) => resolve(cwd, f)))].sort().map((f) => pathToFileURL(f).href);

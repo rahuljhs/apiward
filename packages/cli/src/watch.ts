@@ -20,6 +20,8 @@ const SETTLE_MS = 60;
 export class Inputs {
   private readonly files = new Map<string, string>();
   private readonly folders = new Map<string, string>();
+  /** What is skipped in each folder. */
+  private readonly ignored = new Map<string, ReadonlySet<string>>();
 
   addFile(uri: string): void {
     if (!uri.startsWith("file:")) return;
@@ -28,11 +30,15 @@ export class Inputs {
   }
 
   /** New and removed files count in this folder and those inside it: an API's `files:` pattern can match them. */
-  addFolder(path: string): void {
-    if (this.folders.has(path)) return;
-    const entries = list(path);
+  addFolder(path: string, ignored: ReadonlySet<string> = IGNORED_DIRS): void {
+    const before = this.ignored.get(path);
+    // Another pattern can look into more of the folders
+    const both = before === undefined ? ignored : new Set([...before].filter((dir) => ignored.has(dir)));
+    if (before !== undefined && both.size === before.size) return;
+    this.ignored.set(path, both);
+    const entries = list(path, both);
     this.folders.set(path, entries.join("\n"));
-    for (const e of entries) if (e.endsWith(sep)) this.addFolder(join(path, e));
+    for (const e of entries) if (e.endsWith(sep)) this.addFolder(join(path, e), both);
   }
 
   /** The host, noting every file it is asked for. */
@@ -48,14 +54,22 @@ export class Inputs {
   /** Also watch what another run used. */
   include(other: Inputs): void {
     for (const [k, v] of other.files) if (!this.files.has(k)) this.files.set(k, v);
-    for (const [k, v] of other.folders) if (!this.folders.has(k)) this.folders.set(k, v);
+    for (const [k, v] of other.folders) {
+      if (this.folders.has(k)) continue;
+      this.folders.set(k, v);
+      this.ignored.set(k, other.ignored.get(k) ?? IGNORED_DIRS);
+    }
   }
 
   /** The same files and folders as they are now. */
   now(): Inputs {
     const out = new Inputs();
     for (const path of this.files.keys()) out.files.set(path, signature(path));
-    for (const path of this.folders.keys()) out.folders.set(path, list(path).join("\n"));
+    for (const path of this.folders.keys()) {
+      const ignored = this.ignored.get(path) ?? IGNORED_DIRS;
+      out.ignored.set(path, ignored);
+      out.folders.set(path, list(path, ignored).join("\n"));
+    }
     return out;
   }
 
@@ -78,10 +92,10 @@ function signature(path: string): string {
 }
 
 /** Folders end with a separator. */
-function list(path: string): string[] {
+function list(path: string, ignored: ReadonlySet<string>): string[] {
   try {
     return readdirSync(path, { withFileTypes: true })
-      .filter((e) => !IGNORED_DIRS.has(e.name) && !/^\.|~$/.test(e.name)) // editors keep swap and backup files next to the original
+      .filter((e) => !ignored.has(e.name) && !/^\.|~$/.test(e.name)) // editors keep swap and backup files next to the original
       .map((e) => (e.isDirectory() ? e.name + sep : e.name))
       .sort();
   } catch {
