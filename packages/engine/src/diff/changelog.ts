@@ -1,3 +1,4 @@
+import { toolsChangeText } from "../tools.ts";
 import { describeUses, type Change, type DiffResult } from "./run.ts";
 import type { ChangeClass } from "./types.ts";
 
@@ -23,13 +24,15 @@ export function renderChangelog(result: DiffResult, options: ChangelogOptions = 
     return `${out.join("\n")}\n`;
   }
   const s = result.summary;
+  const tools = result.tools && toolsChangeText(result.tools);
+  const size = tools === undefined ? [] : ["", `As tools for an AI agent: ${tools}`];
   if (result.changes.length === 0) {
-    out.push("No changes to the API contract.");
+    out.push("No changes to the API contract.", ...size);
     return `${out.join("\n")}\n`;
   }
   const parts = [`${s.breaking} breaking`, `${s.risky} risky`, `${s.safe} safe`];
   if (s.acknowledged > 0) parts.push(`${s.acknowledged} acknowledged`);
-  out.push(parts.join(" · "));
+  out.push(parts.join(" · "), ...size);
   if (result.lineage === "successor" && s.breaking > 0) {
     out.push("", "_This is a new API version (`supersedes`): breaking changes are reported but allowed._");
   }

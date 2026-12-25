@@ -1,3 +1,4 @@
+import type { ToolsChange } from "../tools.ts";
 import type { ApiGraph, Diagnostic, FormatPack } from "../format.ts";
 import { encodePointer, positionAt, type Position } from "../model.ts";
 import { markOf } from "./place.ts";
@@ -30,7 +31,7 @@ export interface DiffOptions {
   readonly today?: string;
   /** Project root URI: locations are reported relative to it. */
   readonly root?: string;
-  /** Also report changed summaries and descriptions, which matter to AI agents. */
+  /** Also report changed summaries and descriptions, and the size as tools, which matter to AI agents. */
   readonly descriptions?: boolean;
 }
 
@@ -77,6 +78,8 @@ export interface DiffResult {
   readonly lineage: Lineage;
   readonly changes: readonly Change[];
   readonly summary: DiffSummary;
+  /** With `descriptions`: how large the API is as tools of an AI agent. */
+  readonly tools?: ToolsChange;
   /** Input problems (missing pack support, unreadable revision): exit code 3. */
   readonly toolErrors: readonly string[];
 }
@@ -138,7 +141,9 @@ export function diffApis(before: ApiGraph, after: ApiGraph, pack: FormatPack, op
     ...(usedBy !== undefined ? { usedBy } : {}),
   }));
   changes.sort(compareChanges);
-  return { ...base, beforeVersion, afterVersion, changes, summary: summarize(changes), toolErrors: [] };
+  const sizes = options.descriptions === true && pack.tools !== undefined ? ([[before, beforeVersion], [after, afterVersion]] as const).map(([graph, version]) => pack.tools?.(graph, version)) : [];
+  const [was, is] = sizes.map((s) => s && { operations: s.tools.length, characters: s.characters });
+  return { ...base, beforeVersion, afterVersion, changes, summary: summarize(changes), ...(was !== undefined && is !== undefined ? { tools: { before: was, after: is } } : {}), toolErrors: [] };
 }
 
 /**
