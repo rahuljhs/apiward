@@ -42,7 +42,7 @@ describe("the rules for our own services", () => {
     const doc = structuredClone(describeService("1.0.0", true)) as any;
     delete doc.components.schemas.Problem.properties.code;
     delete doc.components.schemas.Health.examples;
-    assert.deepEqual((await problems(doc)).map((p) => p.split(" ")[1]).sort(), ["agents/error-has-code", "apiward/schema-example"]);
+    assert.deepEqual((await problems(doc)).map((p) => p.split(" ")[1]).sort(), ["agents/error-has-code", "apiward/returned-property-described", "apiward/schema-example"]);
   });
 
   it("are those that contracts/ names, for every service, and no rule is waived there", () => {
