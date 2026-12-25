@@ -494,6 +494,40 @@ describe("text made to be slow", () => {
     assert.ok(all.ms - without.ms < 1500, `${(all.ms - without.ms).toFixed(0)} ms more than without the pack (${without.ms.toFixed(0)} ms)`);
   });
 
+  it("operations whose schemas all refer to each other, for the size as tools", async () => {
+    const measure = async (many: number) => {
+      const ref = (i: number) => ({ $ref: `#/components/schemas/S${i % many}` });
+      const schemas = Object.fromEntries(Array.from({ length: many }, (_, i) => [`S${i}`, { properties: { a: ref(i + 1), b: ref(i * 7 + 3) } }]));
+      const paths = Object.fromEntries(Array.from({ length: many }, (_, i) => [`/a${i}`, { put: { requestBody: { content: { "application/json": { schema: ref(i) } } }, responses: {} } }]));
+      const graph = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } }) }));
+      const start = performance.now();
+      const found = openapiPack.tools?.(graph, "3.1.0");
+      return { found, ms: performance.now() - start };
+    };
+    assert.equal((await measure(500)).found?.tools.length, 500);
+    const { found, ms } = await measure(10_000);
+    assert.equal(found, undefined, "too large to measure");
+    assert.ok(ms < 5000, `${ms.toFixed(0)} ms`);
+  });
+
+  it("operations that share very long texts and names, for the size as tools", async () => {
+    const long = "x".repeat(1_000_000);
+    const many = 20_000;
+    const paths = (item: object) => Object.fromEntries(Array.from({ length: many }, (_, i) => [`/a${i}`, item]));
+    const apis = [
+      { paths: paths({ get: { $ref: "#/x-op" } }), "x-op": { operationId: long, summary: long, description: long, responses: {} } },
+      { paths: paths({ get: { parameters: [{ $ref: "#/components/parameters/P" }], responses: {} } }), components: { parameters: { P: { name: long, in: "query", required: true } } } },
+      { paths: paths({ put: { requestBody: { content: { "application/json": { schema: { $ref: `#/components/schemas/S` } } } }, responses: {} } }), components: { schemas: { S: { $ref: `#/components/schemas/${long}` }, [long]: { type: "string" } } } },
+    ];
+    for (const api of apis) {
+      const graph = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, ...api }) }));
+      const start = performance.now();
+      openapiPack.tools?.(graph, "3.1.0");
+      const ms = performance.now() - start;
+      assert.ok(ms < 3000, `${ms.toFixed(0)} ms`);
+    }
+  });
+
   it("paths that share an answer with thousands of lists, for apiward:agents", async () => {
     const many = 3000;
     const times = <T>(make: (i: number) => T) => Array.from({ length: many }, (_, i) => make(i));

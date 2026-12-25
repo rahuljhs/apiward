@@ -81,6 +81,16 @@ describe("action report", () => {
     assert.match(md, /#### Changed descriptions \(80\)/);
   });
 
+  it("says how the size as tools changed", () => {
+    const sized = (characters: number) => {
+      const i = input([], []);
+      const result = { changes: [], toolErrors: [], tools: { before: { operations: 9, characters: 12_345 }, after: { operations: 11, characters } } };
+      return renderReport({ ...i, diff: { apis: [{ api: "shop", result }] } });
+    };
+    assert.match(sized(13_900), /#### Size as tools for an AI agent\n\n- `shop`: 9 → 11 operations, 12,345 → 13,900 characters/);
+    assert.doesNotMatch(renderReport(input([], [])), /Size as tools/);
+  });
+
   it("lists acknowledged and new-version breaks as allowed", () => {
     const md = renderReport(input([change({ fails: false, acknowledged: { reason: "planned" } })], []));
     assert.match(md, /^### ✅/);

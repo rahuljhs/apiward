@@ -55,6 +55,7 @@ Usage:
   apiward lock                         Re-pin npm rule packs in apiward.lock after an update
   apiward diff --base <git-ref>        Breaking changes in the project's APIs since a git revision
   apiward diff <old> <new>             Breaking changes between two files
+  apiward tools [files...]             How large the APIs are as tools for an AI agent
   apiward upgrade [files...]           Write APIs in a later OpenAPI version, with their comments
   apiward explain [rule-id]            Show what a rule checks and why, or list all rules
   apiward serve                        HTTP service: the checks for other systems, with your rules
@@ -85,8 +86,14 @@ Options for diff:
   --successor                  Two files are different API versions: report breaks, don't fail
   --format <text|json|markdown|junit>  Output format (markdown: a changelog)
   --descriptions               Also list changed summaries and descriptions of an OpenAPI file,
-                               which AI agents go by (always, if the project extends apiward:agents)
+                               and its size as tools, for AI agents (always, if the project extends apiward:agents)
   --show-safe                  Also list safe changes in text output
+
+Options for tools:
+  --api <id>                   Only this API from .apiward.yaml (repeatable)
+  --format <text|json>         Output format (default: text)
+  --output <file>              Write the result to a file instead of stdout
+  --all                        List every operation (normally the 10 largest)
 
 Options for upgrade:
   --to <version>               3.0, 3.1 or 3.2 (default: the next one)
@@ -205,6 +212,8 @@ async function main(argv: string[]): Promise<number> {
       return runInit(values);
     case "diff":
       return runDiff(rest, values);
+    case "tools":
+      return runTools(rest, values);
     case "upgrade":
       return runUpgrade(rest, values);
     case "import":
@@ -667,6 +676,29 @@ async function runFix(files: string[], opts: CheckFlags): Promise<{ result: Chec
   const count = `${shown.length} problem${shown.length === 1 ? "" : "s"} in ${written.size} file${written.size === 1 ? "" : "s"}`;
   say(shown.length === 0 ? "Nothing to fix automatically\n" : opts["dry-run"] ? `Would fix ${count}; nothing was written\n` : `✔ Fixed ${count}\n`);
   return { result: (opts["dry-run"] ? (first as NonNullable<typeof first>) : (last as NonNullable<typeof last>)).result, root, notes, warnings, failed, ...(last?.config !== undefined ? { config: last.config } : {}) };
+}
+
+/** How large each API is as tools of an AI agent. */
+async function runTools(files: string[], opts: CheckFlags): Promise<number> {
+  const format = opts.format ?? "text";
+  if (!["text", "json"].includes(format)) throw new UsageError(`unknown format for tools: ${format}`);
+  if (files.length > 0 && opts.api !== undefined) throw new UsageError("--api selects APIs from .apiward.yaml; don't combine it with file arguments");
+  const cwd = process.cwd();
+  let apis: Pick<ApiSpec, "id" | "entry" | "format">[];
+  if (files.length > 0) apis = files.map((f) => ({ id: displayPath(pathToFileURL(resolve(cwd, f)).href, cwd), entry: pathToFileURL(resolve(cwd, f)).href }));
+  else {
+    const config = await loadProject(opts);
+    if (config === undefined) throw new UsageError('no .apiward.yaml found here or in a parent folder; pass files, or run "apiward init"');
+    const unknown = opts.api?.find((id) => !config.apis.some((a) => a.id === id));
+    if (unknown !== undefined) throw new UsageError(`no API "${unknown}" in ${displayPath(config.uri, cwd)}`);
+    apis = config.apis.filter((a) => opts.api === undefined || opts.api.includes(a.id));
+  }
+  const { measureTools, toolsReport } = await import("./tools.ts");
+  const sizes = await measureTools(apis, packs, host);
+  const out = format === "json" ? `${JSON.stringify({ version: 1, apis: sizes }, null, 2)}\n` : toolsReport(sizes, opts.all === true);
+  if (opts.output !== undefined) await writeFile(resolve(cwd, opts.output), out);
+  else process.stdout.write(out);
+  return sizes.some((s) => s.failed) ? 3 : 0;
 }
 
 /** Write APIs in a later version of OpenAPI. */

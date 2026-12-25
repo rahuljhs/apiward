@@ -16,6 +16,25 @@ To see them at work, open the sample **Tasks** in the [playground](https://rahul
 
 `apiward diff` then also lists every changed `summary` and `description` with the old and the new text, because agents go by them. See [Changed descriptions](breaking-changes.md#changed-descriptions).
 
+## The size of the API
+
+If every operation becomes a tool, an agent reads the names, texts and input schemas of all of them with each request. One more operation makes every task a little more expensive.
+
+```bash
+npx apiward tools                  # the APIs of the project, or name files
+npx apiward tools --format json
+```
+
+```text
+shop: 11 operations, 13,900 characters
+  3,210   23%  POST /orders  createOrder
+  …
+```
+
+This is the length of `{"name", "description", "inputSchema"}` for each operation, as JSON without spaces. The parameters are fields of the input, and the request body is the field `body`. A shared schema is counted once in each tool that uses it. Answers, examples and cookies aren't counted. What makes your tools can do some of this differently, so compare versions of an API rather than trust the exact number. How many tokens it is depends on the model.
+
+`apiward diff` shows how the size changed, next to the [changed descriptions](breaking-changes.md#changed-descriptions). GraphQL schemas aren't measured.
+
 To give an agent Apiward's own checks as tools, see [AI agents](mcp.md).
 
 ## `agents/operation-id-is-tool-name`

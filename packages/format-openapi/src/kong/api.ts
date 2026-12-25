@@ -43,7 +43,7 @@ export function rule(name: string, category: Category, severity: Severity, why: 
 const followed = new WeakMap<ApiGraph, Map<Node, Place>>();
 
 /** What the `$ref`s of a place lead to; the last one that can be followed if that is nothing, or a circle. */
-export function follow(ctx: RuleContext, p: Place): Place {
+export function follow(ctx: Pick<RuleContext, "graph" | "resolve">, p: Place): Place {
   let known = followed.get(ctx.graph);
   if (known === undefined) followed.set(ctx.graph, (known = new Map()));
   const passed = new Set<Node>();

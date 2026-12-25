@@ -10,6 +10,7 @@ import {
   loadConfig,
   removedApi,
   renderChangelog,
+  toolsChangeText,
   type ApiConfig,
   type ApiGraph,
   type ChangeWaiver,
@@ -294,6 +295,8 @@ export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: b
         lines.push(`      to accept: - { change: ${c.kind}, api: ${d.api}, subject: ${JSON.stringify(subject)}, reason: "…" }`);
       }
     }
+    const tools = r.tools && toolsChangeText(r.tools);
+    if (tools !== undefined) lines.push(`  as tools for an AI agent: ${tools}`);
     const s = r.summary;
     lines.push(`  ${s.breaking} breaking, ${s.risky} risky, ${s.safe} safe${options.showSafe || s.safe === 0 ? "" : " (--show-safe to list)"}`, "");
   }
