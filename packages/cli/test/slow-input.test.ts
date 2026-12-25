@@ -691,6 +691,29 @@ describe("text made to be slow", () => {
     assert.ok(more.ms - without.ms < Math.max(1500, 7 * without.ms), `${without.ms.toFixed(0)} ms, and ${more.ms.toFixed(0)} ms with the rules`);
   });
 
+  it("thousands of schemas that share very large ones, for apiward:recommended", async () => {
+    const many = 5000;
+    const times = <T>(make: (i: number) => T) => Array.from({ length: many }, (_, i) => make(i));
+    const S = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+    const schemas = {
+      Big: { properties: Object.fromEntries(times((i) => [`x${i}`, { type: "string", default: 5, enum: times((k) => k).slice(0, 5) }])), required: times((i) => `y${i}`) },
+      Choice: { required: ["z"], oneOf: times((i) => S(`S${i}`)) },
+      ...Object.fromEntries(times((i) => [`S${i}`, { allOf: [S("Big"), S("Choice"), { ...S(`S${(i + 1) % many}`) }, { properties: { [`x${i}`]: { required: ["a"] }, n: { allOf: [S(`S${(i * 7) % many}`), S(`S${(i * 11) % many}`)] } } }] }])),
+      ...Object.fromEntries(times((i) => [`T${i}`, { allOf: [S("Big"), { properties: { [`x${i}`]: { required: ["a"] }, n: { allOf: [S(`T${(i * 7) % many}`), S(`T${(i * 11 + 1) % many}`)] } } }] }])),
+    };
+    const paths = Object.fromEntries(times((i) => [`/a${i}`, { get: { responses: { 200: { description: "", content: { "application/json": { schema: { anyOf: [S(`S${i}`), S(`T${i}`)] } } } }, 429: { description: `rate-limit-${"rate-limit-1,1,".repeat(3)}`, content: { "application/json": { schema: S(`T${i}`) } } } } } }]));
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } }) });
+    const time = async (more: object) => {
+      const start = performance.now();
+      const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, ...more });
+      assert.deepEqual(issues.filter((i) => i.message.includes("crashed")), []);
+      return performance.now() - start;
+    };
+    const without = await time({});
+    const more = (await time({ recommended: true, optional: ["agents"] })) - without;
+    assert.ok(more < Math.max(3000, 7 * without), `${more.toFixed(0)} ms more than without the rules (${without.toFixed(0)} ms)`);
+  });
+
   it("long descriptions of an answer that says to wait, for apiward:agents", async () => {
     const texts = ["1,".repeat(MB / 2), "rate-limit-".repeat(MB / 11), "retry after ".repeat(MB / 12), "9 ".repeat(MB / 2), "back".repeat(MB / 4)];
     for (const text of texts) {

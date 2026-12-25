@@ -25,20 +25,23 @@ export function likelyTypo(family: Family): Rule {
       "warn",
       "The specification allows any word here, so a misspelled one is not an error: tools ignore it without a message, and what it should do doesn't happen.",
     ),
-    create: (ctx) => ({
-      visit: {
-        Schema: (schema, visit) => {
-          if (!isObject(schema)) return;
-          if (family !== "2.0" && family !== "3.0") keywords(ctx, visit, schema); // 2.0 and 3.0 have no unknown keywords: schema-valid reports them
-          required(ctx, visit, schema);
-          word(ctx, visit, get(schema, "format"), "format", FORMATS, "a known format");
+    create: (ctx) => {
+      const budget = comparisons();
+      return {
+        visit: {
+          Schema: (schema, visit) => {
+            if (!isObject(schema)) return;
+            if (family !== "2.0" && family !== "3.0") keywords(ctx, visit, schema); // 2.0 and 3.0 have no unknown keywords: schema-valid reports them
+            required(ctx, visit, schema, budget);
+            word(ctx, visit, get(schema, "format"), "format", FORMATS, "a known format");
+          },
+          SecurityScheme: (scheme, visit) => {
+            const type = get(scheme, "type");
+            if (isString(type) && type.value === "http") word(ctx, visit, get(scheme, "scheme"), "scheme", AUTH, "a registered HTTP authentication scheme");
+          },
         },
-        SecurityScheme: (scheme, visit) => {
-          const type = get(scheme, "type");
-          if (isString(type) && type.value === "http") word(ctx, visit, get(scheme, "scheme"), "scheme", AUTH, "a registered HTTP authentication scheme");
-        },
-      },
-    }),
+      };
+    },
   };
 }
 
@@ -65,19 +68,29 @@ function keywords(ctx: RuleContext, visit: Visit, schema: Node & { kind: "object
   }
 }
 
-function required(ctx: RuleContext, visit: Visit, schema: Node): void {
+/** How many names an API can compare with others: a schema can require thousands, and have thousands of other properties. */
+export const comparisons = () => ({ left: 500_000 });
+
+/** Names in `required` that are clear typos of a property next to it. */
+export function requiredTypos(schema: Node, budget: { left: number }): { readonly index: number; readonly node: Node & { readonly value: string }; readonly word: string }[] {
   const list = get(schema, "required");
   const properties = get(schema, "properties");
-  if (!isArray(list) || !isObject(properties)) return;
+  if (!isArray(list) || !isObject(properties)) return [];
   const defined = new Set(properties.entries.map((e) => e.key));
   const listed = new Set(list.items.map((n) => (isString(n) ? n.value : "")));
-  list.items.forEach((n, i) => {
-    if (!isString(n) || defined.has(n.value)) return;
-    const word = meant(n.value, [...defined].filter((k) => !listed.has(k)), defined);
-    if (word === undefined) return;
-    const fixes = (): Fix[] => [{ title: `Change to "${word}"`, doc: visit.doc, change: { set: word, at: [...visit.pointer, "required", i] }, decision: true }]; // or the property is what is misspelled
-    ctx.report(visit, { message: `"${n.value}" is required, but there is no property with this name; did you mean "${word}"?`, node: n, path: ["required", i], fixes });
+  const free = [...defined].filter((k) => !listed.has(k));
+  return list.items.flatMap((n, index) => {
+    if (!isString(n) || defined.has(n.value) || (budget.left -= free.length) < 0) return [];
+    const word = meant(n.value, free, defined);
+    return word === undefined ? [] : [{ index, node: n, word }];
   });
+}
+
+function required(ctx: RuleContext, visit: Visit, schema: Node, budget: { left: number }): void {
+  for (const { index, node, word } of requiredTypos(schema, budget)) {
+    const fixes = (): Fix[] => [{ title: `Change to "${word}"`, doc: visit.doc, change: { set: word, at: [...visit.pointer, "required", index] }, decision: true }]; // or the property is what is misspelled
+    ctx.report(visit, { message: `"${node.value}" is required, but there is no property with this name; did you mean "${word}"?`, node, path: ["required", index], fixes });
+  }
 }
 
 function word(ctx: RuleContext, visit: Visit, node: Node | undefined, key: string, known: ReadonlySet<string>, what: string): void {

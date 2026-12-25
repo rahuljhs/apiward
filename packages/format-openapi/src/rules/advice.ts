@@ -41,6 +41,8 @@ export const HOW_TO_FIX: Readonly<Record<string, string>> = {
 
   // apiward:recommended
   "likely-typo": "Correct the word. If it is a name of your own, add it as a field that starts with `x-`, or accept this with a waiver.",
+  "required-property-described": "Describe the property under `properties`. If it was renamed or removed, correct or remove the name in `required`.",
+  "returned-property-described": "Describe the property under `properties`. If it was renamed or removed, correct or remove the name in `required`.",
   "schema-satisfiable": "Correct the limit that is wrong. If they are swapped, exchange them. For an `enum`, correct the `type`, or put the values in quotes if they are text.",
   "enum-values-valid": "Correct the value, or remove it. Put it in quotes if it is text. If `null` is meant, allow it with `nullable: true`, or with `null` in the `type` from OpenAPI 3.1 on.",
   "yaml-ambiguous-scalar": "Put quotes around the value if it is text. If it is meant as a number or a boolean, write it the way both YAML versions read it, such as `true` or `10`.",
