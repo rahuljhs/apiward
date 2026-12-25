@@ -38,7 +38,7 @@ export interface MockSent {
   readonly url: string;
   /** The same request, for other tools. */
   readonly request: { readonly target: string; readonly headers: Readonly<Record<string, string>>; readonly body: string; readonly parts?: readonly MockPart[]; readonly missing?: string };
-  readonly answer: Pick<MockAnswer, "status" | "headers" | "body" | "reason" | "issues" | "source">;
+  readonly answer: Pick<MockAnswer, "status" | "headers" | "body" | "reason" | "issues" | "source" | "unchecked">;
   /** The place in the description that has to be corrected first. */
   readonly mistake?: Mistake;
   /** What to set `made` to for data that is not the same as this. Without it, there is none. */

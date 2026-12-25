@@ -320,7 +320,7 @@ export class MockPanel {
   }
 
   private renderAnswer(method: string, { url, request, answer, mistake, next }: MockSent): void {
-    const { status, headers, body, reason, issues = [], source } = answer;
+    const { status, headers, body, reason, issues = [], source, unchecked = [] } = answer;
     const button = (label: string, title: string, run: () => void) => {
       const b = h("button", { class: "btn small", type: "button", title }, label);
       b.addEventListener("click", run);
@@ -342,6 +342,7 @@ export class MockPanel {
       ...(wrong && mistake !== undefined ? [h("p", { class: "mock-reason" }, h("strong", {}, "The description has a mistake, so there is no answer."))] : []),
       ...(reason !== undefined ? [h("p", { class: "mock-reason" }, `${reason.charAt(0).toUpperCase()}${reason.slice(1)}${issues.length > 0 ? ":" : "."}`)] : []),
       ...(issues.length > 0 ? [h("ul", { class: "mock-issues" }, ...issues.map((i) => h("li", {}, i.message)))] : []),
+      ...(unchecked.length > 0 ? [h("p", { class: "mock-reason" }, "Not everything could be checked, so this can be wrong:"), h("ul", { class: "mock-issues" }, ...unchecked.map((u) => h("li", {}, u)))] : []),
       ...(source !== undefined ? [h("div", { class: `mock-from${wrong ? "" : " small"}` }, ...(wrong ? place : [h("span", { class: "muted" }, from[source])]))] : []),
       ...(headerRows.length > 0 ? [h("details", { class: "small mono" }, h("summary", {}, `${headerRows.length} header${headerRows.length === 1 ? "" : "s"}`), ...headerRows)] : []),
       // The problems are listed above already
