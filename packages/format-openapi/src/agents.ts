@@ -80,11 +80,11 @@ function unseen(): (p: Place) => boolean {
 }
 
 /** Marks the key of a place, and not all that is in it. */
-function report({ ctx }: Api, p: Place, message: string): void {
+function report({ ctx }: Api, p: Place, message: string, detail?: string): void {
   const key = p.pointer.at(-1);
   const owner = child({ doc: p.doc, pointer: [], node: p.doc.root }, ...p.pointer.slice(0, -1));
-  if (owner !== undefined && isObject(owner.node) && key !== undefined) ctx.reportAt(p.doc, owner.pointer, owner.node, message, String(key));
-  else ctx.reportAt(p.doc, p.pointer, p.node, message);
+  if (owner !== undefined && isObject(owner.node) && key !== undefined) ctx.reportAt(p.doc, owner.pointer, owner.node, message, String(key), undefined, detail);
+  else ctx.reportAt(p.doc, p.pointer, p.node, message, undefined, undefined, detail);
 }
 
 /** Remembers what was found out about a node: many schemas can share a large part. */
@@ -998,6 +998,70 @@ const acceptedSaysNext = rule(
   },
 );
 
+/** Headers that say when to try again: `Retry-After`, `X-RateLimit-Reset`, and `RateLimit`, which has the seconds in it. */
+const RESETS = /^retryafter|^retryin|ratelimit$|(?:rate)?limit(?:ing)?reset|^resets?(?:at|in|after|time)?$/;
+/** Properties that say it. */
+const WAITS = /retryafter|retry(?:at|in|delay|time|when)|(?:next|earliest)(?:retry|try|attempt)|(?:available|allowed)(?:at|in|after)$|resets?(?:at|in|after|time|s|ms|seconds)?$|wait(?:for|time|seconds|ms|until)|cooldown|backoff/;
+/** Words with which a description says it. A limit such as "100 per minute" does, too. */
+const SAYS_WHEN = new RegExp(
+  [
+    /\bretry[- _]?after\b|\bback(?:s|ed|ing)?[- ]?off\b|rate-?limit(?:-[a-z]{1,20}){0,3}-reset\b/,
+    /\b(?:retry|try|wait|again|resets?|available|after|within|every|per|each|for|in)\b[^.]{0,40}\b(?:\d+|an?|one|few|next)[ -]?(?:ms|milliseconds?|s|secs?|seconds?|mins?|minutes?|h|hours?|days?)\b/,
+    /\b\d[\d,]{0,15} [^.]{0,40}(?:\bper|\ban?|\bevery|\beach|\/) ?(?:second|minute|hour|day|month|s|min|h)\b/,
+  ].map((r) => r.source).join("|"),
+  "i",
+);
+
+const busySaysWhen = rule(
+  "busy-says-when",
+  "design",
+  "info",
+  "An agent that gets `429 Too Many Requests` or `503 Service Unavailable` has to decide when to try again. Without a hint it tries at once, which makes it worse, or gives up and says that it failed.",
+  "Add a `Retry-After` header with the number of seconds. Or describe what the API has instead, such as `X-RateLimit-Reset` or a property `retry_after`. If there is nothing, say in the description how long to wait.",
+  (api) => {
+    const schemas = schemaFinder(api, "response");
+    // In the error itself, or in an object or list in it: `{ error: { details: { retry_after: 5 } } }`
+    let inBody: ((p: Place) => Answer) | undefined;
+    for (let deep = 0; deep < 3; deep++) {
+      const inner = inBody;
+      inBody = asker(api, (p) => {
+        const items = child(p, "items");
+        const answers: Answer[] = [items === undefined || inner === undefined ? false : inner(items)];
+        for (const e of entries(get(p.node, "properties"))) {
+          if (WAITS.test(simple(e.key))) return true;
+          if (inner !== undefined) answers.push(inner({ doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value }));
+        }
+        return answers.includes(true) ? true : answers.includes(undefined) ? undefined : false;
+      });
+    }
+    const hasWait = perList((all) => all.some((s) => inBody?.(s) !== false));
+    const isExplained = perText((s) => SAYS_WHEN.test(s));
+    const explains = (n: Node) => isExplained(text(get(n, "description")) ?? "");
+    const says = remember((r) => isLost(r) || entries(get(r.node, "headers")).some((e) => RESETS.test(simple(e.key))) || explains(r.node));
+    const isNew = unseen();
+    const plain = perText((s) => s.toLowerCase().replace(/\s+/g, " ").trim());
+    const found = new Map<string, { readonly at: Place; readonly status: string; copies: number }>();
+    for (const o of api.operations) {
+      for (const status of ["429", "503"]) {
+        const node = get(get(o.node, "responses"), status);
+        const [r] = responses(api, o, new RegExp(`^${status}$`));
+        if (node === undefined || r === undefined || says(r) || explains(o.node) || hasWait(schemas(o, r))) continue;
+        // From OpenAPI 3.1 on, a description next to a `$ref` counts instead of the other
+        if (api.family !== "2.0" && api.family !== "3.0" && explains(node)) continue;
+        if (!isNew(r)) continue; // most operations share one, and that is the place to change
+        // Others have a copy of it
+        const key = r.node === node ? `${status} ${plain(text(get(node, "description")) ?? "")}` : `$ref ${found.size}`;
+        const known = found.get(key);
+        if (known === undefined) found.set(key, { at: r, status, copies: 0 });
+        else known.copies++;
+      }
+    }
+    for (const { at, status, copies } of found.values()) {
+      report(api, at, `This ${status} doesn't say how long to wait before trying again`, copies === 0 ? undefined : `, and ${copies === 1 ? "one other operation has the same" : `${copies} other operations have the same`}`);
+    }
+  },
+);
+
 const descriptionTellsApart = rule(
   "description-tells-apart",
   "docs",
@@ -1029,7 +1093,7 @@ const descriptionTellsApart = rule(
   },
 );
 
-const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, listCanBeNarrowed, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact, quantityHasUnit, acceptedSaysNext, descriptionTellsApart];
+const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, listCanBeNarrowed, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact, quantityHasUnit, acceptedSaysNext, busySaysWhen, descriptionTellsApart];
 const rulesOf = (family: Family): readonly Rule[] => ALL.map((make) => make(family));
 const RULES: Record<Family, readonly Rule[]> = { "2.0": rulesOf("2.0"), "3.0": rulesOf("3.0"), "3.1": rulesOf("3.1"), "3.2": rulesOf("3.2") };
 
