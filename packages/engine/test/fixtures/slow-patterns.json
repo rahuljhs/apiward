@@ -3,5 +3,6 @@
   "same": "^(a|a)*$",
   "ahead": "^(?=(a+)+$)a",
   "nestedReference": "^(a+)+\\1$",
-  "nestedModified": "^(?i:(a+)+)$"
+  "nestedModified": "^(?i:(a+)+)$",
+  "texts": "^[\\q{a|aa}]+$"
 }

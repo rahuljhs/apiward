@@ -87,6 +87,15 @@ describe("patterns, followed in all ways at the same time", () => {
     }
   });
 
+  it("don't run out of steps for simple ones in a large API", () => {
+    const steps = new Effort(0); // all of it went to others, and each still gets enough for about a page
+    for (const times of [1, 12, 40]) for (const pattern of ["foo.*bar", "^.*sent.*its.*$", "(order|shop)s?\\b.*\\. $", "[a-z]+-[a-z]+"]) {
+      const text = "An order that the shop has sent, with all of its parts. ".repeat(times);
+      const re = compile(pattern);
+      assert.equal(steps.part(5_000_000, (effort) => matches(re, text, effort)), re.test(text), `${pattern} on ${text.length}`);
+    }
+  });
+
   it("take no time for what takes JavaScript hours", () => {
     const a = (n: number) => "a".repeat(n);
     const try1 = (pattern: string, text: string) => {
@@ -114,6 +123,8 @@ describe("patterns, followed in all ways at the same time", () => {
     for (const pattern of ["^(ab?){60000}$", `^(?:${"a|".repeat(300_000)}a)*$`, `${a(50_000)}b`, SLOW.nestedReference, `${"(".repeat(1000)}a${")".repeat(1000)}`]) assert.equal(try1(pattern, `${a(100_000)}!`), undefined, pattern.slice(0, 50));
     assert.equal(try1("(?=(?=(?=a*b)a*b)a*b)", a(20_000)), undefined);
     assert.deepEqual([try1("^(?i:abc)$", "ABC"), try1("^(?i:abc)$", "xyz"), try1("(?m:^b)$", "a\nb"), try1("^\\cJ$", "\n")], [true, false, true, true]);
+    for (const [flags, pattern] of [["v", SLOW.texts], ["v", SLOW.nested]] as const) assert.equal(matches(new RegExp(pattern, flags), `${a(60)}!`, new Effort(5_000_000)), undefined, pattern);
+    assert.equal(matches(new RegExp("^\\p{RGI_Emoji}$", "v"), "👨‍👩‍👧", new Effort(5_000_000)), true);
     assert.equal(try1(SLOW.nestedModified, `${a(100)}!`), undefined);
     assert.deepEqual([try1("^(['\"]).*\\1$", "'a'"), try1("^(['\"]).*\\1$", "'a\"")], [true, false]);
   });

@@ -17,8 +17,12 @@ type Part =
 
 type Place = "start" | "end" | "word" | "inside";
 
-/** Steps that the engine of JavaScript may take at most: a few milliseconds. */
+/** Steps that the engine of JavaScript may take at most: a few milliseconds. Only for what nothing else can read. */
 const MOST_NATIVE = 1_000_000;
+/** The same for all others. The estimate is for the worst text, and following all ways counts what this text takes. */
+const FEW_NATIVE = 30_000;
+/** Of a step of a validation: one code at one place is little work. */
+const EACH_CODE = 1 / 8;
 /** For each character, if there are few ways through a text: it can be long. */
 const NATIVE_EACH = 16;
 const MOST_NESTED = 100;
@@ -98,11 +102,13 @@ export class Pattern {
   test(native: RegExp, text: string, effort: Effort): boolean | undefined {
     const length = text.length + 1;
     const steps = this.tree === undefined ? Infinity : waysOf(this.tree, length) * Math.max(1, Math.min(length, sizeOf(this.tree))) * (this.anchored ? 1 : length);
-    if (steps <= Math.max(MOST_NATIVE, NATIVE_EACH * length)) {
+    const asIs = () => {
       effort.spend(1 + Math.max(steps, length) / 32);
       return effort.out ? undefined : native.test(text);
-    }
-    return this.follow(text, effort);
+    };
+    if (steps <= Math.max(FEW_NATIVE, NATIVE_EACH * length)) return asIs();
+    const is = this.follow(text, effort);
+    return is === undefined && !effort.out && steps <= MOST_NATIVE ? asIs() : is;
   }
 
   /** All ways at the same time. */
@@ -112,12 +118,13 @@ export class Pattern {
     const longer = 2 ** Math.ceil(Math.log2(text.length + 16));
     let program = this.kept?.longer === longer ? this.kept.program : null;
     if (program === null) {
-      program = programOf(this.tree, this.anchored, longer, this.flags);
-      effort.spend(program?.codes.length ?? MOST_CODES);
+      const room = { left: MOST_CODES, longer, flags: this.flags };
+      program = programOf(this.tree, this.anchored, room);
+      effort.spend((MOST_CODES - room.left) * EACH_CODE);
       if (program === null) return undefined;
       if (program.codes.length <= KEPT_CODES) this.kept = { longer, program };
     }
-    effort.spend(program.codes.length + text.length / 32);
+    effort.spend((program.codes.length + text.length / 4) * EACH_CODE);
     if (effort.out) return undefined;
     const found = new Search(this.unicode ? [...text] : text.split(""), effort, this.flags, this.lines).from(program, 0);
     return effort.out ? undefined : found;
@@ -285,6 +292,8 @@ class Parser {
   }
 
   private atom(source: string): Part {
+    // Texts of several characters, such as `[\q{a|aa}]`: there can be several ways through them
+    if (this.sets && /\\q\{|\\p\{(?:RGI_|Basic_Emoji|Emoji_Keycap)/.test(source)) return { kind: "unknown", compares: true };
     let atom = this.atoms.get(source);
     if (atom === undefined) this.atoms.set(source, (atom = new Atom(source, this.flags)));
     return { kind: "atom", atom };
@@ -314,9 +323,16 @@ interface Program {
   readonly anchored: boolean;
 }
 
-function programOf(tree: Part, anchored: boolean, longer: number, flags: string): Program | null {
+interface Room {
+  /** So many codes can still be written. */
+  left: number;
+  readonly longer: number;
+  readonly flags: string;
+}
+
+function programOf(tree: Part, anchored: boolean, room: Room): Program | null {
   try {
-    return write(tree, anchored, { left: MOST_CODES, longer, flags });
+    return write(tree, anchored, room);
   } catch (err) {
     if (err instanceof Unknown) return null;
     throw err;
@@ -329,7 +345,7 @@ function single(part: Part): Atom | undefined {
   return part.kind === "atom" ? part.atom : undefined;
 }
 
-function write(tree: Part, anchored: boolean, room: { left: number; readonly longer: number; readonly flags: string }): Program {
+function write(tree: Part, anchored: boolean, room: Room): Program {
   const codes: Code[] = [];
   const add = <T extends Code>(code: T): T => {
     if (--room.left < 0) throw new Unknown();
@@ -427,7 +443,7 @@ class Search {
       for (let i = open.pop(); i !== undefined; i = open.pop()) {
         if (reached[i] === at) continue;
         reached[i] = at;
-        effort.spend(1);
+        effort.spend(EACH_CODE);
         const code = codes[i] as Code;
         if (code.kind === "found") {
           if (ends === undefined) return true;
@@ -443,7 +459,7 @@ class Search {
       if (at >= text.length || effort.out || (now.length === 0 && anchored)) return false;
       const c = text[at] as string;
       const next: number[] = [];
-      effort.spend(now.length);
+      effort.spend(now.length * EACH_CODE);
       for (const i of now) if ((codes[i] as { readonly atom: Atom }).atom.has(c) && reach(i + 1, at + 1, next)) return true;
       now = next;
     }
