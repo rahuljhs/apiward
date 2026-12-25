@@ -1,4 +1,4 @@
-import { get, isArray, isString, toValue, type ArrayNode, type Node, type Rule, type Visit, type VisitFn } from "@apiward/engine";
+import { get, isArray, isString, type ArrayNode, type Document, type Node, type Rule, type Visit, type VisitFn } from "@apiward/engine";
 import type { Family } from "../types.ts";
 import { recommendedMeta } from "./meta.ts";
 
@@ -51,11 +51,13 @@ interface EnumValues {
   readonly wrong: readonly number[];
 }
 
-function enumOf(schema: Node): EnumValues | undefined {
+function enumOf(schema: Node, family: Family): EnumValues | undefined {
   const list = get(schema, "enum");
   if (!isArray(list) || list.items.length === 0) return undefined;
   const named = typesOf(schema);
-  const types = named !== undefined && (isTrue(get(schema, "nullable")) || isTrue(get(schema, "x-nullable"))) ? [...named, "null"] : named;
+  // From 3.1 on, `nullable` does nothing
+  const nullable = (family === "2.0" && isTrue(get(schema, "x-nullable"))) || ((family === "2.0" || family === "3.0") && isTrue(get(schema, "nullable")));
+  const types = named !== undefined && nullable ? [...named, "null"] : named;
   return { list, types, wrong: types === undefined ? [] : list.items.flatMap((v, i) => (allows(types, v) ? [] : [i])) };
 }
 
@@ -64,6 +66,12 @@ const shown = (value: Node) => {
   const text = JSON.stringify(value.value);
   return text.length > 60 ? `${text.slice(0, 57)}…"` : text;
 };
+/** The same for the same value. Of numbers that are too large to be exact, as they are written. */
+function keyOf(doc: Document, v: Node): string {
+  if (v.kind === "array") return `[${v.items.map((i) => keyOf(doc, i)).join()}]`;
+  if (v.kind === "object") return `{${v.entries.map((e) => `${JSON.stringify(e.key)}:${keyOf(doc, e.value)}`).join()}}`;
+  return typeof v.value === "number" && Math.abs(v.value) > Number.MAX_SAFE_INTEGER ? doc.text.slice(v.range.start, v.range.end) : JSON.stringify(v.value);
+}
 const andMore = (count: number) => (count === 1 ? "" : ` (and ${count - 1} more)`);
 const typeText = (types: readonly string[]) => types.join(" or ");
 
@@ -83,7 +91,7 @@ export const schemaSatisfiable = (family: Family): Rule => ({
         const why = from.value === to.value ? `${from.key} and ${to.key} are both ${from.value}, which is itself not allowed` : `${from.key} (${from.value}) is above ${to.key} (${to.value})`;
         ctx.report(visit, { message: `No ${what} is allowed here: ${why}`, onKey: from.key });
       }
-      const found = enumOf(schema);
+      const found = enumOf(schema, family);
       if (found?.types !== undefined && found.wrong.length === found.list.items.length) ctx.report(visit, { message: `No value is allowed here: enum has none that is ${typeText(found.types)}`, onKey: "enum" });
       const only = get(schema, "const");
       if (family !== "2.0" && family !== "3.0" && types !== undefined && only !== undefined && !allows(types, only)) ctx.report(visit, { message: `No value is allowed here: const isn't ${typeText(types)}`, onKey: "const" });
@@ -96,7 +104,7 @@ export const enumValuesValid = (family: Family): Rule => ({
   meta: recommendedMeta("enum-values-valid", "design", "info", "A value that the type doesn't allow is refused although the list has it. One that is there twice does no harm by itself, but often another one was meant."),
   create: (ctx) => ({
     visit: visitor(family, (schema: Node, visit: Visit) => {
-      const found = enumOf(schema);
+      const found = enumOf(schema, family);
       if (found === undefined) return;
       const { list, types, wrong } = found;
       const [first] = wrong;
@@ -108,7 +116,7 @@ export const enumValuesValid = (family: Family): Rule => ({
       if (family === "2.0") return; // there it breaks the specification, and schema-valid reports it
       const seen = new Set<string>();
       const twice = list.items.flatMap((v, i) => {
-        const key = JSON.stringify(toValue(v));
+        const key = keyOf(visit.doc, v);
         return seen.size === seen.add(key).size ? [i] : [];
       });
       const [again] = twice;

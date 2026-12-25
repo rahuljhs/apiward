@@ -22,6 +22,8 @@ const MOST_STEPS = 5_000_000;
 const ALL_STEPS = 50_000_000;
 
 type Direction = "input" | "output" | undefined;
+/** What is sent leaves out `readOnly` properties, and an answer `writeOnly` ones. "either": a schema for both, or nobody knows. */
+type Use = Direction | "either";
 
 interface SchemaAt {
   readonly doc: Document;
@@ -32,7 +34,7 @@ interface ValueChecker {
   /** Where the schema of a MediaType/Parameter/Header lives (following a $ref). */
   schemaLocation(visit: Visit, owner: Node, key: "schema" | "itemSchema"): SchemaAt | undefined;
   /** Reports what doesn't match, `most` problems of it. `label` says what the value is, such as "Example". */
-  check(schemaAt: SchemaAt, doc: Document, pointer: readonly PointerSegment[], value: Node, direction: Direction, label: string, most?: number): void;
+  check(schemaAt: SchemaAt, doc: Document, pointer: readonly PointerSegment[], value: Node, use: Use, label: string, most?: number): void;
 }
 
 export function valueChecker(ctx: RuleContext, family: Family): ValueChecker {
@@ -74,8 +76,10 @@ export function valueChecker(ctx: RuleContext, family: Family): ValueChecker {
     return { doc: visit.doc, pointer: [...visit.pointer, key] };
   };
 
-  const check: ValueChecker["check"] = (schemaAt, exampleDoc, examplePointer, example, direction, label, most = 5) => {
-    const errors = steps.part(MOST_STEPS, (effort) => validatorAt(schemaAt.doc, schemaAt.pointer).validate(example, { effort, ...(direction ? { direction } : {}) }));
+  const check: ValueChecker["check"] = (schemaAt, exampleDoc, examplePointer, example, use, label, most = 5) => {
+    const errorsIn = (direction: Direction) => steps.part(MOST_STEPS, (effort) => validatorAt(schemaAt.doc, schemaAt.pointer).validate(example, { effort, ...(direction ? { direction } : {}) }));
+    const errors = errorsIn(use === "either" ? "input" : use);
+    if (use === "either" && errors.length > 0 && errorsIn("output").length === 0) return;
     for (const err of errors.slice(0, most)) {
       if (err.unchecked === true) {
         ctx.reportAt(exampleDoc, examplePointer, example, `${label} ${err.message}`);
