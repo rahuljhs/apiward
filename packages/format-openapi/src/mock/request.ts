@@ -132,6 +132,8 @@ export class RequestCheck {
         const { names, open } = descriptionsOf(this.places).of(schema);
         if (open) return undefined;
         for (const name of names.keys()) known.add(name);
+        // It can also be something else, under its own name
+        if (types.size > 1) known.add(p.name);
       } else known.add(p.name);
     }
     // Credentials are asked for in another place, and can be sent to operations that don't need them
@@ -437,7 +439,7 @@ function parsed(json: string): unknown {
 function sentNames(query: string): { readonly name: string; readonly valued: boolean }[] {
   return query.split("&").flatMap((pair) => {
     const [found] = pairsOf(pair);
-    return found === undefined ? [] : [{ name: found[0], valued: pair.includes("=") }];
+    return found === undefined ? [] : [{ name: found[0], valued: /=[^=]/.test(pair) }]; // "c2VjcmV0=" is a value itself
   });
 }
 

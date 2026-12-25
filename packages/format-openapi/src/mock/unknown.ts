@@ -25,6 +25,8 @@ const MOST_FOUND = 20;
 const LONGEST_NAME = 100;
 
 const VARIANTS = ["allOf", "oneOf", "anyOf"];
+/** With one of these, a schema isn't for just any object. */
+const DESCRIBING = ["$ref", "$dynamicRef", "properties", "additionalProperties", "patternProperties", "unevaluatedProperties", "allOf", "oneOf", "anyOf", "enum", "const", "not", "if", "dependentRequired", "dependentSchemas"];
 const MORE = ["if", "then", "else", "not"];
 
 /** Kept for each API, by the value of the schema. */
@@ -61,19 +63,22 @@ class Descriptions {
     const named = new Set<string>();
     let open = false;
     const seen = new Set<unknown>();
-    const left: Place[] = [schema];
+    /** `extended` is a schema that another one has in its `allOf`. */
+    interface Look { readonly at: Place; readonly extended: boolean }
+    const left: Look[] = [{ at: schema, extended: false }];
     for (let next = left.pop(); next !== undefined; next = left.pop()) {
-      const { value } = next;
+      const { at, extended } = next;
+      const { value } = at;
       if (!isObj(value) || seen.has(value)) continue;
       seen.add(value);
       if (seen.size > MOST_PARTS || --this.left <= 0) {
         open = true; // nobody knows
         break;
       }
-      const at = next;
+      const push = (place: Place, how = extended) => void left.push({ at: place, extended: how });
       const add = (key: string) => {
         const place = step(at, key);
-        if (place !== undefined) left.push(place);
+        if (place !== undefined) push(place);
       };
       // One that leads nowhere is told elsewhere, and it can have any name
       for (const key of ["$ref", "$dynamicRef"]) {
@@ -81,18 +86,25 @@ class Descriptions {
         if (typeof ref !== "string") continue;
         const to = this.places.resolve(at.uri, ref, at.pointer);
         if (to === undefined) open = true;
-        else left.push(to);
+        else push(to);
       }
       for (const key of VARIANTS) {
         const list = step(at, key);
-        if (list !== undefined && Array.isArray(list.value)) for (let i = 0; i < Math.min(list.value.length, MOST_PARTS); i++) left.push(step(list, i) as Place);
+        if (list !== undefined && Array.isArray(list.value)) for (let i = 0; i < Math.min(list.value.length, MOST_PARTS); i++) {
+          const one = step(list, i) as Place;
+          push(one, extended || key === "allOf");
+          if (key !== "allOf" && this.isFree(one, isObj(value["properties"]))) open = true;
+        }
       }
       for (const key of MORE) add(key);
       const dependent = step(at, "dependentSchemas");
-      if (isObj(dependent?.value)) for (const name of Object.keys(dependent.value)) left.push(step(dependent, name) as Place);
+      if (isObj(dependent?.value)) for (const name of Object.keys(dependent.value)) push(step(dependent, name) as Place);
       if (Array.isArray(value["required"])) for (const name of value["required"]) if (typeof name === "string") named.add(name);
-      const tag = isObj(value["discriminator"]) ? value["discriminator"]["propertyName"] : undefined;
+      const says = value["discriminator"];
+      const tag = isObj(says) ? says["propertyName"] : says;
       if (typeof tag === "string") named.add(tag);
+      // Without variants, it is about the schemas that extend this one, and have more properties
+      if (says !== undefined && !extended && value["oneOf"] === undefined && value["anyOf"] === undefined) open = true;
       const properties = step(at, "properties");
       if (isObj(properties?.value)) {
         for (const name of Object.keys(properties.value)) {
@@ -117,6 +129,16 @@ class Descriptions {
     return { names, named, rest, items, prefix, open: open || names.size === 0 };
   }
 
+  /** Whether a variant can be an object with any properties. `shared`: next to the variants there are properties for all of them. */
+  private isFree(variant: Place, shared: boolean): boolean {
+    const value = this.places.at(variant)?.value;
+    if (value === true) return true;
+    if (!isObj(value) || DESCRIBING.some((key) => Object.hasOwn(value, key))) return false;
+    const { type } = value;
+    const object = type === "object" || (Array.isArray(type) && type.includes("object"));
+    return object ? !(shared && Object.hasOwn(value, "required")) : type === undefined && !Object.hasOwn(value, "required");
+  }
+
   /** Properties at any depth of a value that no schema describes. */
   inValue(schema: Place, value: unknown): MockIssue[] {
     const out: MockIssue[] = [];
@@ -137,25 +159,27 @@ class Descriptions {
       if (!spend(schemas.length)) return out;
       const described = schemas.map((s) => this.describe(s));
       const from = next;
+      /** `to` can be the same list for many values, so it is made only once. */
       const go = (key: PointerSegment, v: unknown, to: readonly Place[]) => {
-        if (typeof v === "object" && v !== null && to.length > 0) left.push({ value: v, schemas: distinct(to), key, up: from });
+        if (typeof v === "object" && v !== null && to.length > 0) left.push({ value: v, schemas: to, key, up: from });
       };
       if (Array.isArray(value)) {
-        const items = described.flatMap((d) => d.items);
+        const items = distinct(described.flatMap((d) => d.items));
         const first = described.flatMap((d) => (d.prefix.length > 0 ? [d.prefix.length] : []));
         for (const [i, v] of value.entries()) {
           if (!spend(1 + (first.length > 0 ? described.length : 0))) return out;
-          go(i, v, first.some((n) => n > i) ? described.flatMap((d) => d.prefix[i] ?? []) : items);
+          go(i, v, first.some((n) => n > i) ? distinct(described.flatMap((d) => d.prefix[i] ?? [])) : items);
         }
         continue;
       }
       const open = described.some((d) => d.open);
+      const rest = open ? distinct(described.flatMap((d) => d.rest)) : [];
       for (const [name, v] of Object.entries(value)) {
         const mine = described.flatMap((d) => d.names.get(name) ?? []);
         if (!spend(1 + described.length + mine.length)) return out;
-        if (mine.length > 0) go(name, v, mine);
+        if (mine.length > 0) go(name, v, distinct(mine));
         else if (described.some((d) => d.named.has(name))) continue;
-        else if (open) go(name, v, described.flatMap((d) => d.rest));
+        else if (open) go(name, v, rest);
         else {
           const pointer = pointerOf(from, name);
           const where = pointer.slice(0, pointer.lastIndexOf("/"));
