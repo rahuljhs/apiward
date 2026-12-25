@@ -54,7 +54,7 @@ describe("the size of an API as tools", () => {
     assert.deepEqual(await sizes({ paths: {} }), { characters: 0, tools: [] });
     assert.deepEqual(await sizes({}), { characters: 0, tools: [] });
     const lost = await sizes({ paths: { "/a": { get: { parameters: [{ $ref: "#/nowhere" }, { name: "q", in: "query", schema: { $ref: "#/nowhere" } }], responses: {} } } } });
-    assert.equal(lost?.tools.length, 1);
+    assert.deepEqual([lost?.tools.length, lost?.missing], [1, 2]);
   });
   it("tells a change in words", () => {
     const text = (a: number, b: number, c = 2, d = 2) => toolsChangeText({ before: { characters: a, operations: c }, after: { characters: b, operations: d } });
@@ -62,5 +62,6 @@ describe("the size of an API as tools", () => {
     assert.equal(text(1000, 999), "2 operations, 1,000 → 999 characters (less than 1%)");
     assert.equal(text(0, 50, 0, 1), "0 → 1 operation, 0 → 50 characters");
     assert.equal(text(5, 5), undefined);
+    assert.equal(toolsChangeText({ after: { characters: 1, operations: 1 } }), "too large to measure");
   });
 });
