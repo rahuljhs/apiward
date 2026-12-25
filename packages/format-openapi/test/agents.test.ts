@@ -194,6 +194,11 @@ describe("agents/body-refuses-unknown", () => {
 });
 
 describe("agents/argument-has-simple-name", () => {
+  it("looks at forms like at JSON, and not at other bodies", async () => {
+    const form = (type: string) => found(RULE, { paths: { "/a": { post: { requestBody: json(FIELDS, type), responses: {} } } } });
+    for (const type of ["application/x-www-form-urlencoded", "multipart/form-data; boundary=x"]) assert.equal((await form(type)).length, 1, type);
+    assert.deepEqual(await form("application/xml"), []);
+  });
   const RULE = "argument-has-simple-name";
   const names = async (api: object, files?: Record<string, object>) => (await found(RULE, api, files)).map((m) => /"(.*)" has other/.exec(m)?.[1]).sort();
   const put = (schema: object, more: object = {}, type?: string) => ({ paths: { "/a": { put: { requestBody: json(schema, type), responses: {} } } }, ...more });

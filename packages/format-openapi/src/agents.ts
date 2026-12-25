@@ -133,15 +133,16 @@ type Schemas = readonly Place[];
 const NONE: Schemas = [];
 
 /**
- * Finds the JSON schemas of a response or a request body, or those of all its media types: the same list for the same one, as thousands of operations can
+ * Finds the schemas of a response or a request body, for the media types that `reads` accepts: the same list for the same one, as thousands of operations can
  * share one with thousands of media types. In Swagger 2.0, the media types are those of the operation or of the document.
  */
-function schemaFinder(api: Api, of: "response" | "request", allTypes = false): (o: Operation, p: Place) => Schemas {
+const FORM = /^(?:multipart\/form-data|application\/x-www-form-urlencoded)\s*(?:;|$)/i;
+const isJsonOrForm = (type: string) => isJson(type) || FORM.test(type);
+function schemaFinder(api: Api, of: "response" | "request", reads: (type: string) => boolean = isJson): (o: Operation, p: Place) => Schemas {
   if (api.family === "2.0") {
-    const hasJson = remember(({ node }) => !isArray(node) || node.items.length === 0 || node.items.some((t) => isJson(text(t) ?? "")));
+    const hasJson = remember(({ node }) => !isArray(node) || node.items.length === 0 || node.items.some((t) => reads(text(t) ?? "")));
     const schemaOf = remember((p): Schemas => [child(p, "schema")].filter((x) => x !== undefined));
     return (o, p) => {
-      if (allTypes) return schemaOf(p);
       const key = of === "request" ? "consumes" : "produces";
       const node = get(o.node, key) ?? get(api.ctx.graph.entry?.root, key);
       return node === undefined || hasJson({ ...p, node }) ? schemaOf(p) : NONE;
@@ -149,7 +150,7 @@ function schemaFinder(api: Api, of: "response" | "request", allTypes = false): (
   }
   const find = remember((p): Schemas =>
     entries(get(p.node, "content"))
-      .filter((e) => allTypes || isJson(e.key))
+      .filter((e) => reads(e.key))
       .map((e) => child(follow(api.ctx, { doc: p.doc, pointer: [...p.pointer, "content", e.key], node: e.value }), "schema"))
       .filter((x) => x !== undefined),
   );
@@ -227,7 +228,7 @@ const createIsRepeatable = rule(
   "Add a required header parameter `Idempotency-Key`, and answer a second request with the same key like the first one. Waive this where a second request does no harm.",
   (api) => {
     const find = parameterFinder(api, (p) => /^(?:header|query|formData)$/.test(text(get(p, "in")) ?? "") && isRepeatKey(text(get(p, "name")) ?? ""));
-    const bodiesOf = bodyFinder(api, true);
+    const bodiesOf = bodyFinder(api, () => true);
     const has = asker(api, ({ node }) => entries(get(node, "properties")).some((e) => isRepeatKey(e.key)));
     const needs = asker(api, ({ node }) => {
       const required = get(node, "required");
@@ -250,9 +251,9 @@ const createIsRepeatable = rule(
   },
 );
 
-/** Finds the schemas that the body of a request can have, of JSON or of all media types; undefined if its `$ref` leads nowhere. */
-function bodyFinder(api: Api, allTypes = false): (o: Operation) => Schemas | undefined {
-  const schemas = schemaFinder(api, "request", allTypes);
+/** Finds the schemas that the body of a request can have, for the media types that `reads` accepts; undefined if its `$ref` leads nowhere. */
+function bodyFinder(api: Api, reads: (type: string) => boolean): (o: Operation) => Schemas | undefined {
+  const schemas = schemaFinder(api, "request", reads);
   const find = parameterFinder(api, (p) => text(get(p, "in")) === "body");
   return (o) => {
     const at = api.family === "2.0" ? find(o) : undefined;
@@ -370,7 +371,7 @@ const bodyRefusesUnknown = rule(
     // `additionalProperties: false` would refuse the fields in `allOf`, and there is nothing else before OpenAPI 3.1
     const isClosed = asker(api, ({ node }) => (keys.length === 1 && get(node, "allOf") !== undefined) || keys.some((k) => isFalse(get(node, k)) || entries(get(node, k)).length > 0));
     const hasFields = asker(api, ({ node }) => entries(get(node, "properties")).length > 0);
-    const bodiesOf = bodyFinder(api);
+    const bodiesOf = bodyFinder(api, isJsonOrForm);
     const isNew = unseen();
     const lists = new Set(api.operations.map((o) => bodiesOf(o) ?? NONE));
     for (const list of lists) for (const body of list) {
@@ -396,7 +397,7 @@ const argumentHasSimpleName = rule(
     const isNew = unseen();
     const isAnswer = asker(api, ({ node }) => isTrue(get(node, "readOnly")));
     const isRef = (p: Place) => isString(get(p.node, "$ref"));
-    const bodiesOf = bodyFinder(api, true);
+    const bodiesOf = bodyFinder(api, () => true);
     const inContent = (p: Place) => entries(get(p.node, "content")).flatMap((e) => child(follow(api.ctx, { doc: p.doc, pointer: [...p.pointer, "content", e.key], node: e.value }), "schema") ?? []);
     const lists = new Set<Schemas>();
     for (const o of api.operations) {
