@@ -1011,7 +1011,7 @@ const RETRY_WORDS = String.raw`\bretry[- _]?after\b|\bback(?:s|ed|ing)?[- ]?off\
 /** Words with which the description of a 429 says it. A limit such as "100 per minute" does, too. */
 const SAYS_WHEN = new RegExp(String.raw`${RETRY_WORDS}|\b(?:resets?|available|after|within|every|per|each|for|in)\b${NEAR}${TIME}|\b\d[\d,]{0,15}(?: [^.]{0,40})?${EACH}`, "i");
 /** An operation can mention times for other reasons: "the weather of the next 5 days". */
-const LIMITS_USE = new RegExp(String.raw`${RETRY_WORDS}|\b(?:rate[- ]?limit(?:s|ed)?|limited to|throttled|quota)\b${NEAR}(?:${TIME}|${EACH})|\b(?:requests?|calls?|req)\b[^.]{0,20}${EACH}`, "i");
+const LIMITS_USE = new RegExp(String.raw`${RETRY_WORDS}|\brate[- ]?limit(?:s|ed)?\b${NEAR}${TIME}|\b(?:limit(?:s|ed)?|throttled|quota)\b${NEAR}${EACH}|\b(?:requests?|calls?|req)\b[^.]{0,20}${EACH}`, "i");
 
 const busySaysWhen = rule(
   "busy-says-when",

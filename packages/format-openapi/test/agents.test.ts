@@ -521,7 +521,7 @@ describe("agents/busy-says-when", () => {
   it("reports a 429 or 503 that says nothing about it", async () => {
     for (const answer of [{}, json(error), { headers: { "X-RateLimit-Limit": {}, "X-RateLimit-Remaining": {} } }]) assert.deepEqual(await found(RULE, get(answer)), message(), JSON.stringify(answer));
     for (const description of ["Too many requests. Try again later.", "The operation takes longer than 600 seconds.", "Retry with the same key", "The maximum of 5 parallel downloads has been met."]) assert.deepEqual(await found(RULE, get({ description })), message(), description);
-    for (const description of ["Get weather for the next 5 days", "Lists events within a day range", "Sales in each month", "The report of 7 days per month"]) assert.deepEqual(await found(RULE, get({}, { description })), message(), description);
+    for (const description of ["Get weather for the next 5 days", "Lists events within a day range", "Sales in each month", "The report of 7 days per month", "Calls are limited to 2 hours."]) assert.deepEqual(await found(RULE, get({}, { description })), message(), description);
     assert.deepEqual(await found(RULE, get({}, {}, "503")), message("503"));
     assert.deepEqual(await found(RULE, { ...get({ schema: error }), openapi: undefined, swagger: "2.0" }), message());
     for (const status of ["500", "5XX", "default"]) assert.deepEqual(await found(RULE, get({}, {}, status)), [], status);
