@@ -2,6 +2,8 @@ import type { Category } from "../issue.ts";
 import { at, toValue, type Document, type Node, type PointerSegment } from "../model.ts";
 import type { RuleContext, RuleMeta, RuleVisitors, SeveritySetting } from "../rules.ts";
 import { patternProblems } from "../jsonpath/index.ts";
+import { Effort } from "../schema/index.ts";
+import { SELECT_STEPS } from "../schema/match.ts";
 import { RULE_FUNCTIONS, type Aggregate, type RuleFunction } from "./functions.ts";
 import { applyField, followedView, givenWarnings, parseField, parseGiven, passesFilters, resolveLocated, rootsOf, selectPath, type Field, type Given } from "./select.ts";
 import type { RuleCompileOptions, RuleCompileResult, RuleDefinitionError, CustomRule, FunctionResult, Located, RuleTests } from "./types.ts";
@@ -286,6 +288,7 @@ function parseTests(raw: unknown, fail: (path: readonly PointerSegment[], messag
 
 function buildVisitors(ctx: RuleContext, given: Given, thens: readonly Then[], template: string, description: string, resolved: boolean): RuleVisitors {
   const aggregates: Aggregate[] = thens.map(() => new Map());
+  const steps = new Effort(SELECT_STEPS);
 
   const evaluate = (loc0: Located): void => {
     const loc = resolved && loc0.key === undefined ? resolveLocated(ctx, loc0) : loc0;
@@ -300,7 +303,7 @@ function buildVisitors(ctx: RuleContext, given: Given, thens: readonly Then[], t
   };
 
   const report = (t: Located, r: FunctionResult): void => {
-    const message = render(template, t, r.message, description);
+    const message = r.unchecked === true ? r.message : render(template, t, r.message, description);
     if (t.key !== undefined) {
       const key = String(t.key);
       if (t.anchor.node.kind === "object") ctx.reportAt(t.doc, t.anchor.pointer, t.anchor.node, message, key);
@@ -330,7 +333,7 @@ function buildVisitors(ctx: RuleContext, given: Given, thens: readonly Then[], t
     return {
       visit: {
         [given.type]: (node, visit) => {
-          if (!passesFilters(given.filters, node, visit)) return;
+          if (!passesFilters(given.filters, node, visit, steps)) return;
           evaluate({ doc: visit.doc, pointer: visit.pointer, node, anchor: { pointer: visit.pointer, node } });
         },
       },

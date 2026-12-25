@@ -1,5 +1,5 @@
 /**
- * Whether a text matches a `pattern`, in a time that grows with the text and not faster. The engine of JavaScript
+ * Whether a text matches a `pattern` or a regular expression of a rule, in a time that grows with the text and not faster. The engine of JavaScript
  * tries one way after the other, which can take hours for a pattern such as `^(a+)+$`, and nothing can stop it. It only
  * gets what it can do at once. For the rest, this follows all ways at the same time.
  */
@@ -17,8 +17,12 @@ type Part =
 
 type Place = "start" | "end" | "word" | "inside";
 
-/** Steps that the engine of JavaScript may take at most: a few milliseconds. */
+/** Steps that the engine of JavaScript may take at most: a few milliseconds. Only for what nothing else can read. */
 const MOST_NATIVE = 1_000_000;
+/** The same for all others. The estimate is for the worst text, and following all ways counts what this text takes. */
+const FEW_NATIVE = 30_000;
+/** Of a step of a validation: one code at one place is little work. */
+const EACH_CODE = 1 / 4;
 /** For each character, if there are few ways through a text: it can be long. */
 const NATIVE_EACH = 16;
 const MOST_NESTED = 100;
@@ -32,15 +36,27 @@ const KEPT_PATTERNS = 1000;
 const KEPT_CHARACTERS = 5000;
 
 /** Undefined if it isn't known: it would take too long, and has something that only the engine of JavaScript knows. The effort can run out too. */
-export function matches(pattern: string, native: RegExp, text: string, effort: Effort): boolean | undefined {
-  let known = patterns.get(pattern);
+export function matches(native: RegExp, text: string, effort: Effort): boolean | undefined {
+  const key = `${native.flags}/${native.source}`;
+  let known = patterns.get(key);
   if (known === undefined) {
     if (patterns.size >= KEPT_PATTERNS) patterns.clear();
-    patterns.set(pattern, (known = new Pattern(pattern, native.unicode)));
+    patterns.set(key, (known = new Pattern(native)));
   }
   return known.test(native, text, effort);
 }
 const patterns = new Map<string, Pattern>();
+
+/** For all that one rule selects, and for one text of it. */
+export const SELECT_STEPS = 50_000_000;
+const MOST_FOR_ONE = 5_000_000;
+
+/** For what a rule selects. Without an answer it stops: a rule that leaves something out silently looks as if all were well. */
+export function surely(native: RegExp, text: string, steps: Effort): boolean {
+  const is = steps.part(MOST_FOR_ONE, (effort) => matches(native, text, effort));
+  if (is === undefined) throw new Error(`what it selects can't be told, because the regular expression ${String(native)} takes too long for ${JSON.stringify(text.length > 100 ? `${text.slice(0, 100)}…` : text)}`);
+  return is;
+}
 
 /** One character, a class or an escape. The engine of JavaScript says what it is, so that it means the same. */
 class Atom {
@@ -48,9 +64,9 @@ class Atom {
   private readonly one: RegExp;
   private readonly known = new Map<string, boolean>();
 
-  constructor(source: string, unicode: boolean) {
+  constructor(source: string, flags: string) {
     this.source = source;
-    this.one = new RegExp(`^(?:${source})$`, unicode ? "u" : "");
+    this.one = new RegExp(`^(?:${source})$`, flags);
   }
 
   has(c: string): boolean {
@@ -66,25 +82,33 @@ class Atom {
 /** Exported for its tests. */
 export class Pattern {
   private readonly tree: Part | undefined;
+  /** Those that say what a character is: `i`, `s`, `u` and `v`. */
+  private readonly flags: string;
   private readonly unicode: boolean;
+  /** `^` and `$` are also at the ends of lines. */
+  private readonly lines: boolean;
   private readonly anchored: boolean;
   /** The last one, for texts that are shorter than `longer`. */
   private kept: { readonly longer: number; readonly program: Program } | undefined;
 
-  constructor(source: string, unicode: boolean) {
-    this.unicode = unicode;
-    this.tree = parse(source, unicode);
-    this.anchored = this.tree !== undefined && startsAnchored(this.tree);
+  constructor(native: RegExp) {
+    this.flags = native.flags.replace(/[^isuv]/g, "");
+    this.unicode = native.unicode || native.unicodeSets;
+    this.lines = native.multiline;
+    this.tree = parse(native.source, this.flags);
+    this.anchored = !this.lines && this.tree !== undefined && startsAnchored(this.tree);
   }
 
   test(native: RegExp, text: string, effort: Effort): boolean | undefined {
     const length = text.length + 1;
     const steps = this.tree === undefined ? Infinity : waysOf(this.tree, length) * Math.max(1, Math.min(length, sizeOf(this.tree))) * (this.anchored ? 1 : length);
-    if (steps <= Math.max(MOST_NATIVE, NATIVE_EACH * length)) {
+    const asIs = () => {
       effort.spend(1 + Math.max(steps, length) / 32);
       return effort.out ? undefined : native.test(text);
-    }
-    return this.follow(text, effort);
+    };
+    if (steps <= Math.max(FEW_NATIVE, NATIVE_EACH * length)) return asIs();
+    const is = this.follow(text, effort);
+    return is === undefined && !effort.out && steps <= MOST_NATIVE ? asIs() : is;
   }
 
   /** All ways at the same time. */
@@ -94,14 +118,15 @@ export class Pattern {
     const longer = 2 ** Math.ceil(Math.log2(text.length + 16));
     let program = this.kept?.longer === longer ? this.kept.program : null;
     if (program === null) {
-      program = programOf(this.tree, this.anchored, longer, this.unicode);
-      effort.spend(program?.codes.length ?? MOST_CODES);
+      const room = { left: MOST_CODES, longer, flags: this.flags };
+      program = programOf(this.tree, this.anchored, room);
+      effort.spend((MOST_CODES - room.left) * EACH_CODE);
       if (program === null) return undefined;
       if (program.codes.length <= KEPT_CODES) this.kept = { longer, program };
     }
-    effort.spend(program.codes.length + text.length / 32);
+    effort.spend((program.codes.length + text.length / 4) * EACH_CODE);
     if (effort.out) return undefined;
-    const found = new Search(this.unicode ? [...text] : text.split(""), effort).from(program, 0);
+    const found = new Search(this.unicode ? [...text] : text.split(""), effort, this.flags, this.lines).from(program, 0);
     return effort.out ? undefined : found;
   }
 }
@@ -155,9 +180,11 @@ function startsAnchored(part: Part): boolean {
 
 class Unknown extends Error {}
 
-function parse(source: string, unicode: boolean): Part | undefined {
+function parse(source: string, flags: string): Part | undefined {
   try {
-    return new Parser(source, unicode).whole();
+    const whole = new Parser(source, flags).whole();
+    // With `v`, a class can have texts of several characters
+    return flags.includes("v") ? { kind: "list", parts: [{ kind: "unknown", compares: false }, whole] } : whole;
   } catch (err) {
     if (err instanceof Unknown) return undefined;
     throw err;
@@ -170,11 +197,15 @@ class Parser {
   private depth = 0;
   private readonly atoms = new Map<string, Atom>();
   private readonly source: string;
+  private readonly flags: string;
   private readonly unicode: boolean;
+  private readonly sets: boolean;
 
-  constructor(source: string, unicode: boolean) {
+  constructor(source: string, flags: string) {
     this.source = source;
-    this.unicode = unicode;
+    this.flags = flags;
+    this.sets = flags.includes("v");
+    this.unicode = this.sets || flags.includes("u");
   }
 
   whole(): Part {
@@ -207,11 +238,15 @@ class Parser {
     if (c === "(") return this.group();
     if (c === "[") {
       const from = this.at;
-      while (source[this.at] !== "]") {
+      let open = 0;
+      do {
         if (this.at >= source.length) throw new Unknown();
-        this.at += source[this.at] === "\\" ? 2 : 1;
-      }
-      return this.atom(source.slice(from, ++this.at));
+        const inside = source[this.at];
+        if (inside === "[" && (open === 0 || this.sets)) open++;
+        else if (inside === "]") open--;
+        this.at += inside === "\\" ? 2 : 1;
+      } while (open > 0);
+      return this.atom(source.slice(from, this.at));
     }
     if (c === "\\") return this.escaped();
     const whole = this.unicode ? String.fromCodePoint(source.codePointAt(this.at) as number) : c;
@@ -257,8 +292,10 @@ class Parser {
   }
 
   private atom(source: string): Part {
+    // Texts of several characters, such as `[\q{a|aa}]`: there can be several ways through them
+    if (this.sets && /\\q\{|\\p\{(?:RGI_|Basic_Emoji|Emoji_Keycap)/.test(source)) return { kind: "unknown", compares: true };
     let atom = this.atoms.get(source);
-    if (atom === undefined) this.atoms.set(source, (atom = new Atom(source, this.unicode)));
+    if (atom === undefined) this.atoms.set(source, (atom = new Atom(source, this.flags)));
     return { kind: "atom", atom };
   }
 
@@ -286,9 +323,16 @@ interface Program {
   readonly anchored: boolean;
 }
 
-function programOf(tree: Part, anchored: boolean, longer: number, unicode: boolean): Program | null {
+interface Room {
+  /** So many codes can still be written. */
+  left: number;
+  readonly longer: number;
+  readonly flags: string;
+}
+
+function programOf(tree: Part, anchored: boolean, room: Room): Program | null {
   try {
-    return write(tree, anchored, { left: MOST_CODES, longer, unicode });
+    return write(tree, anchored, room);
   } catch (err) {
     if (err instanceof Unknown) return null;
     throw err;
@@ -301,7 +345,7 @@ function single(part: Part): Atom | undefined {
   return part.kind === "atom" ? part.atom : undefined;
 }
 
-function write(tree: Part, anchored: boolean, room: { left: number; readonly longer: number; readonly unicode: boolean }): Program {
+function write(tree: Part, anchored: boolean, room: Room): Program {
   const codes: Code[] = [];
   const add = <T extends Code>(code: T): T => {
     if (--room.left < 0) throw new Unknown();
@@ -325,7 +369,7 @@ function write(tree: Part, anchored: boolean, room: { left: number; readonly lon
       case "any": {
         const atoms = part.of.length <= MOST_JOINED ? part.of.map(single) : [];
         if (atoms.length > 0 && atoms.every((a) => a !== undefined)) {
-          add({ kind: "atom", atom: new Atom(atoms.map((a) => a.source).join("|"), room.unicode) });
+          add({ kind: "atom", atom: new Atom(atoms.map((a) => a.source).join("|"), room.flags) });
           return;
         }
         const start = add({ kind: "go", to: [] as number[] });
@@ -367,18 +411,23 @@ function write(tree: Part, anchored: boolean, room: { left: number; readonly lon
   return { codes, anchored };
 }
 
-const WORD = /^\w$/;
+const LINE_END = /^[\n\r\u2028\u2029]$/;
 
 /** One text. What is ahead or behind a place is found once for each place. */
 class Search {
   private readonly text: readonly string[];
   private readonly effort: Effort;
+  /** With `iu`, there are more of them. */
+  private readonly word: RegExp;
+  private readonly lines: boolean;
   private readonly ahead = new Map<Program, Map<number, boolean>>();
   private readonly behind = new Map<Program, ReadonlySet<number>>();
 
-  constructor(text: readonly string[], effort: Effort) {
+  constructor(text: readonly string[], effort: Effort, flags: string, lines: boolean) {
     this.text = text;
     this.effort = effort;
+    this.word = new RegExp("^\\w$", flags);
+    this.lines = lines;
   }
 
   /** Whether it matches from this place or, if it isn't anchored, from a later one. With `ends`, where all matches end. */
@@ -394,7 +443,7 @@ class Search {
       for (let i = open.pop(); i !== undefined; i = open.pop()) {
         if (reached[i] === at) continue;
         reached[i] = at;
-        effort.spend(1);
+        effort.spend(EACH_CODE);
         const code = codes[i] as Code;
         if (code.kind === "found") {
           if (ends === undefined) return true;
@@ -410,7 +459,7 @@ class Search {
       if (at >= text.length || effort.out || (now.length === 0 && anchored)) return false;
       const c = text[at] as string;
       const next: number[] = [];
-      effort.spend(now.length);
+      effort.spend(now.length * EACH_CODE);
       for (const i of now) if ((codes[i] as { readonly atom: Atom }).atom.has(c) && reach(i + 1, at + 1, next)) return true;
       now = next;
     }
@@ -432,9 +481,9 @@ class Search {
   }
 
   private isAt(place: Place, at: number): boolean {
-    if (place === "start") return at === 0;
-    if (place === "end") return at === this.text.length;
-    const word = (i: number) => WORD.test(this.text[i] ?? "");
+    if (place === "start") return at === 0 || (this.lines && LINE_END.test(this.text[at - 1] as string));
+    if (place === "end") return at === this.text.length || (this.lines && LINE_END.test(this.text[at] as string));
+    const word = (i: number) => this.word.test(this.text[i] ?? "");
     return (word(at - 1) !== word(at)) === (place === "word");
   }
 }

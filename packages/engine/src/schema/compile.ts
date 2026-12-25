@@ -290,7 +290,7 @@ const ANY = /(?:)/;
 
 /** Undefined if it isn't known. */
 function meets(re: RegExp, text: string, st: State): boolean | undefined {
-  const is = re === ANY ? undefined : matches(re.source, re, text, st.effort);
+  const is = re === ANY ? undefined : matches(re, text, st.effort);
   if (is !== undefined) return is;
   st.guesses.count++;
   if (re !== ANY && !st.effort.out) st.guesses.tooSlow(re.source);

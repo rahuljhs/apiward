@@ -2,6 +2,8 @@ import { CONCEPTS, conceptKey, type Concept } from "../format.ts";
 import { evaluateAcross, parseJsonPath, patternProblems, queryJsonPath, type JsonPathQuery } from "../jsonpath/index.ts";
 import { at, getEntry, type Document, type Node, type PointerSegment } from "../model.ts";
 import type { RuleContext, Visit } from "../rules.ts";
+import type { Effort } from "../schema/index.ts";
+import { surely } from "../schema/match.ts";
 import type { Located } from "./types.ts";
 
 /**
@@ -104,7 +106,7 @@ export function givenWarnings(given: Given): string[] {
 }
 
 /** Whether a semantic-selector visit passes the selector's filters. */
-export function passesFilters(filters: readonly Filter[], node: Node, visit: Visit): boolean {
+export function passesFilters(filters: readonly Filter[], node: Node, visit: Visit, steps: Effort): boolean {
   for (const f of filters) {
     switch (f.on) {
       case "where": {
@@ -135,7 +137,7 @@ export function passesFilters(filters: readonly Filter[], node: Node, visit: Vis
       }
       case "keyMatch": {
         const key = visit.parent?.key;
-        if (typeof key !== "string" || !f.re.test(key)) return false;
+        if (typeof key !== "string" || !surely(f.re, key, steps)) return false;
         break;
       }
       case "property": {

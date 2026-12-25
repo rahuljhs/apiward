@@ -12,16 +12,16 @@ function numbers(seed: number): () => number {
     return state / 2 ** 32;
   };
 }
-const compile = (p: string) => {
+const compile = (p: string, flags = "u") => {
   try {
-    return new RegExp(p, "u");
+    return new RegExp(p, flags);
   } catch {
     return new RegExp(p);
   }
 };
 const follow = (p: string, text: string) => {
   const r = compile(p);
-  return new Pattern(r.source, r.unicode).follow(text, new Effort(1_000_000));
+  return new Pattern(r).follow(text, new Effort(1_000_000));
 };
 
 describe("patterns, followed in all ways at the same time", () => {
@@ -41,13 +41,13 @@ describe("patterns, followed in all ways at the same time", () => {
     let found = 0;
     for (let i = 0; i < 20_000; i++) {
       const source = pick(["", "^"]) + make(4) + pick(["", "$"]);
-      const r = compile(source);
-      const own = new Pattern(r.source, r.unicode);
+      const r = compile(source, pick(["", "u", "u", "i", "iu", "m", "s", "ims", "imsu"]));
+      const own = new Pattern(r);
       for (let k = 0; k < 5; k++) {
-        const text = Array.from({ length: Math.floor(random() * 9) }, () => pick(["a", "b", "0", "-", " ", "é", "\n", "_"])).join("");
+        const text = Array.from({ length: Math.floor(random() * 9) }, () => pick(["a", "b", "A", "0", "-", " ", "é", "É", "\n", "_"])).join("");
         const is = r.test(text);
         if (is) found++;
-        assert.deepEqual([own.follow(text, new Effort(1_000_000)), matches(r.source, r, text, new Effort(1_000_000))], [is, is], `${source} on ${JSON.stringify(text)}`);
+        assert.deepEqual([own.follow(text, new Effort(1_000_000)), matches(r, text, new Effort(1_000_000))], [is, is], `${String(r)} on ${JSON.stringify(text)}`);
       }
     }
     assert.ok(found > 20_000 && found < 80_000, String(found));
@@ -87,12 +87,21 @@ describe("patterns, followed in all ways at the same time", () => {
     }
   });
 
+  it("don't run out of steps for simple ones in a large API", () => {
+    const steps = new Effort(0); // all of it went to others, and each still gets enough for about a page
+    for (const times of [1, 12, 20]) for (const pattern of ["foo.*bar", "^.*sent.*its.*$", "(order|shop)s?\\b.*\\. $", "[a-z]+-[a-z]+"]) {
+      const text = "An order that the shop has sent, with all of its parts. ".repeat(times);
+      const re = compile(pattern);
+      assert.equal(steps.part(5_000_000, (effort) => matches(re, text, effort)), re.test(text), `${pattern} on ${text.length}`);
+    }
+  });
+
   it("take no time for what takes JavaScript hours", () => {
     const a = (n: number) => "a".repeat(n);
     const try1 = (pattern: string, text: string) => {
       const r = compile(pattern);
       const start = performance.now();
-      const is = matches(r.source, r, text, new Effort(5_000_000));
+      const is = matches(r, text, new Effort(5_000_000));
       const ms = performance.now() - start;
       assert.ok(ms < 1500, `${pattern.slice(0, 50)}: ${ms.toFixed(0)} ms`);
       return is;
@@ -114,6 +123,8 @@ describe("patterns, followed in all ways at the same time", () => {
     for (const pattern of ["^(ab?){60000}$", `^(?:${"a|".repeat(300_000)}a)*$`, `${a(50_000)}b`, SLOW.nestedReference, `${"(".repeat(1000)}a${")".repeat(1000)}`]) assert.equal(try1(pattern, `${a(100_000)}!`), undefined, pattern.slice(0, 50));
     assert.equal(try1("(?=(?=(?=a*b)a*b)a*b)", a(20_000)), undefined);
     assert.deepEqual([try1("^(?i:abc)$", "ABC"), try1("^(?i:abc)$", "xyz"), try1("(?m:^b)$", "a\nb"), try1("^\\cJ$", "\n")], [true, false, true, true]);
+    for (const [flags, pattern] of [["v", SLOW.texts], ["v", SLOW.nested]] as const) assert.equal(matches(new RegExp(pattern, flags), `${a(60)}!`, new Effort(5_000_000)), undefined, pattern);
+    assert.equal(matches(new RegExp("^\\p{RGI_Emoji}$", "v"), "👨‍👩‍👧", new Effort(5_000_000)), true);
     assert.equal(try1(SLOW.nestedModified, `${a(100)}!`), undefined);
     assert.deepEqual([try1("^(['\"]).*\\1$", "'a'"), try1("^(['\"]).*\\1$", "'a\"")], [true, false]);
   });

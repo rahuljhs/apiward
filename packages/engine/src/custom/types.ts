@@ -60,6 +60,8 @@ export interface FunctionResult {
   readonly message: string;
   /** Path below the target to point at. */
   readonly path?: readonly PointerSegment[];
+  /** Nothing is known to be wrong, only that it takes too long to find out: the rule's own message would be false. */
+  readonly unchecked?: true;
 }
 
 /** Where a target sits, physically, for reporting. */

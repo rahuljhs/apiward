@@ -1,5 +1,6 @@
 import { getEntry, type Node, type PointerSegment } from "../model.ts";
 import { compileSchema, Effort, type CompiledSchema, type Dialect } from "../schema/index.ts";
+import { matches } from "../schema/match.ts";
 import type { FunctionResult, FunctionTarget } from "./types.ts";
 
 /**
@@ -73,6 +74,19 @@ const noOptions = (allowed: readonly string[]) => (options: Record<string, unkno
   return extra.length > 0 ? { error: `unknown option${extra.length > 1 ? "s" : ""} ${extra.map((k) => `"${k}"`).join(", ")}` } : { state: options };
 };
 
+/** For one value, and for all of a rule. The expressions and schemas of rule packs are others' work, and so are the values. */
+const MOST_STEPS = 5_000_000;
+const ALL_STEPS = 50_000_000;
+
+/** Runs a part of the rule with its share of the steps. */
+function limited<T>(agg: Aggregate, run: (effort: Effort) => T): T {
+  const steps = (agg.get("steps") as Effort | undefined) ?? new Effort(ALL_STEPS);
+  agg.set("steps", steps);
+  return steps.part(MOST_STEPS, run);
+}
+
+const tooSlow = (text: string, re: RegExp): string => `"${text.length > 100 ? `${text.slice(0, 100)}…` : text}" can't be checked, because the regular expression ${String(re)} takes too long for it`;
+
 const truthy: RuleFunction = {
   prepare: noOptions([]),
   run: (t) => (isTruthy(t) ? OK : fail(t.node === undefined && t.key === undefined ? "is missing" : `${describeTarget(t)} must be truthy`)),
@@ -108,13 +122,15 @@ const pattern: RuleFunction = {
     }
     return { state };
   },
-  run: (t, s) => {
+  run: (t, s, agg) => {
     const st = s as { match?: RegExp; notMatch?: RegExp; matchSrc?: string; notMatchSrc?: string };
     const v = stringOf(t);
     if (v === undefined) return OK;
-    if (st.match && !st.match.test(v)) return fail(`"${v}" must match the pattern "${st.matchSrc}"`);
-    if (st.notMatch && st.notMatch.test(v)) return fail(`"${v}" must not match the pattern "${st.notMatchSrc}"`);
-    return OK;
+    const [good, bad] = [st.match, st.notMatch].map((re) => re && limited(agg, (effort) => matches(re, v, effort)));
+    if (st.match && good === false) return fail(`"${v}" must match the pattern "${st.matchSrc}"`);
+    if (st.notMatch && bad === true) return fail(`"${v}" must not match the pattern "${st.notMatchSrc}"`);
+    const unknown = st.match && good === undefined ? st.match : st.notMatch && bad === undefined ? st.notMatch : undefined;
+    return unknown === undefined ? OK : [{ message: tooSlow(v, unknown), unchecked: true }];
   },
 };
 
@@ -149,10 +165,12 @@ const casing: RuleFunction = {
     }
     return { state: { re: new RegExp(source), type } };
   },
-  run: (t, s) => {
+  run: (t, s, agg) => {
     const { re, type } = s as { re: RegExp; type: string };
     const v = stringOf(t);
-    if (v === undefined || re.test(v)) return OK;
+    const is = v === undefined ? true : limited(agg, (effort) => matches(re, v, effort));
+    if (is === true) return OK;
+    if (is === undefined) return [{ message: tooSlow(v as string, re), unchecked: true }];
     return fail(`"${v}" must be ${type} case`);
   },
 };
@@ -229,24 +247,25 @@ const keys: RuleFunction = {
     if (!state.required && !state.allowed && !state.pattern) return { error: 'needs "required", "allowed" or "pattern"' };
     return { state };
   },
-  run: (t, s) => {
+  run: (t, s, agg) => {
     const st = s as { required?: readonly string[]; allowed?: readonly string[]; pattern?: RegExp };
     if (t.node?.kind !== "object") return OK;
     const out: FunctionResult[] = [];
     for (const k of st.required ?? []) if (getEntry(t.node, k) === undefined) out.push({ message: `must have the key "${k}"` });
     for (const e of t.node.entries) {
       if (st.allowed && !st.allowed.includes(e.key) && !e.key.startsWith("x-")) out.push({ message: `key "${e.key}" is not allowed`, path: [e.key] });
-      else if (st.pattern && !st.pattern.test(e.key)) out.push({ message: `key "${e.key}" must match ${st.pattern.source}`, path: [e.key] });
+      else if (st.pattern) {
+        const re = st.pattern;
+        const is = limited(agg, (effort) => matches(re, e.key, effort));
+        if (is === false) out.push({ message: `key "${e.key}" must match ${re.source}`, path: [e.key] });
+        else if (is === undefined) out.push({ message: `key ${tooSlow(e.key, re)}`, path: [e.key], unchecked: true });
+      }
     }
     return out;
   },
 };
 
 const DIALECTS: readonly Dialect[] = ["draft-04", "2020-12", "oas3.0"];
-
-/** For one value, and for all of a rule. The schemas of rule packs are others' work. */
-const MOST_STEPS = 5_000_000;
-const ALL_STEPS = 50_000_000;
 
 const schema: RuleFunction = {
   deep: true,
@@ -268,12 +287,11 @@ const schema: RuleFunction = {
     const { compiled, all } = s as { compiled: CompiledSchema; all: boolean };
     if (t.node === undefined) return OK;
     const { node } = t;
-    const steps = (agg.get("steps") as Effort | undefined) ?? new Effort(ALL_STEPS);
-    agg.set("steps", steps);
-    const errors = steps.part(MOST_STEPS, (effort) => compiled.validate(node, { effort }));
+    const errors = limited(agg, (effort) => compiled.validate(node, { effort }));
     return (all ? errors : errors.slice(0, 1)).map((e) => ({
       message: e.instancePointer.length === 0 ? e.message : `${e.instancePointer.join(".")} ${e.message}`,
       path: e.instancePointer,
+      ...(e.unchecked === true ? { unchecked: e.unchecked } : {}),
     }));
   },
 };
