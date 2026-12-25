@@ -85,8 +85,12 @@ const keyOf = (i: Checked["issues"][number]) => `${i.rule}\0${i.file}\0${i.point
 
 function readRules(value: unknown): ReadonlyMap<string, string> {
   if (value === undefined || value === null) throw bad("MISSING_FIELD", '"rules" is missing: the text of the changed .apiward.yaml, or { "files": { ".apiward.yaml": "…" } } if it uses other files');
-  const files = typeof value === "string" ? { ".apiward.yaml": value } : isRecord(value) && Object.keys(value).every((k) => k === "files") ? value["files"] : undefined;
-  if (!isRecord(files)) throw bad("INVALID_FIELD", '"rules" must be the text of .apiward.yaml, or { "files": { ".apiward.yaml": "…" } }');
+  const shape = '"rules" must be the text of .apiward.yaml, or { "files": { ".apiward.yaml": "…" } }';
+  const extra = isRecord(value) ? Object.keys(value).find((k) => k !== "files") : undefined;
+  if (extra !== undefined) throw bad("UNKNOWN_FIELD", `unknown field "${extra}" in "rules"; ${shape}`);
+  if (isRecord(value) && (value["files"] === undefined || value["files"] === null)) throw bad("MISSING_FIELD", `"files" is missing in "rules"; ${shape}`);
+  const files = typeof value === "string" ? { ".apiward.yaml": value } : isRecord(value) ? value["files"] : undefined;
+  if (!isRecord(files)) throw bad("INVALID_FIELD", shape);
   const out = new Map<string, string>();
   for (const [path, text] of Object.entries(files)) {
     if (typeof text !== "string") throw bad("INVALID_FIELD", `"${path}" in "rules" must have the text of the file`);
@@ -98,6 +102,7 @@ function readRules(value: unknown): ReadonlyMap<string, string> {
 
 async function readSpecs(value: unknown): Promise<Wanted[]> {
   const shape = '"specs" must be a list of the descriptions to try the rules on: [{ "api": "orders", "spec": "…" }]';
+  if (value === undefined || value === null) throw bad("MISSING_FIELD", `"specs" is missing: ${shape}`);
   if (!Array.isArray(value) || value.length === 0) throw bad("INVALID_FIELD", shape);
   return Promise.all(
     value.map(async (item: unknown, i): Promise<Wanted> => {

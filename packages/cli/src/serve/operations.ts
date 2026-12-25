@@ -165,6 +165,7 @@ const uriOf = (path: string) => new URL(path.split("/").map(encodeURIComponent).
 const DEFINITION = /^\s*(?:extend\s+)?(?:type|schema|interface|enum|input|scalar|union|directive)\b[^:]*$/m;
 
 function readFiles(files: unknown, field: string, shape: string): Record<string, string> {
+  if (files === undefined || files === null) throw bad("MISSING_FIELD", `"files" is missing in "${field}"; ${shape}`);
   if (!isRecord(files) || Object.keys(files).length === 0) throw bad("INVALID_FIELD", shape);
   for (const [path, text] of Object.entries(files)) {
     if (typeof text !== "string") throw bad("INVALID_FIELD", `"${path}" in "${field}" must have the text of the file`);
@@ -229,7 +230,9 @@ function withPlugins(source: Source, value: unknown, rules: Rules, api: string |
   // Ignoring it would pass what nobody looked at
   if (!rules.run.optional.includes("kong")) throw bad("RULESET_NOT_ALLOWED", `"kong" needs rules with apiward:kong in extends${rules.ruleset === undefined ? '; name a rule set that has it in "ruleset"' : `, and the rule set "${rules.ruleset}" doesn't have it`}`);
   if (source.entry === undefined) throw new RequestProblem(422, "DESCRIPTION_NOT_SUPPORTED", '"kong" is only for OpenAPI and Swagger descriptions');
-  if (value === "" || (typeof value !== "string" && !(isRecord(value) && Object.keys(value).every((k) => k === "files")))) throw bad("INVALID_FIELD", shape);
+  if (value === "" || (typeof value !== "string" && !isRecord(value))) throw bad("INVALID_FIELD", shape);
+  const extra = typeof value === "string" ? undefined : Object.keys(value).find((k) => k !== "files");
+  if (extra !== undefined) throw bad("UNKNOWN_FIELD", `unknown field "${extra}" in "kong"; ${shape}`);
   const files = readFiles(typeof value === "string" ? { [nameFor(value, configured, source)]: value } : value["files"], "kong", shape);
   const sent = Object.keys(files);
   const missing = configured.length === 1 && sent.length === 1 ? [] : configured.filter((path) => !sent.includes(path));
@@ -416,11 +419,13 @@ async function compare(backend: Source, gateway: Source, gatewayPrefix: string |
   };
 }
 
+const NO_UPGRADE = { unreadable: "DESCRIPTION_UNREADABLE", unsupported: "DESCRIPTION_NOT_SUPPORTED", impossible: "UPGRADE_NOT_POSSIBLE" } as const;
+
 async function upgrade(source: Source, to: string | undefined) {
   if (to !== undefined && !["3.0", "3.1", "3.2"].includes(to)) throw bad("INVALID_FIELD", `"to" must be 3.0, 3.1 or 3.2`);
   if (source.entry === undefined) throw new RequestProblem(422, "DESCRIPTION_NOT_SUPPORTED", "a GraphQL schema has no version to upgrade to");
   const plan = await planUpgrade(source.entry, source.host, to);
-  if ("reason" in plan) throw new RequestProblem(422, "UPGRADE_NOT_POSSIBLE", `the description ${clean(plan.reason).replace(" (apiward check shows where)", "")}`);
+  if ("reason" in plan) throw new RequestProblem(422, NO_UPGRADE[plan.kind], `the description ${clean(plan.reason).replace(" (apiward check shows where)", "")}`);
   const changes = [...new Set(plan.diff.changes.filter((c) => c.class !== "safe").map((c) => clean(c.message)))];
   return {
     version: 1,

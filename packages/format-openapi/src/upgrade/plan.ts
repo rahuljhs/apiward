@@ -17,11 +17,13 @@ export interface UpgradePlan {
 export interface NoUpgrade {
   readonly reason: string;
   readonly failed: boolean;
+  /** What stands in the way: the text can't be read, Apiward doesn't know its version, or there is no such upgrade. */
+  readonly kind: "unreadable" | "unsupported" | "impossible";
 }
 
 /** Upgrade one API without writing it, and compare the result with what was there. */
 export async function planUpgrade(entry: string, disk: Host, wanted: string | undefined): Promise<UpgradePlan | NoUpgrade> {
-  const no = (reason: string, failed = true): NoUpgrade => ({ reason, failed });
+  const no = (reason: string, kind: NoUpgrade["kind"] = "unreadable", failed = true): NoUpgrade => ({ reason, failed, kind });
   let text: string;
   try {
     text = await disk.readText(entry);
@@ -36,12 +38,12 @@ export async function planUpgrade(entry: string, disk: Host, wanted: string | un
   if (from === undefined) return no("doesn't say which version of OpenAPI it uses");
   if (!openapiPack.supports(from)) {
     const whole = wholeVersion(from);
-    return no(whole === undefined ? `is OpenAPI ${from}, which Apiward can't read yet` : `has the version ${from}, which must have three numbers, such as ${whole} (apiward check --fix writes that)`);
+    return whole === undefined ? no(`is OpenAPI ${from}, which Apiward can't read yet`, "unsupported") : no(`has the version ${from}, which must have three numbers, such as ${whole} (apiward check --fix writes that)`);
   }
   const possible = upgradesFrom(from);
   const to = wanted ?? possible[0];
-  if (to === undefined || from.startsWith(to)) return no(`is OpenAPI ${from} already`, false);
-  if (!possible.includes(to)) return no(`is OpenAPI ${from}${possible.length > 0 ? `, which can be upgraded to ${possible.join(" or ")}` : ""}, not to ${to}`);
+  if (to === undefined || from.startsWith(to)) return no(`is OpenAPI ${from} already`, "impossible", false);
+  if (!possible.includes(to)) return no(`is OpenAPI ${from}${possible.length > 0 ? `, which can be upgraded to ${possible.join(" or ")}` : ""}, not to ${to}`, "impossible");
 
   const upgrade = await upgradeOpenApi(entry, disk, to);
   const changed = new Map(upgrade.files.map((f) => [f.uri, f.after]));
