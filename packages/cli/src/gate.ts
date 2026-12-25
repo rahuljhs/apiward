@@ -90,7 +90,11 @@ export function verifyGates(config: ProjectConfig, run: ProjectRun, custom: read
           pack !== undefined ? `"${entry}" isn't in use; add apiward:${pack} to extends` : `there is no rule "${entry}"; see apiward explain for the built-in ones, or use ${SPECIFICATION} or ${BREAKING_CHANGES}`,
         );
       }
-      const off = found.find((id) => !compliance.has(id) && severityFor(api?.overrides?.get(id) ?? run.overrides.get(id) ?? known.get(id) ?? "error", options.context) === "off");
+      const setting = (id: string) => api?.overrides?.get(id) ?? run.overrides.get(id);
+      const isOff = (id: string) => !compliance.has(id) && severityFor(setting(id) ?? known.get(id) ?? "error", options.context) === "off";
+      // `agents/*` means those that run: nobody turned off a built-in rule that is off by default
+      const byDefault = (id: string) => entry !== id && setting(id) === undefined && [...packs.values()].some((rules) => rules.has(id));
+      const off = found.find((id) => isOff(id) && !byDefault(id)) ?? (found.every(isOff) ? found[0] : undefined);
       if (off !== undefined) say(`"${off}" is turned off${api !== undefined ? ` for ${api.id}` : ""}, so it can't be mandatory`);
     });
   };
