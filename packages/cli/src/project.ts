@@ -9,6 +9,7 @@ import {
   compileRules,
   CONFIG_FILES,
   encodePointer,
+  HostError,
   loadConfig,
   parseBaseline,
   parseWaivers,
@@ -152,7 +153,7 @@ export async function prepareProject(
     if (api.files !== undefined) spec.files = await expandGlobs(config.root, api.files);
     if (compiled.overrides.size > 0) spec.overrides = compiled.overrides;
     if (compiled.rules.length > 0) spec.rules = compiled.rules;
-    const baseline = await readBaseline(api, host, notes);
+    const baseline = await readBaseline(api, host, notes, config.root);
     if (baseline !== undefined) spec.baseline = baseline;
     apis.push(spec);
   }
@@ -160,13 +161,13 @@ export async function prepareProject(
 
   let waivers: Waiver[] = [];
   let acceptedChanges: ChangeWaiver[] = [];
-  try {
-    const parsed = parseWaivers(await host.readText(config.waivers), config.waivers);
+  const file = await readOptional(host, config.waivers, config.root);
+  if (file.error !== undefined) notes.push(`waivers ignored: ${file.error}`);
+  if (file.text !== undefined) {
+    const parsed = parseWaivers(file.text, config.waivers);
     waivers = parsed.waivers;
     acceptedChanges = parsed.changes;
     for (const p of parsed.problems) notes.push(`ignored waiver: ${p.message} (${p.source})`);
-  } catch {
-    // No waivers file: nothing waived.
   }
 
   return {
@@ -195,13 +196,23 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-async function readBaseline(api: ApiConfig, host: Host, notes: string[]) {
-  let text: string;
+/** A file that a project doesn't need to have. One that is there and can't be read is a mistake, and not the same as none. */
+export async function readOptional(host: Host, uri: string, root: string): Promise<{ readonly text?: string; readonly error?: string }> {
   try {
-    text = await host.readText(api.baseline);
-  } catch {
-    return undefined;
+    return { text: await host.readText(uri) };
+  } catch (err) {
+    if (err instanceof HostError && err.code === "not-found") return {};
+    const path = uri.startsWith(root) ? decodeURIComponent(uri.slice(root.length)) : uri;
+    // The host's message can have the whole path in it
+    const why = err instanceof HostError && err.code === "denied" ? "permission denied" : (err instanceof Error ? err.message : String(err)).replaceAll(uri, path);
+    return { error: `${path} could not be read (${why})` };
   }
+}
+
+async function readBaseline(api: ApiConfig, host: Host, notes: string[], root: string) {
+  const { text, error: unread } = await readOptional(host, api.baseline, root);
+  if (unread !== undefined) notes.push(`${api.id}: baseline ignored: ${unread}`);
+  if (text === undefined) return undefined;
   const { baseline, error } = parseBaseline(text, api.baseline);
   if (error !== undefined) notes.push(`${api.id}: baseline ignored: ${error}`);
   else if (baseline !== undefined && baseline.api !== api.id) notes.push(`${api.id}: baseline ignored: it belongs to API "${baseline.api}"`);

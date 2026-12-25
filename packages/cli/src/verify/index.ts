@@ -6,7 +6,7 @@ import { applyBaseline, applyWaivers, compareIssues, createBaseline, inlineWaive
 import { createProxy, isLocal, visible, withoutSlash } from "@apiward/mock";
 import { listen } from "../mock/listen.ts";
 import { MockProblem } from "../mock/load.ts";
-import { displayPath } from "../project.ts";
+import { displayPath, readOptional } from "../project.ts";
 import { findUnused, host, notesOf, prepare, today, withProjectRules } from "../runner.ts";
 import { gateFor, trafficRulesIn, verifyGates } from "../gate.ts";
 import { loadTrafficApi, sortTraffic, type Server, type TrafficApi } from "./apis.ts";
@@ -253,8 +253,10 @@ export function judge(apis: readonly Judged[], root: string, context: string, fa
 }
 
 async function readBaseline(api: string, uri: string | undefined): Promise<Baseline | undefined> {
-  const text = uri === undefined ? undefined : await host.readText(uri).catch(() => undefined);
-  if (text === undefined || uri === undefined) return undefined;
+  if (uri === undefined) return undefined;
+  const { text, error: unread } = await readOptional(host, uri, pathToFileURL(`${process.cwd()}/`).href);
+  if (unread !== undefined) throw new VerifyProblem(unread);
+  if (text === undefined) return undefined;
   const { baseline, error } = parseBaseline(text, uri);
   if (baseline?.api !== api) throw new VerifyProblem(`${displayPath(uri, process.cwd())} ${error ?? `belongs to API "${baseline?.api}"`}`);
   return baseline;

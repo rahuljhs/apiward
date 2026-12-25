@@ -199,6 +199,10 @@ describe("apiward verify: recorded traffic", () => {
     mkdirSync(join(dir, ".apiward/baselines"), { recursive: true });
     put(".apiward/baselines/shop.traffic.json", "<<<<<<<");
     assert.equal(run("t.jsonl", "--config", "gate.yaml").status, 3);
+    writeFileSync(join(dir, ".apiward/baselines/shop.traffic.json"), Buffer.from([0xff, 0xfe]));
+    const unread = run("t.jsonl", "--config", "gate.yaml");
+    assert.equal(unread.status, 3);
+    assert.match(unread.err, /\.apiward\/baselines\/shop\.traffic\.json could not be read \(file is not valid UTF-8\)/);
     assert.equal(run("t.jsonl", "--config", "gate.yaml", "--write-baseline").status, 0);
     assert.equal(run("t.jsonl", "--config", "gate.yaml").status, 0);
     rmSync(join(dir, ".apiward"), { recursive: true });

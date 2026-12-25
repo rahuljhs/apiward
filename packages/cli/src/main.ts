@@ -45,7 +45,7 @@ import { commandIn, COMMANDS, helpFor, helpForAll } from "./help.ts";
 import { writeFixed } from "./fix.ts";
 import { canMove, formatUpgrade } from "./upgrade.ts";
 import { Inputs, nextChange } from "./watch.ts";
-import { ConfigProblem, discover, displayPath, expandGlobs, findConfig, readConfig, starterConfig } from "./project.ts";
+import { ConfigProblem, discover, displayPath, expandGlobs, findConfig, readConfig, readOptional, starterConfig } from "./project.ts";
 
 class UsageError extends Error {}
 
@@ -824,12 +824,12 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
     if (config === undefined) throw new UsageError('diff --base needs a project: run "apiward init" first, or pass two files');
     const base = revision(opts.base);
     let acknowledgements: ChangeWaiver[] = [];
-    try {
-      const parsed = parseWaivers(await host.readText(config.waivers), config.waivers);
+    const file = await readOptional(host, config.waivers, config.root);
+    if (file.error !== undefined) process.stderr.write(`apiward: waivers ignored: ${file.error}\n`);
+    if (file.text !== undefined) {
+      const parsed = parseWaivers(file.text, config.waivers);
       acknowledgements = parsed.changes;
       for (const p of parsed.problems) process.stderr.write(`apiward: ignored waiver: ${p.message} (${displayPath(p.source.replace(/ \[\d+\]$/, ""), cwd)})\n`);
-    } catch {
-      // no waivers file
     }
     // An API for agents, by its own rule set
     const forAgents = new Set(opts.descriptions === true ? [] : await apisForAgents(config));
