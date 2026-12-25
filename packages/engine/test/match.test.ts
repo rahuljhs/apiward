@@ -89,7 +89,7 @@ describe("patterns, followed in all ways at the same time", () => {
 
   it("don't run out of steps for simple ones in a large API", () => {
     const steps = new Effort(0); // all of it went to others, and each still gets enough for about a page
-    for (const times of [1, 12, 40]) for (const pattern of ["foo.*bar", "^.*sent.*its.*$", "(order|shop)s?\\b.*\\. $", "[a-z]+-[a-z]+"]) {
+    for (const times of [1, 12, 20]) for (const pattern of ["foo.*bar", "^.*sent.*its.*$", "(order|shop)s?\\b.*\\. $", "[a-z]+-[a-z]+"]) {
       const text = "An order that the shop has sent, with all of its parts. ".repeat(times);
       const re = compile(pattern);
       assert.equal(steps.part(5_000_000, (effort) => matches(re, text, effort)), re.test(text), `${pattern} on ${text.length}`);

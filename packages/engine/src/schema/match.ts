@@ -22,7 +22,7 @@ const MOST_NATIVE = 1_000_000;
 /** The same for all others. The estimate is for the worst text, and following all ways counts what this text takes. */
 const FEW_NATIVE = 30_000;
 /** Of a step of a validation: one code at one place is little work. */
-const EACH_CODE = 1 / 8;
+const EACH_CODE = 1 / 4;
 /** For each character, if there are few ways through a text: it can be long. */
 const NATIVE_EACH = 16;
 const MOST_NESTED = 100;
