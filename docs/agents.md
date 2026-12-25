@@ -36,7 +36,7 @@ The [mock server](mock.md#test-retries) can leave requests without an answer, to
 
 ## `agents/error-has-code`
 
-An agent decides by the error what to do next: correct the request, wait, or ask. An error (`4xx`, `5xx` or `default`) with a JSON body needs a `code` or a `type`, by itself or inside `error` or `errors`. An `error` with fixed values, or next to an `error_description` as in OAuth 2.0, counts too. A `type` that is always `about:blank` says nothing. Errors without a described JSON body aren't reported. A schema that several errors share is reported once, at the schema.
+An agent decides by the error what to do next: correct the request, wait, or ask. An error (`4xx`, `5xx` or `default`) with a JSON body needs a `code` or a `type`, by itself or inside `error` or `errors`. An `error` with fixed values, or next to an `error_description` as in OAuth 2.0, counts too. A `type` that is always `about:blank` says nothing. A required property with another name counts too, if `enum` or `const` lists its values, such as `name: { enum: [INVALID_REQUEST] }`. A value that only says that there is an error, such as `status: error`, doesn't. Errors without a described JSON body aren't reported. A schema that several errors share is reported once, at the schema.
 
 ## `agents/list-has-limit`
 

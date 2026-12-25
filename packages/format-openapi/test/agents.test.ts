@@ -96,6 +96,14 @@ describe("agents/error-has-code", () => {
     const shared = { openapi: undefined, swagger: "2.0", paths: Object.fromEntries([["/a", "text/plain"], ["/b", "application/json"]].map(([p, type]) => [p, { get: { produces: [type], responses: { 404: E } } }])), responses: { E: { description: "", schema: props({ message: {} }) } } };
     assert.equal((await found(RULE, shared)).length, 1);
   });
+  it("takes a required property that lists its values, whatever its name is", async () => {
+    const name = { type: "string", enum: ["INVALID_REQUEST"] };
+    const details = { type: "array", items: props({ issue: { type: "string" } }) };
+    assert.deepEqual(await found(RULE, error({ ...props({ name, message: {}, details }), required: ["name"] })), []);
+    assert.deepEqual(await found(RULE, error(props({ error: { ...props({ reason: { const: "expired" } }), required: ["reason"] } }))), []);
+    for (const schema of [props({ name }), { ...props({ name: { type: "string" } }), required: ["name"] }, { ...props({ status: { const: "error" } }), required: ["status"] }, { ...props({ status: { enum: [409] } }), required: ["status"] }, { ...props({ type: { const: "about:blank" } }), required: ["type"] }])
+      assert.equal((await found(RULE, error(schema))).length, 1, JSON.stringify(schema));
+  });
   it("reports a schema that several errors share once, at the schema", async () => {
     const Err = props({ message: {} });
     const { get } = error({ $ref: "#/components/schemas/Err" }).paths["/a"];

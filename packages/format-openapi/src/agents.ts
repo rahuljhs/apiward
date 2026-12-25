@@ -273,7 +273,7 @@ const errorHasCode = rule(
   "design",
   "info",
   "An agent decides by the error what to do next: correct the request, wait, or ask. A text for people can change at any time, and a status such as 409 has several reasons.",
-  "Describe a property `code` with a fixed value for each reason, or a `type` as in RFC 9457 that isn't always `about:blank`.",
+  "Describe a property `code` with a fixed value for each reason, or a `type` as in RFC 9457 that isn't always `about:blank`. A required property with another name counts too, if it lists its values with `enum` or `const`.",
   (api) => {
     const isFixed = asker(api, ({ node }) => fixed(node).some(isString));
     const isBlank = asker(api, ({ node }) => fixed(node).length === 1 && text(fixed(node)[0]) === "about:blank");
@@ -303,6 +303,8 @@ const errorHasCode = rule(
     const schemas = schemaFinder(api, "response");
     const firstBad = perList((all) => all.find((s) => hasCode(s) === false));
     const isNew = unseen();
+    // A value that is the same for every error says nothing
+    const says = asker(api, ({ node }) => fixed(node).some((v) => isString(v) && !/^(?:errors?|fail(?:ed|ure)?|about:blank)$/i.test(v.value)));
     for (const o of api.operations) for (const r of responses(api, o, /^(?:[45]..|default)$/i)) {
       const bad = firstBad(schemas(o, r));
       if (bad === undefined) continue;
@@ -311,10 +313,13 @@ const errorHasCode = rule(
       const schema = isLost(end) ? bad : end;
       if (isNew(schema)) report(api, schema, "This error has no machine-readable `code` or `type` that says what went wrong");
     }
+        const required = new Set([...list(p, "required")].map((r) => text(r.node)));
   },
 );
 
 /** The only values that a schema allows, if it lists them. */
+          // Whatever its name is, an agent can decide by it
+          if (required.has(e.key) && says(at) === true) return true;
 function fixed(node: Node): readonly Node[] {
   const [one, some] = [get(node, "const"), get(node, "enum")];
   return one !== undefined ? [one] : isArray(some) ? some.items : [];
