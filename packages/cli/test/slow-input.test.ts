@@ -508,7 +508,7 @@ describe("text made to be slow", () => {
     const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs });
     const ms = performance.now() - start;
     const found = issues.filter((i) => i.ruleId.endsWith("/examples-valid"));
-    assert.equal(found.filter((i) => /^Example can't be checked: /.test(i.message)).length, 2002);
+    assert.equal(found.filter((i) => /^Example can't be checked completely, because the schema takes too many steps$/.test(i.message)).length, 2002);
     assert.deepEqual(found.filter((i) => !/can't be checked/.test(i.message)).map((i) => i.message), ["Example doesn't match its schema: must be string (got integer)"], "others are still checked after them");
     assert.ok(ms < 5000, `${ms.toFixed(0)} ms`);
 
@@ -521,6 +521,22 @@ describe("text made to be slow", () => {
       assert.deepEqual([status, unchecked?.map((u) => u.split(":", 1)[0])], [200, ["The body", "The answer"]]);
     }, 2000);
     quick("all forms", () => mock?.operations.forEach((o) => o.form()), 5000);
+  });
+
+  it("patterns that can be met in very many ways, in examples and requests", async () => {
+    const text = `${"a".repeat(5000)}!`;
+    const schema = { type: "string", pattern: "^(a+)+$" };
+    const paths = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`/a${i}`, { get: { parameters: [{ name: "q", in: "query", schema, example: text }], responses: { 200: { description: "OK" } } } }]));
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths }) });
+    const start = performance.now();
+    const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs });
+    const ms = performance.now() - start;
+    assert.equal(issues.filter((i) => /must match pattern/.test(i.message)).length, 300);
+    assert.ok(ms < 5000, `${ms.toFixed(0)} ms`);
+    const mock = openapiPack.mock?.(await openapiPack.assemble("mem:///a.json", host), "3.1.0", { seed: 1, invalidStatus: 422 });
+    const operation = mock?.find("GET", "/a1");
+    assert.ok(operation !== undefined && "answer" in operation);
+    assert.equal(quick("a request", () => operation.answer({ path: "/a1", query: `q=${text}`, headers: {}, body: "" })).status, 422);
   });
 
   it("operations whose schemas all refer to each other, for the size as tools", async () => {

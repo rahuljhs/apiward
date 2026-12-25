@@ -2,6 +2,7 @@ import { getEntry, type Node, type PointerSegment } from "../model.ts";
 import { PortableURL } from "../portable.ts";
 import { canonicalNode, canonicalValue } from "./equal.ts";
 import { FORMATS } from "./formats.ts";
+import { matches } from "./match.ts";
 
 export type Dialect = "draft-04" | "2020-12" | "oas3.0";
 
@@ -127,7 +128,7 @@ interface State {
    * How many times a pattern that can't be read, or what there were no steps left for, was taken as met. If this grows, "valid" means "can't tell"; what is
    * invalid is so without them. What turns valid into invalid, such as `not`, has to look at it.
    */
-  readonly guesses: { count: number };
+  readonly guesses: { count: number; /** A pattern that takes too long. */ slow?: string };
   readonly effort: Effort;
   /** The `allOf` that is being looked at, and those around it. */
   whole?: Whole | undefined;
@@ -265,6 +266,16 @@ export function patternProblem(pattern: string): string | undefined {
 }
 
 const ANY = /(?:)/;
+
+/** Undefined if it isn't known. */
+function meets(re: RegExp, text: string, st: State): boolean | undefined {
+  const is = re === ANY ? undefined : matches(re.source, re, text, st.effort);
+  if (is !== undefined) return is;
+  st.guesses.count++;
+  if (re !== ANY && !st.effort.out) st.guesses.slow ??= re.source;
+  return undefined;
+}
+
 const regexCache = new Map<string, RegExp>();
 function regex(pattern: string): RegExp {
   let r = regexCache.get(pattern);
@@ -314,7 +325,8 @@ export function compileSchema(schema: unknown, options: CompileOptions): Compile
       const st = compiler.state(errs, opts);
       root(instance, st, null);
       const out = dedupe(errs);
-      if (st.effort.out) out.push({ instancePointer: [], schemaPointer: "#", keyword: "", message: "can't be checked completely, because the schema takes too many steps", instance, unchecked: true });
+      const { slow } = st.guesses;
+      if (st.effort.out || slow !== undefined) out.push({ instancePointer: [], schemaPointer: "#", keyword: "", message: `can't be checked completely, because the ${slow === undefined || st.effort.out ? "schema takes too many steps" : `pattern ${show(slow)} takes too long`}`, instance, unchecked: true });
       return out;
     },
     isValid(instance, opts) {
@@ -741,8 +753,7 @@ class Compiler {
         if (minLength !== undefined && n < minLength) ok = fail(st, inst, loc, "minLength", `must be at least ${minLength} characters long (got ${n})`) && ok;
         if (maxLength !== undefined && n > maxLength) ok = fail(st, inst, loc, "maxLength", `must be at most ${maxLength} characters long (got ${n})`) && ok;
       }
-      if (re === ANY) st.guesses.count++;
-      if (re !== undefined && !re.test(v)) ok = fail(st, inst, loc, "pattern", `must match pattern ${quote(pattern as string)}`) && ok;
+      if (re !== undefined && meets(re, v, st) === false) ok = fail(st, inst, loc, "pattern", `must match pattern ${quote(pattern as string)}`) && ok;
       if (formatCheck !== undefined && !formatCheck(v)) ok = fail(st, inst, loc, "format", `must be a valid ${format}`) && ok;
       return ok;
     });
@@ -881,8 +892,7 @@ class Compiler {
       d !== "oas3.0" && has("patternProperties") && isObj(s["patternProperties"])
         ? Object.entries(s["patternProperties"] as Obj).map(([p, x]) => {
             const re = this.regex(p);
-            // It isn't known which properties it is about, so none of them is wrong
-            return { re, v: re === ANY ? () => true : this.sub(info, x, "patternProperties", p) };
+            return { re, v: this.sub(info, x, "patternProperties", p) };
           })
         : [];
     const additional = has("additionalProperties") ? s["additionalProperties"] : undefined;
@@ -916,10 +926,11 @@ class Compiler {
                 matched = true;
                 break;
               }
-              if (!p.re.test(e.key)) continue;
-              if (p.re === ANY) st.guesses.count++;
+              const is = meets(p.re, e.key, st);
+              if (is === false) continue;
               matched = true;
               addProp(ann, e.key);
+              if (is === undefined) continue; // it isn't known whether it is about this property, so that isn't wrong
               st.path.push(e.key);
               const good = p.v(e.value, st, null);
               st.path.pop();

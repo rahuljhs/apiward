@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { compileSchema, Effort, fromValue } from "../src/index.ts";
+import { matches, Pattern } from "../src/schema/match.ts";
+
+/** Numbers that are the same each time. */
+function numbers(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+const compile = (p: string) => {
+  try {
+    return new RegExp(p, "u");
+  } catch {
+    return new RegExp(p);
+  }
+};
+const follow = (p: string, text: string) => {
+  const r = compile(p);
+  return new Pattern(r.source, r.unicode).follow(text, new Effort(1_000_000));
+};
+
+describe("patterns, followed in all ways at the same time", () => {
+  it("match what they match in JavaScript", () => {
+    const random = numbers(7);
+    const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)] as T;
+    const atom = () => pick(["a", "b", "0", ".", "[ab]", "[^a]", "\\d", "\\w", "\\s", "\\S", "-", "é", "[^\\d-]", "\\b", "\\B", "^", "$", "\\u0061", "\\.", "\\p{L}", "\\x30"]);
+    const make = (depth: number): string => {
+      const kind = random();
+      if (depth === 0 || kind < 0.35) return atom();
+      if (kind < 0.55) return make(depth - 1) + make(depth - 1);
+      if (kind < 0.65) return `(?:${make(depth - 1)}|${make(depth - 1)})`;
+      if (kind < 0.72) return `(${make(depth - 1)}|)`;
+      if (kind < 0.82) return `(?${pick(["=", "!", "<=", "<!"])}${make(depth - 1)})`;
+      return `(?:${make(depth - 1)})${pick(["*", "+", "?", "{2}", "{1,3}", "{0,2}", "{2,}", "*?", "+?"])}`;
+    };
+    let found = 0;
+    for (let i = 0; i < 20_000; i++) {
+      const source = pick(["", "^"]) + make(4) + pick(["", "$"]);
+      const r = compile(source);
+      const own = new Pattern(r.source, r.unicode);
+      for (let k = 0; k < 5; k++) {
+        const text = Array.from({ length: Math.floor(random() * 9) }, () => pick(["a", "b", "0", "-", " ", "é", "\n", "_"])).join("");
+        const is = r.test(text);
+        if (is) found++;
+        assert.deepEqual([own.follow(text, new Effort(1_000_000)), matches(r.source, r, text, new Effort(1_000_000))], [is, is], `${source} on ${JSON.stringify(text)}`);
+      }
+    }
+    assert.ok(found > 20_000 && found < 80_000, String(found));
+  });
+
+  it("read what isn't allowed with the u flag", () => {
+    for (const [pattern, right, wrong] of [
+      ["^[\\w-.]+$", "a-b.c", "a b"],
+      ["^\\-{2}$", "--", "-"],
+      ["^a{,2}$", "a{,2}", "aa"],
+      ["^{a}$", "{a}", "a"],
+      ["^\\p{2}$", "pp", "p"],
+      ["^[\\d-x]]$", "-]", "-"],
+      ["^😀$", "😀", "\ud83d"],
+    ] as const) assert.deepEqual([follow(pattern, right), follow(pattern, wrong)], [true, false], pattern);
+  });
+
+  it("take a character for one, whatever its length", () => {
+    // Node 26 gets the first one wrong, so this isn't compared with it
+    for (const [pattern, text, is] of [["[^a]$", "😀", true], ["^.$", "😀", true], ["^.{2}$", "😀", false], ["^\\ud83d\\ude00$", "😀", true], ["^\\u{1f600}+$", "😀😀", true]] as const) assert.equal(follow(pattern, text), is, pattern);
+  });
+
+  it("take no time for what takes JavaScript hours", () => {
+    const a = (n: number) => "a".repeat(n);
+    const try1 = (pattern: string, text: string) => {
+      const r = compile(pattern);
+      const start = performance.now();
+      const is = matches(r.source, r, text, new Effort(5_000_000));
+      const ms = performance.now() - start;
+      assert.ok(ms < 1500, `${pattern.slice(0, 50)}: ${ms.toFixed(0)} ms`);
+      return is;
+    };
+    for (const [pattern, text] of [
+      ["^(a+)+$", `${a(40)}!`],
+      ["^(a+)+$", `${a(100_000)}!`],
+      ["^(a|a)*$", `${a(100_000)}!`],
+      ["^(?=(a+)+$)a", `${a(5000)}!`],
+      [`${"(a|a)".repeat(40)}$`, `${a(100)}!`],
+      [`${"a?".repeat(40)}${a(40)}$`, a(39)],
+      [`^${"a*".repeat(9)}$`, `${a(3000)}!`],
+      ["a+$", `${a(100_000)}!`],
+      ["^((((a{100}){100}){100}){100})$", a(100)],
+    ] as const) assert.equal(try1(pattern, text), false, pattern);
+    assert.equal(try1("^[A-Za-z0-9+/]*={0,2}$", a(10_000_000)), true, "a long text isn't a hard one");
+    // Too large to write out, references, and too deep: only short texts can be tried
+    for (const pattern of ["^(a{1,1000}){1,1000}$", `${a(50_000)}b`, "^(a+)+\\1$", `${"(".repeat(1000)}a${")".repeat(1000)}`]) assert.equal(try1(pattern, `${a(100_000)}!`), undefined, pattern.slice(0, 50));
+    assert.equal(try1("(?=(?=(?=a*b)a*b)a*b)", a(20_000)), undefined);
+    assert.deepEqual([try1("^(['\"]).*\\1$", "'a'"), try1("^(['\"]).*\\1$", "'a\"")], [true, false]);
+  });
+});
+
+describe("schemas with slow patterns", () => {
+  const validate = (schema: object, value: unknown) => compileSchema(schema, { dialect: "2020-12", baseUri: "mem:///s" }).validate(fromValue(value), { effort: new Effort(5_000_000) }).map((e) => e.message);
+  it("are checked as others are", () => {
+    assert.deepEqual(validate({ pattern: "^(a+)+$" }, `${"a".repeat(50)}!`), ['must match pattern "^(a+)+$"']);
+    assert.deepEqual(validate({ patternProperties: { "^(a+)+$": { type: "string" } }, additionalProperties: false }, { [`${"a".repeat(50)}!`]: 1 }).length, 1);
+  });
+  it("say which pattern can't be checked, and don't call anything wrong because of it", () => {
+    const slow = "^(a+)+\\1$";
+    const note = `can't be checked completely, because the pattern ${JSON.stringify(slow)} takes too long`;
+    const text = `${"a".repeat(60)}!`;
+    assert.deepEqual(validate({ pattern: slow, maxLength: 3 }, text), ["must be at most 3 characters long (got 61)", note]);
+    assert.deepEqual(validate({ not: { pattern: slow } }, text), [note]);
+    assert.deepEqual(validate({ patternProperties: { [slow]: { type: "string" } }, additionalProperties: false }, { [text]: 1 }), [note]);
+  });
+});
