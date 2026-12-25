@@ -63,12 +63,19 @@ export function toolsOf(graph: ApiGraph, version: string): ApiTools | undefined 
     return n;
   };
 
+  /** By itself, or by the schema that it refers to: a request shouldn't have it. */
+  const isAnswer = (p: Place): boolean => {
+    const ref = get(p.node, "$ref") !== undefined;
+    return (!(old && ref) && isTrue(get(p.node, "readOnly"))) || (ref && isTrue(get(follow(ctx, p).node, "readOnly")));
+  };
+
   const schema = (p: Place, refs: Place[], leaveOut?: ReadonlySet<string>): number => {
     step();
     if (!isObject(p.node)) return json(p.node);
     let n = 1;
     const ref = get(p.node, "$ref");
     const at = (name: string, node: Node, ...more: (string | number)[]): Place => ({ doc: p.doc, pointer: [...p.pointer, name, ...more], node });
+    const answers = new Set(entries(get(p.node, "properties")).flatMap((e) => (isAnswer(at("properties", e.value, e.key)) ? [e.key] : [])));
     for (const { key: name, value } of p.node.entries) {
       if (LEFT_OUT.test(name) || leaveOut?.has(name) || (old && ref !== undefined && name !== "$ref")) continue;
       let size: number;
@@ -77,7 +84,11 @@ export function toolsOf(graph: ApiGraph, version: string): ApiTools | undefined 
         if (t !== undefined) refs.push({ doc: t.doc, pointer: t.pointer, node: t.node });
         else lost.add(p.node);
         size = t === undefined ? quoted(value.value) : quoted(`#/$defs/${nameOf(t)}`);
-      } else if (MAPS.has(name) && isObject(value)) size = Math.max(2, 1 + value.entries.reduce((sum, e) => sum + key(e.key) + schema(at(name, e.value, e.key), refs) + 1, 0));
+      } else if (name === "required" && isArray(value) && answers.size > 0) {
+        const left = value.items.filter((v) => !answers.has(text(v) ?? ""));
+        if (left.length === 0) continue;
+        size = 1 + left.reduce((sum, v) => sum + json(v) + 1, 0);
+      } else if (MAPS.has(name) && isObject(value)) size = Math.max(2, 1 + value.entries.filter((e) => name !== "properties" || !answers.has(e.key)).reduce((sum, e) => sum + key(e.key) + schema(at(name, e.value, e.key), refs) + 1, 0));
       else if (LISTS.has(name) && isArray(value)) size = Math.max(2, 1 + value.items.reduce((sum, v, i) => sum + schema(at(name, v, i), refs) + 1, 0));
       else if (SINGLE.has(name) && isObject(value)) size = schema(at(name, value), refs);
       else size = json(value);
