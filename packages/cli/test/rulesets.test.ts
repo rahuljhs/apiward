@@ -377,6 +377,17 @@ describe("warnings about the config, for programs", () => {
     assert.deepEqual(JSON.parse(r.out).configWarnings, ['rules in .apiward.yaml: there is no rule "acme/other", so this does nothing']);
     assert.equal(r.status, 3);
   });
+  it("name rule sets that have no rules for any API", () => {
+    const files = { "a.graphql": "type Query { a: Int }\n", "a.yaml": "extends: [apiward:kong]\napis: { shop: { files: [a.graphql] } }\n", "both.yaml": "extends: [apiward:kong, apiward:agents]\napis: { shop: { files: [a.graphql] }, other: { entry: api.yaml } }\n", "agents.yaml": "extends: [apiward:recommended, apiward:agents]\napis: { shop: { files: [a.graphql] } }\n" };
+    const at = mkdtempSync(join(tmpdir(), "apiward-sets-"));
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(at, name), text);
+    writeFileSync(join(at, "api.yaml"), "openapi: 3.1.0\ninfo: { title: A, version: '1' }\npaths: {}\n");
+    const warnings = (config: string) => JSON.parse(run(at, "check", "--format", "json", "--config", config).out).configWarnings;
+    assert.deepEqual(warnings("a.yaml"), ["apiward:kong has no rules for GraphQL, so it does nothing for shop"]);
+    assert.deepEqual([warnings("both.yaml"), warnings("agents.yaml")], [[], []]);
+    assert.equal(run(at, "check", "--strict-config", "--config", "a.yaml").status, 3);
+    rmSync(at, { recursive: true, force: true });
+  });
   it("fail with --strict-config, after the report", () => {
     assert.equal(run(dir, "check").status, 0);
     const strict = run(dir, "check", "--strict-config", "--format", "json");

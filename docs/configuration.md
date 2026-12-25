@@ -98,7 +98,7 @@ apis:
 
 `error` fails the check. `warn`, `info` and `hint` are shown but don't fail it. `off` turns a rule off. Locked specification rules can't be turned off; see the [reference](reference.md).
 
-A severity for a rule that doesn't exist, or whose pack isn't in `extends`, does nothing. `apiward check` says so and suggests the right name, but doesn't fail, unless you add [`--strict-config`](ci.md#mistakes-in-the-config).
+A severity for a rule that doesn't exist, or whose pack isn't in `extends`, does nothing, and neither does a built-in pack without rules for the format of any API that uses it, such as `apiward:kong` for a GraphQL schema. `apiward check` says so and suggests the right name, but doesn't fail, unless you add [`--strict-config`](ci.md#mistakes-in-the-config).
 
 ## Waivers
 

@@ -1,7 +1,7 @@
 /** Running a project's rules, shared by the commands and the language server. */
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { builtInIds, check, mergeResults, NEEDS_LIMIT, satisfies, severityOverrides, TOOLS_LIMIT, TRAFFIC_RULES, tier3Rules, tier3Warnings, unusedRules, viewsOf, type BuiltInIds, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
+import { builtInIds, check, mergeResults, NEEDS_LIMIT, satisfies, severityOverrides, TOOLS_LIMIT, TRAFFIC_RULES, tier3Rules, tier3Warnings, unusedRules, unusedSets, viewsOf, type BuiltInIds, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
@@ -68,7 +68,7 @@ function unusedIn(view: ProjectConfig, apis: ProjectConfig["apis"], run: Project
     }),
     ...unusedRules(severityOverrides(view.rules), { ...from, where: `${inSet}rules in ${file}` }),
     ...view.apis.flatMap((a) => unusedRules(severityOverrides(a.rules ?? {}), { ...from, where: `apis.${a.id}.rules in ${file}` })),
-  ].map((u) => u.note);
+  ].map((u) => u.note).concat(unusedSets([...(run.recommended ? ["recommended"] : []), ...run.optional], apis, packs, VERSIONS));
 }
 
 /** The notes of all views: what is about the project as a whole comes once. */
@@ -197,7 +197,13 @@ function rulesOf(choose: (pack: FormatPack, version: string) => readonly Rule[])
   const metas = new Map<string, RuleMeta>();
   for (const pack of packs) {
     for (const version of VERSIONS) {
-      if (pack.supports(version)) for (const rule of choose(pack, version)) metas.set(rule.meta.id, rule.meta);
+      if (pack.supports(version)) for (const { meta } of choose(pack, version)) {
+        const formats = metas.get(meta.id)?.formats;
+        // Some rules are there for several formats, and are explained as for the first one
+        const others = formats === undefined || meta.formats === undefined ? [] : meta.formats.filter((f) => !formats.includes(f));
+        if (formats === undefined || formats.length === 1 && others.length === 0) metas.set(meta.id, meta);
+        else if (others.length > 0) metas.set(meta.id, { ...(metas.get(meta.id) as RuleMeta), formats: [...formats, ...others] });
+      }
     }
   }
   return metas;
