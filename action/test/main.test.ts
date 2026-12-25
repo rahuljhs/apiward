@@ -72,6 +72,7 @@ async function action(work: string, inputs: Record<string, string> = {}, event: 
       APIWARD_COMMENT: "true",
       APIWARD_ANNOTATIONS: "true",
       APIWARD_SARIF: "false",
+      APIWARD_STRICT_CONFIG: "false",
       APIWARD_TOKEN: "secret-token",
       ...inputs,
     },
@@ -222,5 +223,17 @@ describe("GitHub Action", () => {
     assert.equal(badConfig.code, 3);
     assert.match(badConfig.summary, /Could not finish[\s\S]*apiward check/);
     assert.doesNotMatch(badConfig.summary, /apiward diff/);
+  });
+
+  it("warns about a rule that isn't there, and fails with strict-config", async () => {
+    const work = checkout("main");
+    const config = join(work, "api/.apiward.yaml");
+    writeFileSync(config, `rules: { acme/x: warn }\n${readFileSync(config, "utf8")}`);
+    const loose = await action(work, {}, {});
+    assert.equal(loose.code, 0, loose.log);
+    assert.match(loose.log, /^::warning title=Apiward::rules in \.apiward\.yaml: there is no rule "acme\/x"/m);
+    const strict = await action(work, { APIWARD_STRICT_CONFIG: "true" }, {});
+    assert.equal(strict.code, 3, strict.log);
+    assert.match(strict.summary, /strict-config: rules in \.apiward\.yaml: there is no rule/);
   });
 });

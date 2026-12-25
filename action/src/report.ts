@@ -16,6 +16,8 @@ export interface Issue {
 export interface CheckReport {
   readonly apis: readonly { readonly api: string; readonly toolErrors: readonly string[] }[];
   readonly issues: readonly Issue[];
+  /** CLI 0.48 and later. */
+  readonly configWarnings?: readonly string[];
 }
 
 export interface ChangeLocation {

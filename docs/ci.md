@@ -70,4 +70,14 @@ npx apiward diff --base origin/main --format markdown     # a changelog
 
 With a [`gate`](service.md#decide-what-is-mandatory), the JSON of `check` has `mandatoryRulesThatFail` for each API that has one, and `mandatory: true` on the issues that make it fail.
 
+## Mistakes in the config
+
+Some mistakes in `.apiward.yaml` don't stop a check: a misspelled rule, a rule whose pack isn't extended, or a waiver or baseline that can't be used. `check` warns about them on stderr. The JSON report has them in `configWarnings`, and SARIF in `toolConfigurationNotifications`.
+
+```bash
+npx apiward check --strict-config   # exit code 3 if there are any
+```
+
+The GitHub Action has the input `strict-config: true` for this. Leave it off if a config has to work with several versions of Apiward: a rule that only the newer one knows is a mistake for the older one.
+
 `diff` has `--format junit` too. In these reports a failed test is a problem that makes the command fail. Warnings and accepted breaking changes are skipped tests, and an API without problems is one test that passed.

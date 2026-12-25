@@ -341,3 +341,26 @@ describe("severities for rules that aren't there", () => {
     assert.deepEqual(notes(`extends: [./pack]\nrules: { ${many.map((id) => `${id}: error`).join(", ")}, acme/other: error }\n`, { ...pack, ...files }).told, ['rules in .apiward.yaml: there is no rule "acme/other", so this does nothing']);
   });
 });
+
+describe("warnings about the config, for programs", () => {
+  const dir = project({ ".apiward.yaml": "extends: []\nrules: { acme/x: error }\napis: { a: { entry: a.yaml } }\n", "a.yaml": SPEC(), "good.yaml": "extends: []\napis: { a: { entry: a.yaml } }\n" });
+  const note = 'rules in .apiward.yaml: there is no rule "acme/x", so this does nothing';
+
+  it("are in the JSON and SARIF reports", () => {
+    assert.deepEqual(JSON.parse(run(dir, "check", "--format", "json").out).configWarnings, [note]);
+    assert.deepEqual(JSON.parse(run(dir, "check", "--format", "json", "--config", "good.yaml").out).configWarnings, []);
+    const sarif = (...args: string[]) => JSON.parse(run(dir, "check", "--format", "sarif", ...args).out).runs[0].invocations;
+    assert.deepEqual(sarif(), [{ executionSuccessful: true, toolConfigurationNotifications: [{ level: "warning", message: { text: note } }] }]);
+    assert.equal(sarif("--config", "good.yaml"), undefined);
+  });
+  it("fail with --strict-config, after the report", () => {
+    assert.equal(run(dir, "check").status, 0);
+    const strict = run(dir, "check", "--strict-config", "--format", "json");
+    assert.equal(strict.status, 3);
+    assert.deepEqual(JSON.parse(strict.out).configWarnings, [note]);
+    assert.match(strict.err, /--strict-config: 1 warning about the config, so this fails/);
+    assert.equal(run(dir, "check", "--strict-config", "--config", "good.yaml").status, 0);
+    assert.equal(run(dir, "check", "--strict-config", "a.yaml").status, 0, "without a config, there is nothing wrong in it");
+    assert.match(run(dir, "check", "--strict-config", "--watch").err, /nothing to fail/);
+  });
+});

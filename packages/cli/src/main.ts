@@ -70,6 +70,7 @@ Options for check:
   --base <git-ref>             Only the APIs that changed since this revision (e.g. origin/main)
   --context <name>             Severity context, e.g. dev or ci (default: from config, else dev)
   --config <file|folder>       Use this config instead of searching for .apiward.yaml
+  --strict-config              Fail if something in the config does nothing, such as a misspelled rule
   --no-recommended             Files named here: only the checks of the specification
   --watch, -w                  Check again whenever a file changes
   --fix                        Correct what has only one sensible answer, such as a misspelled field
@@ -154,6 +155,7 @@ async function main(argv: string[]): Promise<number> {
         "dry-run": { type: "boolean" },
         all: { type: "boolean" },
         "show-suppressed": { type: "boolean" },
+        "strict-config": { type: "boolean" },
         force: { type: "boolean" },
         namespace: { type: "string" },
         base: { type: "string" },
@@ -248,6 +250,7 @@ interface CheckFlags {
   "dry-run"?: boolean;
   all?: boolean;
   "show-suppressed"?: boolean;
+  "strict-config"?: boolean;
   "no-color"?: boolean;
   force?: boolean;
   namespace?: string;
@@ -447,7 +450,7 @@ function spellingsOf(uri: string, apis: readonly ApiSpec[]): string[] {
 }
 
 /** Run the project's APIs (from config) or ad-hoc files, which only use a config that is named too. */
-async function runProject(files: string[], opts: CheckFlags, from: Host = host, inputs?: Inputs): Promise<{ result: CheckResult; root: string; notes: string[]; config?: ProjectConfig }> {
+async function runProject(files: string[], opts: CheckFlags, from: Host = host, inputs?: Inputs): Promise<{ result: CheckResult; root: string; notes: string[]; /** Those of the notes that are about the config. */ warnings: string[]; config?: ProjectConfig }> {
   const cwd = process.cwd();
   if (files.length > 0 && opts.api !== undefined) throw new UsageError("--api selects APIs from .apiward.yaml; don't combine it with file arguments");
   if (files.length > 0 && opts.config === undefined) {
@@ -466,7 +469,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
     };
     const project = configPath(opts);
     const notes = project === undefined ? [] : [`${displayPath(pathToFileURL(project).href, cwd)} isn't used when files are named; run "apiward check" without them for the rules of the project, or name the config with --config`];
-    return { result: await check(apis, options), root, notes };
+    return { result: await check(apis, options), root, notes, warnings: [] };
   }
 
   if (opts["no-recommended"]) throw new UsageError("--no-recommended is for files named here without a config; in a project, remove apiward:recommended from extends");
@@ -479,7 +482,8 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
   for (const ref of viewsOf(config).flatMap((v) => v.extends)) if (/^\.\.?\//.test(ref)) inputs?.addFile(resolveUri(config.uri, /\.(?:ya?ml|json)$/i.test(ref) ? ref : `${ref.replace(/\/$/, "")}/${PACK_FILE}`));
   for (const pattern of config.apis.flatMap((a) => a.files ?? [])) inputs?.addFolder(resolve(fileURLToPath(config.root), /^(?:[^*?[{]*\/)?/.exec(pattern)?.[0] ?? ""));
   let views = await prepare(config, opts.api ?? [], { recommended: opts.recommended === true, ...(project !== undefined ? { all: project } : {}) });
-  const notes = notesOf(views);
+  const before = notesOf(views);
+  const notes: string[] = [];
   if (opts.base !== undefined) {
     const base = revision(opts.base);
     const affected = await affectedApis(views, config, base).finally(() => base.close());
@@ -505,7 +509,8 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
     verifyGates(view.config, view.run, rules, { context, recommended: view.run.recommended || opts.recommended === true }),
   );
   // Those about rules in TypeScript are known now
-  return { result, root: files.length > 0 ? here : config.root, notes: [...new Set([...notes, ...notesOf(views)])], config };
+  const warnings = [...new Set([...before, ...notesOf(views)])];
+  return { result, root: files.length > 0 ? here : config.root, notes: [...warnings, ...notes], warnings, config };
 }
 
 async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
@@ -516,16 +521,17 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   if (opts["dry-run"] && !opts.fix) throw new UsageError("--dry-run shows what --fix would change; use them together");
   if (opts.watch) {
     if (opts.fix || opts.output !== undefined || format !== "text") throw new UsageError("--watch only shows results; it can't be combined with --fix, --output or --format");
+    if (opts["strict-config"]) throw new UsageError("--watch runs until it is stopped, so --strict-config has nothing to fail");
     return runWatch(files, opts);
   }
-  const { result, root, notes, failed, config } = opts.fix ? await runFix(files, opts) : { ...(await runProject(files, opts)), failed: false };
+  const { result, root, notes, warnings, failed, config } = opts.fix ? await runFix(files, opts) : { ...(await runProject(files, opts)), failed: false };
 
   const toFile = opts.output !== undefined;
   const report =
     format === "json"
-      ? formatJson(result, { mandatory: (a) => failuresOf(config, a) })
+      ? formatJson(result, { mandatory: (a) => failuresOf(config, a), configWarnings: warnings })
       : format === "sarif"
-        ? formatSarif(result, { toolVersion: VERSION, root })
+        ? formatSarif(result, { toolVersion: VERSION, root, configWarnings: warnings })
         : format === "junit"
           ? junitReport(result, root, config)
           : textReport(result, opts) + gateReport(result, config);
@@ -533,7 +539,9 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   for (const n of notes) process.stderr.write(`apiward: ${n}\n`);
   if (toFile) await writeFile(resolve(cwd, opts.output as string), report);
   else process.stdout.write(report);
-  return failed ? 3 : gatedExitCode(result, config);
+  const strict = opts["strict-config"] === true && warnings.length > 0;
+  if (strict) process.stderr.write(`apiward: --strict-config: ${warnings.length} warning${warnings.length === 1 ? "" : "s"} about the config, so this fails\n`);
+  return failed || strict ? 3 : gatedExitCode(result, config);
 }
 
 /** The mandatory rules that an API breaks; undefined without a gate. */
@@ -620,7 +628,7 @@ function configErrors(problem: ConfigProblem): string {
 }
 
 /** FR-RU-7: apply the fixes that need no decision. With `--dry-run` nothing is written and the result is that of the files as they are. */
-async function runFix(files: string[], opts: CheckFlags): Promise<{ result: CheckResult; root: string; notes: string[]; failed: boolean; config?: ProjectConfig }> {
+async function runFix(files: string[], opts: CheckFlags): Promise<{ result: CheckResult; root: string; notes: string[]; warnings: string[]; failed: boolean; config?: ProjectConfig }> {
   const cwd = process.cwd();
   // Reports for programs stay clean
   const say = (line: string) => void ((opts.format ?? "text") === "text" ? process.stdout : process.stderr).write(`${line}\n`);
@@ -638,7 +646,7 @@ async function runFix(files: string[], opts: CheckFlags): Promise<{ result: Chec
     // Only the project's own files: a $ref can lead anywhere
     (uri) => isNamed(uri) || ([last?.root, last?.config?.root].some((root) => root !== undefined && uri.startsWith(root)) && !uri.includes("/node_modules/")),
   );
-  const { root, notes } = last as NonNullable<typeof last>;
+  const { root, notes, warnings } = last as NonNullable<typeof last>;
   for (const uri of skipped) notes.push(`${displayPath(uri, cwd)} has problems that could be fixed, but it is outside the project, so it was not changed`);
   let failed = false;
   const written = new Set<string>();
@@ -653,7 +661,7 @@ async function runFix(files: string[], opts: CheckFlags): Promise<{ result: Chec
   for (const f of shown) say(`${opts["dry-run"] ? "would fix" : "fixed"}  ${displayPath(f.uri, cwd)}:${f.line}  ${f.title}  (${f.ruleId})`);
   const count = `${shown.length} problem${shown.length === 1 ? "" : "s"} in ${written.size} file${written.size === 1 ? "" : "s"}`;
   say(shown.length === 0 ? "Nothing to fix automatically\n" : opts["dry-run"] ? `Would fix ${count}; nothing was written\n` : `✔ Fixed ${count}\n`);
-  return { result: (opts["dry-run"] ? (first as NonNullable<typeof first>) : (last as NonNullable<typeof last>)).result, root, notes, failed, ...(last?.config !== undefined ? { config: last.config } : {}) };
+  return { result: (opts["dry-run"] ? (first as NonNullable<typeof first>) : (last as NonNullable<typeof last>)).result, root, notes, warnings, failed, ...(last?.config !== undefined ? { config: last.config } : {}) };
 }
 
 /** Write APIs in a later version of OpenAPI. */
