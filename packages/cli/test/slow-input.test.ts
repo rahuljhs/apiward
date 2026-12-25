@@ -655,7 +655,8 @@ describe("text made to be slow", () => {
     };
     const without = await time([]);
     const more = (await time(["agents"])) - without;
-    assert.ok(more < 2500, `${more.toFixed(0)} ms more than without the pack (${without.toFixed(0)} ms)`);
+    // Usually 4 times as long, and 11 times if each path looks at the lists again. GitHub's computers can be half as fast as another
+    assert.ok(more < Math.max(2500, 7 * without), `${more.toFixed(0)} ms more than without the pack (${without.toFixed(0)} ms)`);
   });
 
   it("a config with very many rules that don't exist", () => {
