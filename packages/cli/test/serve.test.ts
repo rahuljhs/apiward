@@ -198,29 +198,30 @@ describe("apiward serve: without a config", () => {
   });
 
   it("says what is wrong with a request", async () => {
-    const cases: [string, unknown, number, RegExp, Record<string, string>?][] = [
-      ["/v1/precheck", { spec: spec(), bsae: spec() }, 400, /unknown field "bsae"; precheck takes spec, base, api/],
-      ["/v1/check?apii=x", spec(), 400, /unknown field "apii"/],
-      ["/v1/check?apii=x", { spec: spec() }, 400, /unknown field "apii"/],
-      ["/v1/check", {}, 400, /"spec" is missing/],
-      ["/v1/check", [], 400, /send a JSON object/],
-      ["/v1/check", { spec: { openapi: "3.1.0" } }, 400, /as text/],
-      ["/v1/check", { spec: { files: { "../a.yaml": "" } } }, 400, /relative path/],
-      ["/v1/check", { spec: { files: { "a.yaml": 1 } } }, 400, /text of the file/],
-      ["/v1/check", { spec: { files: { "a.yaml": spec() }, entry: "toString" } }, 400, /name of one of its files/],
-      ["/v1/diff", { spec: spec() }, 400, /"base" is missing/],
-      ["/v1/check", "hello", 422, /not an OpenAPI/],
-      ["/v1/check", "{", 400, /not valid JSON/, { "content-type": "application/json" }],
-      ["/v1/check", "a=1", 415, /application\/yaml/, { "content-type": "application/x-www-form-urlencoded" }],
-      ["/v1/nothing", "a", 404, /nothing at/],
-      ["/v1/toString", "a", 404, /nothing at/],
-      ["/v1/rules", "a", 405, /takes GET/],
-      ["/v1/check", undefined, 405, /takes POST/],
+    const cases: [string, unknown, number, string, RegExp, Record<string, string>?][] = [
+      ["/v1/precheck", { spec: spec(), bsae: spec() }, 400, "UNKNOWN_FIELD", /unknown field "bsae"; precheck takes spec, base, api/],
+      ["/v1/check?apii=x", spec(), 400, "UNKNOWN_FIELD", /unknown field "apii"/],
+      ["/v1/check?apii=x", { spec: spec() }, 400, "UNKNOWN_FIELD", /unknown field "apii"/],
+      ["/v1/check", {}, 400, "MISSING_FIELD", /"spec" is missing/],
+      ["/v1/check", [], 400, "INVALID_REQUEST", /send a JSON object/],
+      ["/v1/check", { spec: { openapi: "3.1.0" } }, 400, "INVALID_FIELD", /as text/],
+      ["/v1/check", { spec: { files: { "../a.yaml": "" } } }, 400, "INVALID_FIELD", /relative path/],
+      ["/v1/check", { spec: { files: { "a.yaml": 1 } } }, 400, "INVALID_FIELD", /text of the file/],
+      ["/v1/check", { spec: { files: { "a.yaml": spec() }, entry: "toString" } }, 400, "INVALID_FIELD", /name of one of its files/],
+      ["/v1/diff", { spec: spec() }, 400, "MISSING_FIELD", /"base" is missing/],
+      ["/v1/check", "hello", 422, "DESCRIPTION_UNREADABLE", /not an OpenAPI/],
+      ["/v1/check", "{", 400, "INVALID_REQUEST", /not valid JSON/, { "content-type": "application/json" }],
+      ["/v1/check", "a=1", 415, "UNSUPPORTED_CONTENT_TYPE", /application\/yaml/, { "content-type": "application/x-www-form-urlencoded" }],
+      ["/v1/nothing", "a", 404, "NOT_FOUND", /nothing at/],
+      ["/v1/toString", "a", 404, "NOT_FOUND", /nothing at/],
+      ["/v1/rules", "a", 405, "METHOD_NOT_ALLOWED", /takes GET/],
+      ["/v1/check", undefined, 405, "METHOD_NOT_ALLOWED", /takes POST/],
     ];
-    for (const [path, body, status, detail, headers] of cases) {
+    for (const [path, body, status, code, detail, headers] of cases) {
       const r = await s.call(path, body, headers);
       assert.deepEqual([r.status, r.type], [status, "application/problem+json"], `${path} ${JSON.stringify(body)}: ${JSON.stringify(r.body)}`);
       assert.match(r.body.detail, detail);
+      assert.equal(r.body.code, code);
       follows("Problem", r.body);
     }
   });

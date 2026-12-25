@@ -1,5 +1,6 @@
 /** The service described in OpenAPI 3.1. Tests check it with Apiward, and real answers against it. */
-import { body, boolean, HEALTH, integer, list, object, PROBLEM, problemResponses, problems, ref, string, type Json } from "../description.ts";
+import { CODES } from "./problem.ts";
+import { body, boolean, HEALTH, integer, list, object, problemResponses, problemWith, problems, ref, string, type Json } from "../description.ts";
 
 const SPEC = "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n";
 const place = { file: string("The file, by its name in the request"), line: integer("Line, from 1"), column: integer("Column, from 1"), pointer: string("JSON pointer to the place") };
@@ -236,7 +237,7 @@ const schemas: Json = {
     "The rules that the service uses",
   ),
   Health: object({ status: { const: "ok", description: "The service works" }, version: string("Version of Apiward"), rules: object({ revision: string("The rules in use"), upToDate: boolean("False when the newest rule files have a mistake") }, [], "State of the rules") }, [], "State of the service"),
-  Problem: PROBLEM,
+  Problem: problemWith(CODES),
 };
 
 const PROBLEMS: Readonly<Record<string, string>> = {
@@ -247,7 +248,7 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   "413": "The request is too large",
   "415": "Another content type is needed",
   "422": "The text is not an API description that can be used",
-  "503": "There are too many requests; try again soon",
+  "503": "There are too many requests, or the identity provider can't be reached; try again soon",
   "504": "It took too long",
 };
 

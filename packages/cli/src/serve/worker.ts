@@ -54,7 +54,7 @@ async function answer(job: Job, service: Service): Promise<Answer> {
     try {
       text = new TextDecoder("utf-8", { fatal: true }).decode(job.body);
     } catch {
-      throw new RequestProblem(400, "the request is not valid UTF-8");
+      throw new RequestProblem(400, "INVALID_REQUEST", "the request is not valid UTF-8");
     }
     let request: unknown;
     if (job.raw) request = { ...job.fields, spec: text };
@@ -64,16 +64,16 @@ async function answer(job: Job, service: Service): Promise<Answer> {
         // "?api=…" must not be ignored without a word
         if (typeof request === "object" && request !== null && !Array.isArray(request)) request = { ...job.fields, ...request };
       } catch (err) {
-        throw new RequestProblem(400, `the request is not valid JSON: ${(err as Error).message}. To send a description as it is, use Content-Type: application/yaml`);
+        throw new RequestProblem(400, "INVALID_REQUEST", `the request is not valid JSON: ${(err as Error).message}. To send a description as it is, use Content-Type: application/yaml`);
       }
     }
     const { body, pass } = job.operation === "rules/test" ? await testRules(request, service, snapshot) : await perform(job.operation, request, service, { sarif: job.sarif });
     return { status: 200, type: job.sarif ? "application/sarif+json" : "application/json", body: `${JSON.stringify(body, null, 2)}\n`, ...(pass !== undefined ? { pass } : {}) };
   } catch (err) {
-    if (err instanceof RequestProblem) return { status: err.status, type: "application/problem+json", body: problemBody(err.status, err.message), headers: err.headers };
+    if (err instanceof RequestProblem) return { status: err.status, type: "application/problem+json", body: problemBody(err.status, err.code, err.message), headers: err.headers };
     process.stderr.write(`apiward: internal error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
     const deep = err instanceof RangeError ? "the description is nested too deeply" : "internal error; the log of the service has the details";
-    return { status: err instanceof RangeError ? 422 : 500, type: "application/problem+json", body: problemBody(err instanceof RangeError ? 422 : 500, deep) };
+    return { status: err instanceof RangeError ? 422 : 500, type: "application/problem+json", body: problemBody(err instanceof RangeError ? 422 : 500, err instanceof RangeError ? "DESCRIPTION_UNREADABLE" : "INTERNAL_ERROR", deep) };
   }
 }
 
