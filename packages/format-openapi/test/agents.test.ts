@@ -160,6 +160,24 @@ describe("agents/list-has-limit", () => {
   });
 });
 
+describe("agents/list-has-limit, for lists with the name of the path", () => {
+  const list = { type: "array", items: { type: "object" } };
+  const get = (path: string, schema: object, more: object = {}) => found("list-has-limit", { paths: { [path]: { get: { responses: { 200: { description: "", ...json(schema) } } } } }, ...more });
+  const of = (name: string, schema: object = list) => ({ type: "object", properties: { [name]: schema } });
+
+  it("finds them", async () => {
+    for (const [path, name] of [["/v2/locations", "locations"], ["/order-items/", "orderItems"], ["/users/{id}/orders", "orders"], ["/Messages.json", "messages"]] as const) assert.equal((await get(path, of(name))).length, 1, path);
+    const schemas = { Page: { allOf: [{ type: "object" }, of("locations")] } };
+    assert.equal((await get("/locations", { $ref: "#/components/schemas/Page" }, { components: { schemas } })).length, 1);
+  });
+  it("leaves out other lists, short ones and single things", async () => {
+    assert.deepEqual(await get("/app", of("events")), []);
+    assert.deepEqual(await get("/locations/{locations}", of("locations")), []);
+    assert.deepEqual(await get("/locations", of("locations", { ...list, maxItems: 10 })), []);
+    assert.deepEqual(await get("/locations", of("locations", { type: "string" })), []);
+  });
+});
+
 describe("agents/body-refuses-unknown", () => {
   const RULE = "body-refuses-unknown";
   const post = (schema: object, more: object = {}) => ({ paths: { "/a": { post: { requestBody: json(schema), responses: {} } }, "/b": { put: { requestBody: json(schema), responses: {} } } }, ...more });
@@ -175,6 +193,11 @@ describe("agents/body-refuses-unknown", () => {
     assert.deepEqual(await found(RULE, post(beside, New)), []);
     assert.equal((await found(RULE, { ...post(beside, New), openapi: "3.0.3" })).length, 1);
     assert.deepEqual(await found(RULE, post({ oneOf: [{ $ref: "#/components/schemas/Closed" }, { ...FIELDS, unevaluatedProperties: false }] }, New)), []);
+  });
+  it("looks at forms like at JSON, and not at other bodies", async () => {
+    const form = (type: string) => found(RULE, { paths: { "/a": { post: { requestBody: json(FIELDS, type), responses: {} } } } });
+    for (const type of ["application/x-www-form-urlencoded", "multipart/form-data; boundary=x"]) assert.equal((await form(type)).length, 1, type);
+    assert.deepEqual(await form("application/xml"), []);
   });
   it("sees what a schema on the way says", async () => {
     const schemas = { New: { $ref: "#/components/schemas/Task", unevaluatedProperties: false }, Task: FIELDS };
@@ -202,11 +225,6 @@ describe("agents/body-refuses-unknown", () => {
 });
 
 describe("agents/argument-has-simple-name", () => {
-  it("looks at forms like at JSON, and not at other bodies", async () => {
-    const form = (type: string) => found(RULE, { paths: { "/a": { post: { requestBody: json(FIELDS, type), responses: {} } } } });
-    for (const type of ["application/x-www-form-urlencoded", "multipart/form-data; boundary=x"]) assert.equal((await form(type)).length, 1, type);
-    assert.deepEqual(await form("application/xml"), []);
-  });
   const RULE = "argument-has-simple-name";
   const names = async (api: object, files?: Record<string, object>) => (await found(RULE, api, files)).map((m) => /"(.*)" has other/.exec(m)?.[1]).sort();
   const put = (schema: object, more: object = {}, type?: string) => ({ paths: { "/a": { put: { requestBody: json(schema, type), responses: {} } } }, ...more });

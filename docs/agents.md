@@ -40,7 +40,7 @@ An agent decides by the error what to do next: correct the request, wait, or ask
 
 ## `agents/list-has-limit`
 
-All that an operation answers goes into the context of the agent, and a long list can fill it. A `GET` that answers with a list needs a query parameter such as `limit` or `page_size` with a `maximum`, or `maxItems` on the list. A list inside a page counts when its property has a usual name, such as `data`, `items` or `results`.
+All that an operation answers goes into the context of the agent, and a long list can fill it. A `GET` that answers with a list needs a query parameter such as `limit` or `page_size` with a `maximum`, or `maxItems` on the list. A list inside a page counts when its property has a usual name, such as `data`, `items` or `results`, or the name of the last part of the path, such as `locations` in `GET /v2/locations`.
 
 ## `agents/body-refuses-unknown`
 

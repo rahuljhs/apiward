@@ -11,6 +11,8 @@ const MOST_PARTS = 200;
 interface Operation extends Place {
   readonly method: string;
   readonly item: Place;
+  /** The last part of its path, as in `simple`; empty for a parameter. */
+  readonly last: string;
 }
 
 interface Api {
@@ -39,10 +41,17 @@ function operations(ctx: RuleContext, family: Family): Operation[] {
   const isNew = unseen();
   return entries(paths.node)
     .filter((e) => e.key.startsWith("/"))
-    .map((e) => follow(ctx, { doc: paths.doc, pointer: [...paths.pointer, e.key], node: e.value }))
-    .filter(isNew)
-    .flatMap((item) => operationsOf(item.node, family).map((o) => ({ ...follow(ctx, { doc: item.doc, pointer: [...item.pointer, ...o.path], node: o.node }), method: o.method, item })))
+    .map((e) => ({ path: e.key, item: follow(ctx, { doc: paths.doc, pointer: [...paths.pointer, e.key], node: e.value }) }))
+    .filter(({ item }) => isNew(item))
+    .flatMap(({ path, item }) => operationsOf(item.node, family).map((o) => ({ ...follow(ctx, { doc: item.doc, pointer: [...item.pointer, ...o.path], node: o.node }), method: o.method, item, last: lastPart(path) })))
     .filter(isNew);
+}
+
+/** "/v2/order-items/" and "/v2/orderItems.json" end with "orderitems", and "/orders/{id}" with a parameter. */
+function lastPart(path: string): string {
+  const parts = path.split("/").filter((p) => p !== "");
+  const last = parts.at(-1) ?? "";
+  return last.includes("{") ? "" : simple(last.replace(/\.(?:json|xml)$/i, ""));
 }
 
 function unseen(): (p: Place) => boolean {
@@ -127,6 +136,8 @@ function* list(p: Place, key: string): Generator<Place> {
   if (isArray(node)) for (const [i, item] of node.items.entries()) yield { doc: p.doc, pointer: [...p.pointer, key, i], node: item };
 }
 
+const FORM = /^(?:multipart\/form-data|application\/x-www-form-urlencoded)\s*(?:;|$)/i;
+const isJsonOrForm = (type: string) => isJson(type) || FORM.test(type);
 const isJson = (type: string) => /^[^/;]+\/(?:[^/;]+\+)?json\s*(?:;|$)/i.test(type);
 
 type Schemas = readonly Place[];
@@ -136,8 +147,6 @@ const NONE: Schemas = [];
  * Finds the schemas of a response or a request body, for the media types that `reads` accepts: the same list for the same one, as thousands of operations can
  * share one with thousands of media types. In Swagger 2.0, the media types are those of the operation or of the document.
  */
-const FORM = /^(?:multipart\/form-data|application\/x-www-form-urlencoded)\s*(?:;|$)/i;
-const isJsonOrForm = (type: string) => isJson(type) || FORM.test(type);
 function schemaFinder(api: Api, of: "response" | "request", reads: (type: string) => boolean = isJson): (o: Operation, p: Place) => Schemas {
   if (api.family === "2.0") {
     const hasJson = remember(({ node }) => !isArray(node) || node.items.length === 0 || node.items.some((t) => reads(text(t) ?? "")));
@@ -155,6 +164,24 @@ function schemaFinder(api: Api, of: "response" | "request", reads: (type: string
       .filter((x) => x !== undefined),
   );
   return (_, p) => find(p);
+}
+
+/** The schemas, with what they refer to and their `allOf`; the first 200 of them. */
+function partsIn(api: Api, all: Schemas): Schemas {
+  const parts = new Map<Node, Place>();
+  const open = all.slice(0, MOST_PARTS).reverse();
+  let left = MOST_PARTS;
+  for (let p = open.pop(); p !== undefined && parts.size < MOST_PARTS; p = open.pop()) {
+    if (parts.has(p.node)) continue;
+    const target = isString(get(p.node, "$ref")) ? api.ctx.resolve(p.doc, p.node) : undefined;
+    if (target !== undefined) open.push({ doc: target.doc, pointer: target.pointer, node: target.node });
+    parts.set(p.node, p);
+    for (const part of list(p, "allOf")) {
+      if (--left < 0) break;
+      open.push(part);
+    }
+  }
+  return [...parts.values()];
 }
 
 /** Remembers what was found out about a list of schemas. */
@@ -276,6 +303,8 @@ const errorHasCode = rule(
   "Describe a property `code` with a fixed value for each reason, or a `type` as in RFC 9457 that isn't always `about:blank`. A required property with another name counts too, if it lists its values with `enum` or `const`.",
   (api) => {
     const isFixed = asker(api, ({ node }) => fixed(node).some(isString));
+    // A value that is the same for every error says nothing
+    const says = asker(api, ({ node }) => fixed(node).some((v) => isString(v) && !/^(?:errors?|fail(?:ed|ure)?|about:blank)$/i.test(v.value)));
     const isBlank = asker(api, ({ node }) => fixed(node).length === 1 && text(fixed(node)[0]) === "about:blank");
     // Inside `error` or `errors`, and in an `error` in there
     const levels: ((p: Place) => Answer)[] = [];
@@ -284,10 +313,13 @@ const errorHasCode = rule(
       const inItems = inner && asker(api, (p) => { const items = child(p, "items"); return items === undefined ? false : inner(items); });
       levels.push(asker(api, (p) => {
         let answer: Answer = false;
+        const required = new Set([...list(p, "required")].map((r) => text(r.node)));
         for (const e of entries(get(p.node, "properties"))) {
           const name = simple(e.key);
           const at: Place = { doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value };
           if (CODES.has(name) && isBlank(at) !== true) return true;
+          // Whatever its name is, an agent can decide by it
+          if (required.has(e.key) && says(at) === true) return true;
           if (!ERRORS.has(name)) continue;
           // As in OAuth 2.0: `error` is the code, and the text for people is next to it
           const found = [isFixed(at) || (name === "error" && get(get(p.node, "properties"), "error_description") !== undefined), inner?.(at), inItems?.(at)];
@@ -303,8 +335,6 @@ const errorHasCode = rule(
     const schemas = schemaFinder(api, "response");
     const firstBad = perList((all) => all.find((s) => hasCode(s) === false));
     const isNew = unseen();
-    // A value that is the same for every error says nothing
-    const says = asker(api, ({ node }) => fixed(node).some((v) => isString(v) && !/^(?:errors?|fail(?:ed|ure)?|about:blank)$/i.test(v.value)));
     for (const o of api.operations) for (const r of responses(api, o, /^(?:[45]..|default)$/i)) {
       const bad = firstBad(schemas(o, r));
       if (bad === undefined) continue;
@@ -313,13 +343,10 @@ const errorHasCode = rule(
       const schema = isLost(end) ? bad : end;
       if (isNew(schema)) report(api, schema, "This error has no machine-readable `code` or `type` that says what went wrong");
     }
-        const required = new Set([...list(p, "required")].map((r) => text(r.node)));
   },
 );
 
 /** The only values that a schema allows, if it lists them. */
-          // Whatever its name is, an agent can decide by it
-          if (required.has(e.key) && says(at) === true) return true;
 function fixed(node: Node): readonly Node[] {
   const [one, some] = [get(node, "const"), get(node, "enum")];
   return one !== undefined ? [one] : isArray(some) ? some.items : [];
@@ -351,9 +378,12 @@ const listHasLimit = rule(
     const schemas = schemaFinder(api, "response");
     const endless = perList((all) => all.some((s) => isLong(s) || hasLong(s) === true));
     const hasLong = asker(api, (p) => entries(get(p.node, "properties")).some((e) => LISTS.has(simple(e.key)) && isLong({ doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value })));
+    // A list with the name of what the path is about: `locations` in `GET /locations`
+    const longIn = remember((p) => new Set(entries(get(p.node, "properties")).filter((e) => isLong({ doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value })).map((e) => simple(e.key))));
+    const partsOf = perList((all) => partsIn(api, all));
     const isNew = unseen();
     for (const o of api.operations) {
-      if (o.method !== "GET" || !responses(api, o, /^2..$/).some((r) => endless(schemas(o, r)))) continue;
+      if (o.method !== "GET" || !responses(api, o, /^2..$/).some((r) => { const all = schemas(o, r); return endless(all) || (o.last !== "" && partsOf(all).some((p) => longIn(p).has(o.last))); })) continue;
       const { places, unknown } = find(o);
       const limits = places.map((at) => ({ at, schema: api.family === "2.0" ? at : child(at, "schema") })).filter(({ schema }) => schema === undefined || hasMaximum(schema) === true || isOther(schema) !== true);
       if (unknown || limits.some(({ schema }) => schema === undefined || hasMaximum(schema) !== false)) continue;

@@ -494,6 +494,24 @@ describe("text made to be slow", () => {
     assert.ok(all.ms - without.ms < 1500, `${(all.ms - without.ms).toFixed(0)} ms more than without the pack (${without.ms.toFixed(0)} ms)`);
   });
 
+  it("paths that share an answer with thousands of lists, for apiward:agents", async () => {
+    const many = 3000;
+    const times = <T>(make: (i: number) => T) => Array.from({ length: many }, (_, i) => make(i));
+    const list = { type: "array", items: { type: "string" } };
+    const schemas = { Big: { properties: Object.fromEntries(times((i) => [`x${i}`, list])) }, ...Object.fromEntries(times((i) => [`S${i}`, { allOf: Array.from({ length: 20 }, (_, k) => ({ $ref: `#/components/schemas/S${(i * 20 + k) % many}` })).concat({ $ref: "#/components/schemas/Big" }) }])) };
+    const content = Object.fromEntries(times((i) => [`a${i}/json`, { schema: { $ref: `#/components/schemas/S${i}` } }]));
+    const own = (i: number) => ({ description: "", content: { "application/json": { schema: { $ref: `#/components/schemas/S${i}` } } } });
+    const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: Object.fromEntries(times((i) => [`/n${i}`, { get: { responses: { 200: { $ref: "#/components/responses/R" }, 201: own(i) } } }])), components: { responses: { R: { description: "", content } }, schemas } };
+    const time = async (optional: string[]) => {
+      const start = performance.now();
+      await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": JSON.stringify(api) }), packs, optional });
+      return performance.now() - start;
+    };
+    const without = await time([]);
+    const more = (await time(["agents"])) - without;
+    assert.ok(more < 2500, `${more.toFixed(0)} ms more than without the pack (${without.toFixed(0)} ms)`);
+  });
+
   it("a config with very many rules that don't exist", () => {
     const builtIn = builtInIds(packs, ["3.1.0"]);
     const settings = new Map(Array.from({ length: 100_000 }, (_, i) => [`apiward/${"a".repeat(i % 50)}${i}`, "warn" as const]));
