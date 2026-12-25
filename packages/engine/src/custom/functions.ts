@@ -1,5 +1,5 @@
 import { getEntry, type Node, type PointerSegment } from "../model.ts";
-import { compileSchema, type CompiledSchema, type Dialect } from "../schema/index.ts";
+import { compileSchema, Effort, type CompiledSchema, type Dialect } from "../schema/index.ts";
 import type { FunctionResult, FunctionTarget } from "./types.ts";
 
 /**
@@ -244,6 +244,10 @@ const keys: RuleFunction = {
 
 const DIALECTS: readonly Dialect[] = ["draft-04", "2020-12", "oas3.0"];
 
+/** For one value, and for all of a rule. The schemas of rule packs are others' work. */
+const MOST_STEPS = 5_000_000;
+const ALL_STEPS = 50_000_000;
+
 const schema: RuleFunction = {
   deep: true,
   prepare: (o, baseUri) => {
@@ -260,10 +264,13 @@ const schema: RuleFunction = {
     }
     return { state: { compiled, all: o["allErrors"] === true } };
   },
-  run: (t, s) => {
+  run: (t, s, agg) => {
     const { compiled, all } = s as { compiled: CompiledSchema; all: boolean };
     if (t.node === undefined) return OK;
-    const errors = compiled.validate(t.node);
+    const { node } = t;
+    const steps = (agg.get("steps") as Effort | undefined) ?? new Effort(ALL_STEPS);
+    agg.set("steps", steps);
+    const errors = steps.part(MOST_STEPS, (effort) => compiled.validate(node, { effort }));
     return (all ? errors : errors.slice(0, 1)).map((e) => ({
       message: e.instancePointer.length === 0 ? e.message : `${e.instancePointer.join(".")} ${e.message}`,
       path: e.instancePointer,

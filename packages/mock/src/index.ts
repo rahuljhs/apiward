@@ -134,6 +134,7 @@ export function createAnswerServer(options: MockServerOptions, answer: (req: Inc
     // Without the query, which can have credentials
     options.log(`${req.method} ${visible(path)} ${result.dropped === true ? "no answer" : result.status} ${Math.round(performance.now() - start)} ms${result.reason === undefined ? "" : `: ${visible(result.reason)}`}${options.keys === true ? keyOf(req) : ""}`);
     for (const issue of result.issues ?? []) options.log(`  ${line(issue)}`);
+    for (const what of result.unchecked ?? []) options.log(`  ⚠ ${visible(what)}`);
   });
 }
 

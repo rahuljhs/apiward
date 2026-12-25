@@ -15,6 +15,46 @@ export interface SchemaError {
   readonly message: string;
   /** The failing instance node (use its range for source positions). */
   readonly instance: Node;
+  /** Nothing is wrong, but the steps ran out before all of it was checked. It is the last one, after what was found. */
+  readonly unchecked?: true;
+}
+
+/** A simple example takes about a hundred steps. */
+const LEAST = 5000;
+
+/**
+ * How many steps validations may take, together. A few small schemas that refer to each other can need more than any
+ * computer can do. One step is about one keyword, property, item, or 32 characters.
+ */
+export class Effort {
+  private left: number;
+
+  constructor(steps: number) {
+    this.left = steps;
+  }
+
+  /**
+   * For one of several: at most so much of what is left, so that one can't use up all of it. Each gets at least `LEAST`,
+   * also when nothing is left: what is simple is still checked after others that weren't.
+   */
+  part<T>(most: number, run: (part: Effort) => T): T {
+    const given = Math.min(most, Math.max(this.left, LEAST));
+    const part = new Effort(given);
+    try {
+      return run(part);
+    } finally {
+      this.left = Math.max(0, this.left - given + Math.max(part.left, 0));
+    }
+  }
+
+  spend(steps: number): void {
+    this.left -= steps;
+  }
+
+  /** Something was left out. */
+  get out(): boolean {
+    return this.left < 0;
+  }
 }
 
 export interface CompileOptions {
@@ -36,10 +76,14 @@ export interface CompileOptions {
 export interface ValidateOptions {
   /** `input` rejects readOnly properties (requests); `output` rejects writeOnly ones (responses). */
   readonly direction?: "input" | "output";
+  /** Without it there is no limit, which is only right for schemas of our own. */
+  readonly effort?: Effort;
 }
 
 export interface CompiledSchema {
+  /** If the effort runs out, the last error is `unchecked`. */
   validate(instance: Node, options?: ValidateOptions): SchemaError[];
+  /** If the effort runs out, true can mean that it isn't known. */
   isValid(instance: Node, options?: ValidateOptions): boolean;
 }
 
@@ -80,10 +124,11 @@ interface State {
   readonly direction: "input" | "output" | undefined;
   depth: number;
   /**
-   * How many times a pattern that can't be read was taken as met. If this grows, "valid" means "can't tell"; what is
+   * How many times a pattern that can't be read, or what there were no steps left for, was taken as met. If this grows, "valid" means "can't tell"; what is
    * invalid is so without them. What turns valid into invalid, such as `not`, has to look at it.
    */
   readonly guesses: { count: number };
+  readonly effort: Effort;
   /** The `allOf` that is being looked at, and those around it. */
   whole?: Whole | undefined;
 }
@@ -238,7 +283,8 @@ function newAnn(): Ann {
   return { props: null, allProps: false, items: 0, allItems: false, contained: null };
 }
 
-function mergeAnn(into: Ann, from: Ann): void {
+function mergeAnn(into: Ann, from: Ann, effort: Effort): void {
+  effort.spend((from.props?.size ?? 0) + (from.contained?.size ?? 0));
   if (from.allProps) into.allProps = true;
   else if (from.props !== null) {
     if (into.props === null) into.props = new Set(from.props);
@@ -265,8 +311,11 @@ export function compileSchema(schema: unknown, options: CompileOptions): Compile
   return {
     validate(instance, opts) {
       const errs: SchemaError[] = [];
-      root(instance, compiler.state(errs, opts), null);
-      return dedupe(errs);
+      const st = compiler.state(errs, opts);
+      root(instance, st, null);
+      const out = dedupe(errs);
+      if (st.effort.out) out.push({ instancePointer: [], schemaPointer: "#", keyword: "", message: "can't be checked completely, because the schema takes too many steps", instance, unchecked: true });
+      return out;
     },
     isValid(instance, opts) {
       return root(instance, compiler.state(null, opts), null);
@@ -301,7 +350,7 @@ class Compiler {
   }
 
   state(errs: SchemaError[] | null, opts: ValidateOptions | undefined): State {
-    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0, guesses: { count: 0 } };
+    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0, guesses: { count: 0 }, effort: opts?.effort ?? new Effort(Infinity) };
   }
 
   addRoot(schema: unknown): Validator {
@@ -523,18 +572,26 @@ class Compiler {
     }
 
     const unevaluated = d === "2020-12" ? this.unevaluatedChecks(s, info, has, loc) : null;
+    const cost = 1 + checks.length;
     return this.wrapResource(res, (inst, st, ann) => {
       const own = unevaluated !== null ? newAnn() : ann;
       let ok = true;
+      st.effort.spend(cost);
       for (const c of checks) {
+        if (st.effort.out) break;
         if (!c(inst, st, own)) {
           ok = false;
           if (st.errs === null) return false;
         }
       }
+      if (st.effort.out) {
+        // Can't tell, also not which properties and items the rest would have looked at
+        st.guesses.count++;
+        if (own !== null) own.allProps = own.allItems = true;
+      }
       if (unevaluated !== null && own !== null) {
         if (!unevaluated(inst, st, own)) ok = false;
-        if (ok && ann !== null) mergeAnn(ann, own);
+        if (ok && ann !== null) mergeAnn(ann, own, st.effort);
       }
       return ok;
     });
@@ -588,6 +645,7 @@ class Compiler {
         initial = this.lookup(ref, from);
       }
       if (initial === undefined) return fail(st, inst, loc, "$dynamicRef", `cannot resolve reference ${quote(ref)}`);
+      st.effort.spend(st.dyn.length);
       let schema = initial.schema;
       let info = initial.info;
       // Bookending: only dynamic if the initial target is itself a $dynamicAnchor.
@@ -629,12 +687,12 @@ class Compiler {
       const values = s["enum"] as unknown[];
       const set = new Set(values.map(canonicalValue));
       const listed = values.length <= 10 ? values.map(show).join(", ") : values.slice(0, 10).map(show).join(", ") + ", …";
-      checks.push((inst, st) => (set.has(canonicalNode(inst)) ? true : fail(st, inst, loc, "enum", `must be one of: ${listed}`)));
+      checks.push((inst, st) => (set.has(canonicalNode(inst, st.effort)) ? true : fail(st, inst, loc, "enum", `must be one of: ${listed}`)));
     }
     if (d === "2020-12" && has("const")) {
       const c = canonicalValue(s["const"]);
       const shown = show(s["const"]);
-      checks.push((inst, st) => (canonicalNode(inst) === c ? true : fail(st, inst, loc, "const", `must be ${shown}`)));
+      checks.push((inst, st) => (canonicalNode(inst, st.effort) === c ? true : fail(st, inst, loc, "const", `must be ${shown}`)));
     }
   }
 
@@ -676,6 +734,7 @@ class Compiler {
     checks.push((inst, st) => {
       if (inst.kind !== "scalar" || typeof inst.value !== "string") return true;
       const v = inst.value;
+      st.effort.spend(v.length / 32);
       let ok = true;
       if (minLength !== undefined || maxLength !== undefined) {
         const n = codePoints(v);
@@ -703,7 +762,11 @@ class Compiler {
         if (unique) {
           const seen = new Map<string, number>();
           for (let i = 0; i < n; i++) {
-            const key = canonicalNode(inst.items[i] as Node);
+            if (st.effort.out) {
+              st.guesses.count++;
+              break;
+            }
+            const key = canonicalNode(inst.items[i] as Node, st.effort);
             const prev = seen.get(key);
             if (prev !== undefined) {
               ok = fail(st, inst, loc, "uniqueItems", `items at index ${prev} and ${i} must be unique`) && ok;
@@ -741,6 +804,7 @@ class Compiler {
         if (inst.kind !== "array") return true;
         let ok = true;
         const n = inst.items.length;
+        st.effort.spend(n);
         const p = Math.min(prefix.length, n);
         for (let i = 0; i < p; i++) {
           st.path.push(i);
@@ -779,6 +843,7 @@ class Compiler {
       const maxC = has("maxContains") && typeof s["maxContains"] === "number" ? s["maxContains"] : undefined;
       checks.push((inst, st, ann) => {
         if (inst.kind !== "array") return true;
+        st.effort.spend(inst.items.length);
         const quiet = quietState(st);
         const start = st.guesses.count;
         let count = 0;
@@ -826,6 +891,7 @@ class Compiler {
     if (props !== undefined || patterns.length > 0 || additional !== undefined) {
       checks.push((inst, st, ann) => {
         if (inst.kind !== "object") return true;
+        st.effort.spend(propNames.length);
         let ok = true;
         for (let i = 0; i < propNames.length; i++) {
           const key = propNames[i] as string;
@@ -842,8 +908,14 @@ class Compiler {
         }
         if (patterns.length > 0 || additional !== undefined) {
           for (const e of inst.entries) {
+            st.effort.spend(1 + patterns.length * (1 + e.key.length / 32));
             let matched = propSet.has(e.key);
             for (const p of patterns) {
+              if (st.effort.out) {
+                st.guesses.count++;
+                matched = true;
+                break;
+              }
               if (!p.re.test(e.key)) continue;
               if (p.re === ANY) st.guesses.count++;
               matched = true;
@@ -894,6 +966,7 @@ class Compiler {
       }
       checks.push((inst, st) => {
         if (inst.kind !== "object") return true;
+        st.effort.spend(required.length + (minP !== undefined || maxP !== undefined ? inst.entries.length : 0));
         let ok = true;
         for (const r of required) {
           if (getEntry(inst, r) !== undefined) continue;
@@ -930,8 +1003,10 @@ class Compiler {
       checks.push((inst, st, ann) => {
         if (inst.kind !== "object") return true;
         let ok = true;
+        st.effort.spend(depReq.length + depSchemas.length);
         for (const [k, reqs] of depReq) {
           if (getEntry(inst, k) === undefined) continue;
+          st.effort.spend(reqs.length);
           for (const r of reqs) {
             if (getEntry(inst, r) === undefined) {
               ok = fail(st, inst, loc, d === "2020-12" ? "dependentRequired" : "dependencies", `property ${quote(r)} is required when ${quote(k)} is present`) && ok;
@@ -955,6 +1030,7 @@ class Compiler {
       checks.push((inst, st) => {
         if (inst.kind !== "object") return true;
         let ok = true;
+        st.effort.spend(inst.entries.length);
         for (const e of inst.entries) {
           const keyNode: Node = { kind: "scalar", value: e.key, range: e.keyRange };
           st.path.push(e.key);
@@ -963,6 +1039,7 @@ class Compiler {
           if (!good && st.errs !== null) {
             for (let i = before; i < st.errs.length; i++) {
               const err = st.errs[i] as SchemaError;
+              st.effort.spend((e.key.length + err.message.length) / 32);
               st.errs[i] = { ...err, message: `property name ${quote(e.key)} ${err.message}` };
             }
           }
@@ -982,7 +1059,10 @@ class Compiler {
     if (st.direction === undefined) return false;
     const flag = st.direction === "input" ? "readOnly" : "writeOnly";
     if (this.flagsOf(schema, info)[flag].has(name)) return true;
-    for (let w = st.whole; w !== undefined && w.inst === inst; w = w.up) if (this.flagsOf(w.schema, w.info)[flag].has(name)) return true;
+    for (let w = st.whole; w !== undefined && w.inst === inst; w = w.up) {
+      st.effort.spend(1);
+      if (this.flagsOf(w.schema, w.info)[flag].has(name)) return true;
+    }
     return false;
   }
 
@@ -1056,7 +1136,7 @@ class Compiler {
           if (v(inst, quiet, a)) {
             any = true;
             sure ||= st.guesses.count === before;
-            if (ann !== null && a !== null) mergeAnn(ann, a);
+            if (ann !== null && a !== null) mergeAnn(ann, a, st.effort);
             else if (sure) break;
           } else st.guesses.count = before;
         }
@@ -1083,7 +1163,7 @@ class Compiler {
           } else st.guesses.count = before;
         }
         if (passed.length > 0 && passed.length - unsure <= 1) {
-          if (ann !== null) for (const a of anns) mergeAnn(ann, a);
+          if (ann !== null) for (const a of anns) mergeAnn(ann, a, st.effort);
           return true;
         }
         if (passed.length > 1) {
@@ -1119,12 +1199,12 @@ class Compiler {
             return { good: v === undefined || v(inst, quiet, own), own };
           }) as [{ good: boolean; own: Ann | null }, { good: boolean; own: Ann | null }];
           if (!t.good && !e.good) return st.errs !== null && (then as Validator)(inst, st, null); // again for its errors, but not at each level
-          if (ann !== null) for (const x of [a, t.good ? t.own : null, e.good ? e.own : null]) if (x !== null) mergeAnn(ann, x);
+          if (ann !== null) for (const x of [a, t.good ? t.own : null, e.good ? e.own : null]) if (x !== null) mergeAnn(ann, x, st.effort);
           return true;
         }
         st.guesses.count = before;
         if (met) {
-          if (ann !== null && a !== null) mergeAnn(ann, a);
+          if (ann !== null && a !== null) mergeAnn(ann, a, st.effort);
           return then === undefined || then(inst, st, ann);
         }
         return els === undefined || els(inst, st, ann);
@@ -1140,6 +1220,7 @@ class Compiler {
     const uiV = ui !== undefined && ui !== false ? this.sub(info, ui, "unevaluatedItems") : undefined;
     return (inst, st, ann) => {
       if (ann === null) return true;
+      st.effort.spend(inst.kind === "object" ? inst.entries.length : inst.kind === "array" ? inst.items.length : 0);
       let ok = true;
       if (up !== undefined && inst.kind === "object" && !ann.allProps) {
         for (const e of inst.entries) {
@@ -1220,13 +1301,16 @@ function decimal(x: number): [bigint, number] {
 
 function fail(st: State, inst: Node, loc: string, keyword: string, message: string): false {
   if (st.errs !== null) {
+    // Names of properties can be long, and an error has all those that lead to it
+    st.effort.spend(message.length / 32 + st.path.reduce<number>((n, p) => n + 1 + (typeof p === "string" ? p.length / 32 : 0), 0));
+    if (st.effort.out && st.errs.length > 0) return false; // it is wrong, which the others already say
     st.errs.push({ instancePointer: st.path.slice(), schemaPointer: `${loc}/${keyword}`, keyword, message, instance: inst });
   }
   return false;
 }
 
 function quietState(st: State): State {
-  return st.errs === null ? st : { errs: null, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, whole: st.whole };
+  return st.errs === null ? st : { errs: null, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, effort: st.effort, whole: st.whole };
 }
 
 /**
@@ -1239,7 +1323,8 @@ function reportBest(st: State, inst: Node, subs: readonly Validator[], loc: stri
   const depth = st.path.length;
   const branches = subs.map((v) => {
     const errs: SchemaError[] = [];
-    v(inst, { errs, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, whole: st.whole }, null);
+    v(inst, { errs, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, effort: st.effort, whole: st.whole }, null);
+    st.effort.spend(errs.length);
     const shallow = errs.length > 0 && errs.every((e) => e.instancePointer.length === depth);
     const shallowType = shallow && errs.every((e) => e.keyword === "type" || e.keyword === "false");
     // A Reference-object branch ({ required: ["$ref"] }) is irrelevant for an instance without $ref.
@@ -1263,14 +1348,14 @@ function reportBest(st: State, inst: Node, subs: readonly Validator[], loc: stri
   // Every branch is an enum/const (e.g. oneOf: [{ enum: [A] }, { enum: [B] }]): list all allowed values.
   const relevant = branches.filter((b) => !b.irrelevant);
   if (relevant.length > 1 && relevant.every((b) => b.valuesOnly)) {
-    const values: string[] = [];
+    const values = new Set<string>();
     for (const b of relevant) {
       for (const e of b.errs) {
         const m = e.keyword === "enum" ? /^must be one of: (.+)$/.exec(e.message) : /^must be (.+)$/.exec(e.message);
-        if (m?.[1]) for (const v of m[1].split(", ")) if (!values.includes(v)) values.push(v);
+        if (m?.[1]) for (const v of m[1].split(", ")) values.add(v);
       }
     }
-    if (values.length > 0) return fail(st, inst, loc, keyword, `must be one of: ${values.join(", ")}`);
+    if (values.size > 0) return fail(st, inst, loc, keyword, `must be one of: ${[...values].join(", ")}`);
   }
   let best: (typeof branches)[number] | undefined;
   for (const b of branches) {
@@ -1282,6 +1367,6 @@ function reportBest(st: State, inst: Node, subs: readonly Validator[], loc: stri
     } else if (b.errs.length < best.errs.length) best = b;
   }
   if (best === undefined || best.errs.length === 0) return fail(st, inst, loc, keyword, generic);
-  st.errs.push(...best.errs);
+  for (const e of best.errs) st.errs.push(e); // there can be more than a call can have arguments
   return false;
 }

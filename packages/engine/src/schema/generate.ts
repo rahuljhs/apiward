@@ -4,7 +4,7 @@
  * validated by the same validator as everything else.
  */
 import { encodePointer, fromValue, type Node, type PointerSegment } from "../model.ts";
-import { compileSchema, type CompiledSchema, type Dialect, type SchemaError } from "./compile.ts";
+import { compileSchema, Effort, type CompiledSchema, type Dialect, type SchemaError } from "./compile.ts";
 import { textFor } from "./pattern.ts";
 
 /** A schema, as the plain value at a place in a document. */
@@ -47,6 +47,8 @@ export interface Shape {
   readonly items?: SchemaAt;
 }
 
+/** For all validations that belong to one value, or to one request. Those of real APIs take a few thousand. */
+const MOST_STEPS = 10_000_000;
 /** Combinations of `oneOf` and `anyOf` variants to try. */
 const VARIANTS = 6;
 /** Values in one example. After that, only what is required. */
@@ -78,9 +80,25 @@ export class Schemas {
   private readonly source: SchemaSource;
   private readonly shapes = new WeakMap<object, Shape>();
   private readonly compiled = new Map<string, CompiledSchema>();
+  private effort: Effort | undefined;
 
   constructor(source: SchemaSource) {
     this.source = source;
+  }
+
+  /** Everything that `run` validates shares a limit. What isn't checked because of it has an error that is `unchecked`. */
+  together<T>(run: () => T, effort = new Effort(MOST_STEPS)): T {
+    const before = this.effort;
+    this.effort = effort;
+    try {
+      return run();
+    } finally {
+      this.effort = before;
+    }
+  }
+
+  private options(direction: "input" | "output" | undefined) {
+    return { effort: this.effort ?? new Effort(MOST_STEPS), ...(direction === undefined ? {} : { direction }) };
   }
 
   validate(schema: SchemaAt, value: unknown, direction?: "input" | "output"): SchemaError[] {
@@ -89,12 +107,12 @@ export class Schemas {
 
   /** For examples that people wrote: like the rules for examples, it doesn't look at `format`. */
   validateExample(schema: SchemaAt, value: unknown, direction?: "input" | "output"): SchemaError[] {
-    return this.validator(schema, false).validate(fromValue(value), direction === undefined ? {} : { direction });
+    return this.validator(schema, false).validate(fromValue(value), this.options(direction));
   }
 
   /** The same for a value that was read from text. */
   validateNode(schema: SchemaAt, value: Node, direction?: "input" | "output"): SchemaError[] {
-    return this.validator(schema).validate(value, direction === undefined ? {} : { direction });
+    return this.validator(schema).validate(value, this.options(direction));
   }
 
   private validator(schema: SchemaAt, assertFormats = true): CompiledSchema {
@@ -109,13 +127,17 @@ export class Schemas {
   }
 
   generate(schema: SchemaAt, options: GenerateOptions): Generated {
+    return this.effort === undefined ? this.together(() => this.variants(schema, options)) : this.variants(schema, options);
+  }
+
+  private variants(schema: SchemaAt, options: GenerateOptions): Generated {
     let first: Generated | undefined;
     for (let variant = 0; variant < VARIANTS; variant++) {
       const run = new Run(this, options, variant);
       const value = run.make([schema], "", 0, new Set());
       const found = value === NONE ? { value: undefined, errors: [problem("Apiward can't make an example for this schema")], given: false } : { value, errors: this.validate(schema, value, options.direction), given: run.given };
       if (found.errors.length === 0) return found;
-      first ??= found;
+      if (first === undefined || (isUnchecked(found.errors) && !isUnchecked(first.errors))) first = found;
       if (!run.chose) break; // the others would be the same
     }
     return first as Generated;
@@ -190,6 +212,9 @@ export class Schemas {
     return tag === undefined ? { parts } : { parts, tag };
   }
 }
+
+/** Nothing is known to be wrong, but not all of it was checked. */
+export const isUnchecked = (errors: readonly SchemaError[]): boolean => errors[0]?.unchecked === true;
 
 function problem(message: string): SchemaError {
   return { instancePointer: [], schemaPointer: "", keyword: "", message, instance: fromValue(null) };

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fromValue } from "../src/model.ts";
-import { compileSchema, type Dialect } from "../src/schema/index.ts";
+import { compileSchema, Effort, type CompiledSchema, type Dialect } from "../src/schema/index.ts";
 
 const dir = join(import.meta.dirname, "../../../vendor/JSON-Schema-Test-Suite/tests");
 
@@ -45,6 +45,19 @@ const VERSIONS: [number, Dialect][] = [
   [2020, "2020-12"],
 ];
 
+/** With too few steps, whatever their number, a value that is right isn't called wrong, and one that is wrong isn't called right. */
+function cutOff(validator: CompiledSchema, data: unknown, valid: boolean): string | undefined {
+  const node = fromValue(data);
+  for (let steps = 0, more = true; more && steps < 200; steps++) {
+    const errors = validator.validate(node, { effort: new Effort(steps) });
+    more = errors.at(-1)?.unchecked === true;
+    if (valid && errors.length > (more ? 1 : 0)) return `wrong after ${steps} steps`;
+    if (!valid && errors.length === 0) return `right after ${steps} steps`;
+    if (!valid && !more && validator.isValid(node, { effort: new Effort(steps) })) return `isValid is right after ${steps} steps`;
+  }
+  return undefined;
+}
+
 const files = readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
 const totals = new Map<number, { passed: number; skipped: number; excluded: number }>();
 
@@ -82,7 +95,11 @@ for (const [version, dialect] of VERSIONS) {
             failures.push(`${key} (expected ${t.valid ? "valid" : "invalid"}) ${JSON.stringify(t.data)}\n    ${errors.map((e) => `${e.schemaPointer}: ${e.message}`).join("\n    ")}`);
           } else if (validator.isValid(fromValue(t.data)) !== t.valid) {
             failures.push(`isValid disagrees with validate: ${key}`);
-          } else counts.passed++;
+          } else {
+            counts.passed++;
+            const wrong = cutOff(validator, t.data, t.valid);
+            if (wrong !== undefined) failures.push(`${wrong}: ${key}`);
+          }
         }
       }
       assert.deepEqual(failures, []);

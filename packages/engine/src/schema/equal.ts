@@ -1,11 +1,13 @@
 import type { Node } from "../model.ts";
+import type { Effort } from "./compile.ts";
 
 /**
  * Canonical string forms used for JSON equality (const, enum, uniqueItems).
  * Equal JSON values give equal strings: numbers compare by value (1 == 1.0),
  * object key order is ignored, and duplicate keys keep their first occurrence.
  */
-export function canonicalNode(node: Node): string {
+export function canonicalNode(node: Node, effort: Effort): string {
+  effort.spend(1 + (node.kind === "scalar" && typeof node.value === "string" ? node.value.length / 32 : 0));
   switch (node.kind) {
     case "scalar":
       return canonicalScalar(node.value);
@@ -13,7 +15,7 @@ export function canonicalNode(node: Node): string {
       let out = "[";
       for (let i = 0; i < node.items.length; i++) {
         if (i > 0) out += ",";
-        out += canonicalNode(node.items[i] as Node);
+        out += canonicalNode(node.items[i] as Node, effort);
       }
       return out + "]";
     }
@@ -23,7 +25,8 @@ export function canonicalNode(node: Node): string {
       for (const e of node.entries) {
         if (seen.has(e.key)) continue;
         seen.add(e.key);
-        parts.push([e.key, canonicalNode(e.value)]);
+        effort.spend(e.key.length / 32);
+        parts.push([e.key, canonicalNode(e.value, effort)]);
       }
       parts.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
       return "{" + parts.map(([k, v]) => JSON.stringify(k) + ":" + v).join(",") + "}";

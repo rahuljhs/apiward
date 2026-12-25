@@ -21,6 +21,12 @@ export interface Media {
   readonly place: Place;
 }
 
+export interface Found {
+  readonly issues: readonly MockIssue[];
+  /** What takes too long to check. */
+  readonly unchecked: readonly string[];
+}
+
 /** What a request to one operation must have. */
 export class RequestCheck {
   private readonly places: Places;
@@ -50,12 +56,14 @@ export class RequestCheck {
     }
   }
 
-  issues(request: MockRequest, path: ReadonlyMap<string, string>): MockIssue[] {
-    return [...this.parameterIssues(request, path), ...this.bodyIssues(request.body, mediaType(request.headers["content-type"]))].slice(0, MOST_ISSUES);
+  all(request: MockRequest, path: ReadonlyMap<string, string>): Found {
+    const [parameters, body] = [this.inParameters(request, path), this.inBody(request.body, mediaType(request.headers["content-type"]))];
+    return { issues: [...parameters.issues, ...body.issues].slice(0, MOST_ISSUES), unchecked: [...parameters.unchecked, ...body.unchecked].slice(0, MOST_ISSUES) };
   }
 
-  parameterIssues(request: MockRequest, path: ReadonlyMap<string, string>): MockIssue[] {
+  inParameters(request: MockRequest, path: ReadonlyMap<string, string>): Found {
     const out: MockIssue[] = [];
+    const unchecked: string[] = [];
     const query = new Sent(pairsOf(request.query).filter(([name]) => !PREFERENCES.includes(name)));
     const cookies = new Sent(pairsOf(request.headers["cookie"] ?? "", ";"));
     const type = mediaType(request.headers["content-type"]);
@@ -69,10 +77,13 @@ export class RequestCheck {
       const label = p.in === "querystring" ? "The query" : p.in === "formData" ? `Form field "${p.name}"` : p.in === "header" ? `Header "${p.name}"` : p.in === "cookie" ? `Cookie "${p.name}"` : `${p.in === "path" ? "Path" : "Query"} parameter "${p.name}"`;
       if (read === "missing") {
         if (flag(p.place, "required")) out.push({ ruleId: "mock/parameter-required", severity: "error", message: `${label} is required`, ...where });
-      } else if (read !== "unchecked") for (const e of read.errors) out.push({ ruleId: "mock/parameter-valid", severity: "error", message: about(label, e), ...where, ...at(e) });
-      if (out.length >= MOST_ISSUES) return out.slice(0, MOST_ISSUES);
+      } else if (read !== "unchecked") for (const e of read.errors) {
+        if (e.unchecked === true) unchecked.push(about(label, e));
+        else out.push({ ruleId: "mock/parameter-valid", severity: "error", message: about(label, e), ...where, ...at(e) });
+      }
+      if (out.length >= MOST_ISSUES) break;
     }
-    return out;
+    return { issues: out.slice(0, MOST_ISSUES), unchecked };
   }
 
   private schemaOf(p: Parameter): Place | undefined {
@@ -220,23 +231,25 @@ export class RequestCheck {
     return { value: whole, errors: schemas.validate(schema, whole, "input") };
   }
 
-  private bodyIssues(sent: string, type: string | undefined): MockIssue[] {
-    if (this.body === undefined) return [];
+  private inBody(sent: string, type: string | undefined): Found {
+    if (this.body === undefined) return RIGHT;
     const { required, media } = this.body;
     const issue = (ruleId: string, message: string, more: object = {}): MockIssue => ({ ruleId: `mock/${ruleId}`, severity: "error", message, in: "body", ...more });
-    if (sent === "") return required ? [issue("body-required", "The request needs a body")] : [];
-    if (media.length === 0) return [];
+    const wrong = (...issues: MockIssue[]): Found => ({ issues, unchecked: [] });
+    if (sent === "") return required ? wrong(issue("body-required", "The request needs a body")) : RIGHT;
+    if (media.length === 0) return RIGHT;
     const chosen = type === undefined ? (media.length === 1 ? media[0] : undefined) : media.find((m) => mediaType(m.type) === type) ?? media.find((m) => covers(m.type, type));
     if (chosen === undefined) {
       const takes = media.map((m) => m.type).slice(0, 10).join(", ");
-      return [issue("body-type", type === undefined ? `The request needs a Content-Type: ${takes}` : `The body can't be ${type}; the operation takes ${takes}`)];
+      return wrong(issue("body-type", type === undefined ? `The request needs a Content-Type: ${takes}` : `The body can't be ${type}; the operation takes ${takes}`));
     }
     const schema = step(chosen.place, "schema");
-    if (schema === undefined) return [];
+    if (schema === undefined) return RIGHT;
     const actual = type ?? chosen.type;
     const { schemas } = this.places;
     const read = isJson(actual) ? this.json(schema, sent) : actual === "application/x-www-form-urlencoded" ? this.form(chosen.place, schema, pairsOf(sent)) : actual === "text/plain" ? scalar(schemas, schema, sent) : undefined;
-    return (read?.errors ?? []).map((e) => issue("body-valid", about("The body", e), at(e)));
+    const errors = read?.errors ?? [];
+    return { issues: errors.filter((e) => e.unchecked !== true).map((e) => issue("body-valid", about("The body", e), at(e))), unchecked: errors.filter((e) => e.unchecked === true).map((e) => about("The body", e)) };
   }
 }
 
@@ -276,6 +289,7 @@ class Sent {
 }
 
 const NOTHING = new Sent([]);
+const RIGHT: Found = { issues: [], unchecked: [] };
 
 interface Styled {
   readonly name: string;

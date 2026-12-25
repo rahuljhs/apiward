@@ -41,6 +41,15 @@ describe("custom rules: Tier 1", () => {
     assert.deepEqual(issues, [["acme/kebab-paths", "/paths/~1Order_Items~1{itemId}", '/Order_Items/{itemId}: "/Order_Items/{itemId}" must be kebab case']]);
   });
 
+  it("says when a schema takes too many steps, instead of checking for hours", async () => {
+    const twice = (i: number) => ({ allOf: [{ $ref: `#/$defs/A${i + 1}` }, { $ref: `#/$defs/A${i + 1}` }] });
+    const schema = { $ref: "#/$defs/A0", $defs: { ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`A${i}`, twice(i)])), A40: { type: "object" } } };
+    const start = performance.now();
+    const issues = await run({ "acme/slow": { given: "$.info", then: { function: "schema", schema }, message: "{{error}}" } });
+    assert.deepEqual(issues, [["acme/slow", "/info", "can't be checked completely, because the schema takes too many steps"]]);
+    assert.ok(performance.now() - start < 3000);
+  });
+
   it("can say how to fix what it finds", async () => {
     const rules = compile({ "acme/op-summary": { given: "$.paths[*][*]", then: { field: "summary", function: "truthy" }, message: "No summary", howToFix: "Add one." } });
     const { issues } = await check([{ id: "shop", entry: `${DIR}api.yaml` }], { host: fileHost, packs: [openapiPack], rules });
