@@ -162,16 +162,26 @@ export class Schemas {
     return first as Generated;
   }
 
-  /** The variant that has the most of `options.like`. Undefined if none is valid with it, or it has nothing to take. */
+  /** Undefined if no variant is valid with `options.like`, or it has nothing to take. */
   private likest(schema: SchemaAt, options: GenerateOptions): Generated | undefined {
-    let best: { readonly found: Generated; readonly taken: number } | undefined;
+    if (options.like === undefined || !this.mayTake(schema, options.like)) return undefined;
     for (let variant = 0; variant < VARIANTS; variant++) {
       const run = new Run(this, options, variant);
       const value = run.make([schema], "", 0, new Set(), options.like);
-      if (value !== NONE && run.taken > (best?.taken ?? 0) && this.validate(schema, value, options.direction).length === 0) best = { found: { value, errors: [], given: run.given }, taken: run.taken };
+      if (value !== NONE && run.taken > 0 && this.validate(schema, value, options.direction).length === 0) return { value, errors: [], given: run.given };
       if (!run.chose) break;
     }
-    return best?.found;
+    return undefined;
+  }
+
+  /** Whether there is a name in both. Most answers to GET have none, and then no value is made for nothing. */
+  private mayTake(schema: SchemaAt, { value, members, items }: Like): boolean {
+    const { properties, items: item } = this.shape(schema);
+    if (Array.isArray(value) && item !== undefined) return true;
+    if ([...(members?.keys() ?? []), ...(isObj(value) ? Object.keys(value) : [])].some((name) => properties.has(name))) return true;
+    if (items === undefined || items.size === 0) return false;
+    const lists = [item, ...[...properties.values()].map((p) => this.shape(p).items)];
+    return lists.some((list) => list !== undefined && [...items.keys()].some((name) => this.shape(list).properties.has(name)));
   }
 
   /** The types that a value can have, its properties and its items, also in variants. Kept, as requests ask for them. */
