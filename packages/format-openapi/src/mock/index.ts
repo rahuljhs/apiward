@@ -1,12 +1,12 @@
 /** Answers requests as an OpenAPI description says (ADR 0008). */
-import { Effort, type Schemas, type ApiGraph, type ApiMock, type MockAnswer, type MockForm, type MockListing, type MockOperation, type MockOptions, type MockRequest } from "@apiward/engine";
+import { Effort, type Like, type MockIssue, type Schemas, type ApiGraph, type ApiMock, type MockAnswer, type MockForm, type MockListing, type MockOperation, type MockOptions, type MockRequest } from "@apiward/engine";
 import type { Family } from "../types.ts";
 import { HTTP_METHODS } from "../types.ts";
 import { FormOf } from "./form.ts";
 import { Places, serverUrl, step, text, type Place } from "./place.ts";
 import { RequestCheck, type Found } from "./request.ts";
 import { problem, Responses, wantedBy } from "./response.ts";
-import { match, template } from "./route.ts";
+import { decoded, match, template } from "./route.ts";
 import { missingCredentials, unknownSchemes } from "./security.ts";
 
 export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOptions): ApiMock {
@@ -43,6 +43,20 @@ export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOption
     },
   };
 }
+
+/** Of larger or deeper bodies, an answer takes nothing over. With its indentation, it would be many times as large. */
+const LONGEST_LIKE = 100_000;
+const DEEPEST_LIKE = 40;
+
+function isDeep(value: unknown): boolean {
+  let level = [value];
+  for (let depth = 0; depth <= DEEPEST_LIKE; depth++) {
+    level = level.flatMap((v) => (typeof v === "object" && v !== null ? Object.values(v) : []));
+    if (level.length === 0) return false;
+  }
+  return true;
+}
+const MOST_ISSUES = 20;
 
 /** For the form of one operation. */
 const FORM_STEPS = 5_000_000;
@@ -154,12 +168,31 @@ class Operation implements MockListing {
     return this.parts.form.request(fields, body, withPath);
   }
 
+  /** What the answer takes over from a request: who orders 7 lamps gets an order of 7 lamps. */
+  private likeOf(request: MockRequest, path: ReadonlyMap<string, string>): Like | undefined {
+    const { check } = this.parts;
+    const members = new Map<string, readonly unknown[]>();
+    for (const [name, sent] of path) {
+      const parameter = check.parameters.find((p) => p.in === "path" && p.name === name);
+      const plain = decoded(sent);
+      // The answer can have a number where the path has text
+      members.set(name, [...(parameter === undefined ? [] : [check.valueOf(parameter, sent)]), plain, ...(/^-?(?:0|[1-9]\d{0,14})$/.test(plain) ? [Number(plain)] : [])]);
+    }
+    // `?status=OPEN,DONE` lists orders with one or the other
+    const items = new Map([...check.queryOf(request.query)].map(([name, value]) => [name, Array.isArray(value) ? value.slice(0, 1) : [value]]));
+    const value = request.body.length > LONGEST_LIKE ? undefined : check.bodyOf(request);
+    if (members.size === 0 && items.size === 0 && value === undefined) return undefined;
+    return { members, items, ...(value !== undefined && !isDeep(value) ? { value } : {}) };
+  }
+
   answer(request: MockRequest, path: ReadonlyMap<string, string>): MockAnswer {
     const { check, responses } = this.parts;
     const wanted = wantedBy(request);
     if ("status" in wanted) return wanted;
     const { schemas } = this.places;
     let unchecked: readonly string[] = [];
+    let warnings: readonly MockIssue[] = [];
+    let like: Like | undefined;
     // Who asks for an error gets it, whatever the request is like
     if (wanted.code === undefined || wanted.code < 400) {
       const missing = missingCredentials(this.places, this.place, request);
@@ -167,19 +200,31 @@ class Operation implements MockListing {
         const status = !responses.has(401) && responses.has(403) ? 403 : 401;
         const headers: Record<string, string> = missing.challenge !== undefined && status === 401 ? { "www-authenticate": missing.challenge } : {};
         const reason = `the request has no credentials: ${missing.names.join(" and ")}`;
-        const own = responses.has(status) ? schemas.together(() => responses.answer(request, { code: status, dynamic: false })) : undefined;
+        const own = responses.has(status) ? schemas.together(() => responses.answer(request, { code: status, dynamic: false }, { anyType: true })) : undefined;
         if (own?.status !== status) return problem(status, "Credentials are missing", reason, { headers });
         return { ...own, headers: { ...headers, ...own.headers }, reason };
       }
       const found = schemas.together(() => check.all(request, path));
-      const { issues } = found;
+      let { issues } = found;
       ({ unchecked } = found);
-      if (issues.length > 0) return { ...problem(this.options.invalidStatus, "The request breaks the contract", `${issues.length} problem${issues.length === 1 ? "" : "s"} in the request for ${this.label}`, { issues }), ...(unchecked.length > 0 ? { unchecked } : {}) };
+      const wrong = new Set(issues.map((i) => i.in === "body" ? i.pointer : undefined));
+      warnings = check.unknown(request, this.path).filter((w) => w.pointer === undefined || !wrong.has(w.pointer));
+      if (this.options.strict === true) [issues, warnings] = [[...issues, ...warnings.map((w) => ({ ...w, severity: "error" as const }))].slice(0, MOST_ISSUES), []];
+      if (issues.length > 0) {
+        const { invalidStatus } = this.options;
+        const title = "The request breaks the contract";
+        const reason = `${issues.length} problem${issues.length === 1 ? "" : "s"} in the request for ${this.label}`;
+        const own = schemas.together(() => responses.refuse(request, wanted, invalidStatus, { issues, title }));
+        const refused = own === undefined ? problem(invalidStatus, title, reason, { issues }) : { ...own, reason, issues };
+        const all = [...unchecked, ...(own?.unchecked ?? [])];
+        return { ...refused, ...(warnings.length > 0 ? { warnings } : {}), ...(all.length > 0 ? { unchecked: all } : {}) };
+      }
+      like = schemas.together(() => this.likeOf(request, path));
     }
     // An invalid one was refused above, as a real service does before it does anything
-    const made = schemas.together(() => responses.answer(request, wanted));
+    const made = schemas.together(() => responses.answer(request, wanted, like === undefined ? {} : { like }));
     const all = [...unchecked, ...(made.unchecked ?? [])];
-    const answer = all.length > 0 ? { ...made, unchecked: all } : made;
+    const answer = { ...made, ...(warnings.length > 0 ? { warnings } : {}), ...(all.length > 0 ? { unchecked: all } : {}) };
     // Nor is an explanation of the mock itself dropped: something has to be corrected first
     if (answer.reason !== undefined || answer.issues !== undefined) return answer;
     const asked = wanted.code !== undefined && wanted.code >= 400; // that wasn't checked

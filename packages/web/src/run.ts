@@ -38,6 +38,7 @@ import {
   parseYaml,
   positionAt,
   type ApiGraph,
+  NEEDS_LIMIT,
   type ApiSpec,
   type Change,
   type ChangeWaiver,
@@ -386,6 +387,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
         if (api.format !== undefined) spec.format = api.format;
         if (api.entry !== undefined) spec.entry = api.entry;
         if (api.kong !== undefined) spec.companions = api.kong;
+        if (api.maxToolCharacters !== undefined) spec.maxToolCharacters = api.maxToolCharacters;
         if (api.files !== undefined) {
           const base = pathOf(config.root);
           const matchers = api.files.map((g) => globRegex(joinPath(base, g)));
@@ -439,7 +441,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
   };
   for (const { view, group } of views) {
     const own = new Set([...group.rules, ...group.apis.flatMap((a) => a.rules ?? [])].map((r) => r.meta.id).concat(modules));
-    const extended = new Set([...(group.recommended ? ["apiward:recommended"] : []), ...group.optional.map((n) => `apiward:${n}`)]);
+    const extended = new Set([...(group.recommended ? ["apiward:recommended"] : []), ...group.optional.map((n) => `apiward:${n}`), ...(view.apis.some((a) => a.maxToolCharacters !== undefined) ? [NEEDS_LIMIT] : [])]);
     const inSet = view.ruleset === undefined ? "" : `rulesets.${view.ruleset}.`;
     tellUnused(severityOverrides(view.rules), `${inSet}rules in ${configPath}`, own, extended, `${inSet}extends`);
     for (const a of view.apis) tellUnused(severityOverrides(a.rules ?? {}), `apis.${a.id}.rules in ${configPath}`, own, extended, `${inSet}extends`);

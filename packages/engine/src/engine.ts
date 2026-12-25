@@ -4,6 +4,7 @@ import { setFixes, type Fix } from "./fix.ts";
 import { compareIssues, fingerprint, type Category, type Issue, type Severity } from "./issue.ts";
 import { encodePointer, getEntry, positionAt, type ArrayNode, type Document, type ObjectNode, type Node, type PointerSegment } from "./model.ts";
 import { applyBaseline, applyWaivers, inlineWaivers, versionless, type Baseline, type BaselineEntry, type Waiver, type WaiverProblem } from "./project/suppress.ts";
+import { toolsLimit } from "./tools-limit.ts";
 import { severityFor, type Ancestor, type SeveritySetting, type Rule, type RuleContext, type RuleVisitors, type Visit } from "./rules.ts";
 
 export interface ApiSpec {
@@ -20,6 +21,8 @@ export interface ApiSpec {
   readonly overrides?: ReadonlyMap<string, SeveritySetting>;
   /** Per-API extra rules, on top of CheckOptions.rules. */
   readonly rules?: readonly Rule[];
+  /** The most characters that it can have as tools of an AI agent (`tools.maxCharacters`). */
+  readonly maxToolCharacters?: number;
   /** Known violations that don't fail the run (FR-BL-2). */
   readonly baseline?: Baseline;
 }
@@ -178,7 +181,7 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
 
   const recommended = options.recommended === true ? (pack.recommended?.(version) ?? []) : [];
   const optional = [...new Set(options.optional ?? [])].flatMap((name) => pack.optional?.[name]?.(version) ?? []);
-  const rules = [...pack.compliance(version), ...recommended, ...optional, ...(options.rules ?? []), ...(api.rules ?? [])].filter(
+  const rules = [...pack.compliance(version), ...recommended, ...optional, ...(api.maxToolCharacters !== undefined && pack.tools !== undefined ? [toolsLimit(api.maxToolCharacters, pack.tools)] : []), ...(options.rules ?? []), ...(api.rules ?? [])].filter(
     (r) => (r.meta.formats === undefined || r.meta.formats.includes(pack.id)) && (r.meta.versions === undefined || r.meta.versions.some((v) => version === v || version.startsWith(`${v}.`))),
   );
   const overrides = mergeOverrides(options.overrides, api.overrides);

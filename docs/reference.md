@@ -208,6 +208,14 @@ For APIs whose operations become the tools of AI agents, with `extends: [apiward
 | [`agents/page-says-more`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentspage-says-more) | info | design | An agent often takes the first page for the whole list, and then adds up or reports a part of it. Only the answer can tell it that there is more. | Add a property such as `next_cursor` or `has_more` to the answer, or describe the `Link` header if the API sends one. |
 | [`agents/quantity-has-unit`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentsquantity-has-unit) | info | design | An agent that reads `duration: 30` can't tell seconds from milliseconds, and one that sends `timeout: 30` guesses. | Name the unit in the description, such as "In seconds". In a new API, put it in the name too: `timeout_ms`. |
 
+## A limit of your own
+
+It runs for each OpenAPI description that has `tools.maxCharacters` in `.apiward.yaml`. See [a limit for CI](agents.md#a-limit-for-ci).
+
+| Rule | Severity | Category | Why it matters | How to fix |
+|---|---|---|---|---|
+| [`apiward/tools-limit`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#a-limit-for-ci) | error | governance | An AI agent reads the names, texts and schemas of its tools with each request. An API that grows past its limit makes each of them slower and more expensive, and leaves less room for the task. | Shorten the texts and schemas of the largest operations; apiward tools lists them. If the API may be this large, raise tools.maxCharacters in .apiward.yaml. |
+
 ## GraphQL compliance (13 rules)
 
 | Rule | Severity | Category | Why it matters | How to fix |

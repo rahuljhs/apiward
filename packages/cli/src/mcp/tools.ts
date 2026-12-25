@@ -39,7 +39,7 @@ const check: Tool = {
   name: "check",
   title: "Check API descriptions",
   description:
-    "Checks OpenAPI (3.x), Swagger 2.0 and GraphQL SDL files: whether they follow the specification, what is missing, and the project's own rules. Use it after writing or changing an API description. Without `files` it checks the project's APIs with the rules in .apiward.yaml; with `files`, those files with the built-in rules. Returns the problems with file, line and how to fix each rule. `pass` is false if CI would fail; `mandatoryRulesThatFail` says why where the project lists mandatory rules.",
+    "Checks OpenAPI (3.x), Swagger 2.0 and GraphQL SDL files: whether they follow the specification, what is missing, the project's own rules, and its limit for the size of an API as tools. Use it after writing or changing an API description. Without `files` it checks the project's APIs with the rules in .apiward.yaml; with `files`, those files with the built-in rules. Returns the problems with file, line and how to fix each rule. `pass` is false if CI would fail; `mandatoryRulesThatFail` says why where the project lists mandatory rules.",
   properties: {
     files: { type: "array", items: { type: "string" }, maxItems: 100, description: "Paths of the entry files, relative to the project folder. Files that they refer to are read too." },
     apis,

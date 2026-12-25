@@ -17,7 +17,7 @@ Mocking is also a different kind of software: a long-running network service ins
 1. Mocking lives in this repo as a **separate package, `@apiward/mock`**, run as `apiward mock`. The CLI loads it only when that command runs, so users who only lint never load an HTTP server.
 2. It reuses the engine and the config. **There is one definition of "valid" across lint, CI and mocking.**
 3. The mock is **contract-aware**, not just an example server:
-   - invalid requests get a `422` `application/problem+json` response listing the violated rules in the standard issue format;
+   - invalid requests get the operation's own error response, or else a `422` `application/problem+json` response, listing the violated rules in the standard issue format;
    - responses come from explicit examples first, then from generation that is **deterministic for a given seed**;
    - scenarios are selected with `Prefer: code=…, example=…` (with a query-string fallback);
    - responses are checked against the contract before they're sent, so the mock never serves an invalid response;

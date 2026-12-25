@@ -104,7 +104,7 @@
           "type": "object",
           "description": "For apiward tools: the size of this API as tools for an AI agent",
           "additionalProperties": false,
-          "properties": { "maxCharacters": { "type": "integer", "minimum": 1, "description": "apiward tools fails if the API is larger" } }
+          "properties": { "maxCharacters": { "type": "integer", "minimum": 1, "description": "apiward check and apiward tools fail if the API is larger" } }
         },
         "generated": { "type": "boolean" }
       },

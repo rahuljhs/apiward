@@ -4,7 +4,7 @@ import { answerFrom, mountsOf, problem, type MockHead, type Mount } from "@apiwa
 import { loadApi, MockProblem } from "./load.ts";
 
 export type ToChild =
-  | { readonly load: { readonly name: string; readonly text: string; readonly seed: number; readonly invalidStatus: number } }
+  | { readonly load: { readonly name: string; readonly text: string; readonly seed: number; readonly invalidStatus: number; readonly strict?: boolean } }
   | { readonly id: number; readonly head: MockHead; readonly body: string };
 
 export interface Loaded {
@@ -28,13 +28,13 @@ let mounts: readonly Mount[] = [];
 
 const clip = (text: string) => (text.length > LONGEST_PROBLEM ? `${text.slice(0, LONGEST_PROBLEM)}…` : text);
 
-async function load({ name, text, seed, invalidStatus }: Extract<ToChild, { load: unknown }>["load"]): Promise<void> {
+async function load({ name, text, ...options }: Extract<ToChild, { load: unknown }>["load"]): Promise<void> {
   const file = `${name}.${/^\s*\{/.test(text) ? "json" : "yaml"}`;
   const uri = `mem:///${file}`;
   const short = (t: string) => t.replaceAll(uri, file);
   try {
     // The host has only this text: a $ref can't read files of the server
-    const api = await loadApi({ id: name, entry: uri, status: "active" }, new MemoryHost({ [uri]: text }), { seed, invalidStatus }, "/");
+    const api = await loadApi({ id: name, entry: uri, status: "active" }, new MemoryHost({ [uri]: text }), options, "/");
     if (typeof api === "string") throw new MockProblem(api);
     const all = mountsOf([api]);
     mounts = all.filter((m) => m.base.length <= LONGEST_BASE).slice(0, MOST_BASES);
@@ -58,7 +58,7 @@ process.on("message", (message: ToChild) => {
     const { id, head, body } = message;
     try {
       const answer = await answerFrom(mounts, head, async () => body);
-      const size = Buffer.byteLength(answer.body) + JSON.stringify([answer.headers, answer.issues ?? []]).length;
+      const size = Buffer.byteLength(answer.body) + JSON.stringify([answer.headers, answer.issues ?? [], answer.warnings ?? []]).length;
       send({ id, answer: size <= LARGEST_ANSWER ? answer : problem(500, "The mock can't answer", `the answer has more than ${LARGEST_ANSWER / 1024 / 1024} MB`) });
     } catch (err) {
       send({ id, error: err instanceof Error ? (err.stack ?? err.message) : String(err) });
