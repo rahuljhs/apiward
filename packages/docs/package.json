@@ -1,13 +1,13 @@
 {
   "name": "@apiward/docs",
-  "version": "0.51.0",
+  "version": "0.51.1",
   "private": true,
   "description": "Three-panel API documentation with a mock to try it, as a custom element",
   "license": "Apache-2.0",
   "type": "module",
   "exports": { ".": "./src/index.ts", "./ui": "./src/ui.ts" },
   "dependencies": {
-    "@apiward/engine": "0.51.0",
-    "@apiward/format-openapi": "0.51.0"
+    "@apiward/engine": "0.51.1",
+    "@apiward/format-openapi": "0.51.1"
   }
 }
