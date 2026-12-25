@@ -205,25 +205,8 @@ export class Responses {
     return undefined;
   }
 
-  private generate(schema: Place, wanted: Wanted, like?: Like) {
-    return this.places.schemas.generate(schema, { seed: wanted.seed ?? this.seed, direction: "output", prefer: wanted.dynamic ? "generated" : "examples", ...(like !== undefined ? { like } : {}) });
-  }
-
-  /** With the seconds of `Retry-After` where the body has them too, such as in `{ error: { retryAfter: 22 } }`. */
-  private waiting(schema: Place, value: unknown, seconds: number, dynamic: boolean, depth = 0): unknown {
-    if (!isObj(value) || depth > 3) return value;
-    const { properties } = this.places.schemas.shape(schema);
-    let out = value;
-    for (const [name, inside] of Object.entries(value)) {
-      const place = properties.get(name);
-      if (place === undefined) continue;
-      const factor = Number.isInteger(inside) ? perSecond(name) : undefined;
-      // What people wrote stays
-      const own = factor !== undefined && !dynamic && this.examples(this.places.at(place) ?? place).length > 0;
-      const next = factor !== undefined ? (own ? inside : seconds * factor) : this.waiting(place, inside, seconds, dynamic, depth + 1);
-      if (next !== inside) out = { ...out, [name]: next };
-    }
-    return out;
+  private generate(schema: Place, wanted: Wanted, like?: Like, numbers?: (name: string) => number | undefined) {
+    return this.places.schemas.generate(schema, { seed: wanted.seed ?? this.seed, direction: "output", prefer: wanted.dynamic ? "generated" : "examples", ...(like !== undefined ? { like } : {}), ...(numbers !== undefined ? { numbers } : {}) });
   }
 
   private explanation(status: number, { issues, title }: Refusal) {
@@ -296,13 +279,14 @@ export class Responses {
       if (schema !== undefined) errors = schemas.validateExample(schema, value, "output");
       else if (item !== undefined && Array.isArray(value)) errors = value.flatMap((v, i) => schemas.validateExample(item, v, "output").map((e) => ({ ...e, instancePointer: [i, ...e.instancePointer] })));
     } else if (schema !== undefined) {
-      ({ value, errors, given } = this.generate(schema, wanted, like));
-      if (wait !== undefined && errors.length === 0) {
-        const same = this.waiting(schema, value, wait, wanted.dynamic);
-        if (same !== value && schemas.validate(schema, same, "output").length === 0) value = same;
-      }
-    }
-    else if (item !== undefined) {
+      const numbers = wait === undefined ? undefined : (name: string) => {
+        const factor = perSecond(name);
+        return factor === undefined ? undefined : wait * factor;
+      };
+      ({ value, errors, given } = this.generate(schema, wanted, like, numbers));
+      // The whole can have a rule against it, such as `not`
+      if (numbers !== undefined && errors.length > 0) ({ value, errors, given } = this.generate(schema, wanted, like));
+    } else if (item !== undefined) {
       const one = this.generate(item, wanted);
       [value, errors, given] = [[one.value], one.errors, one.given];
     } else if (refusal !== undefined && isJson(type)) return { text: json(this.explanation(status, refusal)), told: true };

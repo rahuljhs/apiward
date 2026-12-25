@@ -717,12 +717,29 @@ describe("mock: how long to wait", () => {
   it("takes the example of the header, and leaves those of the body", async () => {
     const { header, body } = await ask(busy({ retryAfter: integer, retryAfterSeconds: { ...integer, example: 7 } }, { schema: integer, example: 30 }));
     assert.deepEqual([header, body], [30, { retryAfter: 30, retryAfterSeconds: 7 }]);
+    const said = { schema: integer, example: 30 };
+    const whole = (example: object) => ({ type: "object", required: ["retryAfter"], properties: { retryAfter: integer }, ...example });
+    const written = await ask(busy({ retryAfter: { ...integer, examples: [7] }, error: whole({ example: { retryAfter: 8 } }), other: whole({ examples: [{ retryAfter: 9 }] }), retry_after: { allOf: [integer, { example: 6 }] } }, said));
+    assert.deepEqual(written.body, { retryAfter: 7, error: { retryAfter: 8 }, other: { retryAfter: 9 }, retry_after: 6 });
+    // Without examples, they are made up like the rest
+    const { body: made } = await ask(busy({ retryAfter: { ...integer, examples: [7] }, error: whole({ example: { retryAfter: 8 } }) }, said), "code=429, dynamic=true");
+    assert.equal(made.retryAfter, made.error.retryAfter);
   });
+  it("finds the property in every part that describes it", async () => {
+    const error = (properties: object) => ({ properties: { error: { type: "object", required: Object.keys(properties), properties } } });
+    const both = { type: "object", required: ["error"], allOf: [error({ code: { type: "string" } }), error({ retryAfter: integer, retry_after: { enum: [10, 30, 60] } })] };
+    const { body } = await ask(busy({ both }, { schema: integer, example: 30 }));
+    assert.deepEqual([body.both.error.retryAfter, body.both.error.retry_after, typeof body.both.error.code], [30, 30, "string"]);  });
   it("leaves the body alone if the value wouldn't fit, or the header has a date", async () => {
-    const small = await ask(busy({ retryAfter: { type: "integer", minimum: 1, maximum: 5 } }, { schema: integer, example: 30 }));
+    const small = await ask(busy({ retryAfter: { type: "integer", minimum: 1, maximum: 5 }, retry_after: integer }, { schema: integer, example: 30 }));
     assert.ok(small.body.retryAfter <= 5);
-    const date = await ask(busy({ retryAfter: { type: "integer", minimum: 1, maximum: 5 } }, { schema: { type: "string" }, example: "Fri, 25 Dec 2026 19:00:00 GMT" }));
-    assert.ok(date.body.retryAfter <= 5);
+    assert.equal(small.body.retry_after, 30); // the others still have it
+    const without = await ask(busy({ retryAfter: { type: "integer" } }, { schema: { type: "string" }, example: "soon" }));
+    const date = await ask(busy({ retryAfter: { type: "integer" } }, { schema: { type: "string" }, example: "Fri, 25 Dec 2026 19:00:00 GMT" }));
+    assert.deepEqual(date.body, without.body);
+    // What one value can be may depend on the others
+    const never = { type: "object", required: ["retryAfter"], properties: { retryAfter: integer }, not: { properties: { retryAfter: { const: 30 } } } };
+    assert.notEqual((await ask(busy({ never }, { schema: integer, example: 30 }))).body.never.retryAfter, 30);
   });
 });
 
