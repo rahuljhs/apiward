@@ -10,6 +10,7 @@ import {
   type Node,
   type PointerSegment,
   type RuleContext,
+  type SchemaError,
   type Visit,
 } from "@apiward/engine";
 import { isOpenApiGraph, referById } from "../assemble.ts";
@@ -33,8 +34,8 @@ interface SchemaAt {
 interface ValueChecker {
   /** Where the schema of a MediaType/Parameter/Header lives (following a $ref). */
   schemaLocation(visit: Visit, owner: Node, key: "schema" | "itemSchema"): SchemaAt | undefined;
-  /** Reports what doesn't match, `most` problems of it. `label` says what the value is, such as "Example". */
-  check(schemaAt: SchemaAt, doc: Document, pointer: readonly PointerSegment[], value: Node, use: Use, label: string, most?: number): void;
+  /** Reports what doesn't match, `most` problems of it, without those that `ignored` accepts. `label` says what the value is, such as "Example". */
+  check(schemaAt: SchemaAt, doc: Document, pointer: readonly PointerSegment[], value: Node, use: Use, label: string, most?: number, ignored?: (error: SchemaError) => boolean): void;
 }
 
 export function valueChecker(ctx: RuleContext, family: Family): ValueChecker {
@@ -76,8 +77,8 @@ export function valueChecker(ctx: RuleContext, family: Family): ValueChecker {
     return { doc: visit.doc, pointer: [...visit.pointer, key] };
   };
 
-  const check: ValueChecker["check"] = (schemaAt, exampleDoc, examplePointer, example, use, label, most = 5) => {
-    const errorsIn = (direction: Direction) => steps.part(MOST_STEPS, (effort) => validatorAt(schemaAt.doc, schemaAt.pointer).validate(example, { effort, ...(direction ? { direction } : {}) }));
+  const check: ValueChecker["check"] = (schemaAt, exampleDoc, examplePointer, example, use, label, most = 5, ignored = () => false) => {
+    const errorsIn = (direction: Direction) => steps.part(MOST_STEPS, (effort) => validatorAt(schemaAt.doc, schemaAt.pointer).validate(example, { effort, ...(direction ? { direction } : {}) })).filter((e) => !ignored(e));
     const errors = errorsIn(use === "either" ? "input" : use);
     if (use === "either" && errors.length > 0 && errorsIn("output").length === 0) return;
     for (const err of errors.slice(0, most)) {
