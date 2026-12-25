@@ -693,6 +693,39 @@ describe("mock: what the contract doesn't have", () => {
   });
 });
 
+describe("mock: how long to wait", () => {
+  const integer = { type: "integer", minimum: 1, maximum: 100_000 };
+  const busy = (properties: object, header: object = { schema: integer }) => {
+    const answer = { description: "Busy", headers: { "Retry-After": header }, content: { "application/json": { schema: { type: "object", required: Object.keys(properties), properties } } } };
+    return mockOf(api({ "/a": { get: { responses: { 200: { description: "OK" }, 429: answer, 503: answer, 500: answer } } } }));
+  };
+  const ask = async (mock: ReturnType<typeof busy>, prefer = "code=429") => {
+    const { status, headers, body } = (await mock).call("GET", "/a", { prefer });
+    assert.equal(status, Number(/\d+/.exec(prefer)?.[0]));
+    return { header: Number(headers["retry-after"]), body: JSON.parse(body as string) };
+  };
+  it("is the same in the header and the body of a 429 and a 503", async () => {
+    const mock = busy({ retryAfter: integer, retry_after: integer, retryAfterSeconds: { type: "number" }, retryAfterMs: { type: "integer" }, retryAfterMinutes: integer, error: { type: "object", required: ["retry_after"], properties: { retry_after: integer } } });
+    for (const prefer of ["code=429", "code=503", "code=429, dynamic=true", "code=429, seed=5"]) {
+      const { header, body } = await ask(mock, prefer);
+      assert.ok(header > 0);
+      assert.deepEqual([body.retryAfter, body.retry_after, body.retryAfterMs, body.error.retry_after], [header, header, header * 1000, header], prefer);
+    }
+    const other = await ask(mock, "code=500");
+    assert.notEqual(other.body.retryAfter, other.header);
+  });
+  it("takes the example of the header, and leaves those of the body", async () => {
+    const { header, body } = await ask(busy({ retryAfter: integer, retryAfterSeconds: { ...integer, example: 7 } }, { schema: integer, example: 30 }));
+    assert.deepEqual([header, body], [30, { retryAfter: 30, retryAfterSeconds: 7 }]);
+  });
+  it("leaves the body alone if the value wouldn't fit, or the header has a date", async () => {
+    const small = await ask(busy({ retryAfter: { type: "integer", minimum: 1, maximum: 5 } }, { schema: integer, example: 30 }));
+    assert.ok(small.body.retryAfter <= 5);
+    const date = await ask(busy({ retryAfter: { type: "integer", minimum: 1, maximum: 5 } }, { schema: { type: "string" }, example: "Fri, 25 Dec 2026 19:00:00 GMT" }));
+    assert.ok(date.body.retryAfter <= 5);
+  });
+});
+
 describe("mock: generated answers take over what the request has", () => {
   const body = (schema: object) => ({ requestBody: { content: { "application/json": { schema } } } });
   const answer = (schema: object, more: object = {}) => ({ responses: { 201: { description: "OK", content: { "application/json": { schema, ...more } } } } });

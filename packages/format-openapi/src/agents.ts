@@ -1,6 +1,7 @@
 /** `apiward:agents`: rules for APIs whose operations become the tools of AI agents. */
 import { get, isArray, isObject, isString, type Category, type Node, type Rule, type RuleContext, type SeveritySetting } from "@apiward/engine";
 import { child, entries, follow, text, type Place } from "./kong/api.ts";
+import { perSecond } from "./retry.ts";
 import { operationsOf, type Family } from "./types.ts";
 
 const DOCS = "https://github.com/rahuljhs/apiward/blob/main/docs/agents.md";
@@ -1033,7 +1034,7 @@ const busySaysWhen = rule(
         const items = child(p, "items");
         const answers: Answer[] = [items === undefined || inner === undefined ? false : inner(items)];
         for (const e of entries(get(p.node, "properties"))) {
-          if (WAITS.test(simple(e.key))) return true;
+          if (perSecond(e.key) !== undefined || WAITS.test(simple(e.key))) return true;
           if (inner !== undefined) answers.push(inner({ doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value }));
         }
         return answers.includes(true) ? true : answers.includes(undefined) ? undefined : false;

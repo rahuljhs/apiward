@@ -1,5 +1,6 @@
 /** Chooses what an operation answers: its examples, or data made from the schema. */
 import { encodePointer, isUnchecked, type Like, type MockAnswer, type MockForm, type MockIssue, type MockRequest, type SchemaError } from "@apiward/engine";
+import { perSecond } from "../retry.ts";
 import { isJson } from "../rules/util.ts";
 import type { Family } from "../types.ts";
 import { isObj, pointerText, step, text, type Obj, type Place, type Places } from "./place.ts";
@@ -150,9 +151,11 @@ export class Responses {
     const fitting = acceptable(media, request.headers["accept"]);
     const accepted = fitting.length === 0 && more.anyType === true ? acceptable(media, undefined) : fitting;
     if (accepted.length === 0) return problem(406, "Not acceptable", `response ${status} can be ${media.map((m) => m.type).slice(0, 10).join(", ")}`);
+    // Clients read how long to wait from either place
+    const wait = (status === 429 || status === 503) && /^\d{1,9}$/.test(headers["retry-after"] ?? "") ? Number(headers["retry-after"]) : undefined;
     let failed: MockAnswer | undefined;
     for (const m of accepted) {
-      const body = this.body(m, status, wanted, more);
+      const body = this.body(m, status, wanted, more, wait);
       // What was asked for by name may be in another media type
       if ("text" in body) {
         if (body.unchecked !== undefined) unchecked.push(body.unchecked);
@@ -206,6 +209,23 @@ export class Responses {
     return this.places.schemas.generate(schema, { seed: wanted.seed ?? this.seed, direction: "output", prefer: wanted.dynamic ? "generated" : "examples", ...(like !== undefined ? { like } : {}) });
   }
 
+  /** With the seconds of `Retry-After` where the body has them too, such as in `{ error: { retryAfter: 22 } }`. */
+  private waiting(schema: Place, value: unknown, seconds: number, dynamic: boolean, depth = 0): unknown {
+    if (!isObj(value) || depth > 3) return value;
+    const { properties } = this.places.schemas.shape(schema);
+    let out = value;
+    for (const [name, inside] of Object.entries(value)) {
+      const place = properties.get(name);
+      if (place === undefined) continue;
+      const factor = Number.isInteger(inside) ? perSecond(name) : undefined;
+      // What people wrote stays
+      const own = factor !== undefined && !dynamic && this.examples(this.places.at(place) ?? place).length > 0;
+      const next = factor !== undefined ? (own ? inside : seconds * factor) : this.waiting(place, inside, seconds, dynamic, depth + 1);
+      if (next !== inside) out = { ...out, [name]: next };
+    }
+    return out;
+  }
+
   private explanation(status: number, { issues, title }: Refusal) {
     return { title, status, detail: issues[0]?.message ?? title, issues };
   }
@@ -252,7 +272,7 @@ export class Responses {
     ];
   }
 
-  private body({ type, place }: Media, status: number, wanted: Wanted, { like, refusal }: More): Body {
+  private body({ type, place }: Media, status: number, wanted: Wanted, { like, refusal }: More, wait?: number): Body {
     const schema = step(place, "schema");
     const item = this.family === "3.2" ? step(place, "itemSchema") : undefined;
     const mine = this.family === "2.0" ? step(step(place, "examples") ?? place, type) : undefined;
@@ -275,7 +295,13 @@ export class Responses {
       if (typeof value === "string" && !isJson(type)) return { text: value, source: "example" };
       if (schema !== undefined) errors = schemas.validateExample(schema, value, "output");
       else if (item !== undefined && Array.isArray(value)) errors = value.flatMap((v, i) => schemas.validateExample(item, v, "output").map((e) => ({ ...e, instancePointer: [i, ...e.instancePointer] })));
-    } else if (schema !== undefined) ({ value, errors, given } = this.generate(schema, wanted, like));
+    } else if (schema !== undefined) {
+      ({ value, errors, given } = this.generate(schema, wanted, like));
+      if (wait !== undefined && errors.length === 0) {
+        const same = this.waiting(schema, value, wait, wanted.dynamic);
+        if (same !== value && schemas.validate(schema, same, "output").length === 0) value = same;
+      }
+    }
     else if (item !== undefined) {
       const one = this.generate(item, wanted);
       [value, errors, given] = [[one.value], one.errors, one.given];
