@@ -23,6 +23,10 @@ The same rules run on OpenAPI 3.0, 3.1 and 3.2. Swagger 2.0 has them too, except
 | [`apiward/media-type-schema`](#apiwardmedia-type-schema) | warn | design | Structured media type without `schema` |
 | [`apiward/unused-components`](#apiwardunused-components) | warn | design | Component no operation reaches |
 | [`apiward/likely-typo`](#apiwardlikely-typo) | warn | design | Word that is allowed, but one slip away from one with a meaning |
+| [`apiward/required-property-described`](#apiwardrequired-property-described) | warn | design | Name in `required` of a request that no property describes |
+| [`apiward/returned-property-described`](#apiwardreturned-property-described) | info | design | The same in a response |
+| [`apiward/schema-satisfiable`](#apiwardschema-satisfiable) | warn | design | Schema that no value fits, such as a minimum above the maximum |
+| [`apiward/enum-values-valid`](#apiwardenum-values-valid) | info | design | Value in an `enum` that the type doesn't allow, or that is there twice |
 | [`apiward/pattern-portable`](#apiwardpattern-portable) | warn | design | Pattern with a lookahead, a lookbehind or a back reference |
 | [`apiward/path-trailing-slash`](#apiwardpath-trailing-slash) | warn | naming | Path ending in `/` |
 | [`apiward/path-duplicate`](#apiwardpath-duplicate) | warn | design | Paths that match the same requests |
@@ -99,6 +103,38 @@ Reports components (`schemas`, `responses`, `parameters`, `examples`, `requestBo
 ## `apiward/likely-typo`
 
 OpenAPI allows any word in some places, so a misspelled one is valid and does nothing: `propreties` in a 3.1 schema, `with_upload` in `required` when the property is `with_uploads`, `format: datetime`, or `scheme: baerer`. This rule reports such a word only when it is a clear typo of exactly one known word.
+
+## `apiward/required-property-described`
+
+```yaml
+type: object
+required: [items, next_cursor]
+properties:
+  items: { type: array, items: { type: string } }
+```
+
+The specification allows a name in `required` that no property has, but nearly always a property was renamed or removed, and `required` was forgotten. Callers then have to send something whose type and meaning they can't know.
+
+Schemas are put together first: a property can be in another part of an `allOf`, in a variant of a `oneOf` or `anyOf`, or in what a `$ref` leads to. In a plain choice between schemas, each has to describe what it requires. A name also counts as described if the schema has `patternProperties`, or a schema in `additionalProperties`. Schemas that no request or response uses aren't looked at, and neither are those in extensions (`x-…`) or below `not`. If a part can't be read, such as a file on another server, the names in this schema aren't checked, as it can describe them; the schemas inside still are. A name that is a clear typo of a property is for [`apiward/likely-typo`](#apiwardlikely-typo).
+
+This rule is about what callers send: parameters and request bodies, and the answers to webhooks and callbacks. A schema that is also in a response is reported here, once.
+
+## `apiward/returned-property-described`
+
+The same as [`apiward/required-property-described`](#apiwardrequired-property-described), for what the API sends: responses, headers, and the bodies of webhooks and callbacks. Generated clients leave the field out.
+
+## `apiward/schema-satisfiable`
+
+Reports a schema that contradicts itself, so that no value fits:
+
+- a lower limit above the upper one: `minimum`, `minLength`, `minItems` or `minProperties`. With `exclusiveMinimum` or `exclusiveMaximum`, equal ones are enough.
+- an `enum` without any value that the `type` allows, such as `type: string` with `enum: [1, 2]`, or such a `const`.
+
+Only what is in the same schema is compared, not the parts of an `allOf`. Limits for another type than the schema has do nothing, and aren't reported.
+
+## `apiward/enum-values-valid`
+
+Single values of an `enum` that do nothing: one that the `type` doesn't allow, and one that is there twice. `null` is fine in a schema with `nullable: true`. In Swagger 2.0, a repeated value breaks the specification, and `swagger2/schema-valid` reports it.
 
 ## `apiward/pattern-portable`
 

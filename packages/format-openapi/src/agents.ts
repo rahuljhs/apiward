@@ -80,11 +80,11 @@ function unseen(): (p: Place) => boolean {
 }
 
 /** Marks the key of a place, and not all that is in it. */
-function report({ ctx }: Api, p: Place, message: string): void {
+function report({ ctx }: Api, p: Place, message: string, detail?: string): void {
   const key = p.pointer.at(-1);
   const owner = child({ doc: p.doc, pointer: [], node: p.doc.root }, ...p.pointer.slice(0, -1));
-  if (owner !== undefined && isObject(owner.node) && key !== undefined) ctx.reportAt(p.doc, owner.pointer, owner.node, message, String(key));
-  else ctx.reportAt(p.doc, p.pointer, p.node, message);
+  if (owner !== undefined && isObject(owner.node) && key !== undefined) ctx.reportAt(p.doc, owner.pointer, owner.node, message, String(key), undefined, detail);
+  else ctx.reportAt(p.doc, p.pointer, p.node, message, undefined, undefined, detail);
 }
 
 /** Remembers what was found out about a node: many schemas can share a large part. */
@@ -998,6 +998,76 @@ const acceptedSaysNext = rule(
   },
 );
 
+/** When a limit is over: `reset_at` and `quotaReset`, and not `password_reset` or `offset`. */
+const RESET = String.raw`(?:^|(?:limit|limiting|quota|throttle|throttling|window|usage|budget|credits?|tokens?|requests?))resets?`;
+/** Headers that say when to try again: `Retry-After`, `X-RateLimit-Reset`, and `RateLimit`, which has the seconds in it. */
+const RESETS = new RegExp(String.raw`retryafter|retryin(?!g)|ratelimit$|${RESET}`);
+/** Properties that say it. `retry_attempts` and `retrying` don't. */
+const WAITS = new RegExp(String.raw`retryafter|retry(?:at(?!t)|in(?!g)|delay|time(?!s)|when)|(?:next|earliest)(?:retry|try|attempt)|(?:available|allowed)(?:at|in|after)$|${RESET}(?:at|in|after|time|s|ms|seconds)?$|wait(?:for|time|seconds|ms|until)|cooldown|backoff`);
+/** Not in "a second time", "an hour-long session" or "within a month of signup". */
+const UNIT_OF_TIME = String.raw`(?:ms|milliseconds?|s|secs?|seconds?|mins?|minutes?|h|hours?|days?|months?)\b(?!-| (?:of|time|attempt|try|retry|request|call)\b)`;
+const COUNT = String.raw`\d{1,9}(?:\.\d{1,9})?|one|two|three|five|ten|fifteen|thirty|sixty`;
+const TIME = String.raw`\b(?:${COUNT}|an?|(?:a )?few|(?:a )?couple of|several|next)[ -]?${UNIT_OF_TIME}`;
+/** Within a sentence; the point in 1.5 doesn't end one. */
+const NEAR = String.raw`(?:[^.]|\.\d){0,40}`;
+const EACH = String.raw`(?:\bper|\ban?|\bevery|\beach|\/) ?${UNIT_OF_TIME}`;
+const RETRY_WORDS = String.raw`\bretry[- _]?after\b|\bback(?:s|ed|ing)?[- ]?off\b|rate-?limit(?:-[a-z]{1,20}){0,3}-reset\b|\b(?:retry|try|wait|again)\b${NEAR}${TIME}`;
+/** Words with which the description of a 429 says it. A limit such as "100 per minute" does, too. */
+const SAYS_WHEN = new RegExp(String.raw`${RETRY_WORDS}|\b(?:resets?|available)\b${NEAR}(?:${TIME}|${EACH})|\b(?:after|within|every|per|each|for|in)(?: [a-z]{1,12}){0,3} ${TIME}|\b(?:\d[\d,]{0,15}|${COUNT})(?: [^.]{0,40})?${EACH}`, "i");
+/** An operation can mention times for other reasons: "the weather of the next 5 days". */
+const LIMITS_USE = new RegExp(String.raw`${RETRY_WORDS}|\brate[- ]?limit(?:s|ed)?\b${NEAR}${TIME}|\b(?:limit(?:s|ed)?|throttled|quota)\b${NEAR}${EACH}|\b(?:requests?|calls?|req)\b[^.]{0,20}${EACH}`, "i");
+
+const busySaysWhen = rule(
+  "busy-says-when",
+  "design",
+  "info",
+  "An agent that gets `429 Too Many Requests` or `503 Service Unavailable` has to decide when to try again. Without a hint it tries at once, which makes it worse, or gives up and says that it failed.",
+  "Add a `Retry-After` header with the number of seconds. Or describe what the API has instead, such as `X-RateLimit-Reset` or a property `retry_after`. If there is nothing, say in the description how long to wait.",
+  (api) => {
+    const schemas = schemaFinder(api, "response");
+    // In the error itself, or in an object or list in it: `{ error: { details: { retry_after: 5 } } }`
+    let inBody: ((p: Place) => Answer) | undefined;
+    for (let deep = 0; deep < 3; deep++) {
+      const inner = inBody;
+      inBody = asker(api, (p) => {
+        const items = child(p, "items");
+        const answers: Answer[] = [items === undefined || inner === undefined ? false : inner(items)];
+        for (const e of entries(get(p.node, "properties"))) {
+          if (WAITS.test(simple(e.key))) return true;
+          if (inner !== undefined) answers.push(inner({ doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value }));
+        }
+        return answers.includes(true) ? true : answers.includes(undefined) ? undefined : false;
+      });
+    }
+    const hasWait = perList((all) => all.some((s) => inBody?.(s) !== false));
+    const isExplained = perText((s) => SAYS_WHEN.test(s.replace(/\s+/g, " ")));
+    const explains = (n: Node) => isExplained(text(get(n, "description")) ?? "");
+    const isLimited = perText((s) => LIMITS_USE.test(s.replace(/\s+/g, " ")));
+    const says = remember((r) => isLost(r) || entries(get(r.node, "headers")).some((e) => RESETS.test(simple(e.key))) || explains(r.node));
+    const isNew = unseen();
+    const plain = perText((s) => s.toLowerCase().replace(/\s+/g, " ").trim());
+    const found = new Map<string, { readonly at: Place; readonly status: string; copies: number }>();
+    for (const o of api.operations) {
+      for (const status of ["429", "503"]) {
+        const node = get(get(o.node, "responses"), status);
+        const [r] = responses(api, o, new RegExp(`^${status}$`));
+        if (node === undefined || r === undefined || says(r) || isLimited(text(get(o.node, "description")) ?? "") || hasWait(schemas(o, r))) continue;
+        // From OpenAPI 3.1 on, a description next to a `$ref` counts instead of the other
+        if (api.family !== "2.0" && api.family !== "3.0" && explains(node)) continue;
+        if (!isNew(r)) continue; // most operations share one, and that is the place to change
+        // Others have a copy of it
+        const key = r.node === node ? `${status} ${plain(text(get(node, "description")) ?? "")}` : `$ref ${found.size}`;
+        const known = found.get(key);
+        if (known === undefined) found.set(key, { at: r, status, copies: 0 });
+        else known.copies++;
+      }
+    }
+    for (const { at, status, copies } of found.values()) {
+      report(api, at, `This ${status} doesn't say how long to wait before trying again`, copies === 0 ? undefined : `, and ${copies === 1 ? "one other operation has the same" : `${copies} other operations have the same`}`);
+    }
+  },
+);
+
 const descriptionTellsApart = rule(
   "description-tells-apart",
   "docs",
@@ -1029,7 +1099,7 @@ const descriptionTellsApart = rule(
   },
 );
 
-const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, listCanBeNarrowed, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact, quantityHasUnit, acceptedSaysNext, descriptionTellsApart];
+const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, listCanBeNarrowed, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact, quantityHasUnit, acceptedSaysNext, busySaysWhen, descriptionTellsApart];
 const rulesOf = (family: Family): readonly Rule[] => ALL.map((make) => make(family));
 const RULES: Record<Family, readonly Rule[]> = { "2.0": rulesOf("2.0"), "3.0": rulesOf("3.0"), "3.1": rulesOf("3.1"), "3.2": rulesOf("3.2") };
 

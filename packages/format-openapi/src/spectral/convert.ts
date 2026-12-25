@@ -114,7 +114,7 @@ export function convertRuleset(uri: string, from: RulesetFiles, options: { reado
         if (severity !== "off") builtIn.push(name);
         else notes.add(`${name} is off in the ruleset, but the specification check that covers it (${b.compliance}) always runs; waive single issues instead`);
       } else if (b.recommended !== undefined) {
-        wanted.set(`apiward/${b.recommended}`, severity);
+        for (const rule of typeof b.recommended === "string" ? [b.recommended] : b.recommended) wanted.set(`apiward/${rule}`, severity);
         if (severity !== "off") builtIn.push(name);
       } else if (severity !== "off") {
         if (b.definition !== undefined) {
