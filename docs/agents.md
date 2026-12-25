@@ -1,6 +1,6 @@
 # APIs that AI agents use
 
-Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules (one is an error, one a warning, and eight are suggestions; one more is off until you turn it on):
+Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules (one is an error, one a warning, and ten are suggestions; one more is off until you turn it on):
 
 ```yaml
 # .apiward.yaml
@@ -153,3 +153,21 @@ An agent that reads `duration: 30` can't tell seconds from milliseconds, and one
 - in a property next to it that is or ends with `unit`, such as `weight_unit`, or in an object around it. For a parameter, another parameter counts.
 
 `width` and `height` are checked only next to a `weight` or `depth`, as with a parcel, because those of an image are in pixels. A `weight`, `volume` or `distance` with a `maximum` of 1 or 100, or with a description such as "relative weight", is a factor and has no unit. An `interval` next to `frequency` counts what that says. Other names, such as `length` or `quantity`, aren't checked, as they mostly count something.
+
+## `agents/accepted-says-next`
+
+An agent that gets `202 Accepted` and nothing else can't tell whether the work is done, still running or waiting for a person. Some then report it as done, and others send it again. A `202` needs one of these:
+
+- a body with described properties, such as an `id` or a `status`,
+- a header that leads on, such as `Location`, `Operation-Location` or `Retry-After`,
+- a link (`links`) to the operation that shows the result,
+- a callback (`callbacks`) that brings it, or
+- a description, of the answer or the operation, that says how to see that it is done, such as "Poll `GET /exports/{id}`" or "Sends a webhook when it is ready". The word "webhook" or "email" alone isn't enough.
+
+An empty object isn't enough. "This is asynchronous" isn't either: it doesn't say where to look.
+
+## `agents/description-tells-apart`
+
+An agent chooses between tools by their names and descriptions. If two operations have the same description, only the names are left. Often one of them was copied, and says something wrong. The rule compares the `description` of each operation, or its `summary` if it has none, and ignores case and spaces. Operations that share one are reported together, at the first of them.
+
+If their summaries differ, the message says so. That helps where the tools are made from both texts, as [`apiward tools`](#the-size-of-the-api) counts them, but not everything that makes tools does that. Operations that are `deprecated` aren't compared, and neither are `HEAD` and `OPTIONS`.

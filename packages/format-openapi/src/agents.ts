@@ -943,7 +943,93 @@ const quantityHasUnit = rule(
   },
 );
 
-const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, listCanBeNarrowed, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact, quantityHasUnit];
+/** Headers that lead to the result, or say when to ask again: `Location`, `Operation-Location`, `Retry-After`, `X-Job-Id`. */
+const LEADS_ON = /location$|^link$|^retryafter$|asyncoperation$|(?:job|task|operation)(?:id|url|status)?$/;
+/** Words with which a description says how to learn the result. */
+const SAYS_NEXT = new RegExp(
+  [
+    /\bpoll(?:s|ed|ing)?\b/,
+    // An operation that is about emails says nothing about its result with that word
+    /\b(?:webhooks?|callbacks?|notif(?:y|ied|ies|ications?)|e-?mails?)\b[^.]{0,80}\b(?:results?|status|done|complet(?:e|es|ed|ion)|ready|finish(?:es|ed)|processed)\b/,
+    /\byou(?:'ll| will)? (?:get|receive) (?:an?|the) (?:webhook|callback|notification|e-?mail|message)\b|\byou(?:'ll be| will be| are) notified\b/,
+    /\b(?:get|check|see|query|fetch|retrieve|track|monitor)\b[^.]{0,80}\b(?:status|progress|result|state)\b/,
+    /\b(?:when|once|after|until)\b[^.]{0,80}\b(?:ready|complet(?:e|es|ed)|finish(?:es|ed)|done|processed)\b/,
+    /\b(?:try|call|request|ask|check)(?: \w+){0,3} (?:again|later)\b|\bsubsequent requests?\b|\b(?:GET|HEAD) `?\//,
+  ].map((r) => r.source).join("|"),
+  "i",
+);
+
+/** Remembers what was found out about a text: thousands of operations can share a very long one. */
+function perText<T>(find: (s: string) => T): (s: string) => T {
+  const known = new Map<string, T>();
+  return (s) => {
+    if (!known.has(s)) known.set(s, find(s));
+    return known.get(s) as T;
+  };
+}
+
+const acceptedSaysNext = rule(
+  "accepted-says-next",
+  "design",
+  "info",
+  "An agent that gets `202 Accepted` and nothing else can't tell whether the work is done, still running or waiting for a person. Some then report it as done, and others send it again.",
+  "Answer with an `id` or a `status`, or with a `Location` header that leads to the result. If that isn't possible, say in the description how to see that it is done.",
+  (api) => {
+    const schemas = schemaFinder(api, "response", () => true);
+    const saysSomething = asker(api, ({ node }) => {
+      const type = get(node, "type");
+      const hasValue = (isArray(type) ? type.items : type === undefined ? [] : [type]).some((t) => !/^(?:object|null)$/.test(text(t) ?? ""));
+      return hasValue || entries(get(node, "properties")).length > 0 || entries(get(node, "additionalProperties")).length > 0 || fixed(node).length > 0;
+    });
+    const hasBody = perList((all) => all.some((s) => saysSomething(s) !== false));
+    const isExplained = perText((s) => SAYS_NEXT.test(s));
+    const explains = (n: Node) => isExplained(text(get(n, "description")) ?? "");
+    // In OpenAPI 3.2, a stream has a schema for each of its items
+    const hasItems = (r: Place) => entries(get(r.node, "content")).some((e) => get(e.value, "itemSchema") !== undefined);
+    const leadsOn = remember((r) => isLost(r) || entries(get(r.node, "links")).length > 0 || entries(get(r.node, "headers")).some((e) => LEADS_ON.test(simple(e.key))) || explains(r.node) || hasItems(r));
+    for (const o of api.operations) {
+      const node = get(get(o.node, "responses"), "202");
+      const [r] = responses(api, o, /^202$/);
+      if (node === undefined || r === undefined || leadsOn(r) || explains(o.node) || hasBody(schemas(o, r))) continue;
+      // From OpenAPI 3.1 on, a description next to a `$ref` counts instead of the other. The result can also come as a callback
+      if ((api.family !== "2.0" && api.family !== "3.0" && explains(node)) || entries(get(o.node, "callbacks")).length > 0) continue;
+      report(api, { doc: o.doc, pointer: [...o.pointer, "responses", "202"], node }, "This says that the work is accepted, and nothing about how to learn that it is done");
+    }
+  },
+);
+
+const descriptionTellsApart = rule(
+  "description-tells-apart",
+  "docs",
+  "info",
+  "An agent chooses between tools by their names and descriptions. With the same description, only the names are left, and it takes the wrong one more often. Often such a text was copied, and is wrong in one place.",
+  "Say in each description what this operation does that the others don't.",
+  (api) => {
+    const groups = new Map<string, Operation[]>();
+    const plain = perText((s) => s.toLowerCase().replace(/\s+/g, " ").trim());
+    for (const o of api.operations) {
+      // The old and the new one of a pair can say the same, and nothing makes a tool of the others
+      if (isTrue(get(o.node, "deprecated")) || o.method === "HEAD" || o.method === "OPTIONS") continue;
+      const said = [text(get(o.node, "description")), text(get(o.node, "summary"))].find((s) => s !== undefined && plain(s) !== "");
+      if (said === undefined) continue;
+      const key = plain(said);
+      const known = groups.get(key);
+      if (known === undefined) groups.set(key, [o]);
+      else known.push(o);
+    }
+    const named = (o: Operation) => (text(get(o.node, "operationId")) || `${o.method} ${o.pointer.at(-2) ?? ""}`).slice(0, 100);
+    for (const [first, ...others] of groups.values()) {
+      if (first === undefined || others.length === 0) continue;
+      const what = plain(text(get(first.node, "description")) ?? "") === "" ? "summary" : "description";
+      const summaries = new Set([first, ...others].map((o) => plain(text(get(o.node, "summary")) ?? "")));
+      const rest = others.length > 3 ? `${others.slice(0, 3).map((o) => `"${named(o)}"`).join(", ")} and ${others.length - 3} more` : others.map((o) => `"${named(o)}"`).join(", ").replace(/, (?="[^"]*"$)/, " and ");
+      const hint = what === "description" && summaries.size > others.length ? ". Their summaries differ, but not every tool has them" : "";
+      report(api, first, `"${named(first)}" has the same ${what} as ${rest}${hint}`);
+    }
+  },
+);
+
+const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, listCanBeNarrowed, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact, quantityHasUnit, acceptedSaysNext, descriptionTellsApart];
 const rulesOf = (family: Family): readonly Rule[] => ALL.map((make) => make(family));
 const RULES: Record<Family, readonly Rule[]> = { "2.0": rulesOf("2.0"), "3.0": rulesOf("3.0"), "3.1": rulesOf("3.1"), "3.2": rulesOf("3.2") };
 
