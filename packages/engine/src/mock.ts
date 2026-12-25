@@ -48,6 +48,8 @@ export interface MockAnswer {
   /** Why it isn't what the request asked for. */
   readonly reason?: string;
   readonly issues?: readonly MockIssue[];
+  /** What couldn't be checked, as the schema takes too long: of the request, or of this answer. It can be wrong. */
+  readonly unchecked?: readonly string[];
   /** Where the data is from, or would be from if it had no mistake. `schema-examples`: made up, with examples and defaults that the schema has. */
   readonly source?: "example" | "schema-examples" | "generated";
   /** The mistake in the description because of which there is no answer, such as "file:///a.yaml#/paths/~1pets/get". */
