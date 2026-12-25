@@ -144,9 +144,15 @@ function fieldProblem(entry: Readonly<Record<string, unknown>>, known: readonly 
     const near = closest(key, known);
     return `unknown field "${key}"; ${near.length > 0 ? `did you mean ${near.map((n) => `"${n}"`).join(" or ")}?` : `it takes ${known.join(", ")}`}`;
   }
-  for (const key of ["api", "owner"]) if (entry[key] !== undefined && typeof entry[key] !== "string") return `${key} must be text; put it in quotes`;
+  const { api, owner } = entry;
+  if (api === null || api === "") return "api is empty; leave it out if this is for every API";
+  if (api !== undefined && !isName(api)) return "api must be the name of one API";
+  if (owner !== undefined && owner !== null && !isName(owner)) return "owner must be text";
   return undefined;
 }
+
+/** An API can be called 2024, which YAML reads as a number. */
+const isName = (v: unknown): v is string | number => typeof v === "string" || typeof v === "number";
 
 /** Whether a text is a day that exists, as YYYY-MM-DD. */
 function isDate(text: string): boolean {
@@ -193,8 +199,8 @@ export function parseWaivers(text: string, uri: string): { waivers: Waiver[]; ch
       subject: e["subject"],
       reason: e["reason"],
       source: where,
-      ...(typeof e["api"] === "string" ? { api: e["api"] } : {}),
-      ...(typeof e["owner"] === "string" ? { owner: e["owner"] } : {}),
+      ...(isName(e["api"]) ? { api: String(e["api"]) } : {}),
+      ...(isName(e["owner"]) ? { owner: String(e["owner"]) } : {}),
       ...(typeof expires === "string" ? { expires } : {}),
     });
   });
@@ -243,10 +249,12 @@ function waiversFrom(list: Node, source: string, pointer: string | undefined, ap
   const problems: WaiverProblem[] = [];
   const items = isArray(list) ? list.items : [];
   items.forEach((item, i) => {
-    const w = toValue(item) as Record<string, unknown>;
+    const value = toValue(item);
+    // `- ` alone is null
+    const w = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
     const where = `${source} [${index(i)}]`;
     const p = pointer ?? w["pointer"];
-    if (typeof w !== "object" || w === null || typeof w["rule"] !== "string") return problems.push({ source: where, message: "a waiver needs a rule" });
+    if (typeof w["rule"] !== "string") return problems.push({ source: where, message: "a waiver needs a rule" });
     if (typeof p !== "string") return problems.push({ source: where, message: "a waiver needs a pointer" });
     if (typeof w["reason"] !== "string" || w["reason"].trim() === "") return problems.push({ source: where, message: "a waiver needs a reason" });
     const wrong = fieldProblem(w, pointer === undefined ? WAIVER_FIELDS : INLINE_FIELDS);
@@ -262,7 +270,7 @@ function waiversFrom(list: Node, source: string, pointer: string | undefined, ap
       ...((api ?? w["api"]) !== undefined ? { api: String(api ?? w["api"]) } : {}),
       pointer: p,
       reason: w["reason"],
-      ...(typeof w["owner"] === "string" ? { owner: w["owner"] } : {}),
+      ...(isName(w["owner"]) ? { owner: String(w["owner"]) } : {}),
       ...(typeof expires === "string" ? { expires } : {}),
       source: where,
     });

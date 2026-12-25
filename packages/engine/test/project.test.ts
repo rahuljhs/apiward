@@ -184,11 +184,18 @@ describe("waivers", () => {
       [`${change}, pointer: /info`, 'unknown field "pointer"; it takes change, api, subject, reason, owner, expires'],
       [`${rule}, __proto__: x`, 'unknown field "__proto__"; it takes rule, api, pointer, file, reason, owner, expires'],
       // It would be for every API
-      [`${change}, api: 1`, "api must be text; put it in quotes"],
-      [`${rule}, owner: [a]`, "owner must be text; put it in quotes"],
+      [`${change}, api: `, "api is empty; leave it out if this is for every API"],
+      [`${change}, api: [a, b]`, "api must be the name of one API"],
+      [`${rule}, api: [a, b]`, "api must be the name of one API"],
+      [`${rule}, owner: [a]`, "owner must be text"],
     ] as const) {
       assert.deepEqual(parse(entry), { waivers: [], changes: [], problems: [{ source: "file:///w.yaml [0]", message }] }, entry);
     }
+    for (const entry of [rule, change]) {
+      const { waivers, changes, problems } = parse(`${entry}, api: 2024, owner: `);
+      assert.deepEqual([[...waivers, ...changes].map((w) => [w.api, w.owner]), problems], [[["2024", undefined]], []], "a number is a name, and an empty owner is none");
+    }
+    for (const empty of ["-\n", "- null\n", "- text\n", "- []\n"]) assert.deepEqual(parseWaivers(empty, "file:///w.yaml").problems, [{ source: "file:///w.yaml [0]", message: "a waiver needs a rule" }], empty);
     // The others still count
     const both = parseWaivers(`- { ${rule}, expire: 2026-12-31 }\n- { ${rule}, api: a, file: b.yaml, owner: c, expires: 2026-12-31 }\n`, "file:///w.yaml");
     assert.deepEqual([both.waivers.map((w) => w.source), both.problems.length], [["file:///w.yaml [1]"], 1]);
