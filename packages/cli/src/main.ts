@@ -32,7 +32,7 @@ import {
   type ProjectConfig,
 } from "@apiward/engine";
 import { openapiPack, planUpgrade } from "@apiward/format-openapi";
-import { allowBreaking, comparesMandatory, failedRules, gatedExitCode, gateFor, verifyGates } from "./gate.ts";
+import { allowBreaking, comparesMandatory, failedRules, gatedExitCode, gateFor, trafficRulesIn, verifyGates } from "./gate.ts";
 import { builtInRules, checkViews, findUnused, host, notesOf, packs, packsOf, prepare, resolveViews, today, VERSION } from "./runner.ts";
 import { isNamespace, renderPack, RulesetError } from "@apiward/format-openapi";
 import { convertFile, displaySource, findRuleset } from "./spectral.ts";
@@ -484,6 +484,8 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
           : textReport(result, opts) + gateReport(result, config);
 
   for (const n of notes) process.stderr.write(`apiward: ${n}\n`);
+  const traffic = [...new Set(result.apis.flatMap((a) => trafficRulesIn(gateFor(config, a.api))))];
+  if (traffic.length > 0) process.stderr.write(`apiward: ${traffic.join(", ")} in the gate ${traffic.length === 1 ? "is" : "are"} for apiward verify, so nothing is said about ${traffic.length === 1 ? "it" : "them"} here\n`);
   if (toFile) await writeFile(resolve(cwd, opts.output as string), report);
   else process.stdout.write(report);
   const strict = opts["strict-config"] === true && warnings.length > 0;

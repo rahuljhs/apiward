@@ -367,6 +367,13 @@ describe("apiward serve: the report of a precheck", () => {
     const fine = await s.call("/v1/precheck", { spec: spec().replace("operationId", "summary: List\n      operationId") });
     assert.equal(fine.body.report, '✔ The API passed\n\nBreaking changes were not checked: there was no previous version in "base"\n');
   });
+  it("says that rules for recorded requests weren't checked", async () => {
+    const s = await start({ ".apiward.yaml": `${RULE}gate: { mandatory: [traffic/*] }\n` });
+    const r = await s.call("/v1/precheck", { spec: spec() });
+    assert.deepEqual([r.body.pass, r.body.notChecked], [true, ["traffic"]]);
+    assert.match(r.body.report, /traffic\/\* can only be checked with recorded requests: see apiward verify/);
+    assert.deepEqual((await s.call("/v1/check", { spec: spec() })).body.notChecked, ["traffic"]);
+  });
 });
 
 describe("the contract of apiward serve", () => {

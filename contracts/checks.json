@@ -1236,7 +1236,7 @@
             "properties": {
               "notChecked": {
                 "type": "array",
-                "description": "What could not be checked: `breaking-changes` when they are mandatory and there is no `base`, and `kong` when the config names plugin files for the API and the request doesn't have all of them",
+                "description": "What could not be checked: `breaking-changes` when they are mandatory and there is no `base`, and `traffic` when rules of `apiward verify` are mandatory, and `kong` when the config names plugin files for the API and the request doesn't have all of them",
                 "items": {
                   "type": "string"
                 }
@@ -1320,7 +1320,7 @@
           },
           "notChecked": {
             "type": "array",
-            "description": "What could not be checked: `breaking-changes` when they are mandatory and there is no `base`, and `kong` when the config names plugin files for the API and the request doesn't have all of them",
+            "description": "What could not be checked: `breaking-changes` when they are mandatory and there is no `base`, and `traffic` when rules of `apiward verify` are mandatory, and `kong` when the config names plugin files for the API and the request doesn't have all of them",
             "items": {
               "type": "string"
             }

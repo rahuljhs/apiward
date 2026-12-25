@@ -15,7 +15,7 @@ import {
 } from "@apiward/engine";
 import { compareWithGateway, planUpgrade } from "@apiward/format-openapi";
 import { loadGraph } from "../diff.ts";
-import { allowBreaking, BREAKING_CHANGES, comparesMandatory, failedRules, gatedExitCode, gateFor } from "../gate.ts";
+import { allowBreaking, BREAKING_CHANGES, comparesMandatory, failedRules, gatedExitCode, gateFor, trafficRulesIn } from "../gate.ts";
 import { packs, today, VERSION, withProjectRules } from "../runner.ts";
 import { RequestProblem } from "./problem.ts";
 import type { Rules, Service } from "./rules.ts";
@@ -47,6 +47,8 @@ export const OPERATIONS: Readonly<Record<Operation, readonly string[]>> = {
   "rules/test": ["rules", "specs"],
 };
 
+/** In `notChecked`: the gate has rules for recorded requests. */
+const TRAFFIC = "traffic";
 /** In `notChecked`: the API has plugin files, and the request didn't send all of them. */
 const KONG = "kong";
 
@@ -83,15 +85,16 @@ export async function perform(operation: Exclude<Operation, "rules/test">, reque
 
   const gate = gateFor(rules.config, name);
   const missing = spec.missing ?? [];
-  const withoutPlugins = missing.length > 0 ? [KONG] : [];
-  const pluginsNote = missing.length === 0 ? [] : [spec.companions === undefined ? `Kong's plugins were not checked: this API has ${missing.join(", ")}, and the request has no "kong"` : `Kong's plugins were not all checked: this API also has ${missing.join(", ")}, and "kong" in the request doesn't`];
+  const traffic = trafficRulesIn(gate);
+  const skipped = [...(missing.length > 0 ? [KONG] : []), ...(traffic.length > 0 ? [TRAFFIC] : [])];
+  const skippedNotes = [...(missing.length === 0 ? [] : [spec.companions === undefined ? `Kong's plugins were not checked: this API has ${missing.join(", ")}, and the request has no "kong"` : `Kong's plugins were not all checked: this API also has ${missing.join(", ")}, and "kong" in the request doesn't`]), ...(traffic.length === 0 ? [] : [`${traffic.join(", ")} can only be checked with recorded requests: see apiward verify`])];
 
   switch (operation) {
     case "check": {
       const result = await checkSource(spec, name, rules);
-      if (options.sarif) return { body: JSON.parse(clean(formatSarif(result, { toolVersion: VERSION, root: ROOT, notChecked: pluginsNote }))), pass: gatedExitCode(result, rules.config) === 0 };
+      if (options.sarif) return { body: JSON.parse(clean(formatSarif(result, { toolVersion: VERSION, root: ROOT, notChecked: skippedNotes }))), pass: gatedExitCode(result, rules.config) === 0 };
       const report = checkReport(result, rules.config);
-      return { body: { version: 1, ...report, notChecked: withoutPlugins, rules: used }, pass: report.pass };
+      return { body: { version: 1, ...report, notChecked: skipped, rules: used }, pass: report.pass };
     }
     case "diff": {
       if (given === undefined) throw bad('"base" is missing: the version to compare with');
@@ -125,8 +128,8 @@ export async function perform(operation: Exclude<Operation, "rules/test">, reque
       ];
       const pass = checked.pass && (compared?.pass ?? true) && !needsBase;
       const decided = gate === undefined ? null : { mandatory: gate.mandatory, failed: [...(failed ?? []).map((f) => f.rule), ...(breaking > 0 || needsBase ? [BREAKING_CHANGES] : [])] };
-      const report = printable(name, pass, { ruleset: rules.ruleset, uncompared, pluginsNote, blocking: checked.issues.filter((_, n) => (failed === undefined ? result.issues[n]?.severity === "error" && result.issues[n]?.suppressed === undefined : failed.some((f) => f.issues.includes(result.issues[n] as Issue)))), checked, compared, advice, problems: [...new Set([...checked.problems, ...(compared?.problems ?? [])])] });
-      return { body: { version: 1, pass, reasons, advice, report, notChecked: [...(uncompared ? [BREAKING_CHANGES] : []), ...withoutPlugins], gate: decided, check: checked, diff: compared ?? null, rules: used }, pass };
+      const report = printable(name, pass, { ruleset: rules.ruleset, uncompared, skippedNotes, blocking: checked.issues.filter((_, n) => (failed === undefined ? result.issues[n]?.severity === "error" && result.issues[n]?.suppressed === undefined : failed.some((f) => f.issues.includes(result.issues[n] as Issue)))), checked, compared, advice, problems: [...new Set([...checked.problems, ...(compared?.problems ?? [])])] });
+      return { body: { version: 1, pass, reasons, advice, report, notChecked: [...(uncompared ? [BREAKING_CHANGES] : []), ...skipped], gate: decided, check: checked, diff: compared ?? null, rules: used }, pass };
     }
     case "upgrade":
       return { body: await upgrade(spec, text("to")) };
@@ -313,9 +316,9 @@ const PLACES = 10;
 function printable(
   name: string | undefined,
   pass: boolean,
-  found: { readonly ruleset: string | undefined; readonly uncompared: boolean; readonly pluginsNote: readonly string[]; readonly blocking: ReturnType<typeof checkReport>["issues"]; readonly checked: ReturnType<typeof checkReport>; readonly compared: ReturnType<typeof diffReport> | undefined; readonly advice: readonly string[]; readonly problems: readonly string[] },
+  found: { readonly ruleset: string | undefined; readonly uncompared: boolean; readonly skippedNotes: readonly string[]; readonly blocking: ReturnType<typeof checkReport>["issues"]; readonly checked: ReturnType<typeof checkReport>; readonly compared: ReturnType<typeof diffReport> | undefined; readonly advice: readonly string[]; readonly problems: readonly string[] },
 ): string {
-  const { ruleset, uncompared, pluginsNote, blocking, checked, compared, advice, problems } = found;
+  const { ruleset, uncompared, skippedNotes, blocking, checked, compared, advice, problems } = found;
   const at = (p: { file: string; line: number; column: number } | undefined) => (p === undefined ? "" : `${p.file}:${p.line}:${p.column}  `);
   const places = (list: readonly string[]) => [...list.slice(0, PLACES).map((l) => `  ${l}`), ...(list.length > PLACES ? [`  … and ${list.length - PLACES} more`] : [])];
   const rules = new Map<string, typeof checked.issues>();
@@ -335,7 +338,7 @@ function printable(
     ...[...rules].map(([rule, issues]) => [rule, ...places(issues.map((i) => `${at(i)}${i.message}`)), ...(issues[0]?.howToFix !== undefined ? [`  How to fix: ${issues[0].howToFix}`] : [])].join("\n")),
     ...(changes.length > 0 ? [["Breaking changes", ...places(changes.map((c) => `${c.after === undefined && c.before !== undefined ? "base " : ""}${at(c.after ?? c.before)}${c.message}`)), ...advice.map((a) => `  ${a}`)].join("\n")] : []),
     ...(uncompared ? [["Breaking changes were not checked: there was no previous version in \"base\"", ...advice.map((a) => `  ${a}`)].join("\n")] : []),
-    ...pluginsNote,
+    ...skippedNotes,
     ...(others.length > 0 ? [`Also found, but not a reason to stop: ${others.join(", ")}`] : []),
   ];
   return `${blocksOfText.join("\n\n")}\n`;

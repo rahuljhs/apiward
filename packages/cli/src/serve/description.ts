@@ -4,7 +4,7 @@ import { body, boolean, HEALTH, integer, list, object, PROBLEM, problemResponses
 const SPEC = "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n";
 const place = { file: string("The file, by its name in the request"), line: integer("Line, from 1"), column: integer("Column, from 1"), pointer: string("JSON pointer to the place") };
 
-const NOT_CHECKED = "What could not be checked: `breaking-changes` when they are mandatory and there is no `base`, and `kong` when the config names plugin files for the API and the request doesn't have all of them";
+const NOT_CHECKED = "What could not be checked: `breaking-changes` when they are mandatory and there is no `base`, and `traffic` when rules of `apiward verify` are mandatory, and `kong` when the config names plugin files for the API and the request doesn't have all of them";
 
 const schemas: Json = {
   PluginFiles: {
