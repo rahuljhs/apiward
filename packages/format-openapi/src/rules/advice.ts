@@ -13,6 +13,7 @@ export const HOW_TO_FIX: Readonly<Record<string, string>> = {
   "response-codes-valid": "Use a status code in quotes such as \"200\", a range such as \"4XX\", or `default`.",
   "schema-valid": "Correct or remove the field, or move it to where the specification allows it. The link shows which fields this object has. Your own fields start with `x-`.",
   "examples-valid": "Change the example so that it matches the schema. If the example is what the API really sends, correct the schema.",
+  "default-valid": "Change the default to a value that the schema allows, with quotes if it is text such as \"true\" or \"10\". If the server really uses this value, correct the schema.",
   "pattern-valid": "Correct the regular expression. It has to work in JavaScript (ECMA-262), so leave out what only other languages have, such as `(?i)` at the start.",
   "parameters-unique": "Remove one of the two, or rename it if they mean different things.",
   "parameter-schema-or-content": "Keep either `schema`, or `content` with exactly one media type. `schema` is right for simple values.",
@@ -40,6 +41,10 @@ export const HOW_TO_FIX: Readonly<Record<string, string>> = {
 
   // apiward:recommended
   "likely-typo": "Correct the word. If it is a name of your own, add it as a field that starts with `x-`, or accept this with a waiver.",
+  "required-property-described": "Describe the property under `properties`. If it was renamed or removed, correct or remove the name in `required`.",
+  "returned-property-described": "Describe the property under `properties`. If it was renamed or removed, correct or remove the name in `required`.",
+  "schema-satisfiable": "Correct the limit that is wrong. If they are swapped, exchange them. For an `enum`, correct the `type`, or put the values in quotes if they are text.",
+  "enum-values-valid": "Correct the value, or remove it. Put it in quotes if it is text. If `null` is meant, allow it with `nullable: true`, or with `null` in the `type` from OpenAPI 3.1 on.",
   "yaml-ambiguous-scalar": "Put quotes around the value if it is text. If it is meant as a number or a boolean, write it the way both YAML versions read it, such as `true` or `10`.",
   "remote-ref-unchecked": "Copy the file into this project and refer to the copy, so that it is checked too and can't change unnoticed.",
   "operation-description": "Add a `summary` that says in a few words what it does, such as \"List the pets of a store\". Add a `description` for limits and side effects.",

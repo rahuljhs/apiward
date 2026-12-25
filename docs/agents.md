@@ -1,6 +1,6 @@
 # APIs that AI agents use
 
-Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules (one is an error, one a warning, and ten are suggestions; one more is off until you turn it on):
+Many tools turn an OpenAPI description into tools for an AI agent: each operation becomes a tool, its `operationId` the name, and its schemas the input. They are often stricter than the specification. For such an API, add these rules (one is an error, one a warning, and eleven are suggestions; one more is off until you turn it on):
 
 ```yaml
 # .apiward.yaml
@@ -185,6 +185,16 @@ An agent that gets `202 Accepted` and nothing else can't tell whether the work i
 - a description, of the answer or the operation, that says how to see that it is done, such as "Poll `GET /exports/{id}`" or "Sends a webhook when it is ready". The word "webhook" or "email" alone isn't enough.
 
 An empty object isn't enough. "This is asynchronous" isn't either: it doesn't say where to look.
+
+## `agents/busy-says-when`
+
+An agent that gets `429 Too Many Requests` or `503 Service Unavailable` has to decide when to try again. Without a hint it tries at once, which makes things worse, or gives up. If an operation documents one of these, the answer needs one of these:
+
+- a header such as `Retry-After`, or one that names a reset, such as `X-RateLimit-Reset`,
+- a property in the JSON body, such as `retry_after` or `reset_at`, also inside `error`, or
+- a description, of the answer or the operation, that says how long to wait, such as "Try again in 30 seconds", "100 requests per minute" or "Use exponential backoff". "Try again later" isn't enough, and neither is a time in the operation's description that is about something else.
+
+An answer that operations share with `$ref` is reported once. So are copies with the same description, at the first of them, with the number of other operations. `default` and ranges such as `5XX` aren't checked.
 
 ## `agents/description-tells-apart`
 
