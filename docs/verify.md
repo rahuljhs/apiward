@@ -32,11 +32,11 @@ Each problem is listed once, at its place in the contract, however many requests
 | `traffic/body-valid` | error | A body that breaks its schema, isn't valid JSON, or is missing |
 | `traffic/header-valid` | error | A header that breaks its schema, or a required one that is missing |
 | `traffic/wrong-request-refused` | error | A request that breaks the contract and got a `2xx`, such as an unknown field with `additionalProperties: false`, or a missing required parameter |
-| `traffic/operation-documented` | warn | An operation that the contract doesn't have. If the API answers `404`, `405` or `501`, it doesn't have it either |
+| `traffic/operation-documented` | warn | A request that got a `2xx`, for an operation that the contract doesn't have. Any other status can come from a gateway |
 | `traffic/header-documented` | info | A header that the contract doesn't have there. Usual headers of HTTP and gateways aren't reported, such as `Date` or `ETag` |
 | `traffic/not-covered` | info | Operations and documented answers that no request got. `default` isn't one of them |
 
-Messages have names of fields, but no values from requests or answers, as those can be secret. In `/*/id`, the `*` stands for any item of a list, or a name that the schema doesn't have. For an operation that the contract doesn't have, the message shows the parts of the path that are plain words, and `{…}` for the rest.
+Messages have names of fields, but no values from requests or answers, as those can be secret. In `/*/id`, the `*` stands for any item of a list, or a name that the schema doesn't have. For an operation that the contract doesn't have, the message only shows the first part of the path and what other paths of the contract have, and `{…}` for the rest.
 
 Change severities in [`.apiward.yaml`](configuration.md) as for other rules, or turn one off:
 
@@ -48,7 +48,7 @@ rules:
   traffic/header-documented: off
 ```
 
-Waivers work too. With a [gate](configuration.md), a rule has to be in `mandatory` to fail, such as `traffic/*`. That leaves out the two `info` rules, as no recording has every documented answer; name them if they have to pass, too.
+Waivers work too. With a [gate](configuration.md), a rule has to be in `mandatory` to fail, such as `traffic/*`. That leaves out the two `info` rules, as no recording has every documented answer; name them if they have to pass, too. `apiward check` can't look at these rules, and says so.
 
 ## Recordings
 
@@ -117,7 +117,7 @@ Exit codes: 0 no errors, 1 the API breaks its contract, 3 something couldn't be 
 ## What it doesn't do
 
 - Send requests of its own. It only sees what your tests do; `traffic/not-covered` says what they don't.
-- Check credentials: recordings often leave them out. The same goes for required cookies if there is no `Cookie` header.
+- Check credentials: recordings often leave them out. The same goes for required cookies if there is no `Cookie` header, and for a required `Set-Cookie`.
 - Look into multipart forms, XML, event streams and binary bodies. The report counts them.
 - Report `readOnly` fields that a request has, because a server may ignore them.
 - Report fields of an answer that the schema doesn't mention, unless it forbids them.

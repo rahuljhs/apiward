@@ -70,7 +70,7 @@ export class RequestCheck {
     const form = this.family === "2.0" && type === "application/x-www-form-urlencoded" ? new Sent(pairsOf(request.body)) : undefined;
     for (const p of this.parameters) {
       if (p.in === "body" || (p.in === "formData" && form === undefined && request.body !== "")) continue; // files and such aren't looked into
-      const sent = p.in === "path" ? path.get(p.name) : p.in === "header" ? request.headers[p.name.toLowerCase()] : undefined;
+      const sent = p.in === "path" ? path.get(p.name) : p.in === "header" ? headerOf(request.headers, p.name) : undefined;
       const pairs = p.in === "query" ? query : p.in === "cookie" ? cookies : p.in === "formData" ? (form ?? NOTHING) : undefined;
       const read = p.in === "querystring" ? this.wholeQuery(p, request.query) : pairs !== undefined ? this.pairs(p, pairs) : sent === undefined ? "missing" : this.single(p, sent);
       const where = { in: p.in, name: p.name };
@@ -140,10 +140,10 @@ export class RequestCheck {
   }
 
   /** What is wrong with a header of an answer, which is written as one of a request. */
-  wrongHeader(name: string, place: Place, sent: string): { readonly wrong: readonly string[]; readonly unchecked: boolean } {
+  wrongHeader(name: string, place: Place, sent: string): { readonly wrong: readonly SchemaError[]; readonly unchecked: boolean } {
     const read = this.single({ name, place, in: "header" }, sent);
     if (read === "unchecked") return { wrong: [], unchecked: true };
-    return { wrong: read.errors.filter((e) => e.unchecked !== true).map((e) => about(`header "${name}"`, e)), unchecked: read.errors.some((e) => e.unchecked === true) };
+    return { wrong: read.errors.filter((e) => e.unchecked !== true), unchecked: read.errors.some((e) => e.unchecked === true) };
   }
 
   private separator(p: Parameter): string {
@@ -320,6 +320,9 @@ function jsonValue(text: string): { readonly value: unknown } | undefined {
   const { doc, diagnostics } = parseJson(text, "request:body");
   return doc === undefined || diagnostics.some((d) => (d.severity ?? "error") === "error") ? undefined : { value: toValue(doc.root) };
 }
+
+/** Not what every object has, such as `constructor`. */
+export const headerOf = (headers: Readonly<Record<string, string | undefined>>, name: string): string | undefined => (Object.hasOwn(headers, name.toLowerCase()) ? headers[name.toLowerCase()] : undefined);
 
 /** Without what was sent: the log has these messages too. */
 const about = (label: string, e: SchemaError) => `${label}${e.instancePointer.length > 0 ? ` at ${pointerText(e.instancePointer)}` : ""}: ${e.message.replace(/ \(got -?[\d.][^)]*\)$/, "")}`;

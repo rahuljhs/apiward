@@ -3,12 +3,12 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { applyBaseline, applyWaivers, compareIssues, createBaseline, inlineWaivers, parseBaseline, severityFor, TRAFFIC_RULES, versionless, type ApiSpec, type Baseline, type CheckResult, type Exchange, type ProjectConfig, type SeveritySetting, type TrafficSummary, type Waiver } from "@apiward/engine";
-import { createProxy, isLocal, visible } from "@apiward/mock";
+import { createProxy, isLocal, visible, withoutSlash } from "@apiward/mock";
 import { listen } from "../mock/listen.ts";
 import { MockProblem } from "../mock/load.ts";
 import { displayPath } from "../project.ts";
 import { findUnused, host, notesOf, prepare, today, withProjectRules } from "../runner.ts";
-import { verifyGates } from "../gate.ts";
+import { gateFor, verifyGates } from "../gate.ts";
 import { loadTrafficApi, sortTraffic, type Server, type TrafficApi } from "./apis.ts";
 import { readRecording, RecordingProblem } from "./recorded.ts";
 
@@ -35,6 +35,8 @@ export interface Judged {
   /** The file with what was accepted; undefined without a project. */
   readonly baseline?: string;
   readonly accepted?: Baseline;
+  /** Whether it fails what no request covered, also when none was for this API. */
+  readonly complete?: boolean;
 }
 
 export interface Verified {
@@ -80,7 +82,11 @@ export async function loadApis(command: VerifyCommand): Promise<{ readonly apis:
     for (const spec of run.apis) {
       const own = config.apis.find((a) => a.id === spec.id);
       if (own === undefined || (own.status === "retired" && command.only.length === 0)) continue;
-      await load(spec, command.only.length > 0, { overrides: new Map([...run.overrides, ...(spec.overrides ?? [])]), waivers: run.waivers, baseline: own.baseline.replace(/(?:\.json)?$/, ".traffic.json") });
+      const overrides = new Map([...run.overrides, ...(spec.overrides ?? [])]);
+      const { id, severity } = TRAFFIC_RULES["not-covered"];
+      const gate = gateFor(view.config, spec.id);
+      const complete = gate === undefined ? severityFor(overrides.get(id) ?? severity, command.context) === "error" : gate.mandatory.includes(id);
+      await load(spec, command.only.length > 0, { overrides, complete, waivers: run.waivers, baseline: own.baseline.replace(/(?:\.json)?$/, ".traffic.json") });
     }
   }
   notes.unshift(...notesOf(views));
@@ -96,7 +102,7 @@ export function serverFrom(text: string): Server {
     // Not an address
   }
   if (url === undefined || !/^https?:$/.test(url.protocol) || url.username !== "" || url.search !== "") throw new VerifyProblem(`"${text}" must be an address such as http://localhost:3000/v1`);
-  return { origin: url.origin, base: url.pathname.replace(/\/+$/, "") };
+  return { origin: url.origin, base: withoutSlash(url.pathname) };
 }
 
 export async function readRecordings(files: readonly string[]): Promise<{ readonly exchanges: Exchange[]; readonly unanswered: number }> {
@@ -217,7 +223,7 @@ function nothingFits(exchanges: readonly Exchange[], apis: readonly TrafficApi[]
 export function judge(apis: readonly Judged[], root: string, context: string): Verified {
   const results: CheckResult["apis"][number][] = [];
   const traffic: { api: string; summary: TrafficSummary }[] = [];
-  for (const { api, overrides, waivers, accepted } of apis) {
+  for (const { api, overrides, waivers, accepted, complete } of apis) {
     if ("failed" in api) {
       results.push({ api: api.id, issues: [], toolErrors: [api.failed], stats: { documents: 0, nodesVisited: 0 } });
       continue;
@@ -227,7 +233,7 @@ export function judge(apis: readonly Judged[], root: string, context: string): V
     const nameOf = versionless(api.pack.versionNamespaces);
     const inline = inlineWaivers(api.graph.documents.values(), api.id);
     // One without any traffic would be a list of all its operations
-    const found = summary.requests === 0 ? [] : api.check.issues({ api: api.id, format: api.pack.id, root, context, overrides });
+    const found = summary.requests === 0 && complete !== true ? [] : api.check.issues({ api: api.id, format: api.pack.id, root, context, overrides });
     const waived = applyWaivers(found, [...waivers, ...inline.waivers], today(), nameOf, { root });
     results.push({
       api: api.id,

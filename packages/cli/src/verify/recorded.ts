@@ -137,7 +137,7 @@ function lineBody({ body }: Record<string, unknown>): Body {
   return body === undefined ? { body: "" } : body === null ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) };
 }
 
-const withType = (headers: Exchange["headers"], body: unknown) => (headers["content-type"] === undefined && typeof body === "object" && body !== null ? { ...headers, "content-type": "application/json" } : headers);
+const withType = (headers: Exchange["headers"], body: unknown) => (headers["content-type"] === undefined && typeof body !== "string" && body !== undefined && body !== null ? { ...headers, "content-type": "application/json" } : headers);
 
 /** A list of names and values, or an object. Names in small letters; the same name twice is one list. */
 function headersOf(value: unknown): Record<string, string | undefined> {

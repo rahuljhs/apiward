@@ -3,9 +3,9 @@ import { decodePointer, parseJson, placeAt, type ApiGraph, type ApiTraffic, type
 import { isJson } from "../rules/util.ts";
 import type { Family } from "../types.ts";
 import { bestOf, pathsIn, pathsOfServers } from "./index.ts";
-import { flag, Places, pointerText, serverUrl, step, text, type Place } from "./place.ts";
+import { flag, isObj, Places, pointerText, serverUrl, step, text, type Place } from "./place.ts";
 import { scalar } from "./read.ts";
-import { covers, mediaType, RequestCheck, strings } from "./request.ts";
+import { covers, headerOf, mediaType, RequestCheck, strings } from "./request.ts";
 import { match, template, type Template } from "./route.ts";
 
 /** Headers that HTTP, browsers and gateways use for every API. Those that say something about the API's own data aren't here, such as Link or Retry-After. */
@@ -86,6 +86,7 @@ class Operation implements TrafficOperation {
   private readonly family: Family;
   private readonly item: Place;
   private readonly all: ReadonlyMap<string, Place>;
+  private readonly lost: ReadonlySet<string>;
   private made: RequestCheck | undefined;
 
   constructor(method: string, path: string, places: Places, family: Family, item: Place, place: Place) {
@@ -98,7 +99,10 @@ class Operation implements TrafficOperation {
     this.all = new Map(places.entries(place, "responses").map(([k, v]) => [/^default$/i.test(k) ? "default" : k.toUpperCase(), v]));
     // Where the operation names them, and not where shared ones are
     const own = step(place, "responses") ?? place;
-    this.answers = [...this.all.keys()].filter((k) => /^(?:[1-5](?:\d\d|XX)|default)$/.test(k)).map((name) => ({ name, place: { uri: own.uri, pointer: [...own.pointer, name] } }));
+    const listed = places.at(place, "responses")?.value;
+    // A reference that leads nowhere still says that there is such an answer
+    this.lost = new Set((isObj(listed) ? Object.keys(listed) : []).map((k) => (/^default$/i.test(k) ? "default" : k.toUpperCase())).filter((k) => !this.all.has(k)));
+    this.answers = [...this.all.keys(), ...this.lost].filter((k) => /^(?:[1-5](?:\d\d|XX)|default)$/.test(k)).map((name) => ({ name, place: { uri: own.uri, pointer: [...own.pointer, name] } }));
   }
 
   get check(): RequestCheck {
@@ -111,12 +115,14 @@ class Operation implements TrafficOperation {
     const { status } = exchange;
     const wrong = this.places.schemas.together(() => this.wrongIn(exchange, request, path, unchecked));
     if (status >= 200 && status < 300) for (const i of wrong) deviations.push({ rule: "wrong-request-refused", place: this.place, message: `${this.label} accepts a wrong request: ${steady(i.message)}`, detail: `; it answered ${status}` });
-    const name = [String(status), `${Math.floor(status / 100)}XX`, "default"].find((k) => this.all.has(k));
+    const name = [String(status), `${Math.floor(status / 100)}XX`, "default"].find((k) => this.all.has(k) || this.lost.has(k));
+    // 304 is an answer to what the client asked of HTTP, and not of this API
+    if (status === 304 && name !== "304") return { operation: this, refused: false, deviations, unchecked };
     if (name === undefined) {
       const has = [...this.all.keys()].slice(0, 20).join(", ");
-      // 304 is an answer to what the client asked of HTTP, and not of this API
-      if (status !== 304) deviations.push({ rule: "status-documented", place: step(this.place, "responses") ?? this.place, message: `${this.label} answered ${status}, which the contract doesn't have`, detail: has === "" ? "" : `; it has ${has}` });
-    } else this.places.schemas.together(() => this.answer(exchange, this.all.get(name) as Place, deviations, unchecked));
+      deviations.push({ rule: "status-documented", place: step(this.place, "responses") ?? this.place, message: `${this.label} answered ${status}, which the contract doesn't have`, detail: has === "" ? "" : `; it has ${has}` });
+    } else if (this.lost.has(name)) unchecked.push("answers whose description is a reference that leads nowhere");
+    else this.places.schemas.together(() => this.answer(exchange, this.all.get(name) as Place, deviations, unchecked));
     return { operation: this, ...(name !== undefined ? { answer: name } : {}), refused: wrong.length > 0 && status >= 400 && status < 500, deviations, unchecked };
   }
 
@@ -136,11 +142,22 @@ class Operation implements TrafficOperation {
     return found.issues
       // Browsers leave cookies out when they export what they recorded. A server may ignore what is read-only
       .filter((i) => !(i.in === "cookie" && request.headers["cookie"] === undefined) && !(i.in === "formData" && exchange.body === undefined) && !/: is read-only and must not be sent in requests$/.test(i.message))
-      .map((i) => (i.in !== "body" || i.pointer === undefined || schema === undefined ? i : { ...i, message: i.message.replace(` at ${i.pointer}`, () => this.steadyPath(schema, decodePointer(i.pointer as string) ?? [], i.message)) }));
+      // Swagger 2.0 can leave out what an operation takes
+      .filter((i) => !(i.ruleId === "mock/body-type" && this.undeclared("consumes")))
+      .map((i) => {
+        const parameter = i.in === "body" ? undefined : this.check.parameters.find((p) => p.in === i.in && p.name === i.name)?.place;
+        const from = i.in === "body" ? schema : parameter && (this.family === "2.0" ? parameter : step(parameter, "schema"));
+        return i.pointer === undefined ? i : { ...i, message: i.message.replace(` at ${i.pointer}`, () => this.steadyPath(from, decodePointer(i.pointer as string) ?? [], i.message)) };
+      });
+  }
+
+  /** Whether a Swagger 2.0 description says nothing about media types. */
+  private undeclared(key: "consumes" | "produces"): boolean {
+    return this.family === "2.0" && (strings(this.place, key) ?? strings(this.places.root, key)) === undefined;
   }
 
   /** Such as ` at /items/x/id`, with a star for `x`: items of a list, and names that the schema doesn't have. Those can be IDs, and differ each time. */
-  private steadyPath(schema: Place, path: readonly PointerSegment[], message: string): string {
+  private steadyPath(schema: Place | undefined, path: readonly PointerSegment[], message: string): string {
     const { schemas } = this.places;
     let here: Place | undefined = schema;
     const out: string[] = [];
@@ -166,7 +183,7 @@ class Operation implements TrafficOperation {
     if (exchange.method === "HEAD" || status === 204 || status === 304) return;
     const media = this.media(response);
     if (body === undefined) return void unchecked.push("bodies that the recording leaves out");
-    const type = mediaType(headers["content-type"]);
+    const type = mediaType(headerOf(headers, "content-type"));
     if (media.length === 0) {
       if (body !== "" && status >= 200 && (status < 300 || status >= 400)) out.push({ rule: "media-type-documented", place: response, message: `${what} has a body${type === undefined ? "" : ` (${type})`}, and the contract has none` });
       return;
@@ -218,12 +235,16 @@ class Operation implements TrafficOperation {
     const described = new Map(this.places.entries(response, "headers").map(([name, place]) => [name.toLowerCase(), { name, place }]));
     for (const [key, { name, place }] of described) {
       if (key === "content-type") continue;
-      const value = sent[key];
-      if (value === undefined) {
+      const value = headerOf(sent, key);
+      if (value === undefined && key === "set-cookie") {
+        // Browsers leave it out when they export what they recorded
+        if (flag(place, "required")) unchecked.push("required Set-Cookie headers, which recordings can leave out");
+      } else if (value === undefined) {
         if (flag(place, "required")) out.push({ rule: "header-valid", place, message: `${what} has no header "${name}", and the contract requires it` });
       } else {
         const read = this.check.wrongHeader(name, place, value);
-        for (const message of read.wrong) out.push({ rule: "header-valid", place, message: `${what}: ${steady(message)}` });
+        const schema = this.family === "2.0" ? place : step(place, "schema");
+        for (const e of read.wrong) out.push({ rule: "header-valid", place, message: `${what}: header "${name}"${this.steadyPath(schema, e.instancePointer, e.message)}: ${steady(e.message)}` });
         if (read.unchecked) unchecked.push("headers that are written in a way that isn't read");
       }
     }
@@ -236,7 +257,9 @@ class Operation implements TrafficOperation {
   private media(response: Place): { readonly type: string; readonly place: Place }[] {
     if (this.family !== "2.0") return this.places.entries(response, "content").map(([type, place]) => ({ type, place }));
     if (step(response, "schema") === undefined) return [];
-    return (strings(this.place, "produces") ?? strings(this.places.root, "produces") ?? ["application/json"]).map((type) => ({ type, place: response }));
+    // Without `produces`, the contract says nothing about the media type
+    const examples = this.places.entries(response, "examples").map(([type]) => type).filter((t) => t.includes("/"));
+    return (this.undeclared("produces") ? ["*/*"] : [...(strings(this.place, "produces") ?? strings(this.places.root, "produces") ?? []), ...examples]).map((type) => ({ type, place: response }));
   }
 }
 

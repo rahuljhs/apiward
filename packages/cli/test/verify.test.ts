@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
-import { connect, type AddressInfo } from "node:net";
+import { connect, createServer as createTcp, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -93,7 +93,7 @@ describe("apiward verify: recorded traffic", () => {
   it("finds operations that the contract doesn't have, unless the API says that it has none", () => {
     const { status, issues } = found(lines(LIST, { method: "PUT", url: "/v1/orders/7" }, { url: "/v1/users/4711/keys" }, { url: "/v1/nothing", status: 404 }, { method: "PATCH", url: "/v1/orders", status: 405 }));
     assert.equal(status, 0);
-    assert.deepEqual(issues.map((i) => [i.severity, i.message]), [["warn", "The API has GET /users/{…}/keys, and the contract doesn't; it answered 200 (line 3 of t.jsonl)"], ["warn", "The API has PUT /orders/{id}, and the contract doesn't; it answered 200 (line 2 of t.jsonl)"]]);
+    assert.deepEqual(issues.map((i) => [i.severity, i.message]), [["warn", "The API has GET /users/{…}/{…}, and the contract doesn't; it answered 200 (line 3 of t.jsonl)"], ["warn", "The API has PUT /orders/{id}, and the contract doesn't; it answered 200 (line 2 of t.jsonl)"]]);
   });
   it("reads HAR files, and leaves out what isn't for the API", () => {
     const entry = (method: string, url: string, answer: object, more: object = {}) => ({ request: { method, url, headers: [{ name: ":path", value: "/" }], bodySize: 0, ...more }, response: { headers: [], content: { size: 0 }, ...answer } });
@@ -205,7 +205,42 @@ describe("apiward verify: recorded traffic", () => {
   });
   it("hides parts of an unknown path that can be about a person", () => {
     const { issues } = found(lines(LIST, { url: "/v1/users/alice@example.com/keys" }));
-    assert.match(issues[0]!.message, /^The API has GET \/users\/\{…\}\/keys,/);
+    assert.match(issues[0]!.message, /^The API has GET \/users\/\{…\}\/\{…\},/);
+  });
+  it("reads an API at the host of another one, and paths with servers of their own at that of the rest", () => {
+    const api = (server: string, path: string, more: object = {}) => ({ openapi: "3.1.0", info: { title: "A", version: "1" }, servers: [{ url: server }], paths: { [path]: { ...more, get: { responses: { 200: { description: "", content: json({ type: "object" }) } } } } } });
+    put("one.json", api("http://localhost:3000/one", "/a"));
+    put("two.json", api("https://prod.example.com/two", "/b"));
+    const other = api("http://localhost:3000/three", "/c") as { paths: object };
+    put("three.json", { ...other, paths: { ...other.paths, ...api("", "/d", { servers: [{ url: "https://files.example.com/three" }] }).paths } });
+    put("t.jsonl", lines(...["one/a", "two/b", "three/c", "three/d"].map((p) => ({ url: `http://localhost:3000/${p}`, answer: p === "one/a" ? {} : [] }))));
+    const { issues } = JSON.parse(run("t.jsonl", ...["one", "two", "three"].flatMap((n) => ["--spec", `${n}.json`]), "--format", "json").out);
+    assert.deepEqual(issues.map((i: Found) => [i.ruleId, i.message.slice(0, 17)]).sort(), [["traffic/body-valid", "The 200 of GET /b"], ["traffic/body-valid", "The 200 of GET /c"], ["traffic/body-valid", "The 200 of GET /d"]]);
+  });
+  it("fails an API without any request where everything has to be covered", () => {
+    put("two.yaml", "extends: []\napis: { a: { entry: api.json }, b: { entry: map.json } }\ngate: { mandatory: [traffic/not-covered] }\n");
+    put("t.jsonl", lines({ url: "/m", answer: {} }));
+    const { issues } = JSON.parse(run("t.jsonl", "--config", "two.yaml", "--format", "json").out);
+    assert.equal(issues.some((i: Found & { api: string }) => i.api === "a"), true);
+    assert.match(spawnSync(process.execPath, [MAIN, "check", "--config", "two.yaml"], { cwd: dir, encoding: "utf8", env }).stderr, /traffic\/not-covered in the gate is for apiward verify, so nothing is said about it here/);
+  });
+  it("takes no proof from what a gateway, HTTP itself or a browser's export does", () => {
+    for (const status of [401, 403, 404, 429, 500, 503]) assert.deepEqual(found(lines(LIST, { url: "/v1/nothing", status })).issues, [], String(status));
+    const header = (required: boolean) => ({ required, schema: { type: "string" } });
+    const operation = { parameters: [{ name: "constructor", in: "header", schema: { type: "string" } }, { name: "f", in: "query", style: "deepObject", schema: { type: "object", additionalProperties: { type: "integer" } } }], responses: { 200: { description: "", headers: { constructor: header(false), "Set-Cookie": header(true) } }, 201: { $ref: "#/none" }, default: { description: "", headers: { "X-A": header(true) } } } };
+    const count = { responses: { 200: { description: "", content: { ...json({ type: "integer" }), "text/csv": {} } } } };
+    put("odd.json", { ...API, servers: [], paths: { "/o": { get: operation }, "/count": { get: count } } });
+    const { issues, summary } = found(lines({ url: "/o" }, { url: "/o", status: 201 }, { url: "/o", status: 304 }, { url: "/count", answer: 5 }), "--spec", "odd.json");
+    assert.deepEqual([issues, summary.unchecked], [[], { "required Set-Cookie headers, which recordings can leave out": 1, "answers whose description is a reference that leads nowhere": 1 }]);
+    assert.match(found(lines({ url: "/o?f[x17]=abc" }), "--spec", "odd.json").issues[0]!.message, /Query parameter "f" at \/\*: must be integer/);
+  });
+  it("doesn't guess the media types of Swagger 2.0", () => {
+    const of = (more: object) => put("two.json", { swagger: "2.0", info: { title: "A", version: "1" }, ...more, paths: { "/r": { get: { responses: { 200: { description: "", schema: { type: "file" } } } } } } });
+    const pdf = lines({ url: "/r", answerHeaders: { "content-type": "application/pdf" }, answer: "%PDF" });
+    of({});
+    assert.deepEqual(found(pdf, "--spec", "two.json").issues, []);
+    of({ produces: ["application/json"] });
+    assert.deepEqual(rules(found(pdf, "--spec", "two.json").issues), ["media-type-documented"]);
   });
   it("has SARIF and JUnit reports", () => {
     put("t.jsonl", lines({ ...LIST, answer: [{ id: "1" }] }));
@@ -246,7 +281,7 @@ describe("apiward verify --proxy", { skip: process.platform === "win32" ? "a sig
     const closed = once(child, "close");
     while (!/Ctrl-C/.test(err)) await Promise.race([once(child.stderr, "data"), closed.then(() => assert.fail(err))]);
     const address = / on (http:\S+)/.exec(err)![1] as string;
-    return { address, stop: async () => (child.kill("SIGINT"), { status: (await closed)[0] as number, out, err }) };
+    return { address, log: () => err, stop: async () => (child.kill("SIGINT"), { status: (await closed)[0] as number, out, err }) };
   };
   it("forwards requests as they are, and reports what breaks the contract when it stops", async () => {
     const got: { method?: string; url?: string; host?: string; headers: string[]; body: string }[] = [];
@@ -311,6 +346,27 @@ describe("apiward verify --proxy", { skip: process.platform === "win32" ? "a sig
     const { status, err } = await proxy.stop();
     api.close();
     assert.deepEqual([status, /the answer stopped in the middle/.test(err), /none of the 1 requests fits an operation/.test(err)], [3, true, true]);
+  });
+  it("goes on after an answer that isn't valid HTTP, and compares a stream that the client leaves", async () => {
+    const api = createTcp((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", (d) => {
+        if (String(d).includes("odd")) socket.end("HTTP/1.1 099 X\r\nContent-Length: 0\r\n\r\n");
+        else socket.write("HTTP/1.1 299 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n");
+      });
+    });
+    api.listen(0, "127.0.0.1");
+    await once(api, "listening");
+    const proxy = await proxied(`http://127.0.0.1:${(api.address() as AddressInfo).port}`);
+    assert.equal((await fetch(`${proxy.address}/v1/orders?odd`)).status, 502);
+    const stop = new AbortController();
+    const stream = await fetch(`${proxy.address}/v1/orders/7`, { method: "DELETE", signal: stop.signal });
+    await stream.body!.getReader().read();
+    stop.abort();
+    while (!/orders\/7/.test(proxy.log())) await new Promise((r) => setTimeout(r, 10));
+    const { status, out, err } = await proxy.stop();
+    api.close();
+    assert.deepEqual([status, /DELETE \/orders\/\{id\} answered 299/.test(out), /isn't valid HTTP/.test(err), /1 request got no complete answer/.test(err)], [1, true, true, true]);
   });
   it("says when the API can't be reached, or nothing was compared", async () => {
     const gone = createServer();

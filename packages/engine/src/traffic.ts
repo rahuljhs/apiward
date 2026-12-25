@@ -127,6 +127,8 @@ export class TrafficCheck {
   private readonly unchecked = new Map<string, number>();
   /** Told about each problem when it is seen for the first time. */
   onNew: ((deviation: Deviation) => void) | undefined;
+  /** Parts of the paths in the contract. */
+  private words: ReadonlySet<string> | undefined;
   private notListed = 0;
   private requests = 0;
   private refused = 0;
@@ -150,13 +152,15 @@ export class TrafficCheck {
     return true;
   }
 
-  /** A request for the API that the contract doesn't have. False if the API doesn't have it either. */
+  /** A request that the contract doesn't have. False unless it succeeded: an error can come from a gateway that knows as little about it. */
   addUnknown(exchange: Exchange, path: string, site: TrafficSite): boolean {
-    if ([404, 405, 501].includes(exchange.status)) return false;
+    if (exchange.status < 200 || exchange.status > 299) return false;
     const known = site.compare(exchange, path);
     this.requests++;
-    // Only what looks like a fixed name: the rest can be about a person
-    const shown = ("path" in known ? known.path : undefined) ?? path.split("/").map((s) => (s === "" || /^(?:[a-z][a-z_-]{0,29}|v\d{1,3})$/i.test(s) ? s : "{…}")).join("/");
+    // The rest can be about a person. The first part is the name of a collection
+    this.words ??= new Set(this.traffic.operations.flatMap((o) => o.label.split(/[ /]/)));
+    const { words } = this;
+    const shown = ("path" in known ? known.path : undefined) ?? path.split("/").map((s, i) => (s === "" || words.has(s) || (i === 1 && /^[a-z][a-z_-]{0,29}$/i.test(s)) ? s : "{…}")).join("/");
     this.collect({ rule: "operation-documented", place: this.traffic.paths, message: `The API has ${exchange.method} ${shown}, and the contract doesn't`, detail: `; it answered ${exchange.status}` }, exchange);
     return true;
   }

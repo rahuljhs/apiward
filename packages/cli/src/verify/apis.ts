@@ -54,8 +54,8 @@ export function sortTraffic(exchanges: readonly Exchange[], apis: readonly Traff
       }),
     )
     .sort((a, b) => b.base.length - a.base.length);
-  // A host that a contract names is that API's, and not that of another one with the same paths
-  const taken = new Set(places.flatMap((p) => [...p.own]));
+  /** A path with a server of its own can still be called at that of the others. */
+  const hosts = new Map(apis.map((api) => [api, new Set(places.flatMap((p) => (p.api === api ? [...p.own] : [])))]));
   const at = new Map<TrafficApi, Set<string | undefined>>();
   const unknown: { readonly exchange: Exchange; readonly place: (typeof places)[number]; readonly path: string }[] = [];
   let none = 0;
@@ -65,7 +65,10 @@ export function sortTraffic(exchanges: readonly Exchange[], apis: readonly Traff
       none++;
       continue;
     }
-    const here = places.filter(({ base, own }) => (e.origin === undefined || (own.size === 0 ? !taken.has(e.origin) : own.has(e.origin))) && (e.path === base || e.path.startsWith(`${base}/`)));
+    const fits = places.filter(({ api, base }) => (e.origin === undefined || hosts.get(api)?.size === 0 || hosts.get(api)?.has(e.origin) === true) && (e.path === base || e.path.startsWith(`${base}/`)));
+    // Several can have the same paths. The one that names the host comes first
+    const owns = (p: (typeof places)[number]) => e.origin !== undefined && p.own.has(e.origin);
+    const here = [...fits.filter(owns), ...fits.filter((p) => !owns(p))];
     const below = (base: string) => e.path.slice(base.length) || "/";
     const hit = here.find(({ api, site, base }) => api.check.add(e, below(base), site));
     if (hit !== undefined) at.set(hit.api, (at.get(hit.api) ?? new Set()).add(e.origin));
