@@ -8,7 +8,7 @@ import { listen } from "../mock/listen.ts";
 import { MockProblem } from "../mock/load.ts";
 import { displayPath } from "../project.ts";
 import { findUnused, host, notesOf, prepare, today, withProjectRules } from "../runner.ts";
-import { gateFor, verifyGates } from "../gate.ts";
+import { gateFor, trafficRulesIn, verifyGates } from "../gate.ts";
 import { loadTrafficApi, sortTraffic, type Server, type TrafficApi } from "./apis.ts";
 import { readRecording, RecordingProblem } from "./recorded.ts";
 
@@ -35,6 +35,8 @@ export interface Judged {
   /** The file with what was accepted; undefined without a project. */
   readonly baseline?: string;
   readonly accepted?: Baseline;
+  /** Whether rules for traffic are mandatory. */
+  readonly mandatory?: boolean;
   /** Whether it fails what no request covered, also when none was for this API. */
   readonly complete?: boolean;
 }
@@ -86,7 +88,7 @@ export async function loadApis(command: VerifyCommand): Promise<{ readonly apis:
       const { id, severity } = TRAFFIC_RULES["not-covered"];
       const gate = gateFor(view.config, spec.id);
       const complete = gate === undefined ? severityFor(overrides.get(id) ?? severity, command.context) === "error" : gate.mandatory.includes(id);
-      await load(spec, command.only.length > 0, { overrides, complete, waivers: run.waivers, baseline: own.baseline.replace(/(?:\.json)?$/, ".traffic.json") });
+      await load(spec, command.only.length > 0, { overrides, complete, mandatory: trafficRulesIn(gate).length > 0, waivers: run.waivers, baseline: own.baseline.replace(/(?:\.json)?$/, ".traffic.json") });
     }
   }
   notes.unshift(...notesOf(views));
@@ -161,6 +163,7 @@ export async function verifyProxy(command: VerifyCommand, proxy: ProxyCommand): 
   let left = 0;
   let all = 0;
   let lost = 0;
+  let crashed = 0;
   const listener = createProxy({
     upstream,
     localOnly: isLocal(proxy.host.includes(":") ? `[${proxy.host}]` : proxy.host),
@@ -175,6 +178,7 @@ export async function verifyProxy(command: VerifyCommand, proxy: ProxyCommand): 
       try {
         left += sortTraffic([exchange], usable, server, true);
       } catch (err) {
+        crashed++;
         tell(`apiward: internal error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
       }
     },
@@ -185,8 +189,8 @@ export async function verifyProxy(command: VerifyCommand, proxy: ProxyCommand): 
   tell("Ctrl-C to stop, and to see the report");
   await stopped(() => {});
   if (all === 0) throw new VerifyProblem(`there were no ${lost > 0 ? "answers" : "requests"}, so nothing was compared`);
-  if (usable.every(untouched)) throw new VerifyProblem(`none of the ${all.toLocaleString("en-US")} requests fits an operation; the contract has paths below ${basesIn(usable)}. If the API is at another one, name it: --server ${origin}`);
-  return { ...judge(apis, root, command.context), root, notes: [
+  if (crashed === 0 && usable.every(untouched)) throw new VerifyProblem(`none of the ${all.toLocaleString("en-US")} requests fits an operation; the contract has paths below ${basesIn(usable)}. If the API is at another one, name it: --server ${origin}`);
+  return { ...judge(apis, root, command.context, crashed === 0 ? [] : [`${count(crashed, "request")} couldn't be compared because of an internal error, which is above`]), root, notes: [
     ...(left > 0 ? [`${left.toLocaleString("en-US")} of the ${all.toLocaleString("en-US")} requests ${left === 1 ? "wasn't" : "weren't"} for an operation that the contract or the API has, so nothing is said about ${left === 1 ? "it" : "them"}`] : []),
     ...(lost > 0 ? [`${count(lost, "request")} got no complete answer, so ${lost === 1 ? "it wasn't" : "they weren't"} compared`] : []),
   ], judged: apis };
@@ -220,10 +224,10 @@ function nothingFits(exchanges: readonly Exchange[], apis: readonly TrafficApi[]
 }
 
 /** The issues of all APIs, with what was accepted. */
-export function judge(apis: readonly Judged[], root: string, context: string): Verified {
+export function judge(apis: readonly Judged[], root: string, context: string, failures: readonly string[] = []): Verified {
   const results: CheckResult["apis"][number][] = [];
   const traffic: { api: string; summary: TrafficSummary }[] = [];
-  for (const { api, overrides, waivers, accepted, complete } of apis) {
+  for (const { api, overrides, waivers, accepted, complete, mandatory } of apis) {
     if ("failed" in api) {
       results.push({ api: api.id, issues: [], toolErrors: [api.failed], stats: { documents: 0, nodesVisited: 0 } });
       continue;
@@ -240,7 +244,7 @@ export function judge(apis: readonly Judged[], root: string, context: string): V
       format: api.pack.id,
       version: api.version,
       issues: accepted === undefined ? waived.issues : applyBaseline(waived.issues, accepted).issues,
-      toolErrors: [],
+      toolErrors: [...failures, ...(mandatory === true && complete !== true && summary.requests === 0 ? ["no request was for it, so its mandatory rules for traffic weren't checked"] : [])],
       stats: { documents: api.graph.documents.size, nodesVisited: 0 },
       ...(waived.expired.length > 0 ? { expiredWaivers: waived.expired } : {}),
     });
