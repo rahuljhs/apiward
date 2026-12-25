@@ -33,6 +33,18 @@ for (const name of ["apiward-ready", "apiward-operation", "apiward-error"]) docu
 window.docs = renderDocs(document.getElementById("here"), { spec: ${JSON.stringify(HOSTILE).replaceAll("<", "\\u003c")}, tryIt: false });
 </script></body></html>`,
 };
+const next = (i: number) => ({ $ref: `#/components/schemas/A${i}` });
+/** Its schemas take twice as long to check at each level. */
+const SLOW = {
+  openapi: "3.1.0",
+  info: { title: "Slow", version: "1" },
+  paths: { "/slow": { get: { summary: "Slow", responses: { "200": { description: "OK", content: { "application/json": { schema: next(0) } } } } } } },
+  components: { schemas: { ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`A${i}`, { allOf: [next(i + 1), next(i + 1)] }])), A40: { type: "string" } } },
+};
+PAGES["/slow"] = `<!doctype html><html><body><apiward-docs id="docs"></apiward-docs><script>
+document.getElementById("docs").spec = ${JSON.stringify(SLOW)};
+document.getElementById("docs").operation = "GET /slow";
+</script><script type="module" src="/apiward-docs.js"></script></body></html>`;
 PAGES["/below"] = `<!doctype html><html><body><input id="mine"><p style="height: 3000px">Our introduction</p><apiward-docs id="docs"></apiward-docs><script>
 document.getElementById("mine").focus();
 document.getElementById("docs").spec = ${JSON.stringify(HOSTILE).replaceAll("<", "\\u003c")};
@@ -137,6 +149,10 @@ try {
   await waitFor(`${heading} === '<b>A</b>'`, "the operation again");
   expect(await evaluate<boolean>("scrollY === 0 && document.activeElement.id === 'mine'"), "doesn't scroll the page around it or take the focus", await evaluate("[scrollY, document.activeElement.id]"));
   expect(ours().length === 0, "no errors there", ours());
+
+  await page("Page.navigate", { url: `${origin}/slow` });
+  await waitFor(`${heading} === 'Slow' && ${root}.querySelector('.mock-line')?.textContent.includes('200')`, "the answer of a schema that takes too long to check");
+  expect(await evaluate<boolean>(`/Not everything could be checked[^]*The answer: can't be checked completely/.test(${root}.querySelector('#mock-result').textContent)`), "says what the mock couldn't check", await evaluate(`${root}.querySelector('#mock-result').textContent`));
 
   await page("Page.navigate", { url: `${origin}/first/` });
   await waitFor(`${heading} === 'Coffee shop'`, "the first page of the guide");
