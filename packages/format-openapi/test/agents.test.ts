@@ -385,7 +385,7 @@ describe("agents/money-has-currency and agents/money-is-exact", () => {
     assert.deepEqual(await found(CURRENCY, op(query("minAmount"), query("limit"))), ['info /paths/~1a/get/parameters/0: Nothing says which currency "minAmount" is in']);
     assert.deepEqual(await names(CURRENCY, op(query("price_max"), { ...query("amount"), in: "header" })), ["price_max"]);
     assert.deepEqual(await found(EXACT, op(query("minAmount"))), [], "a filter isn't added up");
-    for (const all of [[query("minAmount"), query("currency")], [query("minAmount", { description: "In cents" })], [query("minAmount", {}, { ...number, description: "In EUR" })], [query("price", { description: "The ID of a price" }, { type: "string" })], [query("minAmount"), { $ref: "https://example.com/c.json#/P" }]]) assert.deepEqual(await found(CURRENCY, op(...all)), [], JSON.stringify(all));
+    for (const all of [[query("minAmount"), query("currency")], [query("minAmount", { description: "In cents" })], [query("minAmount", {}, { ...number, description: "In EUR" })], [query("price", { description: "The ID of a price" }, { type: "string" })], [query("price", { description: "Filter for those that contain this recurring price ID." }, { type: "string" })], [query("minAmount"), { $ref: "https://example.com/c.json#/P" }]]) assert.deepEqual(await found(CURRENCY, op(...all)), [], JSON.stringify(all));
     const text = { type: "string" };
     for (const more of [{ description: "Highest price" }, { example: "12.50" }, { examples: { one: { value: "9.99" } } }]) assert.deepEqual(await names(CURRENCY, op(query("maxPrice", more, text))), ["maxPrice"], JSON.stringify(more));
     assert.deepEqual(await found(CURRENCY, op(query("price", {}, text))), []);

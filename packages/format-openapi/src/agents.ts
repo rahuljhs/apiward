@@ -603,8 +603,8 @@ const SAYS_OTHER_UNIT = /\b(?:in|as an?|number of|amount of) (?:loyalty |reward 
 /** "space_amount" is in bytes, and "days_since_low_balance" in days. */
 const NAMES_OTHER = new Set(["space", "storage", "bytes", "keep", "count", "number", "quantity", "token", "tokens", "days", "hours", "minutes", "seconds"]);
 
-/** "The ID of the price object" */
-const SAYS_ID = /^\W*(?:the |an? |its )?(?:unique )?(?:ids?|identifiers?|uuid)\b|\b(?:ids?|identifiers?) (?:of|for) (?:the|an?|this|its)\b/i;
+/** "The ID of the price object", or "Only those with this price ID" */
+const SAYS_ID = /^\W*(?:the |an? |its )?(?:unique )?(?:ids?|identifiers?|uuid)\b|\b(?:ids?|identifiers?) (?:of|for) (?:the|an?|this|its)\b|\b(?:price|cost|fee|balance|amount)(?: object)?(?:'s)? (?:ids?|identifiers?)\b/i;
 
 function isMoneyName(name: string): boolean {
   const all = words(name);
