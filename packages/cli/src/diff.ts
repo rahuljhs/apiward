@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { matchesGlob, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -86,6 +86,13 @@ export class GitRevisionHost implements Host {
     return out.sort();
   }
 
+  /** Whether git ignores one of these files, so that no revision has it. */
+  ignoresAny(uris: readonly string[]): boolean {
+    const paths = uris.flatMap((uri) => this.relPath(uri) ?? []);
+    // Exit code 0: at least one. Files that are committed all the same don't count
+    return paths.length > 0 && spawnSync("git", ["check-ignore", "-z", "--stdin"], { cwd: this.repoRoot, input: paths.join("\0"), stdio: ["pipe", "ignore", "ignore"] }).status === 0;
+  }
+
   private relPath(uri: string): string | undefined {
     if (!uri.startsWith("file:")) return undefined;
     const rel = relative(this.repoRoot, fileURLToPath(uri));
@@ -153,9 +160,9 @@ export async function diffProject(
     }
 
     const previous = await findPrevious(config, baseApis, api, base);
-    if (previous === undefined && headFiles !== undefined && baseApis.some((b) => b.id === api.id && b.files !== undefined)) {
+    if (previous === undefined && headFiles !== undefined && baseApis.some((b) => b.id === api.id) && base.ignoresAny(headFiles)) {
       // Not new: "no breaking changes" would be wrong
-      out.push({ api: api.id, note: `its files are not in git at ${base.rev}, so there is nothing to compare with; git may ignore their folder`, failed: true });
+      out.push({ api: api.id, note: `git ignores its files, so ${base.rev} has no version to compare with; commit them, or compare two files with apiward diff <old> <new>`, failed: true });
       continue;
     }
     if (previous === undefined) {
@@ -188,7 +195,9 @@ export async function findPrevious(
 ): Promise<{ source: ApiConfig; files?: string[]; lineage: Lineage } | undefined> {
   const at = async (source: ApiConfig, lineage: Lineage) => {
     if (source.files === undefined) return (await exists(base, source.entry)) ? { source, lineage } : undefined;
-    const files = base.listFiles(config.root, source.files);
+    const usual = base.listFiles(config.root, source.files);
+    // The old pattern can have named a folder that is skipped, which is why it was corrected
+    const files = usual.length > 0 ? usual : base.listFiles(config.root, source.files, true);
     return files.length > 0 ? { source, files, lineage } : undefined;
   };
   const sameId = baseApis.find((b) => b.id === api.id);
@@ -268,7 +277,8 @@ export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: b
   for (const d of diffs) {
     const title = d.against ? `${d.api} (compared with ${d.against}, its predecessor: breaking changes allowed)` : d.api;
     if (d.result === undefined) {
-      lines.push(`${title}: ${d.note ?? "nothing to compare"}`, "");
+      if (d.failed) unread++;
+      lines.push(`${d.failed ? "✖ " : ""}${title}: ${d.note ?? "nothing to compare"}`, "");
       continue;
     }
     const r = d.result;

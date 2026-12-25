@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -51,7 +51,7 @@ describe("apiward diff", () => {
   after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 
   it("skips the same folders in both versions of a GraphQL schema", () => {
-    const root = mkdtempSync(join(tmpdir(), "apiward-folders-"));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "apiward-folders-")));
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=test@example.invalid", "-c", "user.name=test", ...args], { cwd: root, stdio: "ignore" });
     try {
       mkdirSync(join(root, "vendor/shop/dist"), { recursive: true });
@@ -66,23 +66,45 @@ describe("apiward diff", () => {
       assert.doesNotMatch(r.stdout, /Copy/);
       // Every way to write the pattern finds the old version
       const diff = () => spawnSync(process.execPath, [main, "diff", "--base", "HEAD"], { cwd: root, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
-      writeFileSync(join(root, "vendor/shop/a.graphql"), "type Query { b: Int }\n");
-      for (const pattern of ["./vendor/shop/*.graphql", `${root.split(sep).join("/")}/vendor/shop/*.graphql`]) {
-        writeFileSync(join(root, ".apiward.yaml"), `apis:\n  shop: { files: ['${pattern}'] }\n`);
+      const config = (pattern: string) => writeFileSync(join(root, ".apiward.yaml"), `apis:\n  shop: { files: ['${pattern}'] }\n`);
+      const schema = (path: string, field: string) => writeFileSync(join(root, path), `type Query { ${field}: Int }\n`);
+      const commit = () => (git("add", "-A"), git("commit", "-qm", "next"));
+      const removed = (what: string) => {
         const { status, stdout, stderr } = diff();
-        assert.equal(status, 2, pattern + stdout + stderr);
-        assert.match(stdout, /Query\.a/, pattern);
+        assert.equal(status, 2, what + stdout + stderr);
+        assert.match(stdout, /Query\.a/, what);
+      };
+      for (const pattern of ["./vendor/shop/*.graphql", `${root.split(sep).join("/")}/vendor/shop/*.graphql`]) {
+        config(pattern);
+        schema("vendor/shop/a.graphql", "a");
+        commit();
+        schema("vendor/shop/a.graphql", "b");
+        removed(pattern);
       }
+      // The old pattern found nothing, and the new one names the same file
+      config("vendor/*/dist/*.graphql");
+      schema("vendor/shop/dist/b.graphql", "a");
+      commit();
+      config("vendor/shop/dist/*.graphql");
+      schema("vendor/shop/dist/b.graphql", "b");
+      removed("a corrected pattern");
       // What git ignores was never there, which doesn't make the API new
       mkdirSync(join(root, "build"));
-      writeFileSync(join(root, "build/s.graphql"), "type Query { a: Int }\n");
+      schema("build/s.graphql", "a");
       writeFileSync(join(root, ".gitignore"), "build/\n");
-      writeFileSync(join(root, ".apiward.yaml"), "apis:\n  shop: { files: ['build/*.graphql'] }\n");
-      git("add", "-A");
-      git("commit", "-qm", "ignored");
+      config("build/*.graphql");
+      commit();
       const ignored = diff();
       assert.equal(ignored.status, 3, ignored.stdout + ignored.stderr);
-      assert.match(ignored.stdout + ignored.stderr, /not in git at HEAD/);
+      assert.match(ignored.stdout, /git ignores its files[^]*1 API could not be compared/);
+      assert.doesNotMatch(ignored.stdout, /No breaking changes/);
+      // A change that adds the schema to git is fine
+      mkdirSync(join(root, "src"));
+      schema("src/s.graphql", "a");
+      config("src/*.graphql");
+      const added = diff();
+      assert.equal(added.status, 0, added.stdout + added.stderr);
+      assert.match(added.stdout, /new API/);
     } finally {
       rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     }
