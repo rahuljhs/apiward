@@ -47,8 +47,8 @@ describe("a waivers file or baseline that can't be read", () => {
   it("names a file whose path can't be decoded", async () => {
     const { config } = loadConfig(`waivers: 50%.yaml\n${CONFIG}`, "file:///repo/.apiward.yaml");
     const { notes } = await prepareProject(config as ProjectConfig, new NodeHost());
-    assert.equal(notes.length, 1);
-    assert.match(notes[0] ?? "", /^waivers ignored: 50%\.yaml could not be read/);
+    // On Windows, a path without a drive can't be read at all: there the baseline has a note too
+    assert.match(notes.find((n) => n.startsWith("waivers")) ?? "", /^waivers ignored: 50%\.yaml could not be read/);
   });
 
   it("is reported by check and diff, and fails with --strict-config", () => {
