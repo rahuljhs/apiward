@@ -30,6 +30,18 @@ export interface GenerateOptions {
   readonly prefer?: "examples" | "generated";
   /** `input` leaves out readOnly properties; `output` leaves out writeOnly ones. */
   readonly direction?: "input" | "output";
+  /** What the value should be like, such as the request that it answers. */
+  readonly like?: Like;
+}
+
+/** Values to take over where they are valid. What has an example of its own as a whole stays as it is. */
+export interface Like {
+  /** Properties with the same name at the same level are taken from it. */
+  readonly value?: unknown;
+  /** For properties of this object: the first one that is valid. */
+  readonly members?: ReadonlyMap<string, readonly unknown[]>;
+  /** The same for the objects in the list that this is, or that a property is. */
+  readonly items?: ReadonlyMap<string, readonly unknown[]>;
 }
 
 export interface Generated {
@@ -49,6 +61,8 @@ export interface Shape {
 
 /** For all validations that belong to one value, or to one request. Those of real APIs take a few thousand. */
 const MOST_STEPS = 10_000_000;
+/** Of those, for a value that is like another one. Without that, the rest is enough to make a value as usual. */
+const LIKE_STEPS = 3_000_000;
 /** Combinations of `oneOf` and `anyOf` variants to try. */
 const VARIANTS = 6;
 /** Values in one example. After that, only what is required. */
@@ -131,6 +145,8 @@ export class Schemas {
   }
 
   private variants(schema: SchemaAt, options: GenerateOptions): Generated {
+    const like = options.like === undefined ? undefined : this.effort?.part(LIKE_STEPS, (steps) => this.together(() => this.likest(schema, options), steps));
+    if (like !== undefined) return like;
     let first: Generated | undefined;
     for (let variant = 0; variant < VARIANTS; variant++) {
       const run = new Run(this, options, variant);
@@ -141,6 +157,18 @@ export class Schemas {
       if (!run.chose) break; // the others would be the same
     }
     return first as Generated;
+  }
+
+  /** The variant that has the most of `options.like`. Undefined if none is valid with it, or it has nothing to take. */
+  private likest(schema: SchemaAt, options: GenerateOptions): Generated | undefined {
+    let best: { readonly found: Generated; readonly taken: number } | undefined;
+    for (let variant = 0; variant < VARIANTS; variant++) {
+      const run = new Run(this, options, variant);
+      const value = run.make([schema], "", 0, new Set(), options.like);
+      if (value !== NONE && run.taken > (best?.taken ?? 0) && this.validate(schema, value, options.direction).length === 0) best = { found: { value, errors: [], given: run.given }, taken: run.taken };
+      if (!run.chose) break;
+    }
+    return best?.found;
   }
 
   /** The types that a value can have, its properties and its items, also in variants. Kept, as requests ask for them. */
@@ -251,6 +279,8 @@ class Run {
   chose = false;
   /** Something is from an example or default. */
   given = false;
+  /** How many values are from `like`. */
+  taken = 0;
   private values = 0;
   private readonly schemas: Schemas;
   private readonly options: GenerateOptions;
@@ -263,19 +293,38 @@ class Run {
   }
 
   /** `above` are the schemas that this one is inside. */
-  make(schemas: readonly SchemaAt[], path: string, depth: number, above: ReadonlySet<unknown>): unknown {
+  make(schemas: readonly SchemaAt[], path: string, depth: number, above: ReadonlySet<unknown>, like?: Like): unknown {
     if (schemas.some((s) => s.value === false) || ++this.values > MAX_REQUIRED || depth > MAX_DEPTH) return NONE;
-    return this.fromView(schemas, this.look(schemas), path, depth, above);
+    return this.fromView(schemas, this.look(schemas), path, depth, above, like);
+  }
+
+  private fits(schemas: readonly SchemaAt[], value: unknown): boolean {
+    return schemas.every((s) => this.schemas.validate(s, value, this.options.direction).length === 0);
+  }
+
+  /** The first of the values that can be taken as it is, or what the parts of one can be taken from. */
+  private take(schemas: readonly SchemaAt[], { parts }: View, values: readonly unknown[]): { readonly value: unknown } | { readonly like: unknown } | undefined {
+    for (const value of values) {
+      if (value === undefined) continue;
+      // Its parts can be described in another way than those of the answer
+      const whole = Array.isArray(value) ? !value.some((v) => typeof v === "object" && v !== null) : !isObj(value) || !parts.some((p) => isObj(p.value["properties"]));
+      if (!whole) return { like: value };
+      if (!this.fits(schemas, value)) continue;
+      this.taken++;
+      return { value };
+    }
+    return undefined;
   }
 
   private look(schemas: readonly SchemaAt[]): View {
     return this.schemas.view(schemas, this.variant, () => (this.chose = true));
   }
 
-  private fromView(schemas: readonly SchemaAt[], view: View, path: string, depth: number, above: ReadonlySet<unknown>): unknown {
+  private fromView(schemas: readonly SchemaAt[], view: View, path: string, depth: number, above: ReadonlySet<unknown>, like?: Like): unknown {
     const { parts } = view;
-    const fits = (value: unknown) => schemas.every((s) => this.schemas.validate(s, value, this.options.direction).length === 0);
-    if (this.options.prefer !== "generated") {
+    const fits = (value: unknown) => this.fits(schemas, value);
+    // An example of a part says less than the request does; that of the whole answer stays
+    if (this.options.prefer !== "generated" && (path === "" || like?.value === undefined)) {
       for (const { value } of parts) {
         const given = [value["example"], ...(Array.isArray(value["examples"]) ? value["examples"] : []), value["default"]].slice(0, 10);
         for (const v of given) {
@@ -298,9 +347,9 @@ class Run {
     const type = types.find((t) => t !== "null") ?? types[0] ?? HINTS.find(([, keys]) => parts.some((p) => keys.some((k) => Object.hasOwn(p.value, k))))?.[0];
     switch (type) {
       case "object":
-        return this.object(view, path, depth, above);
+        return this.object(view, path, depth, above, like);
       case "array":
-        return this.array(parts, path, depth, above);
+        return this.array(parts, path, depth, above, like);
       case "string":
         return text(parts, random, fits);
       case "number":
@@ -315,7 +364,9 @@ class Run {
     }
   }
 
-  private object({ parts, tag }: View, path: string, depth: number, above: ReadonlySet<unknown>): unknown {
+  private object({ parts, tag }: View, path: string, depth: number, above: ReadonlySet<unknown>, like?: Like): unknown {
+    const other = isObj(like?.value) ? like.value : {};
+    const likes = (name: string) => [...(like?.members?.get(name) ?? []), ...(Object.hasOwn(other, name) ? [other[name]] : [])];
     const inside = new Set([...above, ...parts.map((p) => p.value)]);
     const required = new Set(parts.flatMap((p) => (Array.isArray(p.value["required"]) ? p.value["required"].filter((r) => typeof r === "string") : [])));
     const properties = new Map<string, SchemaAt[]>();
@@ -336,7 +387,10 @@ class Run {
       if (hidden !== undefined && view.parts.some((p) => p.value[hidden] === true)) continue;
       if (!must && view.parts.some((p) => inside.has(p.value))) continue; // it would go on forever
       const tagged = tag?.[0] === name && schemas.every((s) => this.schemas.validate(s, tag[1]).length === 0);
-      const value = tagged ? tag[1] : ++this.values > MAX_REQUIRED || depth >= MAX_DEPTH || schemas.some((s) => s.value === false) ? NONE : this.fromView(schemas, view, `${path}/${name}`, depth + 1, inside);
+      const same = like === undefined || tagged ? undefined : this.take(schemas, view, likes(name));
+      if (tagged && Object.is(other[name], tag[1])) this.taken++;
+      const next = like === undefined ? undefined : { ...(same !== undefined && "like" in same ? { value: same.like } : {}), ...(like.items !== undefined && typesOf(view.parts).includes("array") ? { items: like.items } : {}) };
+      const value = tagged ? tag[1] : same !== undefined && "value" in same ? same.value : ++this.values > MAX_REQUIRED || depth >= MAX_DEPTH || schemas.some((s) => s.value === false) ? NONE : this.fromView(schemas, view, `${path}/${name}`, depth + 1, inside, next);
       if (value !== NONE) out.set(name, value);
       else if (must) return NONE;
     }
@@ -350,7 +404,7 @@ class Run {
     return Object.fromEntries(out);
   }
 
-  private array(parts: readonly Part[], path: string, depth: number, above: ReadonlySet<unknown>): unknown {
+  private array(parts: readonly Part[], path: string, depth: number, above: ReadonlySet<unknown>, like?: Like): unknown {
     const first = parts.find((p) => Array.isArray(p.value["prefixItems"]));
     const start = (first?.value["prefixItems"] as unknown[] | undefined)?.slice(0, MAX_ITEMS).map((_, i) => below(first as Part, "prefixItems", i)) ?? [];
     const items = parts.filter((p) => isObj(p.value["items"])).map((p) => below(p, "items"));
@@ -358,7 +412,8 @@ class Run {
     const most = limit(parts, "maxItems", Math.min) ?? Infinity;
     if (least > MAX_ITEMS) return NONE;
     const endless = items.length > 0 && this.look(items).parts.some((p) => above.has(p.value));
-    const count = Math.min(most, Math.max(least, start.length, endless || depth >= OPTIONAL_DEPTH || this.values > MAX_VALUES || (items.length === 0 && start.length > 0) ? 0 : 1));
+    const others = Array.isArray(like?.value) && like.value.length >= least && like.value.length <= Math.min(most, MAX_ITEMS) ? like.value : undefined;
+    const count = others?.length ?? Math.min(most, Math.max(least, start.length, endless || depth >= OPTIONAL_DEPTH || this.values > MAX_VALUES || (items.length === 0 && start.length > 0) ? 0 : 1));
     const unique = parts.some((p) => p.value["uniqueItems"] === true);
     const seen = new Set<string>();
     const out: unknown[] = [];
@@ -367,7 +422,9 @@ class Run {
       let value: unknown = NONE;
       for (let attempt = 0; attempt < (unique ? 20 : 1); attempt++) {
         const at = `${path}/${i}${attempt === 0 ? "" : `~${attempt}`}`;
-        value = schemas.length === 0 ? word(randomFor(this.options.seed, at)) : this.make(schemas, at, depth + 1, above);
+        const same = others === undefined || attempt > 0 || schemas.length === 0 ? undefined : this.take(schemas, this.look(schemas), [others[i]]);
+        const next = same !== undefined && "like" in same ? { value: same.like } : like?.items !== undefined ? { members: like.items } : undefined;
+        value = schemas.length === 0 ? word(randomFor(this.options.seed, at)) : same !== undefined && "value" in same ? same.value : this.make(schemas, at, depth + 1, above, next);
         if (!unique || !seen.has(JSON.stringify(value))) break;
         const choices = this.look(schemas).parts.map((p) => p.value["enum"]).find(Array.isArray);
         value = choices?.find((c) => !seen.has(JSON.stringify(c))) ?? value;
