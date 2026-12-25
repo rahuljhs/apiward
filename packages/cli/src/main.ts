@@ -32,7 +32,7 @@ import {
 } from "@apiward/engine";
 import { openapiPack, planUpgrade } from "@apiward/format-openapi";
 import { allowBreaking, comparesMandatory, failedRules, gatedExitCode, gateFor, verifyGates } from "./gate.ts";
-import { builtInRules, checkViews, host, notesOf, packs, packsOf, prepare, resolveViews, today, VERSION } from "./runner.ts";
+import { builtInRules, checkViews, findUnused, host, notesOf, packs, packsOf, prepare, resolveViews, today, VERSION } from "./runner.ts";
 import { isNamespace, renderPack, RulesetError } from "@apiward/format-openapi";
 import { convertFile, displaySource, findRuleset } from "./spectral.ts";
 import { affectedApis } from "./affected.ts";
@@ -482,7 +482,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
   for (const ref of viewsOf(config).flatMap((v) => v.extends)) if (/^\.\.?\//.test(ref)) inputs?.addFile(resolveUri(config.uri, /\.(?:ya?ml|json)$/i.test(ref) ? ref : `${ref.replace(/\/$/, "")}/${PACK_FILE}`));
   for (const pattern of config.apis.flatMap((a) => a.files ?? [])) inputs?.addFolder(resolve(fileURLToPath(config.root), /^(?:[^*?[{]*\/)?/.exec(pattern)?.[0] ?? ""));
   let views = await prepare(config, opts.api ?? [], { recommended: opts.recommended === true, ...(project !== undefined ? { all: project } : {}) });
-  const before = notesOf(views);
+  let before = notesOf(views);
   const limits = new Set(views.flatMap((v) => v.run.limits ?? []));
   const notes: string[] = [];
   if (opts.base !== undefined) {
@@ -490,7 +490,11 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
     const affected = await affectedApis(views, config, base).finally(() => base.close());
     const left = views.flatMap((v) => v.run.apis.map((a) => a.id)).filter((id) => !affected.has(id));
     if (left.length > 0) notes.push(`${left.length} API${left.length === 1 ? " was" : "s were"} not checked, because nothing changed for ${left.length === 1 ? "it" : "them"} since ${opts.base}: ${left.join(", ")}`);
-    views = views.map((v) => ({ ...v, run: { ...v.run, apis: v.run.apis.filter((a) => affected.has(a.id)) } })).filter((v) => v.run.apis.length > 0);
+    const all = views.map((v) => ({ ...v, run: { ...v.run, apis: v.run.apis.filter((a) => affected.has(a.id)) } }));
+    views = all.filter((v) => v.run.apis.length > 0);
+    // The config is the same, whatever changed
+    for (const v of all) if (v.run.apis.length === 0) await findUnused(v.run);
+    before = notesOf(all);
   }
   for (const { run } of views) for (const uri of [...run.packFiles, ...run.modules.map((m) => m.module)]) inputs?.addFile(uri);
   const here = pathToFileURL(cwd).href.replace(/\/?$/, "/");

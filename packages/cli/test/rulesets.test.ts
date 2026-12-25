@@ -360,6 +360,23 @@ describe("warnings about the config, for programs", () => {
     assert.deepEqual(JSON.parse(r.out).configWarnings, []);
     assert.notEqual(r.status, 3, r.err);
   });
+  it("are found with --base too, when no API changed", { skip: sandboxUnsupported() ?? false }, () => {
+    const files = {
+      ".apiward.yaml": "extends: [./pack]\nrules: { acme/typed: error, acme/other: error }\napis: { a: { entry: a.yaml } }\n",
+      "a.yaml": SPEC(),
+      "pack/apiward-pack.yaml": "name: acme\nversion: 1.0.0\nrules: [rules/*.ts]\n",
+      "pack/rules/a.ts": 'export default { id: "acme/typed", severity: "warn", message: "x", given: "$.info", check() {} };\n',
+    };
+    const repo = project(files);
+    const git = (...args: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: repo });
+    git("init", "-q");
+    git("add", "-A");
+    git("commit", "-qm", "x");
+    const r = run(repo, "check", "--base", "HEAD", "--strict-config", "--format", "json");
+    assert.match(r.err, /1 API was not checked/);
+    assert.deepEqual(JSON.parse(r.out).configWarnings, ['rules in .apiward.yaml: there is no rule "acme/other", so this does nothing']);
+    assert.equal(r.status, 3);
+  });
   it("fail with --strict-config, after the report", () => {
     assert.equal(run(dir, "check").status, 0);
     const strict = run(dir, "check", "--strict-config", "--format", "json");
