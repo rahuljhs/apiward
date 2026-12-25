@@ -11,8 +11,8 @@ const MOST_PARTS = 200;
 interface Operation extends Place {
   readonly method: string;
   readonly item: Place;
-  /** The last part of its path, as in `simple`; empty for a parameter. */
-  readonly last: string;
+  /** The last parts of the paths that lead to it, as in `simple`, without parameters. */
+  readonly last: ReadonlySet<string>;
 }
 
 interface Api {
@@ -39,11 +39,19 @@ function operations(ctx: RuleContext, family: Family): Operation[] {
   if (doc === undefined || start === undefined) return [];
   const paths = follow(ctx, { doc, pointer: ["paths"], node: start });
   const isNew = unseen();
+  const names = new Map<Node, Set<string>>();
   return entries(paths.node)
     .filter((e) => e.key.startsWith("/"))
     .map((e) => ({ path: e.key, item: follow(ctx, { doc: paths.doc, pointer: [...paths.pointer, e.key], node: e.value }) }))
-    .filter(({ item }) => isNew(item))
-    .flatMap(({ path, item }) => operationsOf(item.node, family).map((o) => ({ ...follow(ctx, { doc: item.doc, pointer: [...item.pointer, ...o.path], node: o.node }), method: o.method, item, last: lastPart(path) })))
+    .filter(({ path, item }) => {
+      const last = names.get(item.node) ?? new Set();
+      names.set(item.node, last);
+      // A few are enough: thousands of paths can share an item with thousands of operations
+      if (last.size < 20) last.add(lastPart(path));
+      last.delete("");
+      return isNew(item);
+    })
+    .flatMap(({ item }) => operationsOf(item.node, family).map((o) => ({ ...follow(ctx, { doc: item.doc, pointer: [...item.pointer, ...o.path], node: o.node }), method: o.method, item, last: names.get(item.node) ?? new Set<string>() })))
     .filter(isNew);
 }
 
@@ -175,6 +183,11 @@ function partsIn(api: Api, all: Schemas): Schemas {
     if (parts.has(p.node)) continue;
     const target = isString(get(p.node, "$ref")) ? api.ctx.resolve(p.doc, p.node) : undefined;
     if (target !== undefined) open.push({ doc: target.doc, pointer: target.pointer, node: target.node });
+    // Before OpenAPI 3.1, nothing next to a `$ref` counts
+    if (isString(get(p.node, "$ref")) && (api.family === "2.0" || api.family === "3.0")) {
+      if (--left < 0) break; // also stops circles
+      continue;
+    }
     parts.set(p.node, p);
     for (const part of list(p, "allOf")) {
       if (--left < 0) break;
@@ -304,8 +317,26 @@ const errorHasCode = rule(
   (api) => {
     const isFixed = asker(api, ({ node }) => fixed(node).some(isString));
     // A value that is the same for every error says nothing
-    const says = asker(api, ({ node }) => fixed(node).some((v) => isString(v) && !/^(?:errors?|fail(?:ed|ure)?|about:blank)$/i.test(v.value)));
+    const says = asker(api, ({ node }) => fixed(node).some((v) => isString(v) && !/^(?:errors?|fail(?:ed|ure)?|success(?:ful)?|succeeded|ok|about:blank)$/i.test(v.value)));
     const isBlank = asker(api, ({ node }) => fixed(node).length === 1 && text(fixed(node)[0]) === "about:blank");
+    const telling = remember((p) => entries(get(p.node, "properties")).flatMap((e): [string, Answer][] => {
+      const answer = says({ doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value });
+      return answer === false ? [] : [[e.key, answer]];
+    }));
+    const requiredIn = remember((p) => new Set([...list(p, "required")].map((r) => text(r.node))));
+    /** A required property that lists its values: whatever its name is, an agent can decide by it. `required` can be in another part of `allOf`. */
+    const hasNamed = remember((p): Answer => {
+      const parts = partsIn(api, [p]);
+      let left = 2000;
+      let answer: Answer = false;
+      for (const part of parts) for (const [name, says] of telling(part)) for (const other of parts) {
+        if (--left < 0) return undefined;
+        if (!requiredIn(other).has(name)) continue;
+        if (says === true) return true;
+        answer = undefined;
+      }
+      return answer;
+    });
     // Inside `error` or `errors`, and in an `error` in there
     const levels: ((p: Place) => Answer)[] = [];
     for (const deep of [0, 1, 2]) {
@@ -313,20 +344,18 @@ const errorHasCode = rule(
       const inItems = inner && asker(api, (p) => { const items = child(p, "items"); return items === undefined ? false : inner(items); });
       levels.push(asker(api, (p) => {
         let answer: Answer = false;
-        const required = new Set([...list(p, "required")].map((r) => text(r.node)));
         for (const e of entries(get(p.node, "properties"))) {
           const name = simple(e.key);
           const at: Place = { doc: p.doc, pointer: [...p.pointer, "properties", e.key], node: e.value };
           if (CODES.has(name) && isBlank(at) !== true) return true;
-          // Whatever its name is, an agent can decide by it
-          if (required.has(e.key) && says(at) === true) return true;
           if (!ERRORS.has(name)) continue;
           // As in OAuth 2.0: `error` is the code, and the text for people is next to it
           const found = [isFixed(at) || (name === "error" && get(get(p.node, "properties"), "error_description") !== undefined), inner?.(at), inItems?.(at)];
           if (found.includes(true)) return true;
           if (inner !== undefined && found.includes(undefined)) answer = undefined;
         }
-        return answer;
+        const named = hasNamed(p);
+        return named === false ? answer : named;
       }));
     }
     const inBody = levels[2] as (p: Place) => Answer;
@@ -383,7 +412,7 @@ const listHasLimit = rule(
     const partsOf = perList((all) => partsIn(api, all));
     const isNew = unseen();
     for (const o of api.operations) {
-      if (o.method !== "GET" || !responses(api, o, /^2..$/).some((r) => { const all = schemas(o, r); return endless(all) || (o.last !== "" && partsOf(all).some((p) => longIn(p).has(o.last))); })) continue;
+      if (o.method !== "GET" || !responses(api, o, /^2..$/).some((r) => { const all = schemas(o, r); return endless(all) || (o.last.size > 0 && partsOf(all).some((p) => [...o.last].some((name) => longIn(p).has(name)))); })) continue;
       const { places, unknown } = find(o);
       const limits = places.map((at) => ({ at, schema: api.family === "2.0" ? at : child(at, "schema") })).filter(({ schema }) => schema === undefined || hasMaximum(schema) === true || isOther(schema) !== true);
       if (unknown || limits.some(({ schema }) => schema === undefined || hasMaximum(schema) !== false)) continue;
