@@ -127,8 +127,9 @@ An agent that gets `202 Accepted` and nothing else can't tell whether the work i
 
 - a body with described properties, such as an `id` or a `status`,
 - a header that leads on, such as `Location`, `Operation-Location` or `Retry-After`,
-- a link (`links`) to the operation that shows the result, or
-- a description, of the answer or the operation, that says how to see that it is done, such as "Poll `GET /exports/{id}`" or "Sends a webhook when it is ready".
+- a link (`links`) to the operation that shows the result,
+- a callback (`callbacks`) that brings it, or
+- a description, of the answer or the operation, that says how to see that it is done, such as "Poll `GET /exports/{id}`" or "Sends a webhook when it is ready". The word "webhook" or "email" alone isn't enough.
 
 An empty object isn't enough. "This is asynchronous" isn't either: it doesn't say where to look.
 

@@ -675,6 +675,22 @@ describe("text made to be slow", () => {
     assert.ok(more.ms - without.ms < Math.max(3000, 7 * without.ms), `${without.ms.toFixed(0)} ms, and ${more.ms.toFixed(0)} ms with the rules`);
   });
 
+  it("thousands of operations that share a 202 with thousands of media types, for apiward:agents", async () => {
+    const many = 8000;
+    const content = Object.fromEntries(Array.from({ length: many }, (_, i) => [`a${i}/json`, { schema: { type: "object" } }]));
+    const paths = Object.fromEntries(Array.from({ length: many }, (_, i) => [`/a${i}`, { post: { responses: { 202: { $ref: "#/components/responses/R" } } } }]));
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { responses: { R: { description: "Accepted", content } } } }) });
+    const time = async (optional: string[]) => {
+      const start = performance.now();
+      const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, optional });
+      return { ms: performance.now() - start, found: issues.filter((i) => i.ruleId === "agents/accepted-says-next").length };
+    };
+    const without = await time([]);
+    const more = await time(["agents"]);
+    assert.equal(more.found, many);
+    assert.ok(more.ms - without.ms < Math.max(1500, 7 * without.ms), `${without.ms.toFixed(0)} ms, and ${more.ms.toFixed(0)} ms with the rules`);
+  });
+
   it("a config with very many rules that don't exist", () => {
     const builtIn = builtInIds(packs, ["3.1.0"]);
     const settings = new Map(Array.from({ length: 100_000 }, (_, i) => [`apiward/${"a".repeat(i % 50)}${i}`, "warn" as const]));

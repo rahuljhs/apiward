@@ -490,17 +490,22 @@ describe("agents/accepted-says-next", () => {
   const empty = { type: "object" };
 
   it("reports a 202 with nothing in it", async () => {
-    for (const answer of [{}, json(empty), json({ type: "object", properties: {}, additionalProperties: false }), { headers: { "X-RateLimit-Remaining": {} } }]) assert.deepEqual(await found(RULE, post(answer)), MESSAGE, JSON.stringify(answer));
-    for (const description of ["Starts an export of all orders.", "This is an asynchronous process."]) assert.deepEqual(await found(RULE, post({}, { description })), MESSAGE, description);
+    for (const answer of [{}, json(empty), json({ type: "object", properties: {}, additionalProperties: false }), json({ type: ["object", "null"] }), json({ type: ["object"] }), { headers: { "X-RateLimit-Remaining": {} } }]) assert.deepEqual(await found(RULE, post(answer)), MESSAGE, JSON.stringify(answer));
+    for (const description of ["Starts an export of all orders.", "This is an asynchronous process.", "Sends an email to a customer.", "Creates a webhook.", "Turns off notifications for a thread."]) assert.deepEqual(await found(RULE, post({}, { description })), MESSAGE, description);
     assert.equal((await found(RULE, { ...post({ schema: empty }), openapi: undefined, swagger: "2.0" })).length, 1);
     assert.deepEqual(await found(RULE, post({}, {}, "200")), []);
   });
   it("takes a body, a header or a link that leads on", async () => {
     for (const answer of [json({ properties: { status: {} } }), json({ type: "array", items: empty }), json({ type: "string" }, "text/plain"), json({ $ref: "https://example.com/a.json" }), { $ref: "https://example.com/b.json" }, { links: { result: { operationId: "getExport" } } }]) assert.deepEqual(await found(RULE, post(answer)), [], JSON.stringify(answer));
+    const post31 = post({ $ref: "#/components/responses/A", description: "Poll `GET /exports/{id}`" });
+    const components = { responses: { A: { description: "Accepted" } } };
+    assert.deepEqual([(await found(RULE, { ...post31, components })).length, (await found(RULE, { ...post31, components, openapi: "3.0.3" })).length], [0, 1]);
+    assert.deepEqual(await found(RULE, post({}, { callbacks: { done: { "{$request.body#/url}": { post: { responses: {} } } } } })), []);
+    assert.deepEqual(await found(RULE, { ...post({ content: { "text/event-stream": { itemSchema: { properties: { status: {} } } } } }), openapi: "3.2.0" }), []);
     for (const name of ["Location", "retry-after", "Operation-Location", "Azure-AsyncOperation", "X-Job-Id"]) assert.deepEqual(await found(RULE, post({ headers: { [name]: { schema: { type: "string" } } } })), [], name);
   });
   it("takes a description that says how to see that it is done", async () => {
-    for (const description of ["Poll `GET /exports/{id}`", "You get an email with the file", "Check its status with getExport", "When the report is ready, the response is a 302 redirect", "Try again in a few seconds", "After the task completes, subsequent requests return the result"]) {
+    for (const description of ["Poll `GET /exports/{id}`", "You get an email with the file", "Sends a webhook when it is ready", "The result is sent by email. A notification says that it is done", `${"Long. ".repeat(500)}Poll GET /exports/1`, "Check its status with getExport", "When the report is ready, the response is a 302 redirect", "Try again in a few seconds", "After the task completes, subsequent requests return the result"]) {
       assert.deepEqual(await found(RULE, post({ description })), [], description);
       assert.deepEqual(await found(RULE, post({}, { description })), [], description);
     }
@@ -526,8 +531,9 @@ describe("agents/description-tells-apart", () => {
     const o = { description: "A", responses: {} };
     assert.deepEqual(await messages({ paths: { "/a": { get: o, head: o, options: o } } }), []);
   });
-  it("compares very long texts by their start and length", async () => {
+  it("compares very long texts to their end", async () => {
     const long = "a ".repeat(5000);
-    assert.equal((await messages(api({ description: long }, { description: long }, { description: `${long}b` }))).length, 1);
+    assert.equal((await messages(api({ description: long }, { description: long }, { description: `${long}Returns v1.` }, { description: `${long}Returns v2.` }))).length, 1);
+    assert.deepEqual(await messages(api({ description: `${long}Returns v1.` }, { description: `${long}Returns v2.` })), []);
   });
 });
