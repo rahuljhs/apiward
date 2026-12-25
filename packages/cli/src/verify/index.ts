@@ -247,6 +247,7 @@ export function judge(apis: readonly Judged[], root: string, context: string, fa
       toolErrors: [...failures, ...(mandatory === true && complete !== true && summary.requests === 0 ? ["no request was for it, so its mandatory rules for traffic weren't checked"] : [])],
       stats: { documents: api.graph.documents.size, nodesVisited: 0 },
       ...(waived.expired.length > 0 ? { expiredWaivers: waived.expired } : {}),
+      ...(inline.problems.length > 0 ? { waiverProblems: inline.problems } : {}),
     });
   }
   return { result: { apis: results, issues: results.flatMap((r) => r.issues).sort(compareIssues) }, traffic };

@@ -196,13 +196,21 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+function decoded(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path; // Such as 50%.yaml
+  }
+}
+
 /** A file that a project doesn't need to have. One that is there and can't be read is a mistake, and not the same as none. */
 export async function readOptional(host: Host, uri: string, root: string): Promise<{ readonly text?: string; readonly error?: string }> {
   try {
     return { text: await host.readText(uri) };
   } catch (err) {
     if (err instanceof HostError && err.code === "not-found") return {};
-    const path = uri.startsWith(root) ? decodeURIComponent(uri.slice(root.length)) : uri;
+    const path = uri.startsWith(root) ? decoded(uri.slice(root.length)) : uri;
     // The host's message can have the whole path in it
     const why = err instanceof HostError && err.code === "denied" ? "permission denied" : (err instanceof Error ? err.message : String(err)).replaceAll(uri, path);
     return { error: `${path} could not be read (${why})` };
