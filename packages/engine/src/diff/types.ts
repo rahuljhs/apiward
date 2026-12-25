@@ -1,5 +1,6 @@
 import type { ApiGraph } from "../format.ts";
 import type { Document, Node, PointerSegment } from "../model.ts";
+import type { ChangeDetails } from "./details.ts";
 
 /**
  * Breaking-change contract (FR-BC, FR-FMT-7, architecture §3.6).
@@ -30,6 +31,8 @@ export interface ChangeKind {
   readonly why: string;
   /** How to reach the same goal without breaking clients. For changes that can be breaking or risky. */
   readonly instead?: string;
+  /** The fields that its changes can have `details` about. Without the field here, they aren't reported. */
+  readonly details?: readonly string[];
 }
 
 /** One side of a change: where the element is in that revision. */
@@ -73,6 +76,8 @@ export interface RawChange {
   readonly shared?: { readonly message: string; readonly subject: string; readonly group: string };
   /** The whole texts, when a text changed. */
   readonly text?: ChangedText;
+  /** The old and the new value, where both are clear. From `detailsOf`. */
+  readonly details?: ChangeDetails;
 }
 
 export interface DiffInput {

@@ -1,4 +1,5 @@
 import {
+  detailsOf,
   DiffProblem,
   get,
   getString,
@@ -427,6 +428,7 @@ class OpenApiDiff {
         group,
         before: x.use,
         after: ao,
+        ...detailsOf("status", x.label, undefined),
       });
     }
     const rest = now.get("DEFAULT");
@@ -439,7 +441,7 @@ class OpenApiDiff {
       const x = cover(old, y.key);
       if (x !== undefined) compare(x, y, y.key);
       if (x !== undefined && (x.key !== "DEFAULT" || success(y.key))) continue;
-      this.push({ kind: "receiver-status-added", direction: "input", message: `${group} now describes status ${y.label} as an answer`, subject: `${subject} response ${y.key}`, group, before: bo, after: y.use });
+      this.push({ kind: "receiver-status-added", direction: "input", message: `${group} now describes status ${y.label} as an answer`, subject: `${subject} response ${y.key}`, group, before: bo, after: y.use, ...detailsOf("status", undefined, y.label) });
     }
     if (this.out.length === start && an !== undefined) this.sameAnswers.set(bn, an, "", true);
   }
@@ -758,10 +760,10 @@ class OpenApiDiff {
         const was = bp.property === undefined && bp.in === ap.in ? sentAs(this.before, bp, bs) : undefined;
         const is = ap.property === undefined ? sentAs(this.after, ap, as) : undefined;
         if (was !== undefined && is !== undefined && was.shape === is.shape && was.text !== is.text) {
-          this.push({ kind: "request-parameter-style-changed", direction: "input", message: `${cap(desc(ap))} of ${group} is now sent as ${is.text} instead of ${was.text}`, ...sides });
+          this.push({ kind: "request-parameter-style-changed", direction: "input", message: `${cap(desc(ap))} of ${group} is now sent as ${is.text} instead of ${was.text}`, ...sides, ...detailsOf("serialization", was.as, is.as) });
         }
         if (bp.in === "query" && ap.in === "query" && isTrue(get(bp.loc.node, "allowReserved")) && !isTrue(get(ap.loc.node, "allowReserved")) && canHaveText(this.after, as)) {
-          this.push({ kind: "request-parameter-encoding-changed", direction: "input", message: `${cap(desc(ap))} of ${group} no longer takes reserved characters such as "/" and "?" as they are`, ...sides });
+          this.push({ kind: "request-parameter-encoding-changed", direction: "input", message: `${cap(desc(ap))} of ${group} no longer takes reserved characters such as "/" and "?" as they are`, ...sides, ...detailsOf("allowReserved", true, flag(get(ap.loc.node, "allowReserved"))) });
         }
       }
     }
@@ -829,16 +831,16 @@ class OpenApiDiff {
       added: left(exact.added, rest.matched.map(([, y]) => y)),
     };
     for (const x of m.removed) {
-      this.push({ kind: "media-type-removed", direction: dir, message: `Media type ${x.label} was removed from the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: x.loc, after: a });
+      this.push({ kind: "media-type-removed", direction: dir, message: `Media type ${x.label} was removed from the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: x.loc, after: a, ...mediaTypes(x.label, undefined) });
     }
     for (const x of m.added) {
-      this.push({ kind: "media-type-added", direction: dir, message: `Media type ${x.label} was added to the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: b, after: x.loc });
+      this.push({ kind: "media-type-added", direction: dir, message: `Media type ${x.label} was added to the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: b, after: x.loc, ...mediaTypes(undefined, x.label) });
     }
     const told = new Set<string>();
     for (const [x, y] of m.matched) {
       if (this.lost(x.loc, y.loc, dir, `Media type ${y.label} in the ${what}`, group, `${subject} ${y.key}`)) continue;
       if (full(x.label) !== full(y.label)) {
-        this.push({ kind: "media-type-parameters-changed", direction: dir, message: `Media type ${x.label} changed to ${y.label} in the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: x.loc, after: y.loc });
+        this.push({ kind: "media-type-parameters-changed", direction: dir, message: `Media type ${x.label} changed to ${y.label} in the ${what} of ${group}`, subject: `${subject} ${x.key}`, group, before: x.loc, after: y.loc, ...mediaTypes(x.label, y.label) });
       }
       if (FORMS.has(y.key) || y.label === UNKNOWN_MEDIA_TYPE) this.formFields(x.loc, y.loc, y.key, dir, group, `${subject} ${y.key}`, told);
       this.mediaTypeSchemas(x.loc, y.loc, dir, m.matched.length > 1 ? `${what} (${y.label})` : what, group, `${subject} ${y.key}`, prop);
@@ -857,7 +859,7 @@ class OpenApiDiff {
       if (had === undefined) continue;
       const was = formField(this.before, b, name, had);
       const is = formField(this.after, a, name, schema);
-      const push = (c: Pick<RawChange, "kind" | "message">) => {
+      const push = (c: Pick<RawChange, "kind" | "message" | "details">) => {
         if (told.has(c.message)) return;
         told.add(c.message);
         this.push({ ...c, direction: dir, subject: `${subject} ${name}`, group, before: was.loc, after: is.loc });
@@ -866,14 +868,14 @@ class OpenApiDiff {
       if (was.types !== undefined && is.types !== undefined) {
         const [x, y] = [was.types, is.types];
         const covers = (all: readonly string[], type: string) => all.some((t) => t === type || t === "*/*" || (t.endsWith("/*") && type.startsWith(t.slice(0, -1))));
-        for (const t of x.filter((t) => !covers(y, t))) push({ kind: "media-type-removed", message: `Media type ${t} was removed from ${field}` });
-        for (const t of y.filter((t) => !covers(x, t))) push({ kind: "media-type-added", message: `Media type ${t} was added to ${field}` });
+        for (const t of x.filter((t) => !covers(y, t))) push({ kind: "media-type-removed", message: `Media type ${t} was removed from ${field}`, ...mediaTypes(t, undefined) });
+        for (const t of y.filter((t) => !covers(x, t))) push({ kind: "media-type-added", message: `Media type ${t} was added to ${field}`, ...mediaTypes(undefined, t) });
         continue;
       }
       if (was.sent === undefined || is.sent === undefined || was.sent.shape !== is.sent.shape || was.sent.text === is.sent.text) continue;
       // What Swagger 2.0 can say and OpenAPI 3 can't: tabs, and (in 3.0) a list in one part of a multipart form
       if (this.fromSwagger && (type === "multipart/form-data" ? !was.styled || !is.styled : `${was.sent.text}${is.sent.text}`.includes("%09"))) continue;
-      push({ kind: "form-field-style-changed", message: `${cap(field)} is now sent as ${is.sent.text} instead of ${was.sent.text}` });
+      push({ kind: "form-field-style-changed", message: `${cap(field)} is now sent as ${is.sent.text} instead of ${was.sent.text}`, ...detailsOf("serialization", was.sent.as, is.sent.as) });
     }
   }
 
@@ -933,10 +935,11 @@ class OpenApiDiff {
         group,
         before: x.use,
         after: ao.loc,
+        ...detailsOf("status", x.label, undefined),
       });
     }
     for (const x of m.added) {
-      this.push({ kind: "response-status-added", direction: "output", message: `Response ${x.label} was added to ${group}`, subject: `${opSubject} response ${x.key}`, group, before: bo.loc, after: x.use });
+      this.push({ kind: "response-status-added", direction: "output", message: `Response ${x.label} was added to ${group}`, subject: `${opSubject} response ${x.key}`, group, before: bo.loc, after: x.use, ...detailsOf("status", undefined, x.label) });
     }
     for (const [x, y] of pairs) {
       const subject = `${opSubject} response ${y.key}`;
@@ -1167,7 +1170,7 @@ class OpenApiDiff {
     const dir = from === "answer" ? "input" : from; // receivers send it, and the API has to accept it
     for (const c of changes) {
       const path = readable(c.path);
-      const sides = { ...(c.before ? { before: c.before } : {}), ...(c.after ? { after: c.after } : {}) };
+      const sides = { ...(c.before ? { before: c.before } : {}), ...(c.after ? { after: c.after } : {}), ...(c.details ? { details: c.details } : {}) };
       const component = c.anchor ?? c.component;
       let shared: RawChange["shared"];
       if (component !== undefined) {
@@ -1264,7 +1267,12 @@ const FORMS = new Set(["application/x-www-form-urlencoded", "multipart/form-data
 interface Sent {
   readonly shape: string;
   readonly text: string;
+  /** What decides it, for programs, with the defaults that apply. */
+  readonly as: { readonly style: string; readonly explode: boolean } | { readonly contentType: string };
 }
+
+/** The names of the media types, unless the description gives none. */
+const mediaTypes = (before: string | undefined, after: string | undefined) => (before === UNKNOWN_MEDIA_TYPE || after === UNKNOWN_MEDIA_TYPE ? {} : detailsOf("mediaType", before, after));
 
 /** How a field of a form is written: as given by `encoding`, or the default for its type. */
 function formField(graph: ApiGraph, media: Located, name: string, schema: Located): { readonly loc: Located; readonly styled: boolean; readonly sent?: Sent; readonly types?: readonly string[] } {
@@ -1275,7 +1283,7 @@ function formField(graph: ApiGraph, media: Located, name: string, schema: Locate
   const styled = ["style", "explode", "allowReserved"].some((k) => get(own, k) !== undefined);
   const types = styled ? undefined : (getString(own, "contentType")?.split(",").map(essence) ?? (shape === "object" ? ["application/json"] : undefined));
   if (shape === undefined || shape === "primitive" || (shape === "array" && types !== undefined)) return { loc: at, styled, ...(types && { types }) };
-  const sent = types !== undefined ? { shape, text: types.join(" or ") } : written(name, shape, true, getString(own, "style") ?? "form", flag(get(own, "explode")));
+  const sent = types !== undefined ? { shape, text: types.join(" or "), as: { contentType: types.join(", ") } } : written(name, shape, true, getString(own, "style") ?? "form", flag(get(own, "explode")));
   return { loc: at, styled, sent, ...(types && { types }) };
 }
 
@@ -1299,7 +1307,7 @@ function asContent(graph: ApiGraph, p: Param, schema: Located, shape: string | u
   // A number is the same in JSON; a text gets quotes
   const same = shape === "primitive" && (media === "text/plain" || (media === "application/json" && typesAt(graph, schema)?.has("string") === false));
   const name = p.in === "query" || p.in === "cookie" ? `${p.name}=` : "";
-  return { shape: shape ?? "", text: same ? `\`${name}a\`` : media };
+  return { shape: shape ?? "", text: same ? `\`${name}a\`` : media, as: { contentType: type } };
 }
 
 /** `inName`: written as `name=value`, not as the value only. */
@@ -1320,7 +1328,7 @@ function written(name: string, shape: string, inName: boolean, style: string, ex
       default: return `${given}a,b`;
     }
   })();
-  return { shape, text: `\`${text}\`` };
+  return { shape, text: `\`${text}\``, as: { style, explode } };
 }
 
 /** How a value looks in a query string, e.g. "a=1&a=2" for an exploded array. Undefined when it isn't clear. */

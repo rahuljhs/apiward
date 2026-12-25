@@ -1,6 +1,40 @@
 import type { ChangeKind } from "@apiward/engine";
 import { INSTEAD } from "./advice.ts";
 
+const LIMITS = ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties", "minContains", "maxContains", "multipleOf", "uniqueItems"];
+
+/** The kinds with `details`, and their fields. docs/breaking-changes.md has the same list. */
+const DETAILS: Readonly<Record<string, readonly string[]>> = {
+  "constraint-tightened": LIMITS,
+  "constraint-loosened": LIMITS,
+  "constraint-changed": ["multipleOf"],
+  "pattern-added": ["pattern"],
+  "pattern-changed": ["pattern"],
+  "pattern-removed": ["pattern"],
+  "format-added": ["format"],
+  "format-changed": ["format"],
+  "format-removed": ["format"],
+  "number-format-widened": ["format"],
+  "number-format-narrowed": ["format"],
+  "number-format-described": ["format"],
+  "default-changed": ["default"],
+  "enum-value-added": ["enum"],
+  "enum-value-removed": ["enum", "x-extensible-enum"],
+  "enum-added": ["enum"],
+  "enum-removed": ["enum"],
+  "request-parameter-style-changed": ["serialization"],
+  "form-field-style-changed": ["serialization"],
+  "request-parameter-encoding-changed": ["allowReserved"],
+  "response-success-status-removed": ["status"],
+  "response-status-removed": ["status"],
+  "response-status-added": ["status"],
+  "receiver-status-removed": ["status"],
+  "receiver-status-added": ["status"],
+  "media-type-removed": ["mediaType"],
+  "media-type-added": ["mediaType"],
+  "media-type-parameters-changed": ["mediaType"],
+};
+
 /**
  * The OpenAPI change catalog (FR-BC-2). Schema kinds are classified by
  * direction: requests (input) may widen but not narrow; responses (output)
@@ -12,6 +46,7 @@ const k = (id: string, classify: ChangeKind["classify"], description: string, wh
   description,
   why,
   ...(INSTEAD[id] !== undefined ? { instead: INSTEAD[id] } : {}),
+  ...(DETAILS[id] !== undefined ? { details: DETAILS[id] } : {}),
 });
 
 const IN_BREAKS = { input: "breaking", output: "safe", both: "breaking" } as const;
