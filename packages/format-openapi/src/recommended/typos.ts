@@ -68,26 +68,35 @@ function keywords(ctx: RuleContext, visit: Visit, schema: Node & { kind: "object
   }
 }
 
-/** How many names an API can compare with others: a schema can require thousands, and have thousands of other properties. */
+/** How many names an API compares with others: a schema can require thousands, and have thousands of other properties. */
 export const comparisons = () => ({ left: 500_000 });
+type Comparisons = ReturnType<typeof comparisons>;
+/** Each schema can compare this many, also when others have used up the rest. */
+const LEAST_COMPARISONS = 2000;
 
 /** Names in `required` that are clear typos of a property next to it. */
-export function requiredTypos(schema: Node, budget: { left: number }): { readonly index: number; readonly node: Node & { readonly value: string }; readonly word: string }[] {
+export function requiredTypos(schema: Node, budget: Comparisons): { readonly found: readonly { readonly index: number; readonly node: Node & { readonly value: string }; readonly word: string }[]; readonly isShort: boolean } {
   const list = get(schema, "required");
   const properties = get(schema, "properties");
-  if (!isArray(list) || !isObject(properties)) return [];
+  if (!isArray(list) || !isObject(properties)) return { found: [], isShort: false };
   const defined = new Set(properties.entries.map((e) => e.key));
   const listed = new Set(list.items.map((n) => (isString(n) ? n.value : "")));
   const free = [...defined].filter((k) => !listed.has(k));
-  return list.items.flatMap((n, index) => {
-    if (!isString(n) || defined.has(n.value) || (budget.left -= free.length) < 0) return [];
+  let left = Math.max(budget.left, LEAST_COMPARISONS);
+  const given = left;
+  const found = list.items.flatMap((n, index) => {
+    if (!isString(n) || defined.has(n.value) || (left -= free.length) < 0) return [];
     const word = meant(n.value, free, defined);
     return word === undefined ? [] : [{ index, node: n, word }];
   });
+  budget.left = Math.max(0, budget.left - given + Math.max(left, 0));
+  return { found, isShort: left < 0 };
 }
 
-function required(ctx: RuleContext, visit: Visit, schema: Node, budget: { left: number }): void {
-  for (const { index, node, word } of requiredTypos(schema, budget)) {
+function required(ctx: RuleContext, visit: Visit, schema: Node, budget: Comparisons): void {
+  const { found, isShort } = requiredTypos(schema, budget);
+  if (isShort) ctx.report(visit, { message: "There are too many names in `required` that no property has to look for typos in all of them", onKey: "required" });
+  for (const { index, node, word } of found) {
     const fixes = (): Fix[] => [{ title: `Change to "${word}"`, doc: visit.doc, change: { set: word, at: [...visit.pointer, "required", index] }, decision: true }]; // or the property is what is misspelled
     ctx.report(visit, { message: `"${node.value}" is required, but there is no property with this name; did you mean "${word}"?`, node, path: ["required", index], fixes });
   }

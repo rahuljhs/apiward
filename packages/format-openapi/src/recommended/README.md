@@ -115,7 +115,7 @@ properties:
 
 The specification allows a name in `required` that no property has, but nearly always a property was renamed or removed, and `required` was forgotten. Callers then have to send something whose type and meaning they can't know.
 
-Schemas are put together first: a property can be in another part of an `allOf`, in a variant of a `oneOf` or `anyOf`, or in what a `$ref` leads to. In a plain choice between schemas, each has to describe what it requires. A name also counts as described if the schema has `patternProperties`, or a schema in `additionalProperties`. Schemas that no request or response uses aren't looked at, and neither are those in extensions (`x-…`) or below `not`. If a part can't be read, such as a file on another server, nothing is reported. A name that is a clear typo of a property is for [`apiward/likely-typo`](#apiwardlikely-typo).
+Schemas are put together first: a property can be in another part of an `allOf`, in a variant of a `oneOf` or `anyOf`, or in what a `$ref` leads to. In a plain choice between schemas, each has to describe what it requires. A name also counts as described if the schema has `patternProperties`, or a schema in `additionalProperties`. Schemas that no request or response uses aren't looked at, and neither are those in extensions (`x-…`) or below `not`. If a part can't be read, such as a file on another server, the names in this schema aren't checked, as it can describe them; the schemas inside still are. A name that is a clear typo of a property is for [`apiward/likely-typo`](#apiwardlikely-typo).
 
 This rule is about what callers send: parameters and request bodies, and the answers to webhooks and callbacks. A schema that is also in a response is reported here, once.
 

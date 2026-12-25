@@ -39,6 +39,17 @@ describe("apiward/required-property-described", () => {
     assert.deepEqual(await names({ webhooks: { a: hook } }), ["warn answered", "info sent"]);
     assert.deepEqual(await names({ paths: { "/a": { post: { responses: {}, callbacks: { done: { "{$request.body#/url}": hook } } } } } }), ["warn answered", "info sent"]);
   });
+  it("goes by where a component is used, whatever comes first", async () => {
+    const hook = { a: { post: { requestBody: { $ref: "#/components/requestBodies/H" } } } };
+    const components = { requestBodies: { H: json(needs("sent")) } };
+    for (const api of [{ components, webhooks: hook }, { webhooks: hook, components }]) assert.deepEqual(await names(api), ["info sent"]);
+    assert.deepEqual(await names({ components, webhooks: hook, paths: { "/b": { post: { requestBody: { $ref: "#/components/requestBodies/H" }, responses: {} } } } }), ["warn sent"]);
+  });
+  it("looks inside where a part can't be read, or has very many variants", async () => {
+    const child = { properties: { child: needs("x") }, required: ["y"] };
+    assert.deepEqual(await names(request({ ...child, allOf: [{ $ref: "https://example.com/a.json" }] })), ["warn x"]);
+    assert.deepEqual(await names(request({ ...child, oneOf: Array.from({ length: 300 }, (_, i) => has(`a${i}`)) })), ["warn x", "warn y"]);
+  });
   it("looks into properties, lists and maps", async () => {
     for (const schema of [{ properties: { a: needs("x") } }, { type: "array", items: needs("x") }, { type: "object", additionalProperties: needs("x") }, { properties: { a: { type: "array", items: { anyOf: [needs("x"), { type: "null" }] } } } }]) assert.deepEqual(await inBoth(schema), [["warn x"], ["info x"]], JSON.stringify(schema));
   });
@@ -94,6 +105,9 @@ describe("default-valid", () => {
   it("takes one that it allows", async () => {
     for (const schema of [{ type: "integer", default: 5 }, { default: "a" }, { type: "object", required: ["a"], default: {} }, { properties: { default: { type: "string" } } }]) assert.deepEqual(await at(schema), [], JSON.stringify(schema));
     assert.deepEqual(await at({ type: "string", nullable: true, default: null }, "3.0.3"), []);
+    const parts = { type: "object", required: ["id", "name"], properties: { id: { type: "string", readOnly: true }, name: { type: "string" } } };
+    assert.deepEqual(await found("default-valid", request({ ...parts, default: { name: "x" } })), []);
+    assert.equal((await at({ ...parts, default: { id: "x" } })).length, 1);
   });
   it("looks at parameters and headers of Swagger 2.0", async () => {
     const parameters = [{ name: "a", in: "query", required: true, type: "integer", default: "x" }, { name: "b", in: "query", type: "array", items: { type: "string", enum: ["a"], default: "b" } }, { name: "c", in: "query", type: "string", default: "c" }];
@@ -132,12 +146,19 @@ describe("apiward/schema-satisfiable", () => {
 });
 
 describe("apiward/enum-values-valid", () => {
+  it("tells very large numbers apart", async () => {
+    const host = new MemoryHost({ "mem:///a.json": '{ "openapi": "3.1.0", "info": { "title": "A", "version": "1" }, "components": { "schemas": { "A": { "enum": [9007199254740992, 9007199254740993, [9007199254740993], [9007199254740992], 9007199254740993] } } } }' });
+    const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], recommended: true });
+    assert.deepEqual(issues.filter((i) => i.ruleId.endsWith("/enum-values-valid")).map((i) => i.location.pointer), ["/components/schemas/A/enum/4"]);
+  });
+
   const at = async (schema: object, version?: string) => (await found("enum-values-valid", { components: { schemas: { A: schema } } }, version)).map((m) => m.replace("info /components/schemas/A/enum/", ""));
 
   it("reports single values that do nothing", async () => {
     assert.deepEqual(await at({ type: "string", enum: ["OPEN", "DONE", "DONE"] }), ['2: "DONE" is in the enum more than once']);
     assert.deepEqual(await at({ type: "string", enum: ["OPEN", 5, 6] }), ["1: 5 is in the enum, but isn't string (and 1 more)"]);
     assert.deepEqual(await at({ type: "string", enum: ["OPEN", null] }, "3.0.3"), ["1: null is in the enum, but isn't string"]);
+    assert.deepEqual(await at({ type: "string", nullable: true, enum: ["OPEN", null] }), ["1: null is in the enum, but isn't string"], "nullable does nothing from 3.1 on");
     assert.deepEqual(await at({ enum: [{ a: 1 }, { a: 1 }] }), ["1: an object is in the enum more than once"]);
   });
   it("takes null where it is allowed, and values that only look the same", async () => {

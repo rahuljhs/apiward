@@ -194,6 +194,12 @@ describe("apiward/likely-typo", () => {
     assert.deepEqual(await typos("type: object\nrequired: [details]\nproperties: { detail: {} }"), ['"details" is required, but there is no property with this name; did you mean "detail"?']);
   });
 
+  it("still looks at a schema after one with thousands of names, and says when it is too much", async () => {
+    const names = (letter: string) => Array.from({ length: 1000 }, (_, i) => `${letter}${letter}${letter}${i}`);
+    const found = await typos(`properties:\n  a: { required: [${names("q").join()}], properties: { ${names("z").map((n) => `${n}: {}`).join()} } }\n  b: { required: [with_upload], properties: { with_uploads: {} } }`);
+    assert.deepEqual(found, ["There are too many names in `required` that no property has to look for typos in all of them", '"with_upload" is required, but there is no property with this name; did you mean "with_uploads"?']);
+  });
+
   it("leaves names that can be meant alone", async () => {
     for (const s of ["x-proprties: 1", "nullable: true", "uiHint: a", "kind: a", "names: [a]", "unit: a", "tags: [a]", "order: 1", "label: a", "parameter: a", "format: uuid4", "format: unix-time", "format: acme-id", "required: [id]\nproperties: { name: {} }", "required: [address1]\nproperties: { address2: {} }", "required: [item, items]\nproperties: { items: {} }"]) {
       assert.deepEqual(await typos(s), [], s);

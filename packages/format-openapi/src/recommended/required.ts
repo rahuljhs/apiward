@@ -1,11 +1,9 @@
-import { get, isArray, isObject, isString, type ApiGraph, type Node, type Rule, type RuleContext, type Visit } from "@apiward/engine";
+import { get, isArray, isObject, isString, type ApiGraph, type Node, type Rule, type RuleContext } from "@apiward/engine";
 import { follow, type Place } from "../kong/api.ts";
-import type { Family } from "../types.ts";
+import { operationsOf, type Family } from "../types.ts";
 import { recommendedMeta } from "./meta.ts";
 import { comparisons, requiredTypos } from "./typos.ts";
 
-/** A schema with more parts than this isn't judged. */
-const MOST_PARTS = 200;
 /** For all schemas that are put together from several: thousands of them can share a large part. */
 const MOST_STEPS = 2_000_000;
 
@@ -44,6 +42,11 @@ class Search {
   private readonly budget = comparisons();
   private left = MOST_STEPS;
 
+  /** Some schemas weren't looked at, as there are too many ways to put them together. */
+  get isShort(): boolean {
+    return this.left < 0;
+  }
+
   constructor(ctx: RuleContext, family: Family) {
     this.ctx = ctx;
     this.alone = family === "2.0" || family === "3.0"; // nothing next to a `$ref` counts
@@ -69,10 +72,9 @@ class Search {
       this.children([first], open);
       return;
     }
-    const parts = this.partsOf(group);
-    // Something in a part that can't be read, or that wasn't reached, can describe any of them
-    if (parts === undefined) return;
-    this.judge(side, parts, first);
+    const { parts, isWhole } = this.partsOf(group);
+    // A part that can't be read can describe any of the names, but the schemas inside the others are still there
+    if (isWhole) this.judge(side, parts, first);
     this.children(parts, open);
   }
 
@@ -89,34 +91,34 @@ class Search {
     return follow(this.ctx, p);
   }
 
-  /** The schemas that are about the same value; undefined if not all are known. */
-  private partsOf(group: readonly Place[]): Place[] | undefined {
+  /** The schemas that are about the same value, and whether these are all. */
+  private partsOf(group: readonly Place[]): { readonly parts: Place[]; readonly isWhole: boolean } {
+    let isWhole = true;
     const parts = new Map<Node, Place>();
     const open = [...group];
     for (let p = open.pop(); p !== undefined; p = open.pop()) {
       if (parts.has(p.node)) continue;
-      if (parts.size >= MOST_PARTS || open.length > 10 * MOST_PARTS) return undefined;
-      if (get(p.node, "$dynamicRef") !== undefined) return undefined;
+      if (get(p.node, "$dynamicRef") !== undefined) isWhole = false;
       parts.set(p.node, p);
       if (get(p.node, "$ref") !== undefined) {
         const target = this.ctx.resolve(p.doc, p.node);
-        if (target === undefined) return undefined;
-        open.push({ doc: target.doc, pointer: target.pointer, node: target.node });
+        if (target === undefined) isWhole = false;
+        else open.push({ doc: target.doc, pointer: target.pointer, node: target.node });
         if (this.alone) continue;
       }
       for (const key of ["allOf", "oneOf", "anyOf", "dependentSchemas"]) {
-        if (!this.canAfford(get(p.node, key))) return undefined;
+        if (!this.canAfford(get(p.node, key))) return { parts: [], isWhole: false };
         for (const part of subs(p, key)) open.push(part);
       }
       for (const key of ["then", "else"]) open.push(...sub(p, key));
     }
-    return [...parts.values()].filter((p) => !this.alone || get(p.node, "$ref") === undefined);
+    return { parts: [...parts.values()].filter((p) => !this.alone || get(p.node, "$ref") === undefined), isWhole };
   }
 
   /** Where the names are that apiward/likely-typo reports. */
   private typosIn(node: Node): ReadonlySet<number> {
     let found = this.typos.get(node);
-    if (found === undefined) this.typos.set(node, (found = new Set(requiredTypos(node, this.budget).map((t) => t.index))));
+    if (found === undefined) this.typos.set(node, (found = new Set(requiredTypos(node, this.budget).found.map((t) => t.index))));
     return found;
   }
 
@@ -132,9 +134,10 @@ class Search {
     for (const p of parts) {
       const required = get(p.node, "required");
       if (!isArray(required) || !canBeObject(p.node)) continue;
+      // Others can have the same part
+      if (parts.length > 1 && (this.left -= required.items.length * (1 + maps.length)) < 0) return;
       const missing = required.items.flatMap((n, index) => {
-        if (parts.length > 1) this.left -= maps.length;
-        if (!isString(n) || this.left < 0) return [];
+        if (!isString(n)) return [];
         return maps.some((m) => get(m, n.value) !== undefined) ? [] : [{ n, index, name: n.value }];
       });
       if (missing.length === 0) continue;
@@ -195,33 +198,63 @@ function nameOf({ pointer }: Place): string | undefined {
   return pointer.length === 3 && a === "components" && b === "schemas" ? String(c) : undefined;
 }
 
+/**
+ * The schemas of what is sent, from the operations on: where a component is used says who sends it. Webhooks and callbacks
+ * are sent by the API, and answered by others.
+ */
+function rootsOf(ctx: RuleContext, family: Family): Record<Side, Place[]> {
+  const roots: Record<Side, Place[]> = { request: [], response: [] };
+  const seen: Record<Side, Set<Node>> = { request: new Set(), response: new Set() };
+  /** Where a reference leads, once for each side: thousands of operations can share a part. */
+  const once = (side: Side, places: readonly Place[]) => places.map((p) => follow(ctx, p)).filter(({ node }) => !seen[side].has(node) && seen[side].add(node) !== undefined);
+  const holds = (side: Side, places: readonly Place[]) => {
+    for (const p of once(side, places)) {
+      for (const h of [p, ...once(side, subs(p, "content"))]) roots[side].push(...sub(h, "schema"), ...sub(h, "itemSchema"));
+      holds(side, subs(p, "headers"));
+    }
+  };
+  const items = (places: readonly Place[], isReverse: boolean) => {
+    const [sent, answered]: [Side, Side] = isReverse ? ["response", "request"] : ["request", "response"];
+    for (const item of once(sent, places)) {
+      holds(sent, subs(item, "parameters"));
+      for (const o of operationsOf(item.node, family)) for (const op of once(sent, sub(item, ...o.path))) {
+        holds(sent, [...subs(op, "parameters"), ...sub(op, "requestBody")]);
+        holds(answered, subs(op, "responses"));
+        for (const callback of once("response", subs(op, "callbacks"))) items(all(callback), true);
+      }
+    }
+  };
+  const doc = ctx.graph.entry;
+  if (doc === undefined) return roots;
+  const root: Place = { doc, pointer: [], node: doc.root };
+  for (const [key, isReverse] of [["paths", false], ["webhooks", true]] as const) for (const p of sub(root, key)) items(all(p), isReverse);
+  return roots;
+}
+
+/** What is in a map, without extensions. */
+const all = (p: Place): Place[] => (isObject(p.node) ? p.node.entries.flatMap((e) => (e.key.startsWith("x-") ? [] : [{ doc: p.doc, pointer: [...p.pointer, e.key], node: e.value }])) : []);
+
 /** Both rules ask for the same. */
-const known = new WeakMap<ApiGraph, Search["found"]>();
+const known = new WeakMap<ApiGraph, Search>();
 
 function rule(name: string, side: Side, severity: "warn" | "info", why: string): (family: Family) => Rule {
   return (family) => ({
     meta: recommendedMeta(name, "design", severity, why),
     create: (ctx) => {
-      const roots: Record<Side, Place[]> = { request: [], response: [] };
-      const add = (at: Side) => (owner: Node, visit: Visit) => {
-        // Webhooks and callbacks are sent by the API, and answered by others
-        const isReverse = visit.ancestors.some((a) => a.type === "Webhooks" || a.type === "Callback");
-        const place: Place = { doc: visit.doc, pointer: visit.pointer, node: owner };
-        const holders = [place, ...subs(place, "content").map((m) => follow(ctx, m))];
-        for (const h of holders) roots[isReverse === (at === "request") ? "response" : "request"].push(...sub(h, "schema"), ...sub(h, "itemSchema"));
-      };
       return {
-        visit: { RequestBody: add("request"), Parameter: add("request"), Response: add("response"), Header: add("response") },
+        visit: {},
         end: () => {
           let found = known.get(ctx.graph);
           if (found === undefined) {
             const search = new Search(ctx, family);
-            search.run(roots);
-            known.set(ctx.graph, (found = search.found));
+            search.run(rootsOf(ctx, family));
+            known.set(ctx.graph, (found = search));
           }
-          for (const { doc, pointer, node, name, within } of found[side]) {
+          for (const { doc, pointer, node, name, within } of found.found[side]) {
             ctx.reportAt(doc, pointer, node, `"${name}" is required, but no property describes it`, undefined, undefined, within === undefined ? undefined : ` (in "${within}")`);
           }
+          const doc = ctx.graph.entry;
+          if (found.isShort && doc !== undefined) ctx.reportAt(doc, [], doc.root, "`required` wasn't checked in all schemas, as there are too many ways in which they are put together");
         },
       };
     },

@@ -714,10 +714,28 @@ describe("text made to be slow", () => {
     assert.ok(more < Math.max(3000, 7 * without), `${more.toFixed(0)} ms more than without the rules (${without.toFixed(0)} ms)`);
   });
 
+  it("thousands of schemas that share a very long list of required names, for apiward:recommended", async () => {
+    const many = 8000;
+    const times = <T>(make: (i: number) => T) => Array.from({ length: many }, (_, i) => make(i));
+    const S = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+    const schemas = { Big: { required: times((i) => `y${i}`) }, ...Object.fromEntries(times((i) => [`S${i}`, { allOf: [S("Big"), { description: "x" }] }])) };
+    const paths = { "/a": { get: { responses: { 200: { description: "", content: { "application/json": { schema: { anyOf: times((i) => S(`S${i}`)) } } } } } } } };
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } }) });
+    const time = async (recommended: boolean) => {
+      const start = performance.now();
+      const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, recommended });
+      return { ms: performance.now() - start, issues };
+    };
+    const without = await time(false);
+    const more = await time(true);
+    assert.ok(more.issues.some((i) => i.message.startsWith("`required` wasn't checked in all schemas")));
+    assert.ok(more.ms - without.ms < Math.max(1500, 7 * without.ms), `${without.ms.toFixed(0)} ms, and ${more.ms.toFixed(0)} ms with the rules`);
+  });
+
   it("long descriptions of an answer that says to wait, for apiward:agents", async () => {
-    const texts = ["1,".repeat(MB / 2), "rate-limit-".repeat(MB / 11), "retry after ".repeat(MB / 12), "9 ".repeat(MB / 2), "back".repeat(MB / 4)];
+    const texts = ["1,".repeat(MB / 2), "rate-limit-".repeat(MB / 11), "retry after ".repeat(MB / 12), "9 ".repeat(MB / 2), "back".repeat(MB / 4), "try 1.1".repeat(MB / 7), "requests a ".repeat(MB / 11), "in 1.".repeat(MB / 5)];
     for (const text of texts) {
-      const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 429: { description: text, headers: { [text]: {} } } } } } } };
+      const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 429: { description: text, headers: { [text]: {} } } }, description: text } } } };
       const start = performance.now();
       await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": JSON.stringify(api) }), packs, optional: ["agents"] });
       const ms = performance.now() - start;
