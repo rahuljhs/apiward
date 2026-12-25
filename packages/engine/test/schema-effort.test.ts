@@ -68,12 +68,10 @@ describe("the steps of a validation", () => {
   });
 
   it("can be shared, so that one doesn't take all", () => {
-    const all = new Effort(100);
-    all.part(60, (e) => e.spend(1000));
-    assert.equal(all.out, false);
-    assert.equal(all.part(60, (e) => (e.spend(40), e.out)), false);
-    assert.equal(all.part(60, (e) => (e.spend(1), e.out)), true);
-    assert.equal(all.part(60, (e) => e.out), false); // nothing was left out
+    const all = new Effort(20_000);
+    const takes = (steps: number) => all.part(12_000, (e) => (e.spend(steps), !e.out));
+    assert.deepEqual([takes(1_000_000), all.out], [false, false]);
+    assert.deepEqual([takes(8000), takes(5001), takes(5000), takes(5000), all.out], [true, false, true, true, false], "a little for each, also after the end");
   });
 
   it("don't end for real sizes", () => {
@@ -84,9 +82,9 @@ describe("the steps of a validation", () => {
 });
 
 describe("generated values", () => {
-  it("rather have what was checked", () => {
+  it("rather are what may be right than what is wrong", () => {
     const { $defs } = levels((s) => ({ allOf: [s, s] }), { type: "string" });
-    const root = { $defs, S: { anyOf: [{ $ref: "#/$defs/A0" }, { type: "integer" }] }, Hard: { $ref: "#/$defs/A0" } };
+    const root = { $defs, S: { anyOf: [{ type: "integer", minimum: 5, maximum: 1 }, { $ref: "#/$defs/A0" }] }, Hard: { $ref: "#/$defs/A0" } };
     const schemas = new Schemas({ dialect: "2020-12", retrieve: () => root, resolve: (uri, ref) => {
       const pointer = ref.slice(ref.indexOf("#") + 2).split("/");
       return { uri, pointer, value: pointer.reduce<any>((v, k) => v?.[k], root) };
@@ -94,7 +92,8 @@ describe("generated values", () => {
     const at = (name: "S" | "Hard") => ({ uri: "mem:///s", pointer: [name], value: root[name] });
     const start = performance.now();
     assert.equal(isUnchecked(schemas.generate(at("Hard"), { seed: 1 }).errors), true);
-    assert.equal(typeof schemas.generate(at("Hard"), { seed: 1 }).value, "string");
+    const { value, errors } = schemas.generate(at("S"), { seed: 1 });
+    assert.deepEqual([typeof value, isUnchecked(errors)], ["string", true]);
     assert.ok(performance.now() - start < 3000);
   });
 });

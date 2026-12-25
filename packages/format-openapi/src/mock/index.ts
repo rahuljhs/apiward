@@ -174,7 +174,7 @@ class Operation implements MockListing {
       const found = schemas.together(() => check.all(request, path));
       const { issues } = found;
       ({ unchecked } = found);
-      if (issues.length > 0) return problem(this.options.invalidStatus, "The request breaks the contract", `${issues.length} problem${issues.length === 1 ? "" : "s"} in the request for ${this.label}`, { issues });
+      if (issues.length > 0) return { ...problem(this.options.invalidStatus, "The request breaks the contract", `${issues.length} problem${issues.length === 1 ? "" : "s"} in the request for ${this.label}`, { issues }), ...(unchecked.length > 0 ? { unchecked } : {}) };
     }
     // An invalid one was refused above, as a real service does before it does anything
     const made = schemas.together(() => responses.answer(request, wanted));

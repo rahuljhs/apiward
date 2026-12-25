@@ -19,6 +19,9 @@ export interface SchemaError {
   readonly unchecked?: true;
 }
 
+/** A simple example takes about a hundred steps. */
+const LEAST = 5000;
+
 /**
  * How many steps validations may take, together. A few small schemas that refer to each other can need more than any
  * computer can do. One step is about one keyword, property, item, or 32 characters.
@@ -30,14 +33,17 @@ export class Effort {
     this.left = steps;
   }
 
-  /** For one of several: at most so much of what is left, so that one can't use up all of it. */
+  /**
+   * For one of several: at most so much of what is left, so that one can't use up all of it. Each gets at least `LEAST`,
+   * also when nothing is left: what is simple is still checked after others that weren't.
+   */
   part<T>(most: number, run: (part: Effort) => T): T {
-    const given = Math.min(most, Math.max(this.left, 0));
+    const given = Math.min(most, Math.max(this.left, LEAST));
     const part = new Effort(given);
     try {
       return run(part);
     } finally {
-      this.left -= given - Math.max(part.left, 0);
+      this.left = Math.max(0, this.left - given + Math.max(part.left, 0));
     }
   }
 

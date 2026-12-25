@@ -501,14 +501,15 @@ describe("text made to be slow", () => {
     const media = { "application/json": { schema: ref(0), example: "x" } };
     const paths = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`/a${i}`, { post: { requestBody: { content: media }, responses: { 200: { description: "OK", content: media } } } }]));
     const other = { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: { type: "string" }, example: 1 } } } } } };
-    const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/first": { post: paths["/a0"]?.post }, "/other": other, ...paths }, components: { schemas } };
+    const right = { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: { type: "string" }, example: "ok" } } } } } };
+    const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/first": { post: paths["/a0"]?.post }, ...paths, "/other": other, "/right": right }, components: { schemas } };
     const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api) });
     const start = performance.now();
     const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs });
     const ms = performance.now() - start;
     const found = issues.filter((i) => i.ruleId.endsWith("/examples-valid"));
     assert.equal(found.filter((i) => /^Example can't be checked: /.test(i.message)).length, 2002);
-    assert.deepEqual(found.filter((i) => !/can't be checked/.test(i.message)).map((i) => i.message), ["Example doesn't match its schema: must be string (got integer)"], "one of others is still found");
+    assert.deepEqual(found.filter((i) => !/can't be checked/.test(i.message)).map((i) => i.message), ["Example doesn't match its schema: must be string (got integer)"], "others are still checked after them");
     assert.ok(ms < 5000, `${ms.toFixed(0)} ms`);
 
     const graph = await openapiPack.assemble("mem:///a.json", host);
