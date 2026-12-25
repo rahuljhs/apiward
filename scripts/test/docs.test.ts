@@ -140,7 +140,7 @@ describe("docs: examples", () => {
   });
 });
 
-test("docs/service.md has the codes of all problems", () => {
-  const listed = [...readFileSync(new URL("../../docs/service.md", import.meta.url), "utf8").matchAll(/^\| `([A-Z_]+)` \| [^|]+ \| (.*) \|$/gm)].map((m) => [m[1], m[2]]);
+it("docs/service.md has the codes of all problems", () => {
+  const listed = [...read("docs/service.md").matchAll(/^\| `([A-Z_]+)` \| [^|]+ \| (.*) \|$/gm)].map((m) => [m[1], m[2]]);
   assert.deepEqual(listed, Object.entries(CODES));
 });
