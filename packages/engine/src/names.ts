@@ -14,7 +14,7 @@ const CODES_4217 = new RegExp(`\\b(?:${"AED AFN ALL AMD ANG AOA ARS AUD AWG AZN 
 /** Points of a loyalty card have a balance too, and a fee can be a part of an amount. */
 const OTHER_UNIT = new Set(["point", "points", "miles", "stars", "percent", "percentage"]);
 /** What the value itself is, and not only "including 19% VAT". */
-const SAYS_OTHER_UNIT = /\b(?:point|token|complexity) (?:cost|amount|balance)\b|\b(?:in|as an?|number of|amount of) (?:loyalty |reward |bonus |basis )?(?:points|miles|stars|percent(?:age)?|bytes)\b|^\W*(?:the |an? )?(?:(?:loyalty|reward|bonus|basis) points|percentage)\b/i;
+const SAYS_OTHER_UNIT = /\b(?:point|complexity) (?:cost|amount|balance)\b|\b(?:in|as an?|number of|amount of) (?:loyalty |reward |bonus |basis )?(?:points|miles|stars|percent(?:age)?|bytes)\b|^\W*(?:the |an? )?(?:(?:loyalty|reward|bonus|basis) points|percentage)\b/i;
 
 /** "space_amount" is in bytes, and "days_since_low_balance" in days. */
 const NAMES_OTHER = new Set(["space", "storage", "bytes", "keep", "count", "number", "quantity", "token", "tokens", "days", "hours", "minutes", "seconds"]);

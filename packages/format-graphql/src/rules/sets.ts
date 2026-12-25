@@ -1,6 +1,6 @@
 /** The rules of `apiward:recommended` and `apiward:agents` for GraphQL. Those that mean the same as for OpenAPI have the same ID. */
 import { FACTOR, FACTORS, isCurrencyName, isMoneyName, isUnitName, LIMITS, MEASURES, namesCurrency, namesUnit, saysCurrency, saysNotMoney, saysUnit, SIZES, words, type Category, type Rule, type RuleMeta, type Severity } from "@apiward/engine";
-import { isNonNull, KIND_WORD, namedType, type Field, type InputValue, type Loc, type SchemaModel, type TypeDef } from "../model.ts";
+import { BUILTIN_SCALARS, isNonNull, KIND_WORD, namedType, type Field, type InputValue, type Loc, type SchemaModel, type TypeDef } from "../model.ts";
 import { schemaRule, type Report } from "./meta.ts";
 
 const REPO = "https://github.com/rahuljhs/apiward/blob/main";
@@ -61,7 +61,8 @@ const deprecationExplained = rule(
 
 /** Everybody knows these: the ID, and the arguments and types of pages in the Relay specification. */
 const KNOWN = new Set(["id", "first", "last", "after", "before", "node", "nodes", "edges", "cursor", "pageInfo", "clientMutationId", "__typename"]);
-const isPaging = (t: TypeDef) => t.name === "PageInfo" || /(?:Connection|Edge)$/.test(t.name);
+/** By its shape too: a `DatabaseConnection` has a host. */
+const isPaging = (t: TypeDef) => t.name === "PageInfo" || (t.name.endsWith("Connection") && ["edges", "nodes", "pageInfo"].some((f) => t.fields.has(f))) || (t.name.endsWith("Edge") && t.fields.has("node"));
 const MOST_NAMED = 5;
 
 const typeDescribed = rule(
@@ -74,7 +75,7 @@ const typeDescribed = rule(
   (m, report) => {
     const roots = new Set(rootsOf(m));
     for (const t of typesOf(m)) {
-      if (isPaging(t) || !isOurs(t.name)) continue;
+      if (isPaging(t) || !isOurs(t.name) || BUILTIN_SCALARS.includes(t.name)) continue;
       const missing = [...t.fields.values(), ...t.inputFields.values()].flatMap((f) => [
         // Those of the root types have a rule of their own
         ...(has(f.description) || KNOWN.has(f.name) || roots.has(t) || !isOurs(f.name) ? [] : [f.name]),
@@ -82,31 +83,42 @@ const typeDescribed = rule(
       ]);
       const itself = !has(t.description) && !roots.has(t);
       if (!itself && missing.length === 0) continue;
-      const what = itself ? "has no description" : "has parts without a description";
       const list = `${missing.slice(0, MOST_NAMED).join(", ")}${missing.length > MOST_NAMED ? ` and ${missing.length - MOST_NAMED} more` : ""}`;
       // What is missing changes with each correction, and it stays the same problem
-      report(t.loc as Loc, `${KIND_WORD[t.kind]} ${t.name} ${what}`, undefined, missing.length === 0 ? undefined : itself ? `, and neither ${missing.length === 1 ? "has" : "have"} ${list}` : `: ${list}`);
+      const what = itself ? `it has no description${missing.length === 0 ? "" : `, and neither ${missing.length === 1 ? "has" : "have"} ${list}`}` : `there is no description of ${list}`;
+      report(t.loc as Loc, `${KIND_WORD[t.kind]} ${t.name} isn't fully described`, undefined, `: ${what}`);
     }
   },
 );
 
 type Slot = Field | InputValue;
+/** `BigInt` and `Int64`, and not `Interval` or `Point`. */
+const NUMBER = /^(?:big|u|unsigned)?(?:decimal|number|numeric|float|double|int|integer|long)\d{0,3}$/;
 /** A number, also in a scalar of the schema's own such as `Decimal`. */
 const isNumber = (m: SchemaModel, type: string) => {
   const name = namedType(type);
-  return name === "Int" || name === "Float" || (m.types.get(name)?.kind === "SCALAR" && /decimal|number|numeric|float|double|int|long/i.test(name));
+  return name === "Int" || name === "Float" || (m.types.get(name)?.kind === "SCALAR" && words(name).some((w) => NUMBER.test(w)));
 };
 const scalarSays = (m: SchemaModel, type: string) => short(m.types.get(namedType(type))?.description);
 
-function isMoney(m: SchemaModel, s: Slot): boolean {
+/** An `amount` of these is no money. */
+const NOT_MONEY = new Set(["time", "period", "duration", "interval", "weight", "distance", "volume", "quantity", "unit", "ingredient"]);
+/** Nor is a `total` of these. */
+const NOT_A_SUM = new Set(["score", "scores", "rating", "ratings", "review", "rank", "weight", "distance", "volume", "duration", "time", "interval", "quantity", "count", "rate", "ratio", "percentage", "energy", "calories", "nutrition", "area", "length", "height", "width", "depth", "size", "usage", "progress"]);
+
+/** `owner` is the type that has it, or the field that takes it. */
+function isMoney(m: SchemaModel, s: Slot, owner: string): boolean {
+  const name = words(s.name);
+  // `TimePeriod.amount`
+  if (name.length === 1 && words(owner).some((w) => NOT_MONEY.has(w))) return false;
   const description = short(s.description);
   if (saysNotMoney(description)) return false;
   // A count is no `Float`, so this total is a sum
-  if (namedType(s.type) === "Float" && words(s.name).at(-1) === "total" && !namesUnit(s.name) && !saysUnit(description)) return true;
+  if (namedType(s.type) === "Float" && name.at(-1) === "total" && ![...name, ...words(owner)].some((w) => NOT_A_SUM.has(w)) && !namesUnit(s.name) && !saysUnit(description)) return true;
   if (!isMoneyName(s.name)) return false;
   if (isNumber(m, s.type)) return true;
   // A text named `price` is often the ID of one, and then nothing else is said about it
-  return namedType(s.type) === "String" && (words(s.name).at(-1) !== "price" || has(s.description));
+  return namedType(s.type) === "String" && (name.at(-1) !== "price" || has(s.description));
 }
 
 /**
@@ -124,6 +136,7 @@ function* unexplained(m: SchemaModel, explains: (name: string) => boolean): Gene
   const roots = rootsOf(m);
   // A part of a schema, such as one service of many, can have none
   for (const t of roots.length > 0 ? roots : typesOf(m)) lead(t.name);
+  const starts = new Set(roots);
   const implementers = new Map<string, string[]>();
   for (const t of m.types.values()) for (const i of t.interfaces) {
     const known = implementers.get(i.name);
@@ -136,7 +149,8 @@ function* unexplained(m: SchemaModel, explains: (name: string) => boolean): Gene
     for (const x of t.members) lead(x.name);
     for (const x of implementers.get(name) ?? []) lead(x);
     const slots: ReadonlyMap<string, Slot> = t.kind === "INPUT_OBJECT" ? t.inputFields : t.fields;
-    const explained = [...slots.keys()].some(explains);
+    // The fields of `Query` are operations of their own, and don't explain each other
+    const explained = !starts.has(t) && [...slots.keys()].some(explains);
     for (const s of slots.values()) {
       if (!explained) {
         yield { slot: s, label: `${t.name}.${s.name}`, owner: t.name, beside: slots };
@@ -153,9 +167,6 @@ function* unexplained(m: SchemaModel, explains: (name: string) => boolean): Gene
   }
 }
 
-/** An `amount` of these is no money. */
-const NOT_MONEY = new Set(["time", "period", "duration", "interval", "weight", "distance", "volume", "quantity", "unit", "ingredient"]);
-
 const moneyHasCurrency = rule(
   "agents/money-has-currency",
   "design",
@@ -165,9 +176,7 @@ const moneyHasCurrency = rule(
   'Add a field `currency` next to the amount, with a code of ISO 4217 such as `EUR`. If it is always the same one, name it in the description, such as "In euro cents".',
   (m, report) => {
     for (const { slot, label, owner } of unexplained(m, isCurrencyName)) {
-      // `TimePeriod.amount`
-      if (words(slot.name).length === 1 && words(owner).some((w) => NOT_MONEY.has(w))) continue;
-      if (isMoney(m, slot) && !namesCurrency(slot.name) && !saysCurrency(short(slot.description)) && !saysCurrency(scalarSays(m, slot.type))) report(slot.loc, `Nothing says which currency ${label} is in`);
+      if (isMoney(m, slot, owner) && !namesCurrency(slot.name) && !saysCurrency(short(slot.description)) && !saysCurrency(scalarSays(m, slot.type))) report(slot.loc, `Nothing says which currency ${label} is in`);
     }
   },
 );
@@ -181,7 +190,7 @@ const moneyIsExact = rule(
   "In a new schema, use an `Int` in the smallest unit, such as cents, or a scalar such as `Decimal` that is sent as text. Another type breaks the clients of an existing one, so turn this rule off there.",
   (m, report) => {
     // Not arguments: a filter isn't added up
-    for (const t of typesOf(m)) for (const f of [...t.fields.values(), ...t.inputFields.values()]) if (namedType(f.type) === "Float" && isMoney(m, f)) report(f.loc, `${t.name}.${f.name} is money as a floating point number, which can't hold every amount exactly`);
+    for (const t of typesOf(m)) for (const f of [...t.fields.values(), ...t.inputFields.values()]) if (namedType(f.type) === "Float" && isMoney(m, f, t.name)) report(f.loc, `${t.name}.${f.name} is money as a floating point number, which can't hold every amount exactly`);
   },
 );
 
@@ -215,7 +224,10 @@ const quantityHasUnit = rule(
 
 const simple = (name: string) => name.slice(0, 100).toLowerCase().replace(/[^a-z\d]/g, "");
 const isLimit = (name: string) => LIMITS.has(simple(name)) || simple(name) === "last";
-const SAYS_LIMIT = /\b(?:at most|up to|no more than|max(?:imum)?(?: of)?|the (?:first|last|latest|top)) \d/i;
+/** How many there are, and not "Orders of the last 30 days". */
+const SAYS_LIMIT = /\b(?:at most|up to|no more than|max(?:imum)?(?: of)?|the (?:first|last|latest|top)) \d[\d,]{0,12}(?![\d,]|[ -]?(?:%|(?:(?:calendar|business|working|full) )?(?:[smhd]|ms|secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|nights?|weeks?|months?|quarters?|years?|char(?:acter)?s?|letters?|words?|bytes?|[kmg]b|levels?|percent)\b))/i;
+/** Names of arguments that say which ones to return. Other lists, such as `statuses`, filter. */
+const KEYS = new Set(["id", "ids", "uuids", "guids", "keys", "names", "slugs", "codes", "skus", "emails", "urls", "handles", "numbers", "usernames", "logins", "isbns", "symbols"]);
 
 const listHasLimit = rule(
   "agents/list-has-limit",
@@ -225,10 +237,13 @@ const listHasLimit = rule(
   "Everything that an operation answers goes into the context of an agent. A list without a limit can fill it, which is slow and expensive, or fails.",
   'Add an argument `first` or `limit` with a default, or return a connection. If the list is always short, say so in the description: "At most 20".',
   (m, report) => {
+    /** `size: String` is one of a shirt. */
+    const limits = (s: InputValue) => isLimit(s.name) && !s.type.startsWith("[") && !["String", "ID", "Boolean"].includes(namedType(s.type)) && !["ENUM", "INPUT_OBJECT"].includes(m.types.get(namedType(s.type))?.kind ?? "");
+    const isLookup = (s: InputValue) => s.type.startsWith("[") && isNonNull(s.type) && m.types.get(namedType(s.type))?.kind !== "ENUM" && (namedType(s.type) === "ID" || KEYS.has(words(s.name).at(-1) ?? ""));
     const limited = new Map<string, boolean>();
     /** `page: { limit: 10 }` */
     const hasLimit = (type: string) => {
-      const found = limited.get(type) ?? [...(m.types.get(type)?.inputFields.keys() ?? [])].some(isLimit);
+      const found = limited.get(type) ?? [...(m.types.get(type)?.inputFields.values() ?? [])].some(limits);
       limited.set(type, found);
       return found;
     };
@@ -236,9 +251,9 @@ const listHasLimit = rule(
     for (const f of query?.fields.values() ?? []) {
       if (!f.type.startsWith("[") || !isOurs(f.name) || SAYS_LIMIT.test(short(f.description)) || m.types.get(namedType(f.type))?.kind === "ENUM") continue;
       const args = [...f.args.values()];
-      if (args.some((a) => isLimit(a.name) || hasLimit(namedType(a.type)))) continue;
+      if (args.some((a) => limits(a) || hasLimit(namedType(a.type)))) continue;
       // `nodes(ids: [ID!]!)` answers with as many as were asked for
-      if (args.some((a) => a.type.startsWith("[") && isNonNull(a.type))) continue;
+      if (args.some(isLookup)) continue;
       report(f.loc, `${query?.name}.${f.name} answers with a list, and has no argument such as \`first\` or \`limit\``);
     }
   },
