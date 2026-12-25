@@ -99,7 +99,7 @@ Requests that break the contract or have no credentials are refused as always, a
 
 ### How long to wait
 
-`Prefer: code=429` tests whether a client waits. If a `429` or `503` describes `Retry-After` and the body has the same thing as an integer, such as `retryAfter`, `retry_after_seconds` or `error.retryAfterMs`, the generated body has the value of the header. An example in the contract stays as it is.
+`Prefer: code=429` tests whether a client waits. If a `429` or `503` describes `Retry-After` and the body has the same thing as a number, such as `retryAfter`, `retry_after_seconds` or `error.retryAfterMs`, the generated body has the value of the header. An example or a `default` in the contract stays as it is.
 
 ### Errors in the contract's own format
 

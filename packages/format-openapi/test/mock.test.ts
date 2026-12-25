@@ -709,7 +709,7 @@ describe("mock: how long to wait", () => {
     for (const prefer of ["code=429", "code=503", "code=429, dynamic=true", "code=429, seed=5"]) {
       const { header, body } = await ask(mock, prefer);
       assert.ok(header > 0);
-      assert.deepEqual([body.retryAfter, body.retry_after, body.retryAfterMs, body.error.retry_after], [header, header, header * 1000, header], prefer);
+      assert.deepEqual([body.retryAfter, body.retry_after, body.retryAfterSeconds, body.retryAfterMs, body.error.retry_after], [header, header, header, header * 1000, header], prefer);
     }
     const other = await ask(mock, "code=500");
     assert.notEqual(other.body.retryAfter, other.header);
@@ -724,6 +724,11 @@ describe("mock: how long to wait", () => {
     // Without examples, they are made up like the rest
     const { body: made } = await ask(busy({ retryAfter: { ...integer, examples: [7] }, error: whole({ example: { retryAfter: 8 } }) }, said), "code=429, dynamic=true");
     assert.equal(made.retryAfter, made.error.retryAfter);
+  });
+  it("is the same in each item of a stream", async () => {
+    const answer = { description: "Busy", headers: { "Retry-After": { schema: integer, example: 30 } }, content: { "application/jsonl": { itemSchema: { type: "object", required: ["retryAfter"], properties: { retryAfter: integer } } } } };
+    const { call } = await mockOf({ ...api({ "/a": { get: { responses: { 429: answer } } } }), openapi: "3.2.0" });
+    assert.deepEqual(JSON.parse(call("GET", "/a", { prefer: "code=429" }).body as string), { retryAfter: 30 });
   });
   it("finds the property in every part that describes it", async () => {
     const error = (properties: object) => ({ properties: { error: { type: "object", required: Object.keys(properties), properties } } });
