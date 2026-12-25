@@ -32,6 +32,10 @@ describe("apiward tools", () => {
     assert.equal(apis[0].tools.length, 12);
     assert.equal(apis[0].characters, apis[0].tools.reduce((n: number, t: { characters: number }) => n + t.characters, 0));
   });
+  it("says when a reference leads nowhere", () => {
+    writeFileSync(join(dir, "lost.json"), JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { put: { requestBody: { content: { "application/json": { schema: { $ref: "none.json#/A" } } } }, responses: {} } } } }));
+    assert.match(run("tools", "lost.json").out, /1 reference leads nowhere, so the size is too small/);
+  });
   it("says what can't be read", () => {
     assert.deepEqual([run("tools", "none.yaml").status, run("tools", "--api", "x").status, run("tools", "--format", "junit").status], [3, 3, 3]);
   });

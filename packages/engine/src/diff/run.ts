@@ -141,9 +141,13 @@ export function diffApis(before: ApiGraph, after: ApiGraph, pack: FormatPack, op
     ...(usedBy !== undefined ? { usedBy } : {}),
   }));
   changes.sort(compareChanges);
-  const sizes = options.descriptions === true && pack.tools !== undefined ? ([[before, beforeVersion], [after, afterVersion]] as const).map(([graph, version]) => pack.tools?.(graph, version)) : [];
-  const [was, is] = sizes.map((s) => s && { operations: s.tools.length, characters: s.characters });
-  return { ...base, beforeVersion, afterVersion, changes, summary: summarize(changes), ...(was !== undefined && is !== undefined ? { tools: { before: was, after: is } } : {}), toolErrors: [] };
+  const sizeOf = (graph: ApiGraph, version: string) => {
+    const s = pack.tools?.(graph, version);
+    return s && { operations: s.tools.length, characters: s.characters };
+  };
+  const measured = options.descriptions === true && pack.tools !== undefined;
+  const [was, is] = measured ? [sizeOf(before, beforeVersion), sizeOf(after, afterVersion)] : [];
+  return { ...base, beforeVersion, afterVersion, changes, summary: summarize(changes), ...(measured ? { tools: { ...(was && { before: was }), ...(is && { after: is }) } } : {}), toolErrors: [] };
 }
 
 /**

@@ -55,7 +55,7 @@ export interface DiffReport {
     readonly note?: string;
     /** The API could not be read; `note` says why (CLI 0.2.1 and later). */
     readonly failed?: true;
-    readonly result?: { readonly changes: readonly Change[]; readonly toolErrors: readonly string[]; /** For AI agents (CLI 0.49 and later). */ readonly tools?: { readonly before: ToolSize; readonly after: ToolSize } };
+    readonly result?: { readonly changes: readonly Change[]; readonly toolErrors: readonly string[]; /** For AI agents (CLI 0.49 and later). */ readonly tools?: { readonly before?: ToolSize; readonly after?: ToolSize } };
   }[];
 }
 
@@ -182,7 +182,9 @@ export function renderReport(input: ReportInput): string {
 
   const sizes = (input.diff?.apis ?? []).flatMap((a) => {
     const t = a.result?.tools;
-    if (t === undefined || (t.before.characters === t.after.characters && t.before.operations === t.after.operations)) return [];
+    if (t === undefined) return [];
+    if (t.before === undefined || t.after === undefined) return [`- ${code(a.api)}: too large to measure`];
+    if (t.before.characters === t.after.characters && t.before.operations === t.after.operations) return [];
     const n = (x: number) => x.toLocaleString("en-US");
     return [`- ${code(a.api)}: ${n(t.before.operations)} → ${n(t.after.operations)} operations, ${n(t.before.characters)} → ${n(t.after.characters)} characters`];
   });

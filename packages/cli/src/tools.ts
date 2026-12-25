@@ -44,12 +44,13 @@ const SHOWN = 10;
 
 export function toolsReport(apis: readonly MeasuredApi[], all: boolean): string {
   const lines: string[] = [];
-  for (const { api, characters, tools, note, failed } of apis) {
+  for (const { api, characters, tools, missing, note, failed } of apis) {
     if (characters === undefined || tools === undefined) {
       lines.push(`${failed ? "✖ " : ""}${api}: ${note ?? ""}`, "");
       continue;
     }
     lines.push(`${api}: ${operationsText(tools.length)}, ${charactersText(characters)}`);
+    if (missing !== undefined) lines.push(`  ⚠ ${missing} reference${missing === 1 ? " leads" : "s lead"} nowhere, so the size is too small`);
     const shown = all ? tools : tools.slice(0, SHOWN);
     const numbers = shown.map((t) => t.characters.toLocaleString("en-US"));
     const width = Math.max(0, ...numbers.map((n) => n.length));
