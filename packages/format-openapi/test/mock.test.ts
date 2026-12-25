@@ -4,10 +4,10 @@ import { MemoryHost, type MockAnswer } from "@apiward/engine";
 import { openapiPack } from "../src/index.ts";
 
 type Json = any;
-async function mockOf(api: object, files: Record<string, object> = {}) {
+async function mockOf(api: object, files: Record<string, object> = {}, options: object = {}) {
   const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api), ...Object.fromEntries(Object.entries(files).map(([k, v]) => [`mem:///${k}`, JSON.stringify(v)])) });
   const graph = await openapiPack.assemble("mem:///a.json", host);
-  const mock = openapiPack.mock!(graph, openapiPack.version(graph) as string, { seed: 1, invalidStatus: 422 });
+  const mock = openapiPack.mock!(graph, openapiPack.version(graph) as string, { seed: 1, invalidStatus: 422, ...options });
   const call = (method: string, url: string, headers: Record<string, string> = {}, body = ""): MockAnswer & { json: Json; label: string } => {
     const [path = "", query = ""] = url.split("?");
     const found = mock.find(method, path);
@@ -540,4 +540,52 @@ it("doesn't mix up schemas that have the same $id", async () => {
 it("says that a reference below an $id leads nowhere", async () => {
   const { mock } = await mockOf(api({ "/a": { get: OK } }, { components: { schemas: { A: { $id: "https://x.example/a", properties: { b: { $ref: "gone" } } } } } }));
   assert.deepEqual(mock.problems.map((p) => p.message), ['"$ref": "gone" leads nowhere, so the mock doesn\'t have what it stands for']);
+});
+
+describe("mock: what the contract doesn't have", () => {
+  const warned = (a: MockAnswer) => (a.warnings ?? []).map((w) => w.message);
+  const query = (...parameters: object[]) => ({ parameters: parameters.map((p) => ({ in: "query", schema: { type: "string" }, ...p })), ...OK });
+
+  it("query parameters are told, with the likely name, and refused with strict", async () => {
+    const doc = api({ "/orders": { get: query({ name: "status" }) } });
+    const a = (await mockOf(doc)).call("GET", "/orders?stauts=DONE&x=secret&__code=200&secret");
+    assert.deepEqual([a.status, warned(a)], [200, ['Query parameter "stauts" isn\'t in the contract. Did you mean "status"?', 'Query parameter "x" isn\'t in the contract', "A query parameter without a value isn't in the contract"]]);
+    const strict = (await mockOf(doc, {}, { strict: true })).call("GET", "/orders?stauts=DONE");
+    assert.deepEqual([strict.status, rules(strict), strict.issues?.[0]?.severity, strict.warnings], [422, ["parameter-unknown stauts"], "error", undefined]);
+  });
+
+  it("knows all that a query can have", async () => {
+    const object = { type: "object", properties: { a: {}, b: {} } };
+    const { call } = await mockOf(
+      api(
+        {
+          "/deep": { get: query({ name: "filter", style: "deepObject", schema: object }) },
+          "/spread": { get: query({ name: "filter", schema: object }) },
+          "/free": { get: query({ name: "filter", schema: { type: "object", additionalProperties: { type: "string" } } }) },
+          "/aws?acl": { get: query({ name: "X" }) },
+        },
+        { components: { securitySchemes: { key: { type: "apiKey", in: "query", name: "api_key" } } } },
+      ),
+    );
+    const names = (url: string) => (call("GET", url).warnings ?? []).map((w) => w.name);
+    assert.deepEqual([names("/deep?filter[a]=1&filter[b]=2&api_key=1&other[a]=1"), names("/spread?a=1&b=2&c=3"), names("/free?anything=1"), names("/aws?acl&X=1&Y=2")], [["other[a]"], ["c"], [], ["Y"]]);
+  });
+
+  it("properties are told at any depth, unless any are allowed or they are refused already", async () => {
+    const schema = {
+      type: "object",
+      required: ["later"],
+      properties: { name: { type: "string" }, lines: { type: "array", items: { $ref: "#/components/schemas/Line" } }, meta: { type: "object", additionalProperties: { type: "object", properties: { x: {} } } }, any: {}, closed: { type: "object", properties: { a: {} }, additionalProperties: false } },
+    };
+    const Line = { allOf: [{ type: "object", properties: { sku: {} } }, { oneOf: Array.from({ length: 20 }, (_, i) => ({ type: "object", required: [`v${i}`], properties: { [`v${i}`]: {} } })) }] };
+    const { call } = await mockOf(api({ "/a": { post: { requestBody: { content: { "application/json": { schema }, "application/x-www-form-urlencoded": { schema: { type: "object", properties: { name: {} } } } } }, ...OK } } }, { components: { schemas: { Line } } }));
+    const send = (body: object) => call("POST", "/a", { "content-type": "application/json" }, JSON.stringify(body));
+    const a = send({ later: 1, nmae: 1, lines: [{ sku: 1, v19: 1 }, { sku: 1, v2: 1, skuu: 1 }], meta: { k: { x: 1, y: 1 } }, any: { z: 1 } });
+    assert.equal(a.status, 200);
+    assert.deepEqual(a.warnings?.map((w) => w.pointer).sort(), ["/lines/1/skuu", "/meta/k/y", "/nmae"]);
+    assert.ok(warned(a).includes('The body at /lines/1: property "skuu" isn\'t in the contract. Did you mean "sku"?'));
+    const wrong = send({ later: 1, closed: { b: 1 } });
+    assert.deepEqual([rules(wrong), wrong.warnings], [["body-valid body/closed/b"], undefined]);
+    assert.deepEqual(warned(call("POST", "/a", { "content-type": "application/x-www-form-urlencoded" }, "name=a&nam=b")), ['Form field "nam" isn\'t in the contract. Did you mean "name"?']);
+  });
 });

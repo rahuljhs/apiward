@@ -1,5 +1,5 @@
 /** Answers requests as an OpenAPI description says (ADR 0008). */
-import { Effort, type Schemas, type ApiGraph, type ApiMock, type MockAnswer, type MockForm, type MockListing, type MockOperation, type MockOptions, type MockRequest } from "@apiward/engine";
+import { Effort, type MockIssue, type Schemas, type ApiGraph, type ApiMock, type MockAnswer, type MockForm, type MockListing, type MockOperation, type MockOptions, type MockRequest } from "@apiward/engine";
 import type { Family } from "../types.ts";
 import { HTTP_METHODS } from "../types.ts";
 import { FormOf } from "./form.ts";
@@ -43,6 +43,8 @@ export function mockOpenApi(graph: ApiGraph, family: Family, options: MockOption
     },
   };
 }
+
+const MOST_ISSUES = 20;
 
 /** For the form of one operation. */
 const FORM_STEPS = 5_000_000;
@@ -160,6 +162,7 @@ class Operation implements MockListing {
     if ("status" in wanted) return wanted;
     const { schemas } = this.places;
     let unchecked: readonly string[] = [];
+    let warnings: readonly MockIssue[] = [];
     // Who asks for an error gets it, whatever the request is like
     if (wanted.code === undefined || wanted.code < 400) {
       const missing = missingCredentials(this.places, this.place, request);
@@ -172,14 +175,22 @@ class Operation implements MockListing {
         return { ...own, headers: { ...headers, ...own.headers }, reason };
       }
       const found = schemas.together(() => check.all(request, path));
-      const { issues } = found;
+      let { issues } = found;
       ({ unchecked } = found);
-      if (issues.length > 0) return { ...problem(this.options.invalidStatus, "The request breaks the contract", `${issues.length} problem${issues.length === 1 ? "" : "s"} in the request for ${this.label}`, { issues }), ...(unchecked.length > 0 ? { unchecked } : {}) };
+      const wrong = new Set(issues.map((i) => i.in === "body" ? i.pointer : undefined));
+      warnings = check.unknown(request, this.path).filter((w) => w.pointer === undefined || !wrong.has(w.pointer));
+      if (this.options.strict === true) [issues, warnings] = [[...issues, ...warnings.map((w) => ({ ...w, severity: "error" as const }))].slice(0, MOST_ISSUES), []];
+      if (issues.length > 0) {
+        const { invalidStatus } = this.options;
+        const title = "The request breaks the contract";
+        const reason = `${issues.length} problem${issues.length === 1 ? "" : "s"} in the request for ${this.label}`;
+        return { ...problem(invalidStatus, title, reason, { issues }), ...(warnings.length > 0 ? { warnings } : {}), ...(unchecked.length > 0 ? { unchecked } : {}) };
+      }
     }
     // An invalid one was refused above, as a real service does before it does anything
     const made = schemas.together(() => responses.answer(request, wanted));
     const all = [...unchecked, ...(made.unchecked ?? [])];
-    const answer = all.length > 0 ? { ...made, unchecked: all } : made;
+    const answer = { ...made, ...(warnings.length > 0 ? { warnings } : {}), ...(all.length > 0 ? { unchecked: all } : {}) };
     // Nor is an explanation of the mock itself dropped: something has to be corrected first
     if (answer.reason !== undefined || answer.issues !== undefined) return answer;
     const asked = wanted.code !== undefined && wanted.code >= 400; // that wasn't checked

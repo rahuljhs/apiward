@@ -78,8 +78,20 @@ Requests that break the contract or have no credentials are refused as always, a
 ## When something breaks the contract
 
 - **A request** that doesn't match gets `422` with a list of the problems, as `application/problem+json`. `--invalid-status 400` changes the status. Path, query, header and cookie parameters are checked, and bodies in JSON, plain text and URL-encoded forms.
+- **What the contract doesn't have**, such as a misspelled query parameter, is [in the log](#names-that-arent-in-the-contract).
 - **Missing credentials** get the contract's own `401` or `403` response, or a problem if it has none. The mock can't know whether credentials are right, so any will do.
 - **An example that doesn't match its schema** gets `500` with the reason. A wrong example would teach clients the wrong contract. `apiward check` finds these too (`examples-valid`).
+
+### Names that aren't in the contract
+
+OpenAPI allows query parameters that it doesn't describe, and properties of a body unless the schema has `additionalProperties: false`. Often they are typos, and the real API ignores them:
+
+```
+GET /orders 200 1 ms
+  ⚠ Query parameter "stauts" isn't in the contract. Did you mean "status"?  mock/parameter-unknown
+```
+
+With `--strict`, the mock refuses such requests like any other that breaks the contract. Objects that describe no properties, or that allow any with `additionalProperties` or `patternProperties`, can have all names.
 
 ## Several APIs
 
@@ -136,7 +148,8 @@ curl -T openapi.yaml -H "Authorization: Bearer $APIWARD_TOKEN" http://mocks.exam
 | `--port <number>` | Default: 4010 |
 | `--host <address>` | Default: `127.0.0.1`, which only this computer can reach. In a container, use `0.0.0.0` |
 | `--seed <number>` | Default: 1 |
-| `--invalid-status <400-499>` | Default: 422 |
+| `--invalid-status <400-499>` | Default: 422. |
+| `--strict` | Also refuse [names that aren't in the contract](#names-that-arent-in-the-contract). Default: off |
 | `--max-body <MB>` | Default: 10, at most 500 |
 | `--drop <operation:count>` | Give [no answer](#test-retries) to the first valid requests for an operation. Can be repeated; not with `--uploads` |
 | `--config <file\|folder>` | Use this config instead of searching for `.apiward.yaml` |

@@ -134,6 +134,7 @@ export function createAnswerServer(options: MockServerOptions, answer: (req: Inc
     // Without the query, which can have credentials
     options.log(`${req.method} ${visible(path)} ${result.dropped === true ? "no answer" : result.status} ${Math.round(performance.now() - start)} ms${result.reason === undefined ? "" : `: ${visible(result.reason)}`}${options.keys === true ? keyOf(req) : ""}`);
     for (const issue of result.issues ?? []) options.log(`  ${line(issue)}`);
+    for (const warning of result.warnings ?? []) options.log(`  ${line(warning)}`);
     for (const what of result.unchecked ?? []) options.log(`  ⚠ ${visible(what)}`);
   });
 }
@@ -142,7 +143,7 @@ export function problem(status: number, title: string, detail: string, headers: 
   return { status, headers: { "content-type": "application/problem+json", ...headers }, body: `${JSON.stringify({ title, status, detail }, null, 2)}\n`, reason: detail };
 }
 
-const line = (issue: MockIssue) => `✖ ${visible(issue.message)}  ${issue.ruleId}`;
+const line = (issue: MockIssue) => `${issue.severity === "warn" ? "⚠" : "✖"} ${visible(issue.message)}  ${issue.ruleId}`;
 
 /** Text from a request or a description can't move the cursor or make lines of its own. */
 const visible = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
@@ -213,7 +214,7 @@ function cors(req: IncomingMessage): Record<string, string> {
   return {
     "access-control-allow-origin": origin,
     "access-control-allow-credentials": "true",
-    "access-control-expose-headers": "Deprecation, Sunset, Location, Link, ETag, Retry-After, WWW-Authenticate",
+    "access-control-expose-headers": "Deprecation, Sunset, Location, Link, ETag, Retry-After, WWW-Authenticate, X-Mock-Issues",
     vary: "Origin",
     ...(method !== undefined ? { "access-control-allow-methods": method } : {}),
     ...(asked !== undefined ? { "access-control-allow-headers": asked } : {}),
