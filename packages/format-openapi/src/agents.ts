@@ -943,7 +943,34 @@ const quantityHasUnit = rule(
   },
 );
 
-const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, listCanBeNarrowed, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact, quantityHasUnit];
+/** Headers that lead to the result, or say when to ask again: `Location`, `Operation-Location`, `Retry-After`, `X-Job-Id`. */
+const LEADS_ON = /location$|^link$|^retryafter$|asyncoperation$|(?:job|task|operation)(?:id|url|status)?$/;
+/** Words with which a description says how to learn the result. */
+const SAYS_NEXT = /\bpoll(?:s|ed|ing)?\b|\bwebhooks?\b|\bnotif(?:y|ied|ies|ications?)\b|\be-?mails?\b|\b(?:get|check|see|query|fetch|retrieve|track|monitor)\b[^.]{0,80}\b(?:status|progress|result|state)\b|\b(?:when|once|after|until)\b[^.]{0,80}\b(?:ready|complet(?:e|es|ed)|finish(?:es|ed)|done|processed)\b|\b(?:try|call|request|ask|check)(?: \w+){0,3} (?:again|later)\b|\bsubsequent requests?\b|\b(?:GET|HEAD) `?\//i;
+
+const acceptedSaysNext = rule(
+  "accepted-says-next",
+  "design",
+  "info",
+  "An agent that gets `202 Accepted` and nothing else can't tell whether the work is done, still running or waiting for a person. Some then report it as done, and others send it again.",
+  "Answer with an `id` or a `status`, or with a `Location` header that leads to the result. If that isn't possible, say in the description how to see that it is done.",
+  (api) => {
+    const schemas = schemaFinder(api, "response", () => true);
+    const saysSomething = asker(api, ({ node }) => {
+      const type = get(node, "type");
+      return entries(get(node, "properties")).length > 0 || entries(get(node, "additionalProperties")).length > 0 || (type !== undefined && text(type) !== "object" && text(type) !== "null") || fixed(node).length > 0;
+    });
+    const leadsOn = remember((r) => isLost(r) || entries(get(r.node, "links")).length > 0 || entries(get(r.node, "headers")).some((e) => LEADS_ON.test(simple(e.key))) || SAYS_NEXT.test(descriptionOf(r.node)));
+    for (const o of api.operations) {
+      const node = get(get(o.node, "responses"), "202");
+      const [r] = responses(api, o, /^202$/);
+      if (node === undefined || r === undefined || leadsOn(r) || SAYS_NEXT.test(descriptionOf(o.node)) || schemas(o, r).some((s) => saysSomething(s) !== false)) continue;
+      report(api, { doc: o.doc, pointer: [...o.pointer, "responses", "202"], node }, "This says that the work is accepted, and nothing about how to learn that it is done");
+    }
+  },
+);
+
+const ALL = [operationIdIsToolName, createIsRepeatable, errorHasCode, listHasLimit, pageSaysMore, listCanBeNarrowed, bodyRefusesUnknown, argumentHasSimpleName, moneyHasCurrency, moneyIsExact, quantityHasUnit, acceptedSaysNext];
 const rulesOf = (family: Family): readonly Rule[] => ALL.map((make) => make(family));
 const RULES: Record<Family, readonly Rule[]> = { "2.0": rulesOf("2.0"), "3.0": rulesOf("3.0"), "3.1": rulesOf("3.1"), "3.2": rulesOf("3.2") };
 
