@@ -15,6 +15,7 @@ const MOST_WAITING = 50;
 export interface ProcessOptions {
   readonly seed: number;
   readonly invalidStatus: number;
+  readonly strict?: boolean;
   readonly timeoutMs: number;
   /** How many run at the same time. */
   readonly most: number;
@@ -78,7 +79,7 @@ export class Running {
     });
     this.loaded.catch(() => undefined); // who asks for it gets it
     this.watch();
-    this.send({ load: { name, text, seed: options.seed, invalidStatus: options.invalidStatus } });
+    this.send({ load: { name, text, seed: options.seed, invalidStatus: options.invalidStatus, ...(options.strict === true ? { strict: true } : {}) } });
   }
 
   /** Nothing is waiting for it. */

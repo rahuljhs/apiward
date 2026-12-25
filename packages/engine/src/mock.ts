@@ -4,6 +4,8 @@ export interface MockOptions {
   readonly seed: number;
   /** The status for a request that breaks the contract. */
   readonly invalidStatus: number;
+  /** Also refuse what the contract doesn't have, such as other query parameters. Otherwise it is in `warnings`. */
+  readonly strict?: boolean;
   /** Asked for each valid request: whether it gets no answer. */
   readonly drops?: (operation: Pick<MockListing, "id" | "method" | "path">) => boolean;
 }
@@ -28,10 +30,10 @@ export interface MockPart {
   readonly value?: string;
 }
 
-/** Something that breaks the contract. Messages have no text from the values of a request, as that can be secret. */
+/** Something that breaks the contract or, as a `warn`, that it doesn't have. Messages have no text from the values of a request, as that can be secret. */
 export interface MockIssue {
   readonly ruleId: string;
-  readonly severity: "error";
+  readonly severity: "error" | "warn";
   readonly message: string;
   /** Such as "query" or "body". */
   readonly in: string;
@@ -48,6 +50,8 @@ export interface MockAnswer {
   /** Why it isn't what the request asked for. */
   readonly reason?: string;
   readonly issues?: readonly MockIssue[];
+  /** What the request has that isn't in the contract, and can be a typo. */
+  readonly warnings?: readonly MockIssue[];
   /** What couldn't be checked, as the schema takes too long: of the request, or of this answer. It can be wrong. */
   readonly unchecked?: readonly string[];
   /** Where the data is from, or would be from if it had no mistake. `schema-examples`: made up, with examples and defaults that the schema has. */

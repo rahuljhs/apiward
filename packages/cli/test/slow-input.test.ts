@@ -384,6 +384,51 @@ describe("text made to be slow", () => {
     });
   });
 
+  it("requests that a mock has to compare with its contract", async () => {
+    const each = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+    const schemas: Record<string, object> = {
+      // Each level has all of them again
+      mesh: { anyOf: each(300, (i) => ref(`mesh${i}`)) },
+      ...Object.fromEntries(each(300, (i) => [`mesh${i}`, { type: "object", properties: { a: ref("mesh"), [`b${i}`]: { type: "string" } } }])),
+      all: { anyOf: each(4000, (i) => ref(`all${i}`)) },
+      ...Object.fromEntries(each(4000, (i) => [`all${i}`, { allOf: [ref("all")], properties: { a: { allOf: [ref("all")], title: String(i) } } }])),
+      circle: { allOf: [ref("circle")], properties: { a: ref("circle") } },
+      wide: { type: "object", properties: Object.fromEntries(each(20_000, (i) => [`property${i}`, { type: "string" }])) },
+      lists: { type: "array", items: { anyOf: each(200, (i) => ({ type: "object", required: ["a"], properties: { a: { type: "string", minLength: i % 3 } } })) } },
+      parts: { anyOf: each(2000, (i) => ({ type: "array", items: { type: "object", properties: { [`a${i}`]: {} } } })) },
+      rows: { type: "array", items: { oneOf: each(3, () => ({ type: "object", properties: Object.fromEntries(each(20_000, (i) => [`p${i}`, { type: "string" }])) })) } },
+      choice: { oneOf: each(50, (i) => ({ type: "object", required: ["kind", "list"], properties: { kind: { const: i }, list: { type: "array", items: { type: "object", properties: { a: { type: "integer" }, b: { type: "integer" } } } } } })) },
+    };
+    const problem = { description: "Wrong", content: { "application/json": { schema: { type: "object", properties: { message: { type: "string", maxLength: 3 }, detail: { enum: ["a"] } }, additionalProperties: false } } } };
+    const responses = (name: string) => ({ 200: { description: "OK", content: { "application/json": { schema: ref(name) } } }, 400: problem });
+    const names = each(5000, (i) => `parameter${i}`);
+    const paths = {
+      ...Object.fromEntries(Object.keys(schemas).filter((n) => !/\d/.test(n)).map((name) => [`/${name}`, { post: { requestBody: { content: { "application/json": { schema: ["choice", "lists", "rows"].includes(name) ? {} : ref(name) } } }, responses: responses(name) } }])),
+      "/query": { get: { parameters: names.map((name) => ({ name, in: "query", schema: { type: "string" } })), responses: responses("wide") } },
+    };
+    const graph = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } }) }));
+    for (const strict of [false, true]) {
+      const mock = openapiPack.mock!(graph, "3.1.0", { seed: 1, invalidStatus: 422, strict });
+      const ask = (method: string, path: string, query: string, body: string) => {
+        const found = mock.find(method, path);
+        assert.ok(found !== undefined && "answer" in found);
+        return quick(`${path}, strict: ${strict}`, () => found.answer({ path, query, headers: { "content-type": "application/json" }, body }), 5000);
+      };
+      const deep = (n: number) => `${'{"a":'.repeat(n)}{"zz":1}${"}".repeat(n)}`;
+      ask("POST", "/mesh", "", deep(400));
+      ask("POST", "/all", "", deep(20));
+      ask("POST", "/circle", "", deep(400));
+      ask("POST", "/wide", "", JSON.stringify(Object.fromEntries(each(20_000, (i) => [`propertx${i}`, "a"]))));
+      ask("POST", "/lists", "", JSON.stringify(each(50_000, () => ({ a: "abc" }))));
+      ask("POST", "/parts", "", JSON.stringify(each(300_000, () => ({}))));
+      ask("POST", "/rows", "", JSON.stringify(each(1000, () => ({ p0: "a" }))));
+      ask("POST", "/choice", "", JSON.stringify({ kind: 49, list: each(1000, (i) => ({ a: i, b: i })) }));
+      ask("GET", "/query", each(5000, (i) => `parametre${i}=1`).join("&"), "");
+      ask("GET", "/query", "a[".repeat(50_000), "");
+    }
+  });
+
   it("Markdown for the documentation", () => {
     for (const part of ["*a ", "**a ", "_a ", "`a ``", "[a](", "[", "![", "](", "<br", "http://", "- ", "> ", "|a", "\\", "a|b\n|-|\n", "- a\n\n", "1. a\n  ", "```\n", "* * ", "___ x", "[*_`", " ", "\n", "#"]) quick(`Markdown ${JSON.stringify(part)}`, () => parseMarkdown(part.repeat(MB / 4 / part.length)));
     for (const part of ["![a](b ", "![](", "[a](#b)", "---\n", "title: \"", "# "]) quick(`a page ${JSON.stringify(part)}`, () => {

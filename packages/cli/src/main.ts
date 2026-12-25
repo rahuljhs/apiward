@@ -82,6 +82,7 @@ async function main(argv: string[]): Promise<number> {
         workers: { type: "string" },
         seed: { type: "string" },
         "invalid-status": { type: "string" },
+        strict: { type: "boolean" },
         drop: { type: "string", multiple: true },
         uploads: { type: "string" },
         docs: { type: "boolean" },
@@ -190,6 +191,7 @@ interface CheckFlags {
   workers?: string;
   seed?: string;
   "invalid-status"?: string;
+  strict?: boolean;
   drop?: string[];
   uploads?: string;
   docs?: boolean;
@@ -230,6 +232,7 @@ async function runMock(names: string[], opts: CheckFlags): Promise<number> {
     seed: number("seed", 1, 0, 4294967295),
     invalidStatus: number("invalid-status", 422, 400, 499),
     maxBody: number("max-body", 10, 1, 500) * 1024 * 1024,
+    ...(opts.strict === true ? { strict: true } : {}),
     ...(opts.docs === true ? { docs: true } : {}),
   };
   // Loaded only here: other commands start faster without it

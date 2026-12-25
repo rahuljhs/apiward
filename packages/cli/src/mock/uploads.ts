@@ -13,7 +13,7 @@ import { MockProblem, type MockCommand } from "./load.ts";
 import { NotUsable, Processes } from "./processes.ts";
 import { isName, Store, type Stored } from "./store.ts";
 
-export interface UploadsCommand extends Pick<MockCommand, "port" | "host" | "seed" | "invalidStatus" | "maxBody" | "docs"> {
+export interface UploadsCommand extends Pick<MockCommand, "port" | "host" | "seed" | "invalidStatus" | "strict" | "maxBody" | "docs"> {
   readonly folder: string;
   readonly days: number;
   readonly timeoutMs: number;
@@ -43,7 +43,7 @@ export async function uploads(command: UploadsCommand): Promise<number> {
   } catch (err) {
     throw new MockProblem(`${command.folder} can't be used for uploads: ${err instanceof Error ? err.message : String(err)}`);
   }
-  const processes = new Processes({ seed: command.seed, invalidStatus: command.invalidStatus, timeoutMs: command.timeoutMs, most: MOST_RUNNING, error: internal });
+  const processes = new Processes({ seed: command.seed, invalidStatus: command.invalidStatus, ...(command.strict === true ? { strict: true } : {}), timeoutMs: command.timeoutMs, most: MOST_RUNNING, error: internal });
   const token = command.token === undefined ? undefined : digest(command.token);
   const mockToken = command.mockToken === undefined ? undefined : digest(command.mockToken);
 

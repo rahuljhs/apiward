@@ -553,7 +553,9 @@ describe("playground upgrade", () => {
       assert.deepEqual([other?.answer.status, other?.answer.source, other?.given], [200, "generated", true], version);
       assert.deepEqual([wrong?.answer.status, wrong?.answer.issues?.[0]?.name], [422, "id"], version);
       assert.deepEqual([put?.answer.status, again?.answer.status], [200, 200], version);
-      assert.notEqual(put?.answer.body, again?.answer.body, version);
+      // The answer has the pet that was sent, and the id of the path, also with another seed
+      const id = Number(put?.url.split("/").at(-1));
+      for (const { answer, request } of [put, again].flatMap((s) => s ?? [])) assert.deepEqual(JSON.parse(answer.body), { ...JSON.parse(request.body), id }, version);
     }
   });
 
