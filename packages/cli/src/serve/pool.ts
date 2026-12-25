@@ -56,7 +56,7 @@ export class Pool {
       signal.addEventListener("abort", () => {
         const at = this.queue.indexOf(task);
         if (at !== -1) this.queue.splice(at, 1);
-        reject(new RequestProblem(503, "the request was cancelled"));
+        reject(new RequestProblem(503, "BUSY", "the request was cancelled"));
       }, { once: true });
       this.next();
     });
@@ -101,7 +101,7 @@ export class Pool {
         const memory = err.code === "ERR_WORKER_OUT_OF_MEMORY";
         if (!memory) process.stderr.write(`apiward: internal error: ${err.stack ?? err.message}\n`);
         this.drop(member);
-        this.finish(member, (task) => task.reject(new RequestProblem(memory ? 413 : 500, memory ? "there was not enough memory to check this description" : "internal error; the log of the service has the details")));
+        this.finish(member, (task) => task.reject(new RequestProblem(memory ? 413 : 500, memory ? "TOO_LARGE" : "INTERNAL_ERROR", memory ? "there was not enough memory to check this description" : "internal error; the log of the service has the details")));
       });
     });
   }
@@ -130,7 +130,7 @@ export class Pool {
       member.task = task;
       member.timer = setTimeout(() => {
         this.drop(member);
-        this.finish(member, (t) => t.reject(new RequestProblem(504, `the request took longer than ${this.timeoutMs / 1000} seconds and was stopped; "apiward serve --timeout" sets the limit`)));
+        this.finish(member, (t) => t.reject(new RequestProblem(504, "TIMEOUT", `the request took longer than ${this.timeoutMs / 1000} seconds and was stopped; "apiward serve --timeout" sets the limit`)));
       }, this.timeoutMs);
       member.worker.postMessage(task.job);
     }
@@ -140,7 +140,7 @@ export class Pool {
         (err: Error) => {
           // These rules worked before, so this is about the computer
           process.stderr.write(`apiward: a worker could not start: ${err.message}\n`);
-          if (this.members.size === 0) for (const task of this.queue.splice(0)) task.reject(new RequestProblem(500, "a worker could not start; the log of the service has the details"));
+          if (this.members.size === 0) for (const task of this.queue.splice(0)) task.reject(new RequestProblem(500, "INTERNAL_ERROR", "a worker could not start; the log of the service has the details"));
         },
       );
     }

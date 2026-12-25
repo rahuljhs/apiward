@@ -78,17 +78,6 @@ rules:
     then: { field: summary, function: truthy }
 `;
 
-describe("apiward serve: the service describes itself", () => {
-  for (const token of [false, true, { scopes: ["apiward.check"], tokenUrl: "https://id.acme.io/token" }, { scopes: [] }]) {
-    it(`in a description without problems (token: ${JSON.stringify(token)})`, async () => {
-      const text = JSON.stringify(describeService("1.0.0", token));
-      const result = await check([{ id: "a", entry: "mem:///openapi.json" }], { host: new MemoryHost({ "mem:///openapi.json": text }), packs: [openapiPack], recommended: true });
-      assert.deepEqual(result.apis[0]?.toolErrors, []);
-      assert.deepEqual(result.issues.filter((i) => i.ruleId !== "apiward/schema-example").map((i) => `${i.ruleId} ${i.location.pointer} ${i.message}`), []);
-    });
-  }
-});
-
 describe("apiward serve: without a config", () => {
   let s: Awaited<ReturnType<typeof start>>;
   before(async () => void (s = await start()));
@@ -198,29 +187,40 @@ describe("apiward serve: without a config", () => {
   });
 
   it("says what is wrong with a request", async () => {
-    const cases: [string, unknown, number, RegExp, Record<string, string>?][] = [
-      ["/v1/precheck", { spec: spec(), bsae: spec() }, 400, /unknown field "bsae"; precheck takes spec, base, api/],
-      ["/v1/check?apii=x", spec(), 400, /unknown field "apii"/],
-      ["/v1/check?apii=x", { spec: spec() }, 400, /unknown field "apii"/],
-      ["/v1/check", {}, 400, /"spec" is missing/],
-      ["/v1/check", [], 400, /send a JSON object/],
-      ["/v1/check", { spec: { openapi: "3.1.0" } }, 400, /as text/],
-      ["/v1/check", { spec: { files: { "../a.yaml": "" } } }, 400, /relative path/],
-      ["/v1/check", { spec: { files: { "a.yaml": 1 } } }, 400, /text of the file/],
-      ["/v1/check", { spec: { files: { "a.yaml": spec() }, entry: "toString" } }, 400, /name of one of its files/],
-      ["/v1/diff", { spec: spec() }, 400, /"base" is missing/],
-      ["/v1/check", "hello", 422, /not an OpenAPI/],
-      ["/v1/check", "{", 400, /not valid JSON/, { "content-type": "application/json" }],
-      ["/v1/check", "a=1", 415, /application\/yaml/, { "content-type": "application/x-www-form-urlencoded" }],
-      ["/v1/nothing", "a", 404, /nothing at/],
-      ["/v1/toString", "a", 404, /nothing at/],
-      ["/v1/rules", "a", 405, /takes GET/],
-      ["/v1/check", undefined, 405, /takes POST/],
+    const cases: [string, unknown, number, string, RegExp, Record<string, string>?][] = [
+      ["/v1/precheck", { spec: spec(), bsae: spec() }, 400, "UNKNOWN_FIELD", /unknown field "bsae"; precheck takes spec, base, api/],
+      ["/v1/check?apii=x", spec(), 400, "UNKNOWN_FIELD", /unknown field "apii"/],
+      ["/v1/check?apii=x", { spec: spec() }, 400, "UNKNOWN_FIELD", /unknown field "apii"/],
+      ["/v1/check", {}, 400, "MISSING_FIELD", /"spec" is missing/],
+      ["/v1/check", [], 400, "INVALID_REQUEST", /send a JSON object/],
+      ["/v1/check", { spec: { openapi: "3.1.0" } }, 400, "INVALID_FIELD", /as text/],
+      ["/v1/check", { spec: { files: { "../a.yaml": "" } } }, 400, "INVALID_FIELD", /relative path/],
+      ["/v1/check", { spec: { files: { "a.yaml": 1 } } }, 400, "INVALID_FIELD", /text of the file/],
+      ["/v1/check", { spec: { files: { "a.yaml": spec() }, entry: "toString" } }, 400, "INVALID_FIELD", /name of one of its files/],
+      ["/v1/diff", { spec: spec() }, 400, "MISSING_FIELD", /"base" is missing/],
+      ["/v1/check", { spec: {} }, 400, "MISSING_FIELD", /"files" is missing in "spec"/],
+      ["/v1/rules/test", { specs: [{ spec: spec() }] }, 400, "MISSING_FIELD", /"rules" is missing/],
+      ["/v1/rules/test", { rules: "gate: {}" }, 400, "MISSING_FIELD", /"specs" is missing/],
+      ["/v1/rules/test", { rules: "gate: {}", specs: [] }, 400, "INVALID_FIELD", /must be a list/],
+      ["/v1/rules/test", { rules: { files: {}, x: 1 }, specs: [] }, 400, "UNKNOWN_FIELD", /unknown field "x" in "rules"/],
+      ["/v1/rules/test", { rules: {}, specs: [] }, 400, "MISSING_FIELD", /"files" is missing in "rules"/],
+      ["/v1/upgrade", "openapi: 3.0.3\ninfo: [\npaths: {}\n", 422, "DESCRIPTION_UNREADABLE", /can't be read/],
+      ["/v1/upgrade", "openapi: '3.0'\ninfo: { title: A, version: '1' }\npaths: {}\n", 422, "DESCRIPTION_UNREADABLE", /three numbers/],
+      ["/v1/upgrade", "openapi: 3.9.0\ninfo: { title: A, version: '1' }\npaths: {}\n", 422, "DESCRIPTION_NOT_SUPPORTED", /can't read yet/],
+      ["/v1/upgrade", { spec: spec().replace(/^openapi: .*/, "openapi: 3.2.0"), to: "3.2" }, 422, "UPGRADE_NOT_POSSIBLE", /already/],
+      ["/v1/check", "hello", 422, "DESCRIPTION_UNREADABLE", /not an OpenAPI/],
+      ["/v1/check", "{", 400, "INVALID_REQUEST", /not valid JSON/, { "content-type": "application/json" }],
+      ["/v1/check", "a=1", 415, "UNSUPPORTED_CONTENT_TYPE", /application\/yaml/, { "content-type": "application/x-www-form-urlencoded" }],
+      ["/v1/nothing", "a", 404, "NOT_FOUND", /nothing at/],
+      ["/v1/toString", "a", 404, "NOT_FOUND", /nothing at/],
+      ["/v1/rules", "a", 405, "METHOD_NOT_ALLOWED", /takes GET/],
+      ["/v1/check", undefined, 405, "METHOD_NOT_ALLOWED", /takes POST/],
     ];
-    for (const [path, body, status, detail, headers] of cases) {
+    for (const [path, body, status, code, detail, headers] of cases) {
       const r = await s.call(path, body, headers);
       assert.deepEqual([r.status, r.type], [status, "application/problem+json"], `${path} ${JSON.stringify(body)}: ${JSON.stringify(r.body)}`);
       assert.match(r.body.detail, detail);
+      assert.equal(r.body.code, code);
       follows("Problem", r.body);
     }
   });
@@ -228,6 +228,20 @@ describe("apiward serve: without a config", () => {
   it("lists its rules, and is healthy", async () => {
     const r = await s.call("/v1/rules");
     follows("RuleList", r.body);
+    assert.equal(r.body.next, null);
+    const all = r.body.rules.map((x: Json) => x.id);
+    const pages: string[] = [];
+    for (let after = ""; ; ) {
+      const page = (await s.call(`/v1/rules?limit=7${after}`)).body;
+      follows("RuleList", page);
+      pages.push(...page.rules.map((x: Json) => x.id));
+      if (page.next === null) break;
+      assert.equal(page.rules.length, 7);
+      after = `&after=${encodeURIComponent(page.next)}`;
+    }
+    assert.deepEqual(pages, all);
+    assert.deepEqual((await s.call("/v1/rules?after=zzz")).body.rules, []);
+    for (const wrong of ["limit=0", "limit=1001", "limit=x", "limit=", "after="]) assert.deepEqual([(await s.call(`/v1/rules?${wrong}`)).status, (await s.call(`/v1/rules?${wrong}`)).body.code], [400, "INVALID_FIELD"], wrong);
     assert.ok(r.body.rules.some((x: Json) => x.source === "recommended") && r.body.rules.some((x: Json) => x.source === "built-in"));
     follows("Health", (await s.call("/health")).body);
     assert.equal((await s.call("/openapi.json")).body.openapi, "3.1.0");

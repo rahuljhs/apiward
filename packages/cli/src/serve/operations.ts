@@ -17,7 +17,7 @@ import { compareWithGateway, planUpgrade } from "@apiward/format-openapi";
 import { loadGraph } from "../diff.ts";
 import { allowBreaking, BREAKING_CHANGES, comparesMandatory, failedRules, gatedExitCode, gateFor, trafficRulesIn } from "../gate.ts";
 import { packs, today, VERSION, withProjectRules } from "../runner.ts";
-import { RequestProblem } from "./problem.ts";
+import { RequestProblem, type Code } from "./problem.ts";
 import type { Rules, Service } from "./rules.ts";
 
 /** Where the files of a request seem to be. */
@@ -52,26 +52,26 @@ const TRAFFIC = "traffic";
 /** In `notChecked`: the API has plugin files, and the request didn't send all of them. */
 const KONG = "kong";
 
-export const bad = (detail: string) => new RequestProblem(400, detail);
+export const bad = (code: Code, detail: string) => new RequestProblem(400, code, detail);
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** `request` is the parsed JSON body. */
 export async function perform(operation: Exclude<Operation, "rules/test">, request: unknown, service: Service, options: { readonly sarif?: boolean } = {}): Promise<{ readonly body: unknown; readonly pass?: boolean }> {
-  if (!isRecord(request)) throw bad('send a JSON object, such as { "spec": "…" }');
+  if (!isRecord(request)) throw bad("INVALID_REQUEST", 'send a JSON object, such as { "spec": "…" }');
   const known = OPERATIONS[operation];
   // A typo in "base" must not skip the comparison
-  for (const key of Object.keys(request)) if (!known.includes(key)) throw bad(`unknown field "${key}"; ${operation} takes ${known.join(", ")}`);
+  for (const key of Object.keys(request)) if (!known.includes(key)) throw bad("UNKNOWN_FIELD", `unknown field "${key}"; ${operation} takes ${known.join(", ")}`);
   const text = (key: string) => {
     const value = request[key];
     if (value === undefined || value === null) return undefined;
-    if (typeof value !== "string" || value === "") throw bad(`"${key}" must be a text`);
+    if (typeof value !== "string" || value === "") throw bad("INVALID_FIELD", `"${key}" must be a text`);
     return value;
   };
   if (operation === "compare") {
     const prefix = (key: string) => {
       const value = request[key];
       if (value === undefined || value === null) return undefined;
-      if (typeof value !== "string" || !/^(?:\/.*[^/])?$/s.test(value)) throw bad(`"${key}" must be a path such as "/shop", or "" for none`);
+      if (typeof value !== "string" || !/^(?:\/.*[^/])?$/s.test(value)) throw bad("INVALID_FIELD", `"${key}" must be a path such as "/shop", or "" for none`);
       return value;
     };
     return compare(await readSource(request["backend"], "backend"), await readSource(request["gateway"], "gateway"), prefix("gatewayPrefix"), prefix("backendPrefix"));
@@ -81,7 +81,7 @@ export async function perform(operation: Exclude<Operation, "rules/test">, reque
   const used = { revision: rules.revision, ruleset: rules.ruleset ?? null };
   const spec = withPlugins(await readSource(request["spec"], "spec"), request["kong"], rules, name);
   const given = request["base"] === undefined || request["base"] === null ? undefined : await readSource(request["base"], "base");
-  if (given !== undefined && given.pack !== spec.pack) throw new RequestProblem(422, `"base" is ${given.pack.id} and "spec" is ${spec.pack.id}, so they can't be compared`);
+  if (given !== undefined && given.pack !== spec.pack) throw new RequestProblem(422, "FORMATS_DIFFER", `"base" is ${given.pack.id} and "spec" is ${spec.pack.id}, so they can't be compared`);
 
   const gate = gateFor(rules.config, name);
   const missing = spec.missing ?? [];
@@ -97,14 +97,14 @@ export async function perform(operation: Exclude<Operation, "rules/test">, reque
       return { body: { version: 1, ...report, notChecked: skipped, rules: used }, pass: report.pass };
     }
     case "diff": {
-      if (given === undefined) throw bad('"base" is missing: the version to compare with');
+      if (given === undefined) throw bad("MISSING_FIELD", '"base" is missing: the version to compare with');
       const result = await diffSources(given, spec, name, rules);
       const report = diffReport(comparesMandatory(gate) ? result : allowBreaking(result));
       return { body: { version: 1, ...report, rules: used }, pass: report.pass };
     }
     case "precheck": {
       const reason = text("acceptBreaking")?.trim();
-      if (reason === "") throw bad('"acceptBreaking" must be the reason for the breaking changes');
+      if (reason === "") throw bad("INVALID_FIELD", '"acceptBreaking" must be the reason for the breaking changes');
       const result = await checkSource(spec, name, rules);
       const checked = checkReport(result, rules.config);
       const found = given === undefined ? undefined : await diffSources(given, spec, name, rules);
@@ -147,15 +147,15 @@ const matches = (pattern: string, name: string) => new RegExp(`^${pattern.split(
 export function rulesFor(service: Service, api: string | undefined, wanted: string | undefined): Rules {
   const listed = api === undefined ? undefined : service.rulesetOf.get(api);
   // A request can't get around what the owner of the rules decided for an API
-  if (listed !== undefined && wanted !== undefined && wanted !== listed) throw bad(`the API "${api}" uses the rule set "${listed}" here; leave "ruleset" out`);
+  if (listed !== undefined && wanted !== undefined && wanted !== listed) throw bad("RULESET_NOT_ALLOWED", `the API "${api}" uses the rule set "${listed}" here; leave "ruleset" out`);
   const found = service.sets.get(wanted ?? listed);
   const only = wanted === undefined || listed !== undefined ? undefined : found?.config?.rulesets[wanted]?.onlyFor;
   if (only !== undefined && !only.some((pattern) => matches(pattern, api ?? ""))) {
-    throw bad(`the rule set "${wanted}" is only for ${only.join(", ")} here; ${api === undefined ? 'name the API in "api"' : `"${api}" uses the general rules, so leave "ruleset" out`}`);
+    throw bad("RULESET_NOT_ALLOWED", `the rule set "${wanted}" is only for ${only.join(", ")} here; ${api === undefined ? 'name the API in "api"' : `"${api}" uses the general rules, so leave "ruleset" out`}`);
   }
   if (found !== undefined) return found;
   const names = [...service.sets.keys()].filter((n) => n !== undefined);
-  throw bad(`there is no rule set "${wanted}"; ${names.length === 0 ? "this service has none" : `this service has ${names.join(", ")}`}`);
+  throw bad("UNKNOWN_RULESET", `there is no rule set "${wanted}"; ${names.length === 0 ? "this service has none" : `this service has ${names.join(", ")}`}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -165,16 +165,17 @@ const uriOf = (path: string) => new URL(path.split("/").map(encodeURIComponent).
 const DEFINITION = /^\s*(?:extend\s+)?(?:type|schema|interface|enum|input|scalar|union|directive)\b[^:]*$/m;
 
 function readFiles(files: unknown, field: string, shape: string): Record<string, string> {
-  if (!isRecord(files) || Object.keys(files).length === 0) throw bad(shape);
+  if (files === undefined || files === null) throw bad("MISSING_FIELD", `"files" is missing in "${field}"; ${shape}`);
+  if (!isRecord(files) || Object.keys(files).length === 0) throw bad("INVALID_FIELD", shape);
   for (const [path, text] of Object.entries(files)) {
-    if (typeof text !== "string") throw bad(`"${path}" in "${field}" must have the text of the file`);
-    if (path === "" || /^[/\\]|^[a-z][a-z0-9+.-]*:|\\/i.test(path) || path.split("/").some((s) => s === ".." || s === "." || s === "")) throw bad(`"${path}" in "${field}" must be a relative path with "/", such as "specs/openapi.yaml"`);
+    if (typeof text !== "string") throw bad("INVALID_FIELD", `"${path}" in "${field}" must have the text of the file`);
+    if (path === "" || /^[/\\]|^[a-z][a-z0-9+.-]*:|\\/i.test(path) || path.split("/").some((s) => s === ".." || s === "." || s === "")) throw bad("INVALID_FIELD", `"${path}" in "${field}" must be a relative path with "/", such as "specs/openapi.yaml"`);
   }
   return files as Record<string, string>;
 }
 
 export async function readSource(value: unknown, field: string): Promise<Source> {
-  if (value === undefined || value === null) throw bad(`"${field}" is missing: the API description`);
+  if (value === undefined || value === null) throw bad("MISSING_FIELD", `"${field}" is missing: the API description`);
   const shape = `"${field}" must be the text of the description, or { "files": { "openapi.yaml": "…" }, "entry": "openapi.yaml" }`;
   let files: Record<string, string>;
   let entry: string | undefined;
@@ -183,19 +184,19 @@ export async function readSource(value: unknown, field: string): Promise<Source>
     files = { [name]: value };
     entry = name;
   } else if (isRecord(value)) {
-    if (value["openapi"] !== undefined || value["swagger"] !== undefined) throw bad(`${shape}. Send the description as text, not as JSON inside JSON, so that results have the right line numbers`);
+    if (value["openapi"] !== undefined || value["swagger"] !== undefined) throw bad("INVALID_FIELD", `${shape}. Send the description as text, not as JSON inside JSON, so that results have the right line numbers`);
     const extra = Object.keys(value).find((k) => k !== "files" && k !== "entry");
-    if (extra !== undefined) throw bad(`unknown field "${extra}" in "${field}"; ${shape}`);
+    if (extra !== undefined) throw bad("UNKNOWN_FIELD", `unknown field "${extra}" in "${field}"; ${shape}`);
     files = readFiles(value["files"], field, shape);
     if (value["entry"] !== undefined) {
-      if (typeof value["entry"] !== "string" || !Object.hasOwn(files, value["entry"])) throw bad(`"entry" in "${field}" must be the name of one of its files`);
+      if (typeof value["entry"] !== "string" || !Object.hasOwn(files, value["entry"])) throw bad("INVALID_FIELD", `"entry" in "${field}" must be the name of one of its files`);
       entry = value["entry"];
     }
-  } else throw bad(shape);
+  } else throw bad("INVALID_FIELD", shape);
 
   const paths = new Set(Object.keys(files));
   const host = new MemoryHost(new Map(Object.entries(files).map(([p, t]) => [uriOf(p), t])));
-  const unknown = (what: string) => new RequestProblem(422, `${what} in "${field}" is not an OpenAPI or Swagger description, or a GraphQL schema`);
+  const unknown = (what: string) => new RequestProblem(422, "DESCRIPTION_UNREADABLE", `${what} in "${field}" is not an OpenAPI or Swagger description, or a GraphQL schema`);
   if (entry !== undefined) {
     const pack = packFor(entry, files[entry] as string);
     if (pack === undefined) throw unknown(typeof value === "string" ? "the text" : `"${entry}"`);
@@ -216,7 +217,7 @@ export async function readSource(value: unknown, field: string): Promise<Source>
   if (whole.length > 1) for (const f of whole) for (const uri of (await f.pack.assemble(f.uri, host)).documents.keys()) if (uri !== f.uri) used.add(uri);
   const roots = whole.filter((f) => !used.has(f.uri));
   const [root] = roots;
-  if (root === undefined || roots.length > 1 || whole.length < found.length) throw bad(`"${field}" has several API descriptions (${(roots.length > 1 ? roots : found).map((f) => f.path).join(", ")}); name the one to use in "entry"`);
+  if (root === undefined || roots.length > 1 || whole.length < found.length) throw bad("AMBIGUOUS_ENTRY", `"${field}" has several API descriptions (${(roots.length > 1 ? roots : found).map((f) => f.path).join(", ")}); name the one to use in "entry"`);
   return { host, paths, pack: root.pack, entry: root.uri };
 }
 
@@ -227,14 +228,16 @@ function withPlugins(source: Source, value: unknown, rules: Rules, api: string |
   if (value === undefined || value === null) return { ...source, missing: configured };
   const shape = '"kong" must be the text of a decK file, or { "files": { "plugins.yaml": "…" } }';
   // Ignoring it would pass what nobody looked at
-  if (!rules.run.optional.includes("kong")) throw bad(`"kong" needs rules with apiward:kong in extends${rules.ruleset === undefined ? '; name a rule set that has it in "ruleset"' : `, and the rule set "${rules.ruleset}" doesn't have it`}`);
-  if (source.entry === undefined) throw new RequestProblem(422, '"kong" is only for OpenAPI and Swagger descriptions');
-  if (value === "" || (typeof value !== "string" && !(isRecord(value) && Object.keys(value).every((k) => k === "files")))) throw bad(shape);
+  if (!rules.run.optional.includes("kong")) throw bad("RULESET_NOT_ALLOWED", `"kong" needs rules with apiward:kong in extends${rules.ruleset === undefined ? '; name a rule set that has it in "ruleset"' : `, and the rule set "${rules.ruleset}" doesn't have it`}`);
+  if (source.entry === undefined) throw new RequestProblem(422, "DESCRIPTION_NOT_SUPPORTED", '"kong" is only for OpenAPI and Swagger descriptions');
+  if (value === "" || (typeof value !== "string" && !isRecord(value))) throw bad("INVALID_FIELD", shape);
+  const extra = typeof value === "string" ? undefined : Object.keys(value).find((k) => k !== "files");
+  if (extra !== undefined) throw bad("UNKNOWN_FIELD", `unknown field "${extra}" in "kong"; ${shape}`);
   const files = readFiles(typeof value === "string" ? { [nameFor(value, configured, source)]: value } : value["files"], "kong", shape);
   const sent = Object.keys(files);
   const missing = configured.length === 1 && sent.length === 1 ? [] : configured.filter((path) => !sent.includes(path));
   const plugins = new Map(Object.entries(files).map(([path, text]) => [uriOf(path), text]));
-  for (const path of Object.keys(files)) if (source.paths.has(path)) throw bad(`"${path}" is in "spec" and in "kong"; give one of them another name`);
+  for (const path of Object.keys(files)) if (source.paths.has(path)) throw bad("INVALID_FIELD", `"${path}" is in "spec" and in "kong"; give one of them another name`);
   const own = new MemoryHost(plugins);
   return { ...source, missing, companions: [...plugins.keys()], host: { readText: (uri) => (plugins.has(uri) ? own : source.host).readText(uri) } };
 }
@@ -380,7 +383,7 @@ function diffReport(result: DiffResult, found: DiffResult = result) {
 }
 
 async function compare(backend: Source, gateway: Source, gatewayPrefix: string | undefined, backendPrefix: string | undefined) {
-  if (backend.entry === undefined || gateway.entry === undefined) throw new RequestProblem(422, "only OpenAPI and Swagger descriptions can be compared with a gateway");
+  if (backend.entry === undefined || gateway.entry === undefined) throw new RequestProblem(422, "DESCRIPTION_NOT_SUPPORTED", "only OpenAPI and Swagger descriptions can be compared with a gateway");
   const r = compareWithGateway(await loadGraph(backend.pack, backend.host, backend.entry, undefined), await loadGraph(gateway.pack, gateway.host, gateway.entry, undefined), {
     ...(gatewayPrefix !== undefined ? { gatewayPrefix } : {}),
     ...(backendPrefix !== undefined ? { backendPrefix } : {}),
@@ -416,11 +419,13 @@ async function compare(backend: Source, gateway: Source, gatewayPrefix: string |
   };
 }
 
+const NO_UPGRADE = { unreadable: "DESCRIPTION_UNREADABLE", unsupported: "DESCRIPTION_NOT_SUPPORTED", impossible: "UPGRADE_NOT_POSSIBLE" } as const;
+
 async function upgrade(source: Source, to: string | undefined) {
-  if (to !== undefined && !["3.0", "3.1", "3.2"].includes(to)) throw bad(`"to" must be 3.0, 3.1 or 3.2`);
-  if (source.entry === undefined) throw new RequestProblem(422, "a GraphQL schema has no version to upgrade to");
+  if (to !== undefined && !["3.0", "3.1", "3.2"].includes(to)) throw bad("INVALID_FIELD", `"to" must be 3.0, 3.1 or 3.2`);
+  if (source.entry === undefined) throw new RequestProblem(422, "DESCRIPTION_NOT_SUPPORTED", "a GraphQL schema has no version to upgrade to");
   const plan = await planUpgrade(source.entry, source.host, to);
-  if ("reason" in plan) throw new RequestProblem(422, `the description ${clean(plan.reason).replace(" (apiward check shows where)", "")}`);
+  if ("reason" in plan) throw new RequestProblem(422, NO_UPGRADE[plan.kind], `the description ${clean(plan.reason).replace(" (apiward check shows where)", "")}`);
   const changes = [...new Set(plan.diff.changes.filter((c) => c.class !== "safe").map((c) => clean(c.message)))];
   return {
     version: 1,

@@ -128,12 +128,12 @@ export async function oauth(settings: OAuth2Settings, options: OAuthOptions): Pr
     options.warn(`${(err as Error).message}; requests are refused until that works`);
   }
 
-  const refuse = (detail: string) => new RequestProblem(401, detail, { "www-authenticate": `Bearer error="invalid_token", error_description="${quotable(detail).slice(0, 300)}"`, connection: "close" });
+  const refuse = (detail: string) => new RequestProblem(401, "TOKEN_INVALID", detail, { "www-authenticate": `Bearer error="invalid_token", error_description="${quotable(detail).slice(0, 300)}"`, connection: "close" });
 
   const check = async (authorization: string | undefined): Promise<string | undefined> => {
     const token = /^Bearer +(\S+) *$/i.exec(authorization ?? "")?.[1];
     if (token === undefined) {
-      throw new RequestProblem(401, `send "Authorization: Bearer <access token>" with a token from ${issuer}`, { "www-authenticate": `Bearer${scopes.length > 0 ? ` scope="${scopes.join(" ")}"` : ""}`, connection: "close" });
+      throw new RequestProblem(401, "TOKEN_REQUIRED", `send "Authorization: Bearer <access token>" with a token from ${issuer}`, { "www-authenticate": `Bearer${scopes.length > 0 ? ` scope="${scopes.join(" ")}"` : ""}`, connection: "close" });
     }
     const parts = token.split(".");
     const [header, claims] = [part(parts[0]), part(parts[1])];
@@ -149,7 +149,7 @@ export async function oauth(settings: OAuth2Settings, options: OAuthOptions): Pr
     const mayAsk = () => now() - tried >= RETRY_MS;
     if (trying !== undefined && fitting().length === 0) await trying.catch(() => {});
     if ((now() - keysFrom >= KEYS_FOR_MS || fitting().length === 0) && mayAsk()) await refreshOrWarn();
-    if (keys === undefined) throw new RequestProblem(503, "the identity provider can't be reached, so the token can't be checked; try again soon", { "retry-after": "10", connection: "close" });
+    if (keys === undefined) throw new RequestProblem(503, "IDENTITY_PROVIDER_UNREACHABLE", "the identity provider can't be reached, so the token can't be checked; try again soon", { "retry-after": "10", connection: "close" });
     const data = Buffer.from(`${parts[0]}.${parts[1]}`);
     const signature = Buffer.from(parts[2] as string, "base64url");
     if (!fitting().some((k) => signed(algorithm, k.key, data, signature))) throw refuse(fitting().length === 0 ? "the token is signed with a key that the identity provider doesn't list" : "the signature of the token is wrong");
@@ -162,7 +162,7 @@ export async function oauth(settings: OAuth2Settings, options: OAuthOptions): Pr
     if (!audiences.includes(audience)) throw refuse(`the token is not for this service: its audience is ${audiences.length === 0 ? "missing" : audiences.join(", ").slice(0, 200)}, and "${audience}" is needed`);
     const granted = grants(claims);
     const missing = scopes.filter((s) => !granted.has(s));
-    if (missing.length > 0) throw new RequestProblem(403, `the token doesn't have the scope ${missing.join(" ")}`, { "www-authenticate": `Bearer error="insufficient_scope", scope="${scopes.join(" ")}"`, connection: "close" });
+    if (missing.length > 0) throw new RequestProblem(403, "SCOPE_MISSING", `the token doesn't have the scope ${missing.join(" ")}`, { "www-authenticate": `Bearer error="insufficient_scope", scope="${scopes.join(" ")}"`, connection: "close" });
     return clientOf(claims);
   };
 
