@@ -24,8 +24,8 @@ Agents that use a GraphQL API learn its schema by introspection. For a schema, `
 |---|---|
 | [`agents/type-described`](#agentstype-described) | A type without a description, or with fields or arguments that have none |
 | [`agents/money-is-exact`](#agentsmoney-is-exact) | An amount as `Float`. A `total` counts too, as a `Float` isn't a count |
-| [`agents/money-has-currency`](#agentsmoney-has-currency) | An amount without a currency next to it or above it, also in arguments and input types |
-| [`agents/quantity-has-unit`](#agentsquantity-has-unit) | `duration: Int` without a unit |
+| [`agents/money-has-currency`](#agentsmoney-has-currency) | An amount without a currency next to it or above it, also in arguments and input types. An argument can say it too: `price(currency: Currency!)` |
+| [`agents/quantity-has-unit`](#agentsquantity-has-unit) | `duration: Int` without a unit, or an argument for it such as `weight(unit: WeightUnit)` |
 | [`agents/list-has-limit`](#agentslist-has-limit) | A field of `Query` that answers with a list and has no argument such as `first`, `last` or `limit`. Connections, lists of enum values and fields that take a list, such as `nodes(ids: [ID!]!)`, are left out, and so are those whose description says how many there are: "At most 20" |
 
 All of them are suggestions. A severity in `rules:` counts for both formats. The rest of this page is about OpenAPI, unless it says otherwise.

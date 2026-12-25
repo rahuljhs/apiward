@@ -358,7 +358,7 @@ describe("agents/money-has-currency and agents/money-is-exact", () => {
     for (const key of ["currency", "currencyCode", "price_currency"]) assert.deepEqual(await found(CURRENCY, api(props({ price: number, [key]: { type: "string" } }))), [], key);
     for (const description of ["In euro cents", "The price in USD", "In the smallest currency unit", "Costs in €", "Price in SGD", "In Swiss francs"]) assert.deepEqual(await found(CURRENCY, api(props({ price: { ...number, description } }))), [], description);
     // A price in the API of a language model, and points that limit how much is asked for
-    assert.deepEqual(await names(CURRENCY, api(props({ cost: { ...number, description: "Total token cost of the request" }, fee: { ...number, description: "The point cost of the query" } }))), ["cost"]);
+    assert.deepEqual(await names(CURRENCY, api(props({ cost: { ...number, description: "Total token cost of the request" }, fee: { ...number, description: "The point cost of the query" }, price: { ...number, description: "The price as a floating point amount" } }))), ["cost", "price"]);
     assert.deepEqual(await found(CURRENCY, api(props({ currency: {}, lines: { type: "array", items: props({ price: number }) } }))), []);
     assert.deepEqual(await found(CURRENCY, api({ allOf: [props({ currency: {} }), props({ price: number })] })), []);
   });

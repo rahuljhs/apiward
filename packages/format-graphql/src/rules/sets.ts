@@ -56,6 +56,7 @@ const deprecationExplained = rule(
       for (const f of t.inputFields.values()) look(f, `${t.name}.${f.name}`);
       for (const v of t.values.values()) look(v, `${t.name}.${v.name}`);
     }
+    for (const d of m.directives.values()) if (!d.builtin) for (const a of d.args.values()) look(a, `Argument "${a.name}" of @${d.name}`);
   },
 );
 
@@ -106,6 +107,9 @@ const NOT_MONEY = new Set(["time", "period", "duration", "interval", "weight", "
 /** Nor is a `total` of these. */
 const NOT_A_SUM = new Set(["score", "scores", "rating", "ratings", "review", "rank", "weight", "distance", "volume", "duration", "time", "interval", "quantity", "count", "rate", "ratio", "percentage", "energy", "calories", "nutrition", "area", "length", "height", "width", "depth", "size", "usage", "progress"]);
 
+/** What the total itself is, and not "including 19% VAT" or "of the last 30 days". */
+const SAYS_NO_SUM = /\b(?:number|count) of\b|\bin (?:(?:whole|full|decimal) )?(?:ms|(?:milli)?seconds|minutes|hours|days|weeks|months|years|percent|bytes|[kmgt]i?b|k?g|(?:kilo|milli)?gram(?:me)?s|tons|tonnes|(?:kilo|centi|milli)?met(?:er|re)s|[kcm]m|miles|feet|inches|(?:milli)?lit(?:er|re)s|gallons|pixels|points|units|shares|kwh|joules|(?:kilo)?calories)\b/i;
+
 /** `owner` is the type that has it, or the field that takes it. */
 function isMoney(m: SchemaModel, s: Slot, owner: string): boolean {
   const name = words(s.name);
@@ -114,7 +118,7 @@ function isMoney(m: SchemaModel, s: Slot, owner: string): boolean {
   const description = short(s.description);
   if (saysNotMoney(description)) return false;
   // A count is no `Float`, so this total is a sum
-  if (namedType(s.type) === "Float" && name.at(-1) === "total" && ![...name, ...words(owner)].some((w) => NOT_A_SUM.has(w)) && !namesUnit(s.name) && !saysUnit(description)) return true;
+  if (namedType(s.type) === "Float" && name.at(-1) === "total" && ![...name, ...words(owner)].some((w) => NOT_A_SUM.has(w)) && !namesUnit(s.name) && (saysCurrency(description) || !SAYS_NO_SUM.test(description))) return true;
   if (!isMoneyName(s.name)) return false;
   if (isNumber(m, s.type)) return true;
   // A text named `price` is often the ID of one, and then nothing else is said about it
@@ -151,14 +155,13 @@ function* unexplained(m: SchemaModel, explains: (name: string) => boolean): Gene
     const slots: ReadonlyMap<string, Slot> = t.kind === "INPUT_OBJECT" ? t.inputFields : t.fields;
     // The fields of `Query` are operations of their own, and don't explain each other
     const explained = !starts.has(t) && [...slots.keys()].some(explains);
+    if (explained) continue;
     for (const s of slots.values()) {
-      if (!explained) {
-        yield { slot: s, label: `${t.name}.${s.name}`, owner: t.name, beside: slots };
-        lead(namedType(s.type));
-      }
-      if (!("args" in s)) continue;
-      const { args } = s;
+      const args: ReadonlyMap<string, Slot> = "args" in s ? s.args : new Map<string, Slot>();
+      // `weight(unit: WeightUnit = KG): Float`
       if ([...args.keys()].some(explains)) continue;
+      yield { slot: s, label: `${t.name}.${s.name}`, owner: t.name, beside: slots };
+      lead(namedType(s.type));
       for (const a of args.values()) {
         yield { slot: a, label: `${t.name}.${s.name}(${a.name})`, owner: s.name, beside: args };
         lead(namedType(a.type));
@@ -224,8 +227,26 @@ const quantityHasUnit = rule(
 
 const simple = (name: string) => name.slice(0, 100).toLowerCase().replace(/[^a-z\d]/g, "");
 const isLimit = (name: string) => LIMITS.has(simple(name)) || simple(name) === "last";
-/** How many there are, and not "Orders of the last 30 days". */
-const SAYS_LIMIT = /\b(?:at most|up to|no more than|max(?:imum)?(?: of)?|the (?:first|last|latest|top)) \d[\d,]{0,12}(?![\d,]|[ -]?(?:%|(?:(?:calendar|business|working|full) )?(?:[smhd]|ms|secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|nights?|weeks?|months?|quarters?|years?|char(?:acter)?s?|letters?|words?|bytes?|[kmg]b|levels?|percent)\b))/i;
+const LIMIT_IN_TEXT = /\b(?:at most|up to|no more than|max(?:imum)?(?: of)?|the (?:first|last|latest|top)) \d{1,9}(?:,\d{3}){0,3}(?!\d|[.,]\d)([^.;:()\n]{0,80})/gi;
+const ENTRIES = ["items", "results", "entries", "elements", "records", "rows", "nodes", "objects", "ones"];
+/** Words that end what is counted: "30 days of orders" */
+const ENDS = new Set(["of", "in", "from", "with", "per", "for", "by", "that", "which", "are", "is", "and", "or", "at", "to", "on"]);
+/** Roughly the same for one and many: "entry" and "entries" */
+const stem = (word: string) => word.replace(/[iesy]+$/, "");
+
+/** "At most 20 orders", and not "Orders of the last 30 days", "worth up to 100 euros" or "up to 2024-01-01". */
+function saysLimit(f: Field): boolean {
+  const counted = new Set([...words(f.name), ...words(namedType(f.type)), ...ENTRIES].map(stem));
+  for (const [, rest = ""] of short(f.description).matchAll(LIMIT_IN_TEXT)) {
+    if (/^\s*(?:$|,\s)/.test(rest)) return true;
+    if (!rest.startsWith(" ")) continue;
+    for (const word of words(rest).slice(0, 4)) {
+      if (ENDS.has(word)) break;
+      if (counted.has(stem(word))) return true;
+    }
+  }
+  return false;
+}
 /** Names of arguments that say which ones to return. Other lists, such as `statuses`, filter. */
 const KEYS = new Set(["id", "ids", "uuids", "guids", "keys", "names", "slugs", "codes", "skus", "emails", "urls", "handles", "numbers", "usernames", "logins", "isbns", "symbols"]);
 
@@ -240,18 +261,17 @@ const listHasLimit = rule(
     /** `size: String` is one of a shirt. */
     const limits = (s: InputValue) => isLimit(s.name) && !s.type.startsWith("[") && !["String", "ID", "Boolean"].includes(namedType(s.type)) && !["ENUM", "INPUT_OBJECT"].includes(m.types.get(namedType(s.type))?.kind ?? "");
     const isLookup = (s: InputValue) => s.type.startsWith("[") && isNonNull(s.type) && m.types.get(namedType(s.type))?.kind !== "ENUM" && (namedType(s.type) === "ID" || KEYS.has(words(s.name).at(-1) ?? ""));
-    const limited = new Map<string, boolean>();
-    /** `page: { limit: 10 }` */
-    const hasLimit = (type: string) => {
-      const found = limited.get(type) ?? [...(m.types.get(type)?.inputFields.values() ?? [])].some(limits);
-      limited.set(type, found);
-      return found;
-    };
+    /** Input types with a limit: `page: { limit: 10 }`, also a little deeper. */
+    const limited = new Set<string>();
+    for (let deep = 0; deep < 3; deep++) {
+      const more = [...m.types.values()].filter((t) => !limited.has(t.name) && [...t.inputFields.values()].some((s) => limits(s) || (!s.type.startsWith("[") && limited.has(namedType(s.type)))));
+      for (const t of more) limited.add(t.name);
+    }
     const query = m.types.get(m.operations.get("query")?.name ?? "");
     for (const f of query?.fields.values() ?? []) {
-      if (!f.type.startsWith("[") || !isOurs(f.name) || SAYS_LIMIT.test(short(f.description)) || m.types.get(namedType(f.type))?.kind === "ENUM") continue;
+      if (!f.type.startsWith("[") || !isOurs(f.name) || saysLimit(f) || m.types.get(namedType(f.type))?.kind === "ENUM") continue;
       const args = [...f.args.values()];
-      if (args.some((a) => limits(a) || hasLimit(namedType(a.type)))) continue;
+      if (args.some((a) => limits(a) || limited.has(namedType(a.type)))) continue;
       // `nodes(ids: [ID!]!)` answers with as many as were asked for
       if (args.some(isLookup)) continue;
       report(f.loc, `${query?.name}.${f.name} answers with a list, and has no argument such as \`first\` or \`limit\``);
