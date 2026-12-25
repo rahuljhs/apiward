@@ -221,7 +221,8 @@ describe("text made to be slow", () => {
       if (process.env["SHOW"]) console.log(what, Math.round(ms), toolErrors.join());
       if (error === undefined) assert.deepEqual(toolErrors, [], what);
       else assert.match(toolErrors.join(), error, what);
-      assert.ok(ms < 10_000, `${what}: ${ms.toFixed(0)} ms`);
+      // The slowest ones compare 400,000 pairs before they give up: 2 seconds, and up to 11 on GitHub, where other tests run at the same time
+      assert.ok(ms < 20_000, `${what}: ${ms.toFixed(0)} ms`);
     }
   });
 
