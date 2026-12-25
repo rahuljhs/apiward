@@ -61,6 +61,8 @@ export interface ReportInput {
   readonly diff?: DiffReport;
   /** Messages from runs that produced no report. */
   readonly failures: readonly string[];
+  /** With `strict-config`: what makes the check fail, although it finished. */
+  readonly configMistakes?: readonly string[];
   readonly exitCode: number;
   readonly version: string;
   readonly base?: string;
@@ -146,6 +148,8 @@ export function renderReport(input: ReportInput): string {
     out.push("Rules only: there was no base revision to compare with.", "");
   }
 
+  const mistakes = input.configMistakes ?? [];
+  if (mistakes.length > 0) out.push("#### Mistakes in the config", "", ...limit(mistakes.map((m) => `- ${escapeMarkdown(m)}`)), "");
   if (failed.length > 0) {
     out.push("#### Could not finish", "", ...limit(failed.map((f) => `- ${escapeMarkdown(f)}`)), "");
   }
@@ -206,7 +210,9 @@ function headline(input: ReportInput, t: Totals): string {
   const parts: string[] = [];
   if (t.breaking > 0) parts.push(plural(t.breaking, "breaking change"));
   if (t.errors > 0) parts.push(plural(t.errors, "error"));
-  if (input.exitCode >= 3) parts.push("could not finish");
+  const mistakes = input.configMistakes?.length ?? 0;
+  if (mistakes > 0) parts.push(plural(mistakes, "mistake in the config", "mistakes in the config"));
+  if (input.exitCode >= 3 && (mistakes === 0 || toolErrors(input).length > 0)) parts.push("could not finish");
   if (input.exitCode !== 0) return `❌ Apiward: ${parts.join(", ") || "failed"}`;
   return `✅ Apiward: ${input.diff ? "no errors or unacknowledged breaking changes" : "no errors"}`;
 }
@@ -267,8 +273,8 @@ function limit(lines: readonly string[]): string[] {
   return lines.length <= MAX_ITEMS ? [...lines] : [...lines.slice(0, MAX_ITEMS), `- …and ${lines.length - MAX_ITEMS} more`];
 }
 
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? "" : "s"}`;
+function plural(n: number, word: string, many = `${word}s`): string {
+  return `${n} ${n === 1 ? word : many}`;
 }
 
 /**

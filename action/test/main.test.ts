@@ -234,6 +234,8 @@ describe("GitHub Action", () => {
     assert.match(loose.log, /^::warning title=Apiward::rules in \.apiward\.yaml: there is no rule "acme\/x"/m);
     const strict = await action(work, { APIWARD_STRICT_CONFIG: "true" }, {});
     assert.equal(strict.code, 3, strict.log);
-    assert.match(strict.summary, /strict-config: rules in \.apiward\.yaml: there is no rule/);
+    assert.match(strict.summary, /Apiward: 1 mistake in the config\n[\s\S]*#### Mistakes in the config\n\n- .*there is no rule/);
+    assert.doesNotMatch(strict.summary + strict.log, /could not finish/i);
+    assert.match(strict.log, /^::error title=Mistake in the config::/m);
   });
 });
