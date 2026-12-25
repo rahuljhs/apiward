@@ -8,13 +8,13 @@ export const words = (name: string): string[] => name.slice(0, 200).replace(/([a
 const MONEY = new Set(["amount", "price", "cost", "fee", "balance", "subtotal"]);
 /** What can follow, as in `unitPriceNet` and `amountDue`. */
 const AFTER_MONEY = new Set(["net", "gross", "due", "paid", "min", "max", "before", "after", "total"]);
-const CURRENCY = /currenc|\b(?:cents?|pence|penn(?:y|ies)|dollars?|euros?|pounds?|francs?|pesos?|yen|yuan|renminbi|rupees?|rupiah|reais|rand|lira|krone[rn]?|kron(?:a|or)|zloty|dirhams?|riyals?|shekels?|baht|ringgit|bitcoins?|satoshis?|iso[ -]?4217|(?:minor|smallest|subunit)s? (?:currency )?units?|usd|eur|gbp|jpy|cny|inr|chf|cad|aud|brl|mxn|sek|nok|dkk|pln|btc|eth)\b|[$€£¥₹₩₽₺₪฿₫₱]/i;
+const CURRENCY = /(?<!con)currenc|\b(?:cents?|pence|penn(?:y|ies)|dollars?|euros?|pounds?|francs?|pesos?|yen|yuan|renminbi|rupees?|rupiah|reais|rand|lira|krone[rn]?|kron(?:a|or)|zloty|dirhams?|riyals?|shekels?|baht|ringgit|bitcoins?|satoshis?|iso[ -]?4217|(?:minor|smallest|subunit)s? (?:currency )?units?|usd|eur|gbp|jpy|cny|inr|chf|cad|aud|brl|mxn|sek|nok|dkk|pln|btc|eth)\b|[$€£¥₹₩₽₺₪฿₫₱]/i;
 /** ISO 4217, in upper case as some of them are words. */
 const CODES_4217 = new RegExp(`\\b(?:${"AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG".replaceAll(" ", "|")})\\b`);
 /** Points of a loyalty card have a balance too, and a fee can be a part of an amount. */
 const OTHER_UNIT = new Set(["point", "points", "miles", "stars", "percent", "percentage"]);
 /** What the value itself is, and not only "including 19% VAT". */
-const SAYS_OTHER_UNIT = /\b(?<!(?:floating|decimal|fixed)[ -])(?:point|complexity) (?:cost|amount|balance)\b|\b(?:in|as an?|number of|amount of) (?:loyalty |reward |bonus |basis )?(?:points|miles|stars|percent(?:age)?|bytes)\b|^\W*(?:the |an? )?(?:(?:loyalty|reward|bonus|basis) points|percentage)\b/i;
+const SAYS_OTHER_UNIT = /^\W*(?:the |an? )?(?:total )?(?:point|complexity) (?:cost|amount|balance)\b|\b(?:in|as an?|number of|amount of) (?:loyalty |reward |bonus |basis )?(?:points|miles|stars|percent(?:age)?|bytes)\b|^\W*(?:the |an? )?(?:(?:loyalty|reward|bonus|basis) points|percentage)\b/i;
 
 /** "space_amount" is in bytes, and "days_since_low_balance" in days. */
 const NAMES_OTHER = new Set(["space", "storage", "bytes", "keep", "count", "number", "quantity", "token", "tokens", "days", "hours", "minutes", "seconds"]);
@@ -50,7 +50,7 @@ export const FACTOR = /\b(?:relative|similar(?:ity)?|threshold|factor|ratio|mult
 /** Whether a field with this name tells the unit of the others. Not `unit_price`, `units_sold` or `business_unit`. */
 export const isUnitName = (name: string): boolean => /(?:^|(?<!business|organi[sz]ation|organi[sz]ational|org) )(?:units?|uom|unit of measure(?:ment)?)$/.test(words(name).join(" "));
 /** Whether a field with this name tells the currency of the others. */
-export const isCurrencyName = (name: string): boolean => name.slice(0, 100).toLowerCase().replace(/[^a-z\d]/g, "").includes("currency");
+export const isCurrencyName = (name: string): boolean => /(?<!con)currency/.test(name.slice(0, 100).toLowerCase().replace(/[^a-z\d]/g, ""));
 /** `price_cents` */
 export const namesCurrency = (name: string): boolean => CURRENCY.test(words(name).join(" "));
 /** `timeout_ms` */

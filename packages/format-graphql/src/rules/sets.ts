@@ -93,6 +93,7 @@ const typeDescribed = rule(
 );
 
 type Slot = Field | InputValue;
+const simple = (name: string) => name.slice(0, 100).toLowerCase().replace(/[^a-z\d]/g, "");
 /** `BigInt` and `Int64`, and not `Interval` or `Point`. */
 const NUMBER = /^(?:big|u|unsigned)?(?:decimal|number|numeric|float|double|int|integer|long)\d{0,3}$/;
 /** A number, also in a scalar of the schema's own such as `Decimal`. */
@@ -108,17 +109,21 @@ const NOT_MONEY = new Set(["time", "period", "duration", "interval", "weight", "
 const NOT_A_SUM = new Set(["score", "scores", "rating", "ratings", "review", "rank", "weight", "distance", "volume", "duration", "time", "interval", "quantity", "count", "rate", "ratio", "percentage", "energy", "calories", "nutrition", "area", "length", "height", "width", "depth", "size", "usage", "progress"]);
 
 /** What the total itself is, and not "including 19% VAT" or "of the last 30 days". */
-const SAYS_NO_SUM = /\b(?:number|count) of\b|\bin (?:(?:whole|full|decimal) )?(?:ms|(?:milli)?seconds|minutes|hours|days|weeks|months|years|percent|bytes|[kmgt]i?b|k?g|(?:kilo|milli)?gram(?:me)?s|tons|tonnes|(?:kilo|centi|milli)?met(?:er|re)s|[kcm]m|miles|feet|inches|(?:milli)?lit(?:er|re)s|gallons|pixels|points|units|shares|kwh|joules|(?:kilo)?calories)\b/i;
+const SAYS_NO_SUM = /(?:^|\b(?:is|as)\s)\W{0,5}(?:(?:the|a|total)\s){0,2}(?:number|count) of\b|\bin (?:(?:whole|full|decimal) )?(?:ms|(?:milli)?seconds|minutes|hours|days|weeks|months|years|percent|bytes|[kmgt]i?b|k?g|(?:kilo|milli)?gram(?:me)?s|tons|tonnes|(?:kilo|centi|milli)?met(?:er|re)s|[kcm]m|miles|feet|inches|(?:milli)?lit(?:er|re)s|gallons|pixels|points|units|shares|kwh|joules|(?:kilo)?calories)\b/i;
 
-/** `owner` is the type that has it, or the field that takes it. */
-function isMoney(m: SchemaModel, s: Slot, owner: string): boolean {
+/** Next to a `total`, these say that it counts what is on all pages. Some tools make every number a `Float`. */
+const OF_PAGES = new Set(["page", "pages", "pageinfo", "pagesize", "perpage", "limit", "offset", "cursor", "nextcursor", "hasmore", "hasnext", "hasnextpage", "nodes", "edges", "totalpages", "pagecount", "currentpage"]);
+const isPage = (owner: string, beside: ReadonlyMap<string, Slot>) => /(?:Page|Pages|Paginated\w{0,100}|Connection|List|Results?)$/.test(owner) || [...beside.keys()].some((n) => OF_PAGES.has(simple(n)));
+
+/** `owner` is the type that has it, or the field that takes it, and `beside` is all that it has. */
+function isMoney(m: SchemaModel, s: Slot, owner: string, beside: ReadonlyMap<string, Slot>): boolean {
   const name = words(s.name);
   // `TimePeriod.amount`
-  if (name.length === 1 && words(owner).some((w) => NOT_MONEY.has(w))) return false;
+  if ((s.name === "amount" || s.name === "balance") && words(owner).some((w) => NOT_MONEY.has(w)) && !words(owner).some(isMoneyName)) return false;
   const description = short(s.description);
   if (saysNotMoney(description)) return false;
   // A count is no `Float`, so this total is a sum
-  if (namedType(s.type) === "Float" && name.at(-1) === "total" && ![...name, ...words(owner)].some((w) => NOT_A_SUM.has(w)) && !namesUnit(s.name) && (saysCurrency(description) || !SAYS_NO_SUM.test(description))) return true;
+  if (namedType(s.type) === "Float" && name.at(-1) === "total" && ![...name, ...words(owner)].some((w) => NOT_A_SUM.has(w)) && !namesUnit(s.name) && (saysCurrency(description) || (!SAYS_NO_SUM.test(description) && !isPage(owner, beside)))) return true;
   if (!isMoneyName(s.name)) return false;
   if (isNumber(m, s.type)) return true;
   // A text named `price` is often the ID of one, and then nothing else is said about it
@@ -141,6 +146,8 @@ function* unexplained(m: SchemaModel, explains: (name: string) => boolean): Gene
   // A part of a schema, such as one service of many, can have none
   for (const t of roots.length > 0 ? roots : typesOf(m)) lead(t.name);
   const starts = new Set(roots);
+  // `units: [Apartment!]` are none of measure
+  const says = (s: Slot) => explains(s.name) && !(s.type.startsWith("[") && ["OBJECT", "INTERFACE", "UNION", "INPUT_OBJECT"].includes(m.types.get(namedType(s.type))?.kind ?? ""));
   const implementers = new Map<string, string[]>();
   for (const t of m.types.values()) for (const i of t.interfaces) {
     const known = implementers.get(i.name);
@@ -154,12 +161,12 @@ function* unexplained(m: SchemaModel, explains: (name: string) => boolean): Gene
     for (const x of implementers.get(name) ?? []) lead(x);
     const slots: ReadonlyMap<string, Slot> = t.kind === "INPUT_OBJECT" ? t.inputFields : t.fields;
     // The fields of `Query` are operations of their own, and don't explain each other
-    const explained = !starts.has(t) && [...slots.keys()].some(explains);
+    const explained = !starts.has(t) && [...slots.values()].some(says);
     if (explained) continue;
     for (const s of slots.values()) {
       const args: ReadonlyMap<string, Slot> = "args" in s ? s.args : new Map<string, Slot>();
       // `weight(unit: WeightUnit = KG): Float`
-      if ([...args.keys()].some(explains)) continue;
+      if ([...args.values()].some(says)) continue;
       yield { slot: s, label: `${t.name}.${s.name}`, owner: t.name, beside: slots };
       lead(namedType(s.type));
       for (const a of args.values()) {
@@ -178,8 +185,8 @@ const moneyHasCurrency = rule(
   "Without a currency, an agent has to guess whether 1000 means dollars, cents or yen, and it guesses about somebody's money.",
   'Add a field `currency` next to the amount, with a code of ISO 4217 such as `EUR`. If it is always the same one, name it in the description, such as "In euro cents".',
   (m, report) => {
-    for (const { slot, label, owner } of unexplained(m, isCurrencyName)) {
-      if (isMoney(m, slot, owner) && !namesCurrency(slot.name) && !saysCurrency(short(slot.description)) && !saysCurrency(scalarSays(m, slot.type))) report(slot.loc, `Nothing says which currency ${label} is in`);
+    for (const { slot, label, owner, beside } of unexplained(m, isCurrencyName)) {
+      if (isMoney(m, slot, owner, beside) && !namesCurrency(slot.name) && !saysCurrency(short(slot.description)) && !saysCurrency(scalarSays(m, slot.type))) report(slot.loc, `Nothing says which currency ${label} is in`);
     }
   },
 );
@@ -193,7 +200,7 @@ const moneyIsExact = rule(
   "In a new schema, use an `Int` in the smallest unit, such as cents, or a scalar such as `Decimal` that is sent as text. Another type breaks the clients of an existing one, so turn this rule off there.",
   (m, report) => {
     // Not arguments: a filter isn't added up
-    for (const t of typesOf(m)) for (const f of [...t.fields.values(), ...t.inputFields.values()]) if (namedType(f.type) === "Float" && isMoney(m, f, t.name)) report(f.loc, `${t.name}.${f.name} is money as a floating point number, which can't hold every amount exactly`);
+    for (const t of typesOf(m)) for (const all of [t.fields, t.inputFields]) for (const f of all.values()) if (namedType(f.type) === "Float" && isMoney(m, f, t.name, all)) report(f.loc, `${t.name}.${f.name} is money as a floating point number, which can't hold every amount exactly`);
   },
 );
 
@@ -225,9 +232,8 @@ const quantityHasUnit = rule(
   },
 );
 
-const simple = (name: string) => name.slice(0, 100).toLowerCase().replace(/[^a-z\d]/g, "");
 const isLimit = (name: string) => LIMITS.has(simple(name)) || simple(name) === "last";
-const LIMIT_IN_TEXT = /\b(?:at most|up to|no more than|max(?:imum)?(?: of)?|the (?:first|last|latest|top)) \d{1,9}(?:,\d{3}){0,3}(?!\d|[.,]\d)([^.;:()\n]{0,80})/gi;
+const LIMIT_IN_TEXT = /\b(?:at most|up to|no more than|max(?:imum)?(?: of)?|the (?:first|last|latest|top)) \d{1,9}(?:,\d{3}){0,3}(?!\d|[.,]\d)(?=([^.;:()\n]{0,80}))/gi;
 const ENTRIES = ["items", "results", "entries", "elements", "records", "rows", "nodes", "objects", "ones"];
 /** Words that end what is counted: "30 days of orders" */
 const ENDS = new Set(["of", "in", "from", "with", "per", "for", "by", "that", "which", "are", "is", "and", "or", "at", "to", "on"]);
@@ -261,10 +267,12 @@ const listHasLimit = rule(
     /** `size: String` is one of a shirt. */
     const limits = (s: InputValue) => isLimit(s.name) && !s.type.startsWith("[") && !["String", "ID", "Boolean"].includes(namedType(s.type)) && !["ENUM", "INPUT_OBJECT"].includes(m.types.get(namedType(s.type))?.kind ?? "");
     const isLookup = (s: InputValue) => s.type.startsWith("[") && isNonNull(s.type) && m.types.get(namedType(s.type))?.kind !== "ENUM" && (namedType(s.type) === "ID" || KEYS.has(words(s.name).at(-1) ?? ""));
+    /** The `size` in a filter is that of a shoe. */
+    const aboutPages = (t: TypeDef) => /pag(?:e|ing|ination)/i.test(t.name) || [...t.inputFields.keys()].some((n) => /^(?:page|pagenumber|number|index|offset|from|skip|cursor|after|before)$/.test(simple(n)));
     /** Input types with a limit: `page: { limit: 10 }`, also a little deeper. */
     const limited = new Set<string>();
     for (let deep = 0; deep < 3; deep++) {
-      const more = [...m.types.values()].filter((t) => !limited.has(t.name) && [...t.inputFields.values()].some((s) => limits(s) || (!s.type.startsWith("[") && limited.has(namedType(s.type)))));
+      const more = [...m.types.values()].filter((t) => !limited.has(t.name) && [...t.inputFields.values()].some((s) => (limits(s) && (!["size", "count", "top"].includes(simple(s.name)) || aboutPages(t))) || (!s.type.startsWith("[") && limited.has(namedType(s.type)))));
       for (const t of more) limited.add(t.name);
     }
     const query = m.types.get(m.operations.get("query")?.name ?? "");

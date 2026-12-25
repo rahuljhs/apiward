@@ -48,6 +48,8 @@ describe("apiward:agents for GraphQL", () => {
     assert.deepEqual((await found("agents/money-is-exact", query("s: Shipment, r: Review, i: Ingredient, c: Cart", others))).map((m) => m.split(" ")[0]), ["Cart.total"]);
     const said = 'type A { "Including 19% VAT" total: Float }\ntype B { "In pounds" total: Float }\ntype C { "Of the last 30 days" total: Float }\ntype D { "In hours" total: Float }\ntype E { "The number of units" total: Float }\ntype F { "Floating-point amount" price: Float }';
     assert.deepEqual((await found("agents/money-is-exact", query("a: A, b: B, c: C, d: D, e: E, f: F", said))).map((m) => m.split(" ")[0]), ["A.total", "B.total", "C.total", "F.price"]);
+    const pages = 'type OrderPage { items: [Int!]!, total: Float }\ntype Orders { items: [Int], hasMore: Boolean, total: Float }\ntype Cart { items: [Int], total: Float }\ntype TimeSlot { price: Float }\ntype UnitPrice { amount: Float }\ntype Booking { "The total for the number of nights booked" total: Float }';
+    assert.deepEqual((await found("agents/money-is-exact", query("a: OrderPage, b: Orders, c: Cart, d: TimeSlot, e: UnitPrice, f: Booking", pages))).map((m) => m.split(" ")[0]), ["Cart.total", "TimeSlot.price", "UnitPrice.amount", "Booking.total"]);
   });
   it("finds money without a currency, wherever an operation leads", async () => {
     const text = query(
@@ -61,6 +63,7 @@ describe("apiward:agents for GraphQL", () => {
     assert.deepEqual(await found("agents/money-has-currency", query("currency(code: String): String, a: A", "type A { amount: Int }")), ["Nothing says which currency A.amount is in"]);
     // An argument can say it, for the field and all that it leads to
     assert.deepEqual(await found("agents/money-has-currency", query("p: P, shop: Shop", "type P { price(currency: String!): Int, cost(currency: String!): Money }\ntype Money { amount: Int }\ntype Shop { currency: String!, products(maxPrice: Int): Int }")), []);
+    assert.deepEqual(await found("agents/money-has-currency", query("p: P", "type P { price: Int, maxConcurrency: Int }")), ["Nothing says which currency P.price is in"]);
     // One service of many has no Query
     assert.deepEqual(await found("agents/money-has-currency", "type A { amount: Int }", ["graphql/root-operation-types"]), ["Nothing says which currency A.amount is in"]);
   });
@@ -69,6 +72,7 @@ describe("apiward:agents for GraphQL", () => {
     assert.deepEqual((await found("agents/quantity-has-unit", text)).map((m) => m.replace(/^Nothing says which unit | has$/g, "")).sort(), ["A.duration", "Query.a(timeout)"]);
     assert.deepEqual((await found("agents/quantity-has-unit", query("a: A, units: [String!]", "type A { duration: Interval, ttl: Int64, timeout: Point, interval: BigInt }\nscalar Interval\nscalar Int64\nscalar Point\nscalar BigInt"))).map((m) => m.replace(/^Nothing says which unit | has$/g, "")).sort(), ["A.interval", "A.ttl"]);
     assert.deepEqual(await found("agents/quantity-has-unit", query("p: P", "type P { weight(unit: U = KG): Float }\nenum U { KG }")), []);
+    assert.equal((await found("agents/quantity-has-unit", query("b: B", "type B { units: [Flat!]!, timeout: Int }\ntype Flat { duration: Int }"))).length, 2);
     assert.deepEqual((await found("agents/quantity-has-unit", query("p: P, s: S", "type P { width: Int, weight: Int }\ntype S { width: Int, height: Int }"))).length, 2);
   });
   it("finds lists without a limit", async () => {
@@ -82,6 +86,9 @@ describe("apiward:agents for GraphQL", () => {
     assert.deepEqual(await names('"Of the last 30 days" a: [Int], "Up to 100 characters each" b: [Int], "The last 24h" c: [Int], "At most 5 levels" d: [Int], "The last 12 full months" e: [Int]'), ["a", "b", "c", "d", "e"]);
     assert.deepEqual(await names('"Up to 1,000 results" a: [Int], "The last 10" b: [Int], "The latest 20 open orders" orders: [Int], "At most 5 entries" entry: [Int], "At most 20, the newest first" c: [Int]'), []);
     assert.deepEqual(await names('"Placed up to 2024-01-01" a: [Int], "Worth up to 100 euros" b: [Int], "With a maximum of 3 retries" c: [Int], "The last 30 days of orders" orders: [Int]'), ["a", "b", "c", "orders"]);
+    assert.deepEqual(await names('"Of the last 30 days, up to 50 orders" orders: [Int]'), []);
+    const sizes = "input Shoe { size: Int, color: String }\ninput Paging { size: Int }\ninput Part { from: Int, size: Int }";
+    assert.deepEqual((await found("agents/list-has-limit", query("a(f: Shoe): [Int], b(p: Paging): [Int], c(p: Part): [Int]", sizes))).map((m) => m.split(" ")[0]), ["Query.a"]);
     const nested = "input O { paginate: P, again: O }\ninput P { page: Int, limit: Int }\ninput N { again: N }";
     assert.deepEqual((await found("agents/list-has-limit", query("a(o: O): [Int], b(n: N): [Int]", nested))).map((m) => m.split(" ")[0]), ["Query.b"]);
   });
