@@ -9,6 +9,13 @@ the fix probably goes.
 
 ## Open
 
+### A `pattern` can make the regular expression engine try for hours
+
+- **Found by:** the limit on the steps of a validation, which can't count what happens inside a regular expression.
+- **Repro:** `{ type: string, pattern: "^(a+)+$", example: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!" }`. Each further `a` doubles the time.
+- **Impact:** a small file that is made for this keeps `check`, the mock or `serve` busy for hours. With such a pattern in a real description, a request can do that to the mock.
+- **Fix:** not looked into yet. JavaScript can't stop a regular expression, so it takes an engine of our own with linear time, a check for patterns that can backtrack, or a process that can be stopped.
+
 ### A very long chain of schemas takes `diff` more than twice as long when it is twice as long
 
 - **Found by:** measuring a hostile input test for #131.
