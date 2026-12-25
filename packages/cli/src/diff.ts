@@ -21,7 +21,7 @@ import {
   type ProjectConfig,
 } from "@apiward/engine";
 import { GitFiles } from "./git-files.ts";
-import { ConfigProblem, expandGlobs, ignoredBy } from "./project.ts";
+import { ConfigProblem, expandGlobs, skipsFor } from "./project.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -74,13 +74,13 @@ export class GitRevisionHost implements Host {
     const all = execFileSync("git", ["ls-tree", "-r", "-z", "--name-only", this.rev], { cwd: this.repoRoot, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })
       .split("\0")
       .filter(Boolean);
-    const skips = patterns.map((pattern) => ({ pattern, ignored: every ? new Set<string>() : ignoredBy(pattern) }));
+    const wanted = patterns.map((pattern) => ({ pattern, skips: every ? () => false : skipsFor(root, pattern) }));
     const out: string[] = [];
     for (const f of all) {
       const abs = `${this.repoRoot}${sep}${f.split("/").join(sep)}`;
       const rel = relative(root, abs).split(sep).join("/");
       // The same folders are skipped as on the disk, or their files would look removed
-      if (skips.some(({ pattern, ignored }) => matchesGlob(rel, pattern) && !rel.split("/").some((part) => ignored.has(part)))) out.push(pathToFileURL(abs).href);
+      if (wanted.some(({ pattern, skips }) => matchesGlob(rel, pattern) && !skips(abs))) out.push(pathToFileURL(abs).href);
     }
     return out.sort();
   }

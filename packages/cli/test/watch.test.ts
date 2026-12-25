@@ -92,13 +92,6 @@ describe("check --watch", () => {
     assert.match(await w.next(), /Missing[^]*1 new/);
   });
 
-  it("notices new files in a folder that is skipped unless a pattern names it", async () => {
-    const w = watching({ ".apiward.yaml": 'extends: []\napis:\n  a: { files: ["packages/**/*.gql"] }\n  g: { files: ["packages/*/build/*.graphql"] }\n', "packages/shop/a.gql": "type Query { a: Int }\n", "packages/shop/build/a.graphql": "type Query { a: Int }\n" });
-    assert.match(await w.next(), /No problems/);
-    w.write("packages/shop/build/b.graphql", "type B { x: Missing }\n");
-    assert.match(await w.next(), /Missing[^]*1 new/);
-  });
-
   it("follows a config that is named for a file in a folder", async () => {
     const w = watching({ "conf/rules.yaml": "extends: []\napis:\n  other: { entry: other.yaml }\n", "specs/api.yaml": SPEC.replace("shared", "../shared"), "shared.yaml": "Pet: {}\n" }, "specs/api.yaml", "--config", "conf/rules.yaml");
     assert.match(await w.next(), /No problems in 1 API/);

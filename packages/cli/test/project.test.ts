@@ -151,7 +151,11 @@ describe("GraphQL file-set APIs", () => {
       assert.deepEqual(await found("**/*.graphql"), ["src/c.graphql"]);
       assert.deepEqual(await found("vendor/shop/a.graphql"), ["vendor/shop/a.graphql"]);
       assert.deepEqual(await found("vendor/**/*.graphql"), ["vendor/shop/a.graphql"]);
-      for (const pattern of ["{vendor,src}/**/*.graphql", "{vendor/shop,src}/*.graphql", "vend*/**/*.graphql"]) assert.ok((await found(pattern)).includes("vendor/shop/a.graphql"), pattern);
+      // Only where it starts: a package's own packages, and names that merely fit, are skipped
+      mkdirSync(join(g, "vendor/shop/vendor"));
+      writeFileSync(join(g, "vendor/shop/vendor/e.graphql"), "type Query { a: Int }\n");
+      assert.deepEqual(await found("vendor/shop/**/*.graphql"), ["vendor/shop/a.graphql"]);
+      for (const pattern of ["!(node_modules)/*.graphql", "[!_]*/**/*.graphql", "?*/*.graphql", "**/{c,dist}.graphql"]) assert.deepEqual(await found(pattern), ["src/c.graphql"], pattern);
       // One pattern doesn't open a folder for the others
       assert.deepEqual(await found("dist/*.graphql", "**/*.graphql"), ["dist/d.graphql", "src/c.graphql"]);
       assert.deepEqual(await found(`${g.split(sep).join("/")}/vendor/shop/a.graphql`), ["vendor/shop/a.graphql"]);
