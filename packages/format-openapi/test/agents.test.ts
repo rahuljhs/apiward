@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { check, MemoryHost } from "@apiward/engine";
+import { check, MemoryHost, type SeveritySetting } from "@apiward/engine";
 import { openapiPack } from "../src/index.ts";
 
-async function found(rule: string, api: object, files: Record<string, object> = {}): Promise<string[]> {
+async function found(rule: string, api: object, files: Record<string, object> = {}, severity?: SeveritySetting): Promise<string[]> {
   const host = new MemoryHost(Object.fromEntries(Object.entries({ "a.json": { openapi: "3.1.0", info: { title: "A", version: "1" }, ...api }, ...files }).map(([k, v]) => [`mem:///${k}`, JSON.stringify(v)])));
-  const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], optional: ["agents"] });
+  const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], optional: ["agents"], ...(severity !== undefined ? { overrides: new Map([[`agents/${rule}`, severity]]) } : {}) });
   return issues.filter((i) => i.ruleId === `agents/${rule}`).map((i) => `${i.severity} ${i.location.pointer}: ${i.message}`);
 }
 const json = (schema: object, type = "application/json") => ({ content: { [type]: { schema } } });
@@ -364,6 +364,19 @@ describe("agents/money-has-currency and agents/money-is-exact", () => {
   it("leaves out what isn't money", async () => {
     const all = props({ space_amount: number, keepLastAmount: number, days_since_low_balance: number, pointsBalance: number, coffee: number, total: number, price: { type: "object" }, balance: { ...number, description: "Loyalty points" }, cost: { type: "string", enum: ["low", "high"] }, fee: { ...number, description: "The fee in percent" } });
     assert.deepEqual([await found(CURRENCY, api(all)), await found(EXACT, api(all))], [[], []]);
+  });
+  it("looks inside query parameters that are lists or objects", async () => {
+    const get = (parameters: object[], shared: object[] = []) => ({ paths: { "/a": { parameters: shared, get: { parameters, responses: {} } } } });
+    const lines = { name: "lines", in: "query", schema: { type: "array", items: props({ unitAmount: { type: "integer" } }) } };
+    const refund = { name: "refund", in: "query", style: "deepObject", schema: props({ amount: { type: "integer" } }) };
+    const filter = { name: "filter", in: "query", content: { "application/json": { schema: props({ min: props({ price: number }) }) } } };
+    const minPrice = { name: "minPrice", in: "query", content: { "application/json": { schema: number } } };
+    const currency = { name: "currency", in: "query", schema: { type: "string" } };
+    assert.deepEqual((await names(CURRENCY, get([lines, refund, filter, minPrice]))).sort(), ["amount", "minPrice", "price", "unitAmount"]);
+    assert.deepEqual(await names(CURRENCY, get([], [lines])), ["unitAmount"]);
+    for (const a of [get([lines, refund, filter, currency]), get([lines], [currency]), get([currency], [lines]), get([{ ...lines, in: "header" }]), get([{ ...lines, description: "Amounts are in euro cents" }])]) assert.deepEqual(await names(CURRENCY, a), []);
+    assert.deepEqual(await names(CURRENCY, get([{ ...refund, schema: props({ amount: number, currency: {} }) }])), []);
+    assert.deepEqual(await names(EXACT, get([filter, minPrice])), [], "a filter isn't added up");
   });
   it("takes a text named price for the ID of one, unless something says that it is an amount", async () => {
     const text = { type: "string" };
