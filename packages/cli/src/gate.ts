@@ -2,7 +2,7 @@
  * What decides whether an API passes (`gate:` in the config). The owner of the rules lists the mandatory ones;
  * everything else is reported and doesn't fail anything. Without a gate, errors and breaking changes do.
  */
-import { severityFor, TOOLS_LIMIT, TRAFFIC_RULES, viewPointer, type CheckResult, type ConfigError, type DiffResult, type Gate, type Issue, type ProjectConfig, type Rule } from "@apiward/engine";
+import { severityFor, TOOLS_LIMIT, TRAFFIC_RULES, viewPointer, type CheckResult, type ConfigError, type DiffResult, type Gate, type Issue, type ProjectConfig, type Rule, type Severity } from "@apiward/engine";
 import { ConfigProblem, type ProjectRun } from "./project.ts";
 import { OPTIONAL_PACKS } from "./packs.ts";
 import { complianceRules, optionalRules, recommendedRules } from "./runner.ts";
@@ -42,14 +42,16 @@ export const trafficRulesIn = (gate: Gate | undefined): readonly string[] => (ga
 /** Accepted by the owner of the rules. A description can't excuse itself from a mandatory rule with `x-apiward-waive`. */
 const accepted = (i: Issue) => i.suppressed !== undefined && !/\/x-apiward-waive \[\d+\]$/.test(i.suppressed.source ?? "");
 
+/** Whether an entry of `mandatory` asks for a rule that has this severity. */
+export const asksFor = (entry: string, rule: string, severity: Severity | "off"): boolean => covers(entry, rule) || (entry === SPECIFICATION && severity === "error" && complianceRules().has(rule));
+
 /** The mandatory rules that an API breaks, the most places first. */
 export function failedRules(issues: readonly Issue[], gate: Gate): Failed[] {
-  const specification = complianceRules();
   const places = new Map<string, Issue[]>();
   for (const i of issues) {
     const unreadable = UNREADABLE.test(i.ruleId);
     if (!unreadable && accepted(i)) continue;
-    if (unreadable || gate.mandatory.some((m) => covers(m, i.ruleId) || (m === SPECIFICATION && i.severity === "error" && specification.has(i.ruleId)))) places.set(i.ruleId, [...(places.get(i.ruleId) ?? []), i]);
+    if (unreadable || gate.mandatory.some((m) => asksFor(m, i.ruleId, i.severity))) places.set(i.ruleId, [...(places.get(i.ruleId) ?? []), i]);
   }
   return [...places].map(([rule, found]) => ({ rule, places: found.length, issues: found })).sort((a, b) => b.places - a.places || (a.rule < b.rule ? -1 : 1));
 }

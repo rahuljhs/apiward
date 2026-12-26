@@ -38,7 +38,7 @@ const send = (message: FromWorker) => port.postMessage(message);
 
 async function load(): Promise<View[]> {
   const { views, files, modules } = snapshot;
-  if (views.length === 0) return [{ run: { apis: [], waivers: [], acceptedChanges: [], notes: [], recommended: true, optional: [], rules: [], overrides: new Map(), modules: [], packFiles: [] } }];
+  if (views.length === 0) return [{ run: { apis: [], waivers: [], acceptedChanges: [], notes: [], recommended: true, optional: [], rules: [], overrides: new Map(), overridesFrom: new Map(), modules: [], packFiles: [] } }];
   const host = new MemoryHost(new Map(files));
   return Promise.all(
     views.map(async ({ config, packSet }) => {
