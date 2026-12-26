@@ -5,8 +5,9 @@ import type { Family } from "../types.ts";
 import { bestOf, pathsIn, pathsOfServers } from "./index.ts";
 import { flag, isObj, Places, pointerText, serverUrl, step, text, type Place } from "./place.ts";
 import { scalar } from "./read.ts";
-import { closest, headerOf, isWrongJson, mediaType, RequestCheck, strings } from "./request.ts";
+import { fittingMedia, headerOf, isWrongJson, mediaType, RequestCheck, strings } from "./request.ts";
 import { match, template, type Template } from "./route.ts";
+import { Usage } from "./usage.ts";
 
 /** Headers that HTTP, browsers and gateways use for every API. Those that say something about the API's own data aren't here, such as Link or Retry-After. */
 const USUAL =
@@ -32,6 +33,7 @@ export function trafficOpenApi(graph: ApiGraph, family: Family): ApiTraffic {
   return {
     operations: all,
     sites: [...groups.values()].map(({ servers, paths }) => siteOf(places, servers, [...paths].map(([path, operations]) => template(path, operations)))),
+    usage: () => new Usage(places, family, all),
     paths: { uri: places.root.uri, pointer: ["paths"] },
     problems: places.lost().map(({ uri, message }) => ({ uri, message: message.replace("the mock doesn't have what it stands for", "what it stands for isn't compared").replace("the mock doesn't check it", "it isn't checked") })),
   };
@@ -85,8 +87,9 @@ class Operation implements TrafficOperation {
   readonly answers: TrafficOperation["answers"];
   private readonly places: Places;
   private readonly family: Family;
-  private readonly item: Place;
-  private readonly all: ReadonlyMap<string, Place>;
+  readonly item: Place;
+  /** The answers, by their names in capitals. */
+  readonly all: ReadonlyMap<string, Place>;
   private readonly lost: ReadonlySet<string>;
   private made: RequestCheck | undefined;
 
@@ -114,17 +117,18 @@ class Operation implements TrafficOperation {
     const deviations: Deviation[] = [];
     const unchecked: string[] = [];
     const { status } = exchange;
+    const base = { operations: [this], values: path };
     const wrong = this.places.schemas.together(() => this.wrongIn(exchange, request, path, unchecked));
     if (status >= 200 && status < 300) for (const i of wrong) deviations.push({ rule: "wrong-request-refused", place: this.place, message: `${this.label} accepts a wrong request: ${steady(i.message)}`, detail: `; it answered ${status}` });
     const name = [String(status), `${Math.floor(status / 100)}XX`, "default"].find((k) => this.all.has(k) || this.lost.has(k));
     // 304 is an answer to what the client asked of HTTP, and not of this API
-    if (status === 304 && name !== "304") return { operations: [this], refused: false, deviations, unchecked };
+    if (status === 304 && name !== "304") return { ...base, refused: false, deviations, unchecked };
     if (name === undefined) {
       const has = [...this.all.keys()].slice(0, 20).join(", ");
       deviations.push({ rule: "status-documented", place: step(this.place, "responses") ?? this.place, message: `${this.label} answered ${status}, which the contract doesn't have`, detail: has === "" ? "" : `; it has ${has}` });
     } else if (this.lost.has(name)) unchecked.push("answers whose description is a reference that leads nowhere");
     else this.places.schemas.together(() => this.answer(exchange, this.all.get(name) as Place, deviations, unchecked));
-    return { operations: [this], ...(name !== undefined ? { answer: name } : {}), refused: wrong.length > 0 && status >= 400 && status < 500, deviations, unchecked };
+    return { ...base, ...(name !== undefined ? { answer: name } : {}), refused: wrong.length > 0 && status >= 400 && status < 500, deviations, unchecked };
   }
 
   private wrongIn(exchange: Exchange, request: MockRequest, path: ReadonlyMap<string, string>, unchecked: string[]): readonly MockIssue[] {
@@ -255,21 +259,13 @@ class Operation implements TrafficOperation {
     }
   }
 
-  private media(response: Place): { readonly type: string; readonly place: Place }[] {
+  media(response: Place): { readonly type: string; readonly place: Place }[] {
     if (this.family !== "2.0") return this.places.entries(response, "content").map(([type, place]) => ({ type, place }));
     if (step(response, "schema") === undefined) return [];
     // Without `produces`, the contract says nothing about the media type
     const examples = this.places.entries(response, "examples").map(([type]) => type).filter((t) => t.includes("/"));
     return (this.undeclared("produces") ? ["*/*"] : [...(strings(this.place, "produces") ?? strings(this.places.root, "produces") ?? []), ...examples]).map((type) => ({ type, place: response }));
   }
-}
-
-/** Those with the same parameters, such as `v=2`, or else all of the same type, or else a range such as `text/*`. */
-function fittingMedia<M extends { readonly type: string }>(media: readonly M[], header: string, type: string): readonly M[] {
-  const written = (t: string) => t.toLowerCase().split(";").map((p) => p.trim()).filter((p) => p !== "" && !p.startsWith("charset=")).join(";");
-  const same = media.filter((m) => mediaType(m.type) === type);
-  const exact = same.filter((m) => written(m.type) === written(header));
-  return exact.length > 0 ? exact : same.length > 0 ? same : [closest(media, type)].filter((m) => m !== undefined);
 }
 
 const exchangeOf = (what: string) => what.replace(/^The /, "");

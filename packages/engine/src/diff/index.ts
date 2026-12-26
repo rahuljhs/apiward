@@ -1,3 +1,4 @@
+export * from "./observed.ts";
 export * from "./types.ts";
 export * from "./details.ts";
 export * from "./helpers.ts";

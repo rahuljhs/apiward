@@ -35,7 +35,7 @@ export class Places {
   }
 
   /** Only then it matters where a reference is. */
-  private get withIds(): boolean {
+  get withIds(): boolean {
     return isOpenApiGraph(this.graph) && this.graph.ids;
   }
 

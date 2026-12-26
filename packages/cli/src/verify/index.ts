@@ -274,7 +274,7 @@ const basesIn = (apis: readonly TrafficApi[]) => [...new Set(apis.flatMap((a) =>
 /** What the requests are that show nothing about the APIs. */
 const notCompared = (apis: readonly TrafficApi[]) => apis.flatMap(({ check }) => [...check.empty, ...Object.entries(check.summary().unchecked)]).slice(0, 5).map(([what, n]) => `${n.toLocaleString("en-US")} ${n === 1 ? one(what) : what}`).join(", ");
 
-function nothingFits(exchanges: readonly Exchange[], apis: readonly TrafficApi[], server: Server | undefined): string {
+export function nothingFits(exchanges: readonly Exchange[], apis: readonly TrafficApi[], server: Server | undefined): string {
   const skipped = notCompared(apis);
   if (skipped !== "" && !apis.some(hasFindings)) return `nothing was compared: the requests that fit are ${skipped}`;
   // Those of GraphQL have one address, and not paths below it

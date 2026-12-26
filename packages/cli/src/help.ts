@@ -96,6 +96,8 @@ export const COMMANDS: Readonly<Record<string, CommandHelp>> = {
       ["--format <text|json|markdown|junit>", "Output format (markdown: a changelog)"],
       TO_FILE,
       ["--descriptions", "Also list changed summaries and descriptions of an OpenAPI file, and its\nsize as tools, for AI agents (always, if the project extends apiward:agents)"],
+      ["--traffic <file>", "Also say how often recorded requests and answers use what changed: a HAR\nfile, or a request with its answer per line (repeatable, OpenAPI only)"],
+      ["--server <url>", "With --traffic: where the API was called, as in apiward verify"],
       TRACE,
       ["--show-safe", "Also list safe changes in text output"],
       CONFIG,

@@ -27,6 +27,7 @@ import {
   formatText,
   type ApiSpec,
   type CheckOptions,
+  type ApiUsage,
   type ChangeWaiver,
   type CheckResult,
   type Host,
@@ -40,7 +41,7 @@ import { convertFile, displaySource, findRuleset } from "./spectral.ts";
 import { affectedApis } from "./affected.ts";
 import { compareReports, comparisonText, parseReport, type EarlierReport } from "./compare.ts";
 import { checkLock, LOCK_FILE } from "./packs.ts";
-import { diffFiles, diffProject, formatDiffJunit, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff } from "./diff.ts";
+import { diffFiles, diffProject, formatDiffJunit, formatDiffMarkdown, formatDiffText, GitRevisionHost, type ApiDiff, type BaseApi } from "./diff.ts";
 import { explainRule } from "./explain.ts";
 import { commandIn, COMMANDS, helpFor, helpForAll } from "./help.ts";
 import { writeFixed } from "./fix.ts";
@@ -99,6 +100,7 @@ async function main(argv: string[]): Promise<number> {
         "show-safe": { type: "boolean" },
         descriptions: { type: "boolean" },
         trace: { type: "boolean" },
+        traffic: { type: "string", multiple: true },
         color: { type: "boolean" },
         "no-color": { type: "boolean" },
         help: { type: "boolean", short: "h" },
@@ -221,6 +223,7 @@ interface CheckFlags {
   "show-safe"?: boolean;
   descriptions?: boolean;
   trace?: boolean;
+  traffic?: string[];
 }
 
 /** The config that `--config` names (a file, or the folder it is in), or the closest one. */
@@ -853,7 +856,6 @@ async function runLock(opts: CheckFlags): Promise<number> {
   return 0;
 }
 
-/** FR-BC-1..3: semantic diff of each API against a git revision, or of two files. */
 /** The APIs whose rules include `apiward:agents`. A rule pack that can't be read doesn't stop the comparison. */
 async function apisForAgents(config: ProjectConfig): Promise<string[]> {
   const found: string[] = [];
@@ -870,6 +872,17 @@ async function apisForAgents(config: ProjectConfig): Promise<string[]> {
   return found;
 }
 
+/** Loaded only here: other commands start faster without it. */
+async function observeTraffic(files: readonly string[], apis: readonly BaseApi[], server: string | undefined, config: ProjectConfig | undefined): Promise<ReadonlyMap<BaseApi, ApiUsage>> {
+  const [{ observeRecordings }, { VerifyProblem }] = await Promise.all([import("./verify/observe.ts"), import("./verify/index.ts")]);
+  const { usage, notes } = await observeRecordings(files, apis, { server, config }).catch((err: unknown) => {
+    throw err instanceof VerifyProblem ? new UsageError(err.message) : err;
+  });
+  for (const n of notes) process.stderr.write(`apiward: ${n}\n`);
+  return usage;
+}
+
+/** FR-BC-1..3: semantic diff of each API against a git revision, or of two files. */
 async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
   const format = opts.format ?? "text";
   if (!["text", "json", "markdown", "junit"].includes(format)) throw new UsageError(`unknown format for diff: ${format}`);
@@ -877,12 +890,15 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
   const cwd = process.cwd();
   let diffs: ApiDiff[];
   let gates: ProjectConfig | undefined;
+  const { traffic = [], server } = opts;
+  if (server !== undefined && traffic.length === 0) throw new UsageError("--server says where recorded requests went; use it with --traffic");
+  const choices = { today: today(), trace: opts.trace === true, observe: traffic.length === 0 ? undefined : (apis: readonly BaseApi[]) => observeTraffic(traffic, apis, server, gates) };
   if (files.length > 0) {
     if (files.length !== 2) throw new UsageError("diff needs two files (old, new), or --base <git-ref>");
     if (opts.base !== undefined) throw new UsageError("use either two files or --base, not both");
     const [a, b] = files.map((f) => pathToFileURL(resolve(cwd, f)).href) as [string, string];
     const root = pathToFileURL(cwd).href.replace(/\/?$/, "/");
-    diffs = [await diffFiles(packs, host, a, b, opts.successor ? "successor" : "same-version", today(), root, opts.descriptions === true, opts.trace === true)];
+    diffs = [await diffFiles(packs, host, a, b, opts.successor ? "successor" : "same-version", root, opts.descriptions === true, choices)];
   } else {
     if (opts.base === undefined) throw new UsageError("diff needs --base <git-ref> (e.g. origin/main), or two files");
     const config = await loadProject(opts);
@@ -899,7 +915,7 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
     }
     // An API for agents, by its own rule set
     const forAgents = new Set(opts.descriptions === true ? [] : await apisForAgents(config));
-    diffs = await diffProject(config, packs, host, base, opts.api ?? [], today(), acknowledgements, (id) => opts.descriptions === true || forAgents.has(id), opts.trace === true);
+    diffs = await diffProject(config, packs, host, base, opts.api ?? [], acknowledgements, (id) => opts.descriptions === true || forAgents.has(id), choices);
   }
 
   diffs = diffs.map((d) => (d.result !== undefined && !comparesMandatory(gateFor(gates, d.api)) ? { ...d, result: allowBreaking(d.result) } : d));

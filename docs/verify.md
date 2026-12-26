@@ -105,7 +105,9 @@ If the `files` of a GraphQL API match nothing, `apiward verify` says so and the 
 {"request": {"method": "POST", "url": "/v1/orders", "headers": {}, "body": {"count": 1}}, "response": {"status": 201, "headers": {}, "body": {"id": 7}}}
 ```
 
-`url` is an address or only its path, with the query. A `body` that is text is taken as it was sent; anything else is JSON. Leave `body` out if there was none, and write `null` if you don't know it. Bodies must not be compressed.
+`url` is an address or only its path, with the query. A `body` that is text is taken as it was sent; anything else is JSON. Leave `body` out if there was none, and write `null` if you don't know it. Bodies must not be compressed. A line can also have `"startedDateTime": "2026-12-01T10:00:00Z"`, as in HAR files.
+
+[`apiward diff --traffic`](breaking-changes.md#what-recorded-traffic-uses) reads the same recordings, and says which breaking changes hit what clients really use.
 
 Several files can be named. A line that can't be read stops the command, so that nothing is left out without a word. Requests without an answer are counted. Recordings can have passwords and tokens in them: they stay on your computer, but don't commit them.
 

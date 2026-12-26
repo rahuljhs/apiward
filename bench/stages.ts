@@ -45,7 +45,7 @@ let found: number;
 if (cli !== undefined) {
   const [before, after] = uris as [string, string];
   const root = new URL("./", after).href;
-  const compared = await watch.wait("classify", () => cli.diffFiles([pack], host, before, after, "same-version", "2026-01-01", root));
+  const compared = await watch.wait("classify", () => cli.diffFiles([pack], host, before, after, "same-version", root, false, { today: "2026-01-01" }));
   if (compared.result === undefined || compared.result.toolErrors.length > 0) throw new Error(compared.note ?? compared.result?.toolErrors.join("; "));
   watch.run("report", () => cli.formatDiffText([compared], { showSafe: false }));
   found = compared.result.changes.length;

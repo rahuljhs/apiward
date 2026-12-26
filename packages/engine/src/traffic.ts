@@ -1,4 +1,5 @@
 /** Compares recorded requests and answers with the contract (FR-MOCK-9, FR-MOCK-10). A format pack knows what one of them breaks; this collects it as issues. */
+import type { ApiUsage } from "./diff/observed.ts";
 import type { ApiGraph } from "./format.ts";
 import { compareIssues, fingerprint, type Issue } from "./issue.ts";
 import { at, decodePointer, encodePointer, getEntry, positionAt, type Node, type PointerSegment } from "./model.ts";
@@ -9,6 +10,8 @@ import { visible } from "./visible.ts";
 export interface Exchange {
   /** Where it was recorded, such as "entry 12". */
   readonly at: string;
+  /** When it was sent, in ISO 8601 and UTC, if the recording says it. */
+  readonly time?: string;
   readonly method: string;
   /** Such as "https://api.example.com"; undefined if only the path is known. */
   readonly origin?: string;
@@ -57,6 +60,8 @@ export interface Compared {
   readonly operations: readonly TrafficOperation[];
   /** The documented answer that this was. */
   readonly answer?: string;
+  /** What the path has for its parameters, as it was sent. */
+  readonly values?: ReadonlyMap<string, string>;
   /** The request was wrong, and the API said so. */
   readonly refused: boolean;
   readonly deviations: readonly Deviation[];
@@ -107,6 +112,8 @@ export interface ApiTraffic {
   readonly problems: readonly { readonly uri: string; readonly message: string }[];
   /** Nothing says where the API is called, so this is a guess. Two such APIs can't be told apart. */
   readonly guessed?: string;
+  /** Counts what the recorded requests and answers use. Missing for a format that can't tell. */
+  usage?(): ApiUsage;
 }
 
 export interface TrafficOptions {
@@ -164,6 +171,8 @@ export class TrafficCheck {
   private readonly unchecked = new Map<string, number>();
   /** Told about each problem when it is seen for the first time. */
   onNew: ((deviation: Deviation) => void) | undefined;
+  /** Counts what the requests use, if somebody wants to know. */
+  usage: ApiUsage | undefined;
   /** Parts of the paths in the contract. */
   private words: ReadonlySet<string> | undefined;
   private notListed = 0;
@@ -185,6 +194,7 @@ export class TrafficCheck {
   /** What `compare` of a site said about a request. It isn't asked again: the time for all requests together is limited. */
   add(result: Compared, exchange: Exchange): void {
     if (result.skipped !== true && result.empty === undefined) this.matched++;
+    this.usage?.add(result, exchange);
     this.count(result, exchange);
   }
 
