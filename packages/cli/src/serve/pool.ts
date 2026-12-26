@@ -7,6 +7,11 @@ import type { Answer, FromWorker, Job } from "./worker.ts";
 
 const WORKER = new URL(import.meta.url.endsWith(".ts") ? "./worker.ts" : "./worker.js", import.meta.url);
 const MEMORY_MB = 2048;
+/**
+ * For new objects. Node takes more for each worker, and keeps it: four workers had 170 MB more after small checks, which
+ * were no faster. With less than this, there is hardly anything left to save.
+ */
+const NEW_MB = 48;
 /** For a worker to see that its processes ended. */
 const LAST_MS = 500;
 
@@ -95,7 +100,7 @@ export class Pool {
   private start(snapshot: Snapshot): Promise<{ member: Member; ready: Ready }> {
     this.starting++;
     return new Promise((resolve, reject) => {
-      const worker = new Worker(WORKER, { workerData: snapshot, resourceLimits: { maxOldGenerationSizeMb: MEMORY_MB } });
+      const worker = new Worker(WORKER, { workerData: snapshot, resourceLimits: { maxOldGenerationSizeMb: MEMORY_MB, maxYoungGenerationSizeMb: NEW_MB } });
       const processes = new Set<number>();
       const member: Member = { worker, snapshot, processes };
       this.workers.add(worker);
