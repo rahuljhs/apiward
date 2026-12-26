@@ -3,6 +3,7 @@ import { agentRules } from "./agents.ts";
 import { hasAnchors } from "./assemble.ts";
 import { openapiChangeCatalog } from "./diff/catalog.ts";
 import { kongRules } from "./kong/index.ts";
+import { casesOpenApi } from "./mock/cases.ts";
 import { trafficOpenApi } from "./mock/traffic.ts";
 import { recommendedRules } from "./recommended/index.ts";
 import { complianceRules } from "./rules/index.ts";
@@ -58,6 +59,7 @@ export const openapiPack: FormatPack = {
   diff: openapiChangeCatalog,
   references: (graph, version) => referencesOf(graph, family(version), version),
   tools: toolsOf,
+  cases: (graph, version, seed) => casesOpenApi(graph, family(version), seed),
   traffic: (graph, version) => trafficOpenApi(graph, family(version)),
   trafficRules: ["operation-documented", "status-documented", "media-type-documented", "header-documented", "header-valid", "body-valid", "wrong-request-refused", "not-covered"],
   resolveName,
