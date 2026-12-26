@@ -151,6 +151,17 @@ describe("apiward verify: recorded GraphQL traffic", () => {
     har(entry({ ...GOOD, url: strange }), viewer);
     assert.deepEqual(issuesOf(run("t.har", "--spec", "one.graphql", "--format", "json").out).map((i) => i.ruleId), ["traffic/operation-documented"]);
   });
+  it("doesn't blame an OpenAPI API for requests to GraphQL APIs that are left out", () => {
+    const config = (gate: string) => put(".apiward.yaml", `extends: []\napis:\n  rest: { entry: rest.json }\n  shop: { files: [schema/*.graphql]${gate} }\n  b: { files: [b.graphql] }\n`);
+    har(other("https://api.example.com/health", "{}"), entry(GOOD));
+    // Left out, or failed because of the gate
+    for (const [gate, exit] of [["", 0], [", gate: { mandatory: [traffic/*] }", 3]] as const) {
+      config(gate);
+      const { status, out, err } = run("t.har", "--format", "json");
+      assert.deepEqual([status, issuesOf(out), /1 request isn't for this API/.test(err)], [exit, [], true], err);
+    }
+    rmSync(join(dir, ".apiward.yaml"));
+  });
   it("gives a request to the GraphQL API before an OpenAPI one whose paths fit, too", () => {
     const config = (server: string, endpoint: string) => {
       put("any.json", { openapi: "3.1.0", info: { title: "A", version: "1" }, servers: [{ url: server }], paths: { "/{collection}": { parameters: [{ name: "collection", in: "path", required: true, schema: { type: "string" } }], post: { responses: { 201: { description: "" } } } } } });

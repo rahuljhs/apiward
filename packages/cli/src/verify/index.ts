@@ -108,7 +108,7 @@ export async function loadApis(command: VerifyCommand, live = false): Promise<{ 
 const NAME_THEM = 'give each an "endpoint" in .apiward.yaml, such as /shop/graphql';
 
 /** Leaves out APIs that would all get the same requests, and says so. The first one would get those of the others. */
-function onlyOneGuess(apis: Judged[], rivals: readonly Rival[], command: VerifyCommand): string[] {
+function onlyOneGuess(apis: Judged[], rivals: Rival[], command: VerifyCommand): string[] {
   const guessed = apis.filter(({ api }) => "check" in api && api.check.traffic.guessed !== undefined);
   const others = rivals.filter((r) => r.traffic.guessed !== undefined);
   if (guessed.length === 0 || guessed.length + others.length < 2) return [];
@@ -118,6 +118,8 @@ function onlyOneGuess(apis: Judged[], rivals: readonly Rival[], command: VerifyC
   const problem = `nothing says which GraphQL requests are for which of ${[...guessed.map(({ api }) => api.id), ...others.map((r) => r.id)].join(", ")}`;
   if (named) throw new VerifyProblem(`${problem}; ${NAME_THEM}, or list the files of one schema there under "files"`);
   const left = guessed.filter((a) => a.mandatory !== true && a.complete !== true);
+  // Their requests are still not for the other APIs
+  rivals.push(...guessed.flatMap(({ api }) => ("check" in api ? [{ id: api.id, traffic: api.check.traffic }] : [])));
   // Its gate asks for what nobody looked at
   apis.splice(0, apis.length, ...apis.flatMap((a) => (left.includes(a) ? [] : guessed.includes(a) ? [{ ...a, api: { id: a.api.id, failed: `${problem}, so its rules for traffic weren't checked; ${NAME_THEM}` } }] : [a])));
   return left.length === 0 ? [] : [`${problem}, so ${left.length === guessed.length ? "they are" : `${left.map(({ api }) => api.id).join(", ")} ${left.length === 1 ? "is" : "are"}`} left out; ${NAME_THEM}`];
