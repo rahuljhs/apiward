@@ -79,7 +79,7 @@ It reads each query, chooses its operation as the GraphQL specification says, an
 
 A subgraph of Apollo Federation doesn't have to write down `_service`, `_entities` and what belongs to them, nor a base for `extend type`. Custom scalars can have any value. The operations in the report are the fields of `Query` and `Mutation`, and `traffic/not-covered` lists those that no answer had; a null that an error explains isn't one. Messages have names from the query, but no values.
 
-Requests count if their path ends with `/graphql`. If the API is somewhere else, or if there are several GraphQL APIs, name the endpoint of each. With a full address, only requests to that host count if there are any. Requests at the endpoint of another API of the project are left out, also with `--api`, unless `--server` says that the API is there. An OpenAPI description of the project only gets a request at the endpoint of a GraphQL API if it has this very path, such as `/graphql`, and the GraphQL schema has nothing of the request:
+Requests count if their path ends with `/graphql`. If the API is somewhere else, or if there are several GraphQL APIs, name the endpoint of each. With a full address, only requests to that host count if there are any. Requests at the endpoint of another API of the project are left out, also with `--api`, unless `--server` says that the API is there. An OpenAPI description of the project only gets a request at the endpoint of a GraphQL API if it has this very path, such as `/graphql`, and the request asks for nothing of the GraphQL schema, or has no query that can be read:
 
 ```yaml
 # .apiward.yaml

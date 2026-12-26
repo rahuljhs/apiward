@@ -32,6 +32,14 @@ input Pay @oneOf { card: String, cash: Int }
 `;
 const graph = await graphqlPack.assemble("mem:///s.graphql", new MemoryHost({ "mem:///s.graphql": SCHEMA }));
 
+/** For the only API that there is. False if nothing of the request is in the schema. */
+function give(check: TrafficCheck, exchange: Exchange): "sure" | "unsure" | false {
+  const result = check.traffic.sites[0]!.compare(exchange, "/graphql");
+  if (!("deviations" in result)) return false;
+  check.add(result, exchange);
+  return result.unsure === true ? "unsure" : "sure";
+}
+
 interface Sent { query?: unknown; variables?: unknown; operationName?: unknown; body?: string | undefined; method?: string; url?: string; type?: string; status?: number; answerType?: string }
 /** `answer`: text as it was sent, or JSON. */
 function run(sent: string | Sent, answer: unknown, endpoint?: string) {
@@ -46,7 +54,7 @@ function run(sent: string | Sent, answer: unknown, endpoint?: string) {
   };
   const traffic = graphqlPack.traffic!(graph, "2025", endpoint === undefined ? {} : { endpoint });
   const check = new TrafficCheck(graph, traffic);
-  const fits = check.add(exchange, "/graphql", traffic.sites[0]!);
+  const fits = give(check, exchange);
   const issues = check.issues({ api: "a", format: "graphql", context: "dev" });
   const found = issues.filter((i) => i.ruleId !== "traffic/not-covered");
   return { fits, check, summary: check.summary(), found, open: issues.filter((i) => i.ruleId === "traffic/not-covered"), messages: found.map((i) => `${i.ruleId.slice(8)}: ${i.message.replace(/ \((?:line 1|\d+ times, first in line 1)\)$/, "")}`).sort() };
@@ -61,7 +69,7 @@ async function comparer(text: string) {
   return (query: string, answer: object, variables?: object) => {
     const traffic = graphqlPack.traffic!(other, "2025", {});
     const check = new TrafficCheck(other, traffic);
-    check.add({ at: "line 1", method: "POST", path: "/graphql", query: "", status: 200, headers: {}, body: JSON.stringify({ query, variables }), answerHeaders: {}, answerBody: JSON.stringify({ data: answer }) }, "/graphql", traffic.sites[0]!);
+    give(check, { at: "line 1", method: "POST", path: "/graphql", query: "", status: 200, headers: {}, body: JSON.stringify({ query, variables }), answerHeaders: {}, answerBody: JSON.stringify({ data: answer }) });
     return check.issues({ api: "a", format: "graphql", context: "dev" }).filter((i) => i.ruleId !== "traffic/not-covered").map((i) => i.message);
   };
 }
@@ -270,7 +278,7 @@ describe("GraphQL traffic: Apollo Federation", () => {
     const add = (query: string, answer: object) => {
       const traffic = graphqlPack.traffic!(other, "2025", {});
       const check = new TrafficCheck(other, traffic);
-      return [check.add({ at: "", method: "POST", path: "/graphql", query: "", status: 200, headers: {}, body: JSON.stringify({ query, variables: { r } }), answerHeaders: {}, answerBody: JSON.stringify({ data: answer }) }, "/graphql", traffic.sites[0]!), check.matched, check.summary().operations.all];
+      return [give(check, { at: "", method: "POST", path: "/graphql", query: "", status: 200, headers: {}, body: JSON.stringify({ query, variables: { r } }), answerHeaders: {}, answerBody: JSON.stringify({ data: answer }) }), check.matched, check.summary().operations.all];
     };
     assert.deepEqual(add(ENTITIES, { _entities: [{ __typename: "User", name: "n" }] }), ["sure", 1, 1]);
     assert.deepEqual(add("{ _service { sdl } }", { _service: { sdl: "" } }), ["unsure", 0, 1]);

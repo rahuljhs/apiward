@@ -14,6 +14,7 @@ const FILES: Record<string, string> = {
   anyBelow: openapi("/{c}", `${HOST}/api`),
   exact: openapi("/graphql", HOST),
   health: openapi("/health", HOST),
+  reports: openapi("/reports/graphql", HOST),
 };
 const host = new MemoryHost(Object.fromEntries(Object.entries(FILES).map(([id, text]) => [`mem:///${id}`, text])));
 const source = (written: string) => {
@@ -22,12 +23,15 @@ const source = (written: string) => {
 };
 const ORDERS = { query: "{ orders }", data: { orders: 1 } };
 const VIEWER = { query: "{ viewer }", data: { viewer: 1 } };
+/** The body itself, and the answer. */
+const REPORT = { body: { report: 1 }, answer: { done: true } };
+const PERSISTED = { body: { documentId: "sha256:1" }, answer: { data: { orders: 1 } } };
 /** Something is wrong with it, and any API could get it. */
 const STRANGE = { query: "{ __typename }", data: { __typename: "Root" } };
-type Sent = readonly [url: string, asked: { readonly query: string; readonly data: object } | undefined];
+type Sent = readonly [url: string, asked: { readonly query: string; readonly data: object } | { readonly body: object; readonly answer: object } | undefined];
 const exchange = ([url, asked]: Sent, i: number): Exchange => {
   const [, origin, path = "/"] = /^(https?:\/\/[^/]+)?(.*)$/.exec(url) ?? [];
-  return { at: `line ${i + 1}`, method: "POST", ...(origin !== undefined ? { origin } : {}), path, query: "", headers: {}, body: asked === undefined ? "" : JSON.stringify({ query: asked.query }), status: asked === undefined ? 201 : 200, answerHeaders: {}, answerBody: asked === undefined ? "" : JSON.stringify({ data: asked.data }) };
+  return { at: `line ${i + 1}`, method: "POST", ...(origin !== undefined ? { origin } : {}), path, query: "", headers: {}, body: asked === undefined ? "" : JSON.stringify("body" in asked ? asked.body : { query: asked.query }), status: asked === undefined ? 201 : 200, answerHeaders: {}, answerBody: asked === undefined ? "" : JSON.stringify("body" in asked ? asked.answer : { data: asked.data }) };
 };
 
 interface Case {
@@ -85,6 +89,11 @@ const CASES: readonly Case[] = [
   { what: "--server for a project with both", apis: ["any", "shop@/graphql"], server: LOCAL, sent: [[`${LOCAL}/graphql`, ORDERS], [`${LOCAL}/things`, undefined]], gets: [{ any: 1, shop: 1 }, 0] },
   { what: "--server with a path that only GraphQL has", apis: ["any", "shop@/shop/graphql"], server: `${LOCAL}/query`, sent: [[`${LOCAL}/query`, ORDERS]], gets: [{ any: 0, shop: 1 }, 0] },
 
+  { what: "a JSON body without a query is for the OpenAPI API that has the very path", apis: ["reports", "shop"], sent: [[`${HOST}/reports/graphql`, REPORT]], gets: [{ reports: 1, shop: 0 }, 0], problems: [POSTED("reports", "/reports/graphql")] },
+  { what: "the same if the schema has requests at that host", apis: ["reports", "shop"], sent: [[`${HOST}/graphql`, ORDERS], [`${HOST}/reports/graphql`, REPORT]], gets: [{ reports: 1, shop: 1 }, 0], problems: [POSTED("reports", "/reports/graphql")] },
+  { what: "so is one that can't be looked into", apis: ["exact", "shop"], sent: [[`${HOST}/graphql`, PERSISTED]], gets: [{ exact: 1, shop: 0 }, 0], problems: [POSTED("exact", "/graphql")] },
+  { what: "without such an API, it is counted for GraphQL", apis: ["any", "shop"], sent: [[`${HOST}/reports/graphql`, REPORT], [`${HOST}/graphql`, PERSISTED]], gets: [{ any: 0, shop: 2 }, 0] },
+
   // Requests that any API could get
   { what: "a strange answer at a host that nobody knows", apis: ["shop"], sent: [[`${HOST}/graphql`, ORDERS], ["https://other.example/graphql", STRANGE]], gets: [{ shop: 1 }, 1] },
   { what: "a strange answer before the request that shows the host", apis: ["shop"], sent: [[`${HOST}/graphql`, STRANGE], [`${HOST}/graphql`, ORDERS]], gets: [{ shop: 2 }, 0], problems: [ROOT] },
@@ -106,4 +115,53 @@ describe("whose request it is", () => {
       assert.deepEqual(found.sort(), [...problems].sort());
     });
   }
+  it("doesn't take a request for another one if the time is used up", async () => {
+    // It takes more than a third of the time that all requests have together, so that it can be compared once
+    const query = `query($no: Boolean) { viewer __schema { types { ...F @include(if: $no) } } } fragment F on __Type { ${Array.from({ length: 1000 }, (_, i) => `a${i}: name`).join(" ")} }`;
+    const data = { viewer: 1, __schema: { types: Array.from({ length: 2150 }, () => ({})) } };
+    const shop = (await loadTrafficApi(source("shop"), host)) as TrafficApi;
+    assert.equal(sortTraffic([exchange([`${HOST}/graphql`, { query, data }], 0), exchange([`${HOST}/graphql`, ORDERS], 1)], [shop], undefined), 0);
+    const found = shop.check.issues({ api: "shop", format: "", context: "dev" }).filter((i) => i.ruleId === "traffic/operation-documented").map((i) => i.message);
+    assert.deepEqual([found, shop.check.summary().unchecked], [["The API has Query.viewer, and the contract doesn't; it answered 200 (line 1)"], {}]);
+  });
+  it("counts each request once: for an API, or for none", async () => {
+    const apis = (await Promise.all(["shop", "health"].map((id) => loadTrafficApi(source(id), host)))) as TrafficApi[];
+    const url = `${HOST}/graphql`;
+    const strange = "https://other.example/graphql";
+    const plain = exchange([url, ORDERS], 0);
+    const kinds: Record<string, Exchange> = {
+      "fine": plain,
+      "not in the schema": exchange([url, VIEWER], 1),
+      "not in the schema, at another host": exchange([strange, VIEWER], 2),
+      "not in the schema, and an error": { ...exchange([url, VIEWER], 3), answerBody: '{"errors":[{"message":""}]}' },
+      "not in the schema, and not answered by GraphQL": { ...exchange([url, VIEWER], 4), status: 502, answerBody: "" },
+      "strange": exchange([url, STRANGE], 5),
+      "strange, at another host": exchange([strange, STRANGE], 6),
+      "without an operation": exchange([url, { query: "{ __typename }", data: { __typename: "Query" } }], 7),
+      "only errors": { ...plain, answerBody: '{"errors":[{"message":""}]}' },
+      "null for an error": { ...plain, answerBody: '{"data":{"orders":null},"errors":[{"message":"","path":["orders"]}]}' },
+      "persisted": exchange([url, PERSISTED], 8),
+      "without a query": exchange([url, REPORT], 9),
+      "a query that can't be read": { ...plain, body: '{"query":"{"}' },
+      "a wrong query that is refused": { ...plain, body: '{"query":"{ orders(a: 1) }"}', status: 400, answerBody: '{"errors":[{"message":""}]}' },
+      "a redirect": { ...plain, status: 302, answerBody: "" },
+      "a body that the recording leaves out": (({ body: _, ...rest }) => rest)(plain),
+      "an answer that the recording leaves out": (({ answerBody: _, ...rest }) => rest)(plain),
+      "a page to try queries": { ...plain, method: "GET", answerHeaders: { "content-type": "text/html" } },
+      "a question of the browser": { ...plain, method: "OPTIONS", headers: { "access-control-request-method": "POST" } },
+      "OpenAPI": exchange([`${HOST}/health`, undefined], 10),
+      "another method": { ...exchange([`${HOST}/health`, undefined], 11), method: "PUT" },
+      "another path": exchange([`${HOST}/things`, undefined], 12),
+      "another path that isn't there": { ...exchange([`${HOST}/things`, undefined], 13), status: 404 },
+    };
+    const none = sortTraffic(Object.values(kinds), apis, undefined);
+    const requests = apis.map((a) => a.check.summary().requests);
+    assert.deepEqual([requests, none], [[13, 3], 7]);
+    assert.equal(requests.reduce((a, b) => a + b, none), Object.keys(kinds).length);
+    const [shop] = apis;
+    assert.deepEqual([shop!.check.summary().unchecked, Object.fromEntries(shop!.check.empty)], [
+      { "persisted queries, whose text isn't in the request": 1, "requests without a query": 1, "answers without a result, such as redirects": 1, "request bodies that the recording leaves out": 1, "bodies that the recording leaves out": 1 },
+      { "answers without an operation of the contract": 1, "answers that have errors and no data": 3 },
+    ]);
+  });
 });

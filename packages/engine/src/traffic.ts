@@ -182,17 +182,10 @@ export class TrafficCheck {
     this.traffic = traffic;
   }
 
-  /**
-   * False if there is no such operation, and "unsure" if the request could be for another API.
-   * If something is wrong with one of those, it is "held" and not counted, unless it is `known` that this API got it.
-   */
-  add(exchange: Exchange, path: string, site: TrafficSite, known = true): "sure" | "unsure" | "held" | false {
-    const result = site.compare(exchange, path);
-    if (!("deviations" in result)) return false;
-    if (!known && result.unsure === true && result.deviations.length > 0) return "held";
+  /** What `compare` of a site said about a request. It isn't asked again: the time for all requests together is limited. */
+  add(result: Compared, exchange: Exchange): void {
     if (result.skipped !== true && result.empty === undefined) this.matched++;
     this.count(result, exchange);
-    return result.unsure === true ? "unsure" : "sure";
   }
 
   private count(result: Compared, exchange: Exchange): void {
@@ -211,12 +204,11 @@ export class TrafficCheck {
   }
 
   /** A request that the contract doesn't have. False unless it succeeded: an error can come from a gateway that knows as little about it. */
-  addUnknown(exchange: Exchange, path: string, site: TrafficSite): boolean {
+  addUnknown(result: Unmatched, exchange: Exchange, path: string): boolean {
     if (exchange.status < 200 || exchange.status > 299) return false;
-    const known = site.compare(exchange, path);
-    if ("unknown" in known && known.unknown !== undefined) {
-      if (known.unknown.deviations.length === 0) return false;
-      this.count(known.unknown, exchange);
+    if (result.unknown !== undefined) {
+      if (result.unknown.deviations.length === 0) return false;
+      this.count(result.unknown, exchange);
       return true;
     }
     this.requests++;
@@ -224,7 +216,7 @@ export class TrafficCheck {
     // The rest can be about a person. The first part is the name of a collection
     this.words ??= new Set(this.traffic.operations.flatMap((o) => o.label.split(/[ /]/)));
     const { words } = this;
-    const place = ("path" in known ? known.path : undefined) ?? path.split("/").map((s, i) => (s === "" || words.has(s) || (i === 1 && /^[a-z][a-z_-]{0,29}$/i.test(s)) ? s : "{…}")).join("/");
+    const place = result.path ?? path.split("/").map((s, i) => (s === "" || words.has(s) || (i === 1 && /^[a-z][a-z_-]{0,29}$/i.test(s)) ? s : "{…}")).join("/");
     this.collect({ rule: "operation-documented", place: this.traffic.paths, message: `The API has ${exchange.method} ${place}, and the contract doesn't`, detail: `; it answered ${exchange.status}` }, exchange);
     return true;
   }
