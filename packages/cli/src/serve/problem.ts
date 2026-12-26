@@ -13,7 +13,7 @@ export const CODES = {
   LOCAL_ONLY: "Without a token, the service only answers to localhost",
   NOT_FOUND: "There is nothing at this path",
   METHOD_NOT_ALLOWED: "The path takes another method, which is in `Allow`",
-  TOO_LARGE: "The request is larger than the service takes, or needs more memory than it has",
+  TOO_LARGE: "The request is larger than the service takes, has too many items, or needs more memory than there is",
   UNSUPPORTED_CONTENT_TYPE: "Another `Content-Type` is needed",
   UNSUPPORTED_ENCODING: "The request is compressed",
   DESCRIPTION_UNREADABLE: "The text isn't an API description, or is nested too deeply",

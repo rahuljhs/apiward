@@ -8,8 +8,12 @@ import { problemFields, problemOf, RequestProblem, type Problem } from "./proble
 import type { Service } from "./rules.ts";
 import type { Answer } from "./worker.ts";
 
-/** Characters of all results. They stay in the main thread until the last one is there, so that a stop doesn't lose them. */
-const MOST_TEXT = 128 * 1024 * 1024;
+/**
+ * Characters of the results of one batch. They stay in the main thread until the last one is there, so that a stop
+ * doesn't lose them, and each worker can have a batch: this is for all of them together, with 2 bytes for each
+ * character and once more to join them. A typical result has some 10,000.
+ */
+export const mostText = (workers: number) => Math.min(16, Math.floor(64 / workers)) * 1024 * 1024;
 
 /** What a worker says before the first item. */
 export interface BatchStart {
@@ -28,7 +32,8 @@ export interface BatchItem {
   readonly json: string;
 }
 
-export async function precheckBatch(request: unknown, service: Service, use: { readonly revision: string; readonly mostItems: number }, tell: (message: { readonly batch: BatchStart } | { readonly item: BatchItem }) => void): Promise<void> {
+export async function precheckBatch(request: unknown, service: Service, use: { readonly revision: string; readonly mostItems: number; readonly mostText: number; /** For the whole batch. */ readonly timeoutMs: number }, tell: (message: { readonly batch: BatchStart } | { readonly item: BatchItem }) => void): Promise<void> {
+  const end = performance.now() + use.timeoutMs;
   const shape = '"items" must be a list of prechecks: [{ "api": "orders", "spec": "…" }]';
   if (!isRecord(request)) throw bad("INVALID_REQUEST", 'send a JSON object, such as { "items": [{ "api": "orders", "spec": "…" }] }');
   const known = OPERATIONS["precheck/batch"];
@@ -45,15 +50,24 @@ export async function precheckBatch(request: unknown, service: Service, use: { r
     const api = apis[i] ?? null;
     let done: BatchItem;
     try {
-      const { body, pass } = await perform("precheck", item, service);
+      const { body, pass } = await perform("precheck", item, within(service, end - performance.now()));
       done = { pass: pass === true, checked: true, report: titled(i, api, (body as { report: string }).report), json: entry({ api, pass: pass === true, result: body, problem: null }) };
-      if (length + done.json.length > MOST_TEXT) throw new RequestProblem(413, "TOO_LARGE", "the results of this batch are too large together; send this item in another request");
+      if (length + done.json.length + done.report.length > use.mostText) throw new RequestProblem(413, "TOO_LARGE", "the results of this batch are too large together; send this item in another request");
     } catch (err) {
       done = failed(i, api, problemOf(err));
     }
-    length += done.json.length;
+    length += done.json.length + done.report.length;
     tell({ item: done });
   }
+}
+
+/**
+ * The rules for an item that starts with `ms` left. A rule in TypeScript that never ends has to be stopped before the
+ * worker is: only the worker can stop the process of the rule, which would go on for good.
+ */
+function within(service: Service, ms: number): Service {
+  const most = Math.max(1, Math.ceil(ms / 2));
+  return { ...service, sets: new Map([...service.sets].map(([name, rules]) => [name, { ...rules, ruleTimeoutMs: Math.min(rules.ruleTimeoutMs, most) }])) };
 }
 
 /** The items that are done, in the main thread. They are kept when the worker has to be stopped. */

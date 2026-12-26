@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
@@ -8,8 +8,10 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { check, compileSchema, MemoryHost, parseJson } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
+import { mostText, precheckBatch, type BatchItem } from "../src/serve/batch.ts";
 import { describeService } from "../src/serve/description.ts";
 import { OPERATIONS } from "../src/serve/operations.ts";
+import { serviceOf } from "../src/serve/rules.ts";
 import { sandboxUnsupported } from "../src/sandbox/index.ts";
 import { contractOf } from "./contract.ts";
 
@@ -473,6 +475,31 @@ describe("apiward serve: a batch of prechecks", () => {
     assert.deepEqual(outcomes(body), [true, "TIMEOUT", "NOT_REACHED", "NOT_REACHED"]);
     assert.match(body.results[2].problem.detail, /stopped at items\[1\]/);
     assert.equal((await s.call("/v1/precheck/batch", { items: [{ spec: spec() }] })).body.pass, true);
+  });
+
+  it("leaves no process of a rule in TypeScript behind that never ends", { skip: sandboxUnsupported() || process.platform === "win32" }, async () => {
+    const endless = 'export default { id: "acme/endless", category: "naming", severity: "error", why: "w", docs: "https://acme.test", given: "$.info", check(value: { title: string }) { while (value.title === "Endless") {} } };\n';
+    const s = await start({ ".apiward.yaml": "extends: []\nrules:\n  acme/endless: { module: ./endless.ts }\n", "endless.ts": endless }, ["--timeout", "4"]);
+    const never = spec().replace("title: Orders", "title: Endless");
+    const { body } = await s.call("/v1/precheck/batch", { items: [{ spec: spec() }, { spec: never }, { spec: never }] });
+    assert.deepEqual([body.pass, body.results[0].pass, body.results[1].pass, body.results[2].pass], [false, true, false, false]);
+    const children = () => spawnSync("ps", ["-A", "-o", "ppid=,command="], { encoding: "utf8" }).stdout.split("\n").filter((l) => l.trim().startsWith(`${s.proc.pid} `));
+    for (let i = 0; i < 100 && children().length > 0; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(children(), []);
+  });
+
+  it("has a limit for the results together, which gets smaller with more workers", async () => {
+    assert.deepEqual([1, 4, 8, 64].map((workers) => mostText(workers) / 1024 / 1024), [16, 16, 8, 1]);
+    const run = { apis: [], waivers: [], acceptedChanges: [], notes: [], recommended: true, optional: [], rules: [], overrides: new Map(), modules: [], packFiles: [] };
+    const service = await serviceOf([{ run }], undefined, { context: "ci", revision: "r", timeoutMs: 60_000 });
+    const batch = async (most: number) => {
+      const items: BatchItem[] = [];
+      await precheckBatch({ items: [{ spec: spec() }, { spec: spec() }] }, service, { revision: "r", mostItems: 9, mostText: most, timeoutMs: 60_000 }, (m) => "item" in m && items.push(m.item));
+      return items;
+    };
+    const [first] = await batch(1e9);
+    const items = await batch((first!.json.length + first!.report.length) * 1.5);
+    assert.deepEqual(items.map((i) => JSON.parse(i.json).problem?.code), [undefined, "TOO_LARGE"]);
   });
 
   it("uses the same rules to the end when they change in the meantime", async () => {

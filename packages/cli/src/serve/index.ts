@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { ConfigProblem, displayPath } from "../project.ts";
 import { VERSION } from "../runner.ts";
 import { Inputs, nextChange } from "../watch.ts";
+import { mostText } from "./batch.ts";
 import { describeService, MOST_RULES } from "./description.ts";
 import { OPERATIONS, type Operation } from "./operations.ts";
 import { DocsPage } from "../docs-page.ts";
@@ -179,7 +180,7 @@ export async function serve(options: ServeOptions): Promise<number> {
     waiting++;
     try {
       const body = await readBody(req, (n) => ((held += n), (mine += n)));
-      return await pool.run({ operation: operation as Operation, body, raw, fields: Object.fromEntries(url.searchParams), sarif: operation === "check" && (req.headers.accept ?? "").includes("application/sarif+json"), mostItems: options.maxBatch }, signal);
+      return await pool.run({ operation: operation as Operation, body, raw, fields: Object.fromEntries(url.searchParams), sarif: operation === "check" && (req.headers.accept ?? "").includes("application/sarif+json"), mostItems: options.maxBatch, mostText: mostText(options.workers) }, signal);
     } finally {
       waiting--;
       held -= mine;

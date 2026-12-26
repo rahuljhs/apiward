@@ -90,7 +90,7 @@ jq -n --rawfile orders orders.yaml --rawfile base orders-previous.yaml --rawfile
 - `result` is the whole answer of `/v1/precheck`, shortened here. An item that can't be checked has a [`problem`](#endpoints) instead, and the others keep their results. The HTTP status is then still 200. It is another one only if the whole request is refused.
 - All items are checked with the same rules, those of `revision`, also when the rules change in the meantime.
 - A batch counts as one request: `--max-body` and `--timeout` are for all items together, and one worker checks them one after another. If the time is up, the items that are done keep their results. The one that was being checked has `TIMEOUT`, and those after it `NOT_REACHED`.
-- A batch can have 50 items, or as many as `--max-batch` says. With more, the answer is 413 and nothing is checked.
+- A batch can have 50 items, or as many as `--max-batch` says. With more, the answer is 413 and nothing is checked. The results can have 16 million characters together, or less with more than 4 `--workers`. An item that doesn't fit any more has `TOO_LARGE`: send it to `/v1/precheck`.
 
 ## Decide what is mandatory
 
@@ -241,7 +241,7 @@ Problems with a request come as [problem details](https://www.rfc-editor.org/rfc
 | `BUSY` | `503` | There are too many requests. Wait as long as `Retry-After` says |
 | `IDENTITY_PROVIDER_UNREACHABLE` | `503` | The token can't be checked at the moment. Wait as long as `Retry-After` says |
 | `TIMEOUT` | `504` | It took longer than the service allows |
-| `NOT_REACHED` | `503` | Only for an item of [a batch](#several-apis-at-once): the batch was stopped before it. Send it again |
+| `NOT_REACHED` | `503` | Only for an item of a batch: the batch was stopped before it. Send it again |
 
 Later versions can have more codes, so go by the status if you don't know one. Each answer with `503` has a `Retry-After`. Unknown fields are refused, because a typo in `base` would otherwise skip the comparison.
 

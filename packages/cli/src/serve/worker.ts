@@ -20,6 +20,8 @@ export interface Job {
   readonly sarif: boolean;
   /** Items that a batch can have. */
   readonly mostItems: number;
+  /** Characters that its results can have. */
+  readonly mostText: number;
 }
 
 export interface Answer {
@@ -74,7 +76,7 @@ async function answer(job: Job, service: Service): Promise<Answer | undefined> {
       }
     }
     if (job.operation === "precheck/batch") {
-      await precheckBatch(request, service, { revision: snapshot.revision, mostItems: job.mostItems }, send);
+      await precheckBatch(request, service, { revision: snapshot.revision, mostItems: job.mostItems, mostText: job.mostText, timeoutMs: snapshot.timeoutMs }, send);
       return undefined;
     }
     const { body, pass } = job.operation === "rules/test" ? await testRules(request, service, snapshot) : await perform(job.operation, request, service, { sarif: job.sarif });
