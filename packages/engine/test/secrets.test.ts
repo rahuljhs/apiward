@@ -230,7 +230,7 @@ describe("what is easy to take for something else", () => {
   });
 
   it("signed JWTs that were written with spaces and line ends", () => {
-    const made = (space: string | number, claims: object) => [{ alg: "HS256" }, claims].map((part) => Buffer.from(typeof space === "string" ? JSON.stringify(part).replace("{", `{${space}`) : JSON.stringify(part, null, space)).toString("base64url")).join(".") + "." + random(43);
+    const made = (space: string | number, claims: object) => [{ alg: "HS256" }, claims].map((part) => Buffer.from(typeof space === "string" ? `{${space}${JSON.stringify(part).slice(1)}` : JSON.stringify(part, null, space)).toString("base64url")).join(".") + "." + random(43);
     for (const space of [2, " ", "\t", "\r\n", "\n"]) {
       for (const before of ["", "Bearer ", "?access_token="]) {
         assert.deepEqual(kinds(before + made(space, { sub: "u-82" })), ["jwt: a signed JSON Web Token (JWT)"], JSON.stringify(space));
