@@ -25,6 +25,12 @@ test("an entry is added in any file that is a list, and works once it has a reas
   }
 });
 
+test("an entry of an API that is called 2024 is only for that one", () => {
+  const text = `- { change: operation-removed, api: 2024, subject: ${JSON.stringify(change.subject)}, reason: R }\n`;
+  assert.ok(accepting(text, URI, "shop", change));
+  assert.equal(accepting(text, URI, "2024", change), undefined);
+});
+
 test("nothing is offered for a file it would break", () => {
   for (const text of ["[]\n", "[{ rule: x/y, pointer: /a, reason: R }]\n", "waivers: []\n", "- a: [\n", `${RULE}...\n`]) assert.equal(accepting(text, URI, "shop", change), undefined, text);
   assert.equal(accepting("[]", "file:///w.json", "shop", change), undefined);

@@ -407,6 +407,9 @@ export class Server {
       const key = config === undefined ? undefined : getEntry(at(config.doc.root, ["apis"]), api.id)?.keyRange;
       add(found, config?.uri ?? unit.key, { range: config && key ? rangeOf(positionAt(config.doc, key.start), positionAt(config.doc, key.end)) : TOP, severity: 1, source: "apiward", message: `${api.id}: ${message}` });
     }
+    for (const { at: place, message } of result.apis.flatMap((a) => a.waiverProblems ?? [])) {
+      if (place !== undefined) add(found, place.uri, { range: rangeOf(place.start, { line: place.start.line, column: END }), severity: 2, source: "apiward", message: `ignored waiver: ${message}` });
+    }
     if (read !== undefined) {
       for (const [uri, list] of await this.breakingChanges(unit, api, read.graph, read.pack, config !== undefined)) for (const d of list) add(found, uri, d);
     }

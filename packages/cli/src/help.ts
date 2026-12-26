@@ -42,7 +42,7 @@ export const COMMANDS: Readonly<Record<string, CommandHelp>> = {
       ["--compare <file>", 'Show what changed since an earlier "check --format json", such as with\nan older version of Apiward (text or json; the exit code is 0 for any result)'],
       CONTEXT,
       CONFIG,
-      ["--strict-config", "Fail if something in the config does nothing, such as a misspelled rule"],
+      ["--strict-config", "Fail if something in the config or a waiver does nothing, such as a misspelled rule"],
       ["--no-recommended", "Files named here: only the checks of the specification"],
       ["--watch, -w", "Check again whenever a file changes"],
       ["--fix", "Correct what has only one sensible answer, such as a misspelled field"],
