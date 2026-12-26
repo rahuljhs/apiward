@@ -3,8 +3,10 @@ import { parentPort, workerData } from "node:worker_threads";
 import { MemoryHost, type ConfigError } from "@apiward/engine";
 import { ConfigProblem, prepareProject } from "../project.ts";
 import { packs } from "../runner.ts";
+import { onProcess } from "../sandbox/index.ts";
+import { precheckBatch, type BatchItem, type BatchStart } from "./batch.ts";
 import { perform, type Operation } from "./operations.ts";
-import { problemBody, RequestProblem } from "./problem.ts";
+import { problemBody, problemOf, RequestProblem } from "./problem.ts";
 import { testRules } from "./rules-test.ts";
 import { serviceOf, type RuleInfo, type Service, type View } from "./rules.ts";
 import type { Snapshot } from "./snapshot.ts";
@@ -17,6 +19,10 @@ export interface Job {
   /** Fields of the request that are in the query string. */
   readonly fields: Readonly<Record<string, string>>;
   readonly sarif: boolean;
+  /** Items that a batch can have. */
+  readonly mostItems: number;
+  /** Characters that its results can have. */
+  readonly mostText: number;
 }
 
 export interface Answer {
@@ -30,7 +36,12 @@ export interface Answer {
 export type FromWorker =
   | { readonly ready: { /** By rule set; "" is for the project's own rules. */ readonly rules: Readonly<Record<string, readonly RuleInfo[]>>; readonly apis: readonly string[]; readonly notes: readonly string[] } }
   | { readonly failed: readonly ConfigError[] }
-  | { readonly answer: Answer };
+  /** A batch has these instead of an answer: first what is in it, then each item when it is done. */
+  | { readonly batch: BatchStart }
+  | { readonly item: BatchItem }
+  | { readonly answer: Answer }
+  /** A process for rules in TypeScript started, or ended. */
+  | { readonly process: number; readonly runs: boolean };
 
 const snapshot = workerData as Snapshot;
 const port = parentPort as NonNullable<typeof parentPort>;
@@ -48,7 +59,7 @@ async function load(): Promise<View[]> {
   );
 }
 
-async function answer(job: Job, service: Service): Promise<Answer> {
+async function answer(job: Job, service: Service): Promise<Answer | undefined> {
   try {
     let text: string;
     try {
@@ -67,20 +78,23 @@ async function answer(job: Job, service: Service): Promise<Answer> {
         throw new RequestProblem(400, "INVALID_REQUEST", `the request is not valid JSON: ${(err as Error).message}. To send a description as it is, use Content-Type: application/yaml`);
       }
     }
+    if (job.operation === "precheck/batch") {
+      await precheckBatch(request, service, { revision: snapshot.revision, mostItems: job.mostItems, mostText: job.mostText }, send);
+      return undefined;
+    }
     const { body, pass } = job.operation === "rules/test" ? await testRules(request, service, snapshot) : await perform(job.operation, request, service, { sarif: job.sarif });
     return { status: 200, type: job.sarif ? "application/sarif+json" : "application/json", body: `${JSON.stringify(body, null, 2)}\n`, ...(pass !== undefined ? { pass } : {}) };
   } catch (err) {
-    if (err instanceof RequestProblem) return { status: err.status, type: "application/problem+json", body: problemBody(err.status, err.code, err.message), headers: err.headers };
-    process.stderr.write(`apiward: internal error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
-    const deep = err instanceof RangeError ? "the description is nested too deeply" : "internal error; the log of the service has the details";
-    return { status: err instanceof RangeError ? 422 : 500, type: "application/problem+json", body: problemBody(err instanceof RangeError ? 422 : 500, err instanceof RangeError ? "DESCRIPTION_UNREADABLE" : "INTERNAL_ERROR", deep) };
+    const { status, code, detail } = problemOf(err);
+    return { status, type: "application/problem+json", body: problemBody(status, code, detail), ...(err instanceof RequestProblem ? { headers: err.headers } : {}) };
   }
 }
 
+onProcess((pid, runs) => send({ process: pid, runs }));
 try {
   const views = await load();
   const service = await serviceOf(views, snapshot.config, snapshot);
-  port.on("message", (job: Job) => void answer(job, service).then((a) => send({ answer: a })));
+  port.on("message", (job: Job) => void answer(job, service).then((a) => a !== undefined && send({ answer: a })));
   send({ ready: { rules: service.infos, apis: (snapshot.config?.apis ?? []).map((a) => a.id), notes: [...new Set(views.flatMap((v) => v.run.notes))] } });
 } catch (err) {
   const original = new Map([...snapshot.modules].map(([from, to]) => [to, from]));

@@ -83,6 +83,7 @@ async function main(argv: string[]): Promise<number> {
         host: { type: "string" },
         timeout: { type: "string" },
         "max-body": { type: "string" },
+        "max-batch": { type: "string" },
         workers: { type: "string" },
         seed: { type: "string" },
         "invalid-status": { type: "string" },
@@ -198,6 +199,7 @@ interface CheckFlags {
   host?: string;
   timeout?: string;
   "max-body"?: string;
+  "max-batch"?: string;
   workers?: string;
   seed?: string;
   "invalid-status"?: string;
@@ -227,7 +229,7 @@ async function loadProject(opts: CheckFlags): Promise<ProjectConfig | undefined>
   return path === undefined ? undefined : readConfig(path);
 }
 
-const numbers = (opts: CheckFlags) => (name: "port" | "timeout" | "max-body" | "workers" | "seed" | "invalid-status" | "keep" | "max-characters", fallback: number, min: number, max: number) => {
+const numbers = (opts: CheckFlags) => (name: "port" | "timeout" | "max-body" | "max-batch" | "workers" | "seed" | "invalid-status" | "keep" | "max-characters", fallback: number, min: number, max: number) => {
   const value = opts[name] === undefined ? fallback : Number(opts[name]);
   if (!Number.isInteger(value) || value < min || value > max) throw new UsageError(`--${name} must be a whole number from ${min} to ${max}`);
   return value;
@@ -290,11 +292,13 @@ async function runServe(opts: CheckFlags): Promise<number> {
   const config = configPath(opts);
   const token = secretFrom("APIWARD_TOKEN");
   const { serve, ServeProblem } = await import("./serve/index.ts");
+  const { MOST_ITEMS } = await import("./serve/description.ts");
   return serve({
     port: number("port", 8080, 0, 65535),
     host: opts.host ?? "127.0.0.1",
     timeoutMs: number("timeout", 30, 1, 3600) * 1000,
     maxBody: number("max-body", 32, 1, 1024) * 1024 * 1024,
+    maxBatch: number("max-batch", MOST_ITEMS, 1, 1000),
     workers: number("workers", Math.max(1, Math.min(4, availableParallelism() - 1)), 1, 64),
     ...(config !== undefined ? { config } : {}),
     ...(opts.context !== undefined ? { context: opts.context } : {}),

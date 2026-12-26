@@ -59,6 +59,39 @@ Also found, but not a reason to stop: 2 warnings
 - What fails is up to you: see [Decide what is mandatory](#decide-what-is-mandatory).
 - With `api`, the settings of that API in `.apiward.yaml` apply: its own rules, accepted breaking changes, waivers, baseline, and [limit for AI agents](agents.md#a-limit-for-ci).
 
+### Several APIs at once
+
+If a pipeline deploys several APIs together, `POST /v1/precheck/batch` checks them in one request. Each item takes the same fields as `/v1/precheck`:
+
+```bash
+jq -n --rawfile orders orders.yaml --rawfile base orders-previous.yaml --rawfile payments payments.yaml \
+  '{ items: [{ api: "orders", spec: $orders, $base }, { api: "payments", spec: $payments }] }' |
+  curl -sS --fail-with-body -H 'Content-Type: application/json' -d @- http://localhost:8080/v1/precheck/batch > result.json &&
+  jq -r '.report' result.json && jq -e '.pass' result.json > /dev/null
+```
+
+`results` has one entry for each item, in the same order. Here `payments.yaml` isn't an API description:
+
+```json
+{
+  "version": 1,
+  "pass": false,
+  "report": "✖ 2 of 2 APIs did not pass\n\n…",
+  "summary": { "apis": 2, "passed": 0, "failed": 1, "unchecked": 1 },
+  "revision": "5f0c1b2a9d3e",
+  "results": [
+    { "api": "orders", "pass": false, "result": { "version": 1, "pass": false, "reasons": ["1 breaking change"] }, "problem": null },
+    { "api": "payments", "pass": false, "result": null, "problem": { "title": "What was sent can't be used", "status": 422, "code": "DESCRIPTION_UNREADABLE", "detail": "…" } }
+  ]
+}
+```
+
+- `pass` is true only if every item passed. As for one API, treat everything except 200 with `"pass": true` as a no.
+- `result` is the whole answer of `/v1/precheck`, shortened here. An item that can't be checked has a [`problem`](#endpoints) instead, and the others keep their results. The HTTP status is then still 200. It is another one only if the whole request is refused.
+- All items are checked with the same rules, those of `revision`, also when the rules change in the meantime.
+- A batch counts as one request: `--max-body` and `--timeout` are for all items together, and one worker checks them one after another. If the time is up, the items that are done keep their results. The one that was being checked has `TIMEOUT`, and those after it `NOT_REACHED`.
+- A batch can have 50 items, or as many as `--max-batch` says. With more, the answer is 413 and nothing is checked. The results can have 16 million characters together, or less with more than 4 `--workers`. An item that doesn't fit any more has `TOO_LARGE`: send it to `/v1/precheck`.
+
 ## Decide what is mandatory
 
 Without further settings, errors and breaking changes fail a precheck. With a `gate` in `.apiward.yaml`, the team that owns the rules lists what is mandatory. Only that fails. Everything else is still reported, also errors.
@@ -163,6 +196,7 @@ Extensions such as `x-kong-…` or `x-amazon-apigateway-…`, and servers, don't
 | Endpoint | What it does |
 |---|---|
 | `POST /v1/precheck` | Rules and breaking changes, with one answer |
+| `POST /v1/precheck/batch` | The same for [several APIs](#several-apis-at-once), with the same rules |
 | `POST /v1/check` | Rules. With `Accept: application/sarif+json` the result is SARIF |
 | `POST /v1/diff` | Changes from `base` to `spec`. With a rule set that extends `apiward:agents`, also [changed descriptions](breaking-changes.md#changed-descriptions), with the old and new one under `text` |
 | `POST /v1/compare` | A backend, and what a gateway publishes of it |
@@ -195,7 +229,7 @@ Problems with a request come as [problem details](https://www.rfc-editor.org/rfc
 | `LOCAL_ONLY` | `403` | Without a token, the service only answers to localhost |
 | `NOT_FOUND` | `404` | There is nothing at this path |
 | `METHOD_NOT_ALLOWED` | `405` | The path takes another method, which is in `Allow` |
-| `TOO_LARGE` | `413` | The request is larger than the service takes, or needs more memory than it has |
+| `TOO_LARGE` | `413` | The request is larger than the service takes, has too many items, or needs more memory than there is |
 | `UNSUPPORTED_CONTENT_TYPE` | `415` | Another `Content-Type` is needed |
 | `UNSUPPORTED_ENCODING` | `415` | The request is compressed |
 | `DESCRIPTION_UNREADABLE` | `422` | The text isn't an API description, or is nested too deeply |
@@ -207,8 +241,9 @@ Problems with a request come as [problem details](https://www.rfc-editor.org/rfc
 | `BUSY` | `503` | There are too many requests. Wait as long as `Retry-After` says |
 | `IDENTITY_PROVIDER_UNREACHABLE` | `503` | The token can't be checked at the moment. Wait as long as `Retry-After` says |
 | `TIMEOUT` | `504` | It took longer than the service allows |
+| `NOT_REACHED` | `503` | Only for an item of a batch: the batch was stopped before it. Send it again |
 
-Later versions can have more codes, so go by the status if you don't know one. Each `503` has a `Retry-After`. Unknown fields are refused, because a typo in `base` would otherwise skip the comparison.
+Later versions can have more codes, so go by the status if you don't know one. Each answer with `503` has a `Retry-After`. Unknown fields are refused, because a typo in `base` would otherwise skip the comparison.
 
 ### Sending a description
 
@@ -348,6 +383,7 @@ curl -sS -H "Authorization: Bearer $token" -H "Content-Type: application/yaml" \
 | `--context` | from the config | [Severity context](configuration.md), such as `ci` |
 | `--timeout` | 30 | Seconds until a request is stopped |
 | `--max-body` | 32 | Size of a request in MB |
+| `--max-batch` | 50 | Items in [a batch](#several-apis-at-once), at most 1000 |
 | `--workers` | up to 4 | How many requests are checked at the same time |
 | `--docs` | off | A page at `/docs` that shows [the endpoints](#endpoints), with a form to try them |
 

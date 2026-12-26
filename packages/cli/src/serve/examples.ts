@@ -23,6 +23,20 @@ const verdict = { pass: false, reasons: ["apiward/operation-description failed i
 const returns = { operation: "GET /shop/returns", file: "openapi.yaml", line: 11, column: 5, pointer: "/paths/~1returns/get" };
 const difference = { ...limit, gateway: place, backend: place };
 
+const precheck = {
+  version: 1,
+  pass: false,
+  reasons: ["apiward/operation-description failed in 1 place", "1 breaking change"],
+  advice: ["If it is intended, deprecate first and remove later, or publish a new version"],
+  report: "✖ orders did not pass\n\napiward/operation-description\n  openapi.yaml:6:5  GET /orders has no summary or description\n",
+  notChecked: [],
+  gate: { mandatory: ["apiward/operation-description", "breaking-changes"], failed: ["apiward/operation-description", "breaking-changes"] },
+  check,
+  diff,
+  rules,
+};
+const unreadable = { title: "What was sent can't be used", status: 422, code: "DESCRIPTION_UNREADABLE", detail: 'the text in "spec" is not an OpenAPI or Swagger description, or a GraphQL schema' };
+
 export const EXAMPLES: Readonly<Record<string, Json>> = {
   RulesUsed: rules,
   Issue: issue,
@@ -32,17 +46,17 @@ export const EXAMPLES: Readonly<Record<string, Json>> = {
   DiffReport: diff,
   CheckResult: { version: 1, ...check, notChecked: [], rules },
   DiffResult: { version: 1, ...diff, rules },
-  PrecheckResult: {
+  PrecheckResult: precheck,
+  PrecheckBatchResult: {
     version: 1,
     pass: false,
-    reasons: ["apiward/operation-description failed in 1 place", "1 breaking change"],
-    advice: ["If it is intended, deprecate first and remove later, or publish a new version"],
-    report: "✖ orders did not pass\n\napiward/operation-description\n  openapi.yaml:6:5  GET /orders has no summary or description\n",
-    notChecked: [],
-    gate: { mandatory: ["apiward/operation-description", "breaking-changes"], failed: ["apiward/operation-description", "breaking-changes"] },
-    check,
-    diff,
-    rules,
+    report: `✖ 2 of 2 APIs did not pass\n\n${precheck.report}\n✖ payments was not checked\n\n${unreadable.detail}\n`,
+    summary: { apis: 2, passed: 0, failed: 1, unchecked: 1 },
+    revision: rules.revision,
+    results: [
+      { api: "orders", pass: false, result: precheck, problem: null },
+      { api: "payments", pass: false, result: null, problem: unreadable },
+    ],
   },
   Verdict: verdict,
   RulesTestResult: {

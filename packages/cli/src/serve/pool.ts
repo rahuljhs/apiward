@@ -1,11 +1,14 @@
 import { Worker } from "node:worker_threads";
 import { ConfigProblem } from "../project.ts";
+import { BatchAnswer } from "./batch.ts";
 import { RequestProblem } from "./problem.ts";
 import type { Snapshot } from "./snapshot.ts";
 import type { Answer, FromWorker, Job } from "./worker.ts";
 
 const WORKER = new URL(import.meta.url.endsWith(".ts") ? "./worker.ts" : "./worker.js", import.meta.url);
 const MEMORY_MB = 2048;
+/** For a worker to see that its processes ended. */
+const LAST_MS = 500;
 
 export type Ready = Extract<FromWorker, { ready: unknown }>["ready"];
 
@@ -18,8 +21,30 @@ interface Task {
 interface Member {
   readonly worker: Worker;
   readonly snapshot: Snapshot;
+  /** Those of rules in TypeScript that are running. */
+  readonly processes: Set<number>;
+  dropped?: true;
   task?: Task;
+  /** What there is of a batch so far. */
+  batch?: BatchAnswer;
   timer?: NodeJS.Timeout;
+}
+
+/** Nothing catches an error in the main thread, and one request must not end the service. */
+function answered(task: Task, answer: () => Answer): void {
+  try {
+    task.resolve(answer());
+  } catch (err) {
+    task.reject(err as Error);
+  }
+}
+
+function end(pid: number): void {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // It ended by itself
+  }
 }
 
 /** Worker threads that all have the same rules. */
@@ -71,9 +96,12 @@ export class Pool {
     this.starting++;
     return new Promise((resolve, reject) => {
       const worker = new Worker(WORKER, { workerData: snapshot, resourceLimits: { maxOldGenerationSizeMb: MEMORY_MB } });
-      const member: Member = { worker, snapshot };
+      const processes = new Set<number>();
+      const member: Member = { worker, snapshot, processes };
       this.workers.add(worker);
       worker.on("exit", () => {
+        // A rule that never ends doesn't notice that its worker is gone, and the worker can't end it any more
+        for (const pid of processes) end(pid);
         this.workers.delete(worker);
         if (!started) reject(new Error("the worker stopped while it was starting"));
       });
@@ -83,7 +111,12 @@ export class Pool {
         started = true;
       };
       worker.on("message", (message: FromWorker) => {
-        if ("ready" in message) {
+        if ("process" in message) {
+          if (message.runs) processes.add(message.process);
+          else processes.delete(message.process);
+          if (member.dropped && message.runs) end(message.process);
+          if (member.dropped && processes.size === 0) void worker.terminate();
+        } else if ("ready" in message) {
           begun();
           this.members.add(member);
           resolve({ member, ready: message.ready });
@@ -91,6 +124,12 @@ export class Pool {
           begun();
           void worker.terminate();
           reject(new ConfigProblem(message.failed));
+        } else if ("batch" in message) {
+          if (member.task !== undefined) member.batch = new BatchAnswer(message.batch);
+        } else if ("item" in message) {
+          const { batch } = member;
+          batch?.add(message.item);
+          if (batch?.complete) this.finish(member, (task) => answered(task, () => batch.answer()));
         } else this.finish(member, (task) => task.resolve(message.answer));
       });
       worker.on("error", (err: NodeJS.ErrnoException) => {
@@ -101,20 +140,32 @@ export class Pool {
         const memory = err.code === "ERR_WORKER_OUT_OF_MEMORY";
         if (!memory) process.stderr.write(`apiward: internal error: ${err.stack ?? err.message}\n`);
         this.drop(member);
-        this.finish(member, (task) => task.reject(new RequestProblem(memory ? 413 : 500, memory ? "TOO_LARGE" : "INTERNAL_ERROR", memory ? "there was not enough memory to check this description" : "internal error; the log of the service has the details")));
+        this.fail(member, new RequestProblem(memory ? 413 : 500, memory ? "TOO_LARGE" : "INTERNAL_ERROR", memory ? "there was not enough memory to check this description" : "internal error; the log of the service has the details"));
       });
     });
   }
 
   private drop(member: Member): void {
     this.members.delete(member);
-    void member.worker.terminate();
+    member.dropped = true;
+    const { worker, processes } = member;
+    if (processes.size === 0) return void worker.terminate();
+    // The worker has to see its processes end: otherwise the system keeps an entry for each until the service ends
+    for (const pid of processes) end(pid);
+    setTimeout(() => void worker.terminate(), LAST_MS).unref();
+  }
+
+  /** The worker is gone. The items of a batch that were done keep their results. */
+  private fail(member: Member, problem: RequestProblem): void {
+    const { batch } = member;
+    this.finish(member, (task) => (batch === undefined ? task.reject(problem) : answered(task, () => batch.stop(problem))));
   }
 
   private finish(member: Member, tell: (task: Task) => void): void {
     const { task } = member;
     clearTimeout(member.timer);
     delete member.task;
+    delete member.batch;
     if (task !== undefined) tell(task);
     if (member.snapshot !== this.snapshot && this.members.has(member)) this.drop(member);
     this.next();
@@ -130,7 +181,7 @@ export class Pool {
       member.task = task;
       member.timer = setTimeout(() => {
         this.drop(member);
-        this.finish(member, (t) => t.reject(new RequestProblem(504, "TIMEOUT", `the request took longer than ${this.timeoutMs / 1000} seconds and was stopped; "apiward serve --timeout" sets the limit`)));
+        this.fail(member, new RequestProblem(504, "TIMEOUT", `the request took longer than ${this.timeoutMs / 1000} seconds and was stopped; "apiward serve --timeout" sets the limit`));
       }, this.timeoutMs);
       member.worker.postMessage(task.job);
     }
