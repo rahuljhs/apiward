@@ -235,6 +235,15 @@ describe("apiward verify: recorded GraphQL traffic", () => {
     assert.deepEqual([gated.status, /nothing of the requests for it could be compared, so its mandatory rules for traffic weren't checked/.test(gated.out + gated.err)], [3, true], gated.out + gated.err);
     rmSync(join(dir, ".apiward.yaml"));
   });
+  it("takes the word of --api and --server for the address of another API", () => {
+    har(entry({ ...GOOD, url: "http://localhost:3000/graphql" }));
+    for (const endpoint of ["/shop/graphql", "/graphql"]) {
+      put(".apiward.yaml", `extends: []\napis:\n  shop: { files: [schema/*.graphql], endpoint: ${endpoint} }\n  b: { files: [b.graphql], endpoint: /graphql }\n`);
+      const { status, out, err } = run("t.har", "--api", "shop", "--server", "http://localhost:3000/graphql");
+      assert.deepEqual([status, /shop: 1 request for 1 of 2 operations/.test(out)], [0, true], err);
+    }
+    rmSync(join(dir, ".apiward.yaml"));
+  });
   it("says that a proxy can't compare GraphQL yet, and that a schema can't be read", () => {
     const proxy = run("--proxy", "http://localhost:4000", "--spec", "one.graphql");
     assert.deepEqual([proxy.status, /one\.graphql is a GraphQL schema, and --proxy can't compare those yet; record the requests instead/.test(proxy.err)], [3, true]);

@@ -97,7 +97,7 @@ export async function loadApis(command: VerifyCommand, live = false): Promise<{ 
   for (const { id, entry, files, format, endpoint, status } of config.apis) {
     if (status === "retired" || apis.some(({ api }) => api.id === id && "check" in api)) continue;
     const rival = await loadRival({ id, ...(entry !== undefined ? { entry } : {}), ...(files !== undefined ? { files } : {}), ...(format !== undefined ? { format } : {}), ...(endpoint !== undefined ? { endpoint } : {}) }, host);
-    if (rival !== undefined) rivals.push(rival);
+    if (rival !== undefined) rivals.push({ ...rival, unnamed: command.only.length > 0 && !command.only.includes(id) });
   }
   notes.push(...onlyOneGuess(apis, rivals, command));
   notes.unshift(...notesOf(views));
@@ -236,7 +236,7 @@ export async function verifyRecordings(command: VerifyCommand, files: readonly s
     left = sortTraffic(exchanges, usable, server, false, rivals);
   } catch (err) {
     if (!(err instanceof UnclearTraffic)) throw err;
-    throw new VerifyProblem(`nothing says which GraphQL requests are for which of ${err.ids.join(", ")}: some fit ${err.ids.length === 2 ? "both" : "all of them"}; give each an "endpoint" of its own in .apiward.yaml, such as /shop/graphql, or name one with --api and its address with --server`);
+    throw new VerifyProblem(`nothing says which GraphQL requests are for which of ${err.ids.join(", ")}: some fit ${err.ids.length === 2 ? "both" : "all of them"}; give each an "endpoint" of its own in .apiward.yaml, such as /shop/graphql, or name one with --api and its address with --server, such as http://localhost:3000/shop/graphql`);
   }
   if (usable.length > 0 && usable.every(untouched)) throw new VerifyProblem([nothingFits(exchanges, usable, server), ...loaded].join("\n  "));
   const either = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;

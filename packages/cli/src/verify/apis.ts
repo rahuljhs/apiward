@@ -1,5 +1,5 @@
 /** The APIs that traffic is compared with, and which request is for which of them. */
-import { HostError, TrafficCheck, type ApiGraph, type ApiSpec, type ApiTraffic, type Exchange, type FormatPack, type Host } from "@apiward/engine";
+import { HostError, TrafficCheck, type ApiGraph, type ApiSpec, type ApiTraffic, type Exchange, type FormatPack, type Host, type TrafficSite } from "@apiward/engine";
 import { packOf, packs } from "../runner.ts";
 
 export interface TrafficApi {
@@ -44,6 +44,8 @@ export async function loadTrafficApi({ id, entry: main, files, format, endpoint 
 export interface Rival {
   readonly id: string;
   readonly traffic: ApiTraffic;
+  /** The user named other APIs, and not this one. */
+  readonly unnamed?: boolean;
 }
 
 /** Undefined if it isn't GraphQL. Only its address counts, so its schema can have mistakes. */
@@ -80,31 +82,71 @@ export interface Server {
   readonly base: string;
 }
 
+/** Where an API can get requests. */
+interface Place<A extends TrafficApi | Rival = TrafficApi | Rival> {
+  readonly api: A;
+  readonly site: TrafficSite;
+  readonly base: string;
+  /** The hosts of this site that the recording has. */
+  readonly own: ReadonlySet<string>;
+  /** Those of all sites of the API: a path with a server of its own can still be called at that of the others. */
+  readonly hosts: ReadonlySet<string>;
+}
+
+function placesOf<A extends TrafficApi | Rival>(api: A, sites: readonly TrafficSite[], seen: ReadonlySet<string | undefined>, server?: Server): Place<A>[] {
+  const own = (site: TrafficSite) => new Set(server !== undefined ? [server.origin] : site.origins.filter((o) => seen.has(o)));
+  const hosts = new Set(sites.flatMap((site) => [...own(site)]));
+  return sites.flatMap((site) => (server !== undefined ? [server.base] : site.bases).map((base) => ({ api, site, base, own: own(site), hosts })));
+}
+
+const isCompared = (place: Place): place is Place<TrafficApi> => "check" in place.api;
+const below = (e: Exchange, { base }: Place) => e.path.slice(base.length) || "/";
+const reaches = (e: Exchange, { base, hosts }: Place) => (e.origin === undefined || hosts.size === 0 || hosts.has(e.origin)) && (e.path === base || e.path.startsWith(`${base}/`));
+const hasHost = (e: Exchange, { own }: Place) => e.origin !== undefined && own.has(e.origin);
+
+/** Rule 2: the places of the GraphQL API that claims a request, or of several that aren't compared. */
+function claimOf(e: Exchange, places: readonly Place[], server: Server | undefined): readonly Place[] {
+  const claims = places.flatMap((p) => {
+    const fit = p.site.takes?.(e, below(e, p), server !== undefined && isCompared(p)) ?? 0;
+    return fit > 0 ? [{ p, fit: fit + (server === undefined && hasHost(e, p) ? 10 : 0) }] : [];
+  });
+  // More than a guess
+  const told = server !== undefined && claims.some(({ p, fit }) => isCompared(p) && fit > 1);
+  const left = told ? claims.filter(({ p }) => isCompared(p) || (p.api as Rival).unnamed !== true) : claims;
+  const best = left.reduce((most, c) => Math.max(most, c.fit), 0);
+  const chosen = left.filter((c) => c.fit === best).map((c) => c.p);
+  const apis = new Set(chosen.map((p) => p.api));
+  if (apis.size > 1 && chosen.some(isCompared)) throw new UnclearTraffic([...apis].map((api) => api.id));
+  return chosen;
+}
+
 /**
- * Gives each request to the API it is for, by the paths of its servers; how many are for none.
- * `sure`: all of them went to the API, so that what the contract doesn't have is the API's.
- * `rivals`: what is for them is left out.
- * Tests often call an API at another address than the contract says, so the host only counts if some requests have the right one.
+ * Gives each request to the API it is for; how many are for none. The rules, in this order:
+ *
+ * 1. An API can get what is below the path of one of its servers. The host only counts if some requests have the right one, as tests often
+ *    call an API at another address than the contract says. `server`, which the user gave, takes the place of all that.
+ * 2. A GraphQL API claims the requests at its endpoint, and one address is for one of them. If the user named APIs and a `server`, what is
+ *    there is for those, and not for `rivals` that weren't named. Then the endpoint with the host of the request comes first, then the one
+ *    that fits the path best. If that leaves several, nobody knows, and that is an error.
+ * 3. What is claimed stays with that API, or is for none if it is a rival. Only what isn't in its schema, or is a rival's, can be for an
+ *    OpenAPI API, and only for one that has this very path, and not a path with a parameter that fits.
+ * 4. What nobody claims is for the OpenAPI API that has the operation: first those with the host, then those with the longest path.
+ * 5. What no contract has is a problem of the API that claims it, or else of the first one that has the path with another method, or else of
+ *    the first one. The same goes for a problem with a request that any GraphQL API could get. But only if it is known whose host it is, as
+ *    a recording of a browser has other sites, too: another request there was for the API, `server` or the endpoint names the host of a
+ *    GraphQL API, or all requests are for the APIs (`sure`). Otherwise it is for none.
  */
 export function sortTraffic(exchanges: readonly Exchange[], apis: readonly TrafficApi[], server: Server | undefined, sure = false, rivals: readonly Rival[] = []): number {
   const seen = new Set(exchanges.map((e) => e.origin));
-  /** With a server that isn't theirs, rivals have no part in it. */
-  const others = rivals.flatMap((api) => api.traffic.sites.filter((s) => server === undefined || s.origins.length === 0 || s.origins.includes(server.origin)).flatMap((site) => site.bases.map((base) => ({ api, site, base, own: new Set(site.origins.filter((o) => seen.has(o))) }))));
-  const places = apis
-    .flatMap((api) =>
-      api.check.traffic.sites.flatMap((site) => {
-        const own = new Set(server !== undefined ? [server.origin] : site.origins.filter((o) => seen.has(o)));
-        return (server !== undefined ? [server.base] : site.bases).map((base) => ({ api, site, base, own }));
-      }),
-    )
-    .sort((a, b) => b.base.length - a.base.length);
-  /** A path with a server of its own can still be called at that of the others. */
-  const hosts = new Map<TrafficApi | Rival, Set<string>>();
-  for (const { api, own } of [...places, ...others]) hosts.set(api, new Set([...(hosts.get(api) ?? []), ...own]));
+  const places = [
+    ...apis.flatMap((api) => placesOf(api, api.check.traffic.sites, seen, server)).sort((a, b) => b.base.length - a.base.length),
+    // With a server that isn't theirs, rivals have no part in it
+    ...rivals.flatMap((api) => placesOf(api, api.traffic.sites.filter((s) => server === undefined || s.origins.length === 0 || s.origins.includes(server.origin)), seen)),
+  ];
   const at = new Map<TrafficApi, Set<string | undefined>>();
-  const unknown: { readonly exchange: Exchange; readonly place: (typeof places)[number]; readonly path: string }[] = [];
-  /** Something is wrong with them, and any API could get them. */
-  const held: typeof unknown = [];
+  const isNamed = (e: Exchange, p: Place) => sure || (p.site.takes !== undefined && (server !== undefined || hasHost(e, p)));
+  /** For rule 5, when all hosts are known. `held`: the API has the operation, if it is its host. */
+  const open: { readonly e: Exchange; readonly place: Place<TrafficApi>; readonly held: boolean }[] = [];
   let none = 0;
   for (const e of exchanges) {
     // A browser asks first whether a page may call the API
@@ -112,45 +154,25 @@ export function sortTraffic(exchanges: readonly Exchange[], apis: readonly Traff
       none++;
       continue;
     }
-    const below = (base: string) => e.path.slice(base.length) || "/";
-    const reaches = ({ api, base }: (typeof places)[number] | (typeof others)[number]) => (e.origin === undefined || hosts.get(api)?.size === 0 || hosts.get(api)?.has(e.origin) === true) && (e.path === base || e.path.startsWith(`${base}/`));
-    const owns = (p: { readonly own: ReadonlySet<string> }) => e.origin !== undefined && p.own.has(e.origin);
-    // One address is for one GraphQL API: that which names the host, and then the path
-    const claims = [...places, ...others].flatMap((p) => {
-      const fit = p.site.takes !== undefined && reaches(p) ? p.site.takes(e, below(p.base), server !== undefined && "check" in p.api) : 0;
-      return fit > 0 ? [{ p, fit: fit + (server === undefined && owns(p) ? 10 : 0) }] : [];
-    });
-    const best = claims.reduce((most, c) => Math.max(most, c.fit), 0);
-    const chosen = claims.filter((c) => c.fit === best).map((c) => c.p);
-    const unclear = new Set(chosen.map((p) => p.api));
-    if (unclear.size > 1 && [...unclear].some((api) => "check" in api)) throw new UnclearTraffic([...unclear].map((api) => api.id));
-    const fits = places.filter((p) => (p.site.takes === undefined ? reaches(p) : chosen.includes(p)));
-    const foreign = chosen.length > 0 && !chosen.some((p) => "check" in p.api);
-    // Several can have the same paths. One that is only for some requests, such as those of GraphQL, comes first, and then the one that names the host
-    const rank = (p: (typeof places)[number]) => (p.site.takes !== undefined ? 2 : owns(p) ? 1 : 0);
-    const here = fits.sort((a, b) => rank(b) - rank(a));
-    const found = { fit: "" as string | false };
-    const hit = here.find((p) => (found.fit = p.api.check.add(e, below(p.base), p.site, sure || server !== undefined || owns(p))) !== false);
-    if (hit !== undefined && found.fit === "held") held.push({ exchange: e, place: hit, path: below(hit.base) });
-    else if (hit !== undefined) {
-      // What any API could get says nothing about whose host it is
-      if (found.fit !== "unsure") at.set(hit.api, (at.get(hit.api) ?? new Set()).add(e.origin));
-    } else if (foreign) none++;
-    else {
-      // One that has the path with another method says more about it
-      const place = here.find(({ site, base }) => "path" in site.compare(e, below(base))) ?? here[0];
-      if (place === undefined) none++;
-      else unknown.push({ exchange: e, place, path: below(place.base) });
-    }
+    const near = places.filter((p) => reaches(e, p));
+    const claim = claimOf(e, near, server);
+    const others = near.filter(isCompared).filter((p) => p.site.takes === undefined && (claim.length === 0 || p.site.names?.(e, below(e, p)) === true));
+    const candidates = [...claim.filter(isCompared), ...others.filter((p) => hasHost(e, p)), ...others.filter((p) => !hasHost(e, p))];
+    const found = { fit: false as ReturnType<TrafficCheck["add"]> };
+    const hit = candidates.find((p) => (found.fit = p.api.check.add(e, below(e, p), p.site, isNamed(e, p))) !== false);
+    // What any API could get says nothing about whose host it is
+    if (hit !== undefined && found.fit === "sure") at.set(hit.api, (at.get(hit.api) ?? new Set()).add(e.origin));
+    if (hit !== undefined && found.fit !== "held") continue;
+    // One that has the path with another method says more about it
+    const place = hit ?? (claim.length > 0 ? claim.find(isCompared) : candidates.find((p) => "path" in p.site.compare(e, below(e, p))) ?? candidates[0]);
+    if (place === undefined) none++;
+    else open.push({ e, place, held: hit !== undefined });
   }
-  for (const { exchange, place: { api, site }, path } of held) {
-    if (at.get(api)?.has(exchange.origin) === true) api.check.add(exchange, path, site);
-    else none++;
-  }
-  for (const { exchange, place: { api, site }, path } of unknown) {
-    // Only where the API is for certain: a recording of a browser has other sites, too
-    const known = (sure || at.get(api)?.has(exchange.origin) === true) && !PAGES.test(exchange.answerHeaders["content-type"] ?? "");
-    if (!known || !api.check.addUnknown(exchange, path, site)) none++;
+  for (const { e, place, held } of open) {
+    const { api, site } = place;
+    const known = isNamed(e, place) || at.get(api)?.has(e.origin) === true;
+    if (known && held) api.check.add(e, below(e, place), site);
+    else if (!known || PAGES.test(e.answerHeaders["content-type"] ?? "") || !api.check.addUnknown(e, below(e, place), site)) none++;
   }
   return none;
 }

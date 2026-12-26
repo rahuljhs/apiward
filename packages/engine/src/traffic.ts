@@ -89,9 +89,11 @@ export interface TrafficSite {
   /**
    * How well a request fits the address of the API, by its path below the server; 0 if it isn't for the API at all.
    * Only the API that it fits best gets it. Without this, each API can get what is below its servers.
-   * `named`: the user said where the API is.
+   * 1 is only a guess. `named`: the user said where the API is.
    */
   takes?(exchange: Exchange, path: string, named: boolean): number;
+  /** Whether the contract has the operation at this very path, and not at one with a parameter that fits. */
+  names?(exchange: Exchange, path: string): boolean;
   /** `path`: below the server. */
   compare(exchange: Exchange, path: string): Compared | Unmatched;
 }

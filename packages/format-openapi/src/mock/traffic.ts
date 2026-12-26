@@ -48,6 +48,7 @@ function siteOf(places: Places, servers: readonly string[], paths: readonly Temp
   return {
     bases: pathsOfServers(servers),
     origins: [...new Set(servers.flatMap((s) => originOf(s) ?? []))],
+    names: ({ method }, path) => match(paths, path).some((f) => f.values.size === 0 && f.target.has(method)),
     compare(exchange, path) {
       const found = match(paths, path);
       for (const method of exchange.method === "HEAD" ? ["HEAD", "GET"] : [exchange.method]) {
