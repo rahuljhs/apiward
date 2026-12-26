@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import type { RetirementReport } from "../src/verify/retirement.ts";
+
+const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const dir = mkdtempSync(join(tmpdir(), "apiward-retirement-"));
+after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+const put = (name: string, content: unknown) => (writeFileSync(join(dir, name), typeof content === "string" ? content : JSON.stringify(content)), name);
+const run = (...args: string[]) => {
+  const r = spawnSync(process.execPath, [MAIN, "retirement", ...args], { cwd: dir, encoding: "utf8", env: { ...process.env, NO_COLOR: "1", APIWARD_TODAY: "2026-12-26" } });
+  return { status: r.status, out: r.stdout, err: r.stderr };
+};
+
+const api = (server: string, ...operations: string[]) => {
+  const paths: Record<string, Record<string, object>> = {};
+  for (const o of operations) {
+    const [method, path] = o.split(" ") as [string, string];
+    const parameters = [...path.matchAll(/\{(\w+)\}/g)].map((m) => ({ name: m[1], in: "path", required: true, schema: { type: "string" } }));
+    (paths[path] ??= {})[method.toLowerCase()] = { parameters, responses: { 200: { description: "" }, 404: { description: "" } } };
+  }
+  return { openapi: "3.1.0", info: { title: "Orders", version: "1" }, servers: [{ url: server }], paths };
+};
+const line = (method: string, url: string, day?: string, status = 200) => JSON.stringify({ ...(day !== undefined ? { startedDateTime: `${day}T10:00:00Z` } : {}), request: { method, url }, response: { status, body: "" } });
+
+function project(more = "") {
+  put("v1.json", api("https://api.example.com/v1", "GET /orders", "GET /orders/{id}", "DELETE /orders/{id}"));
+  put("v2.json", api("https://api.example.com/v2", "GET /orders", "GET /orders/{id}"));
+  put(".apiward.yaml", `apis:\n  orders-v1: { entry: v1.json, status: deprecated, sunset: 2027-01-05 }\n  orders-v2: { entry: v2.json, supersedes: orders-v1 }\n${more}`);
+}
+function report(recording: readonly string[], ...args: string[]): RetirementReport {
+  const r = run(put("t.jsonl", recording.join("\n")), "--format", "json", ...args);
+  assert.equal(r.status, 0, r.err);
+  return JSON.parse(r.out) as RetirementReport;
+}
+
+describe("apiward retirement", () => {
+  it("counts the calls of a deprecated API by operation and answer, and those of the one that replaces it", () => {
+    project();
+    const recording = [line("GET", "/v1/orders", "2026-11-01"), line("GET", "/v1/orders", "2026-12-20"), line("GET", "/v1/orders/4711", "2026-12-03", 404), line("GET", "/v2/orders", "2026-12-24"), line("GET", "/health", "2026-12-24")];
+    const { apis, recording: about, notes } = report(recording);
+    assert.deepEqual(about, { requests: 5, from: "2026-11-01T10:00:00.000Z", to: "2026-12-24T10:00:00.000Z", undated: 0 });
+    assert.equal(apis.length, 1);
+    const [v1] = apis;
+    assert.deepEqual({ ...v1, next: v1?.next.length }, {
+      api: "orders-v1", status: "deprecated", sunset: "2027-01-05", daysLeft: 10,
+      requests: 3, last: "2026-12-20T10:00:00.000Z",
+      operations: [
+        { operation: "GET /orders", requests: 2, answers: { 200: 2 }, last: "2026-12-20T10:00:00.000Z" },
+        { operation: "GET /orders/{id}", requests: 1, answers: { 404: 1 }, last: "2026-12-03T10:00:00.000Z" },
+      ],
+      notSeen: ["DELETE /orders/{id}"], other: 0, unclear: 0, evidence: "used",
+      replacements: [{ api: "orders-v2", requests: 1, last: "2026-12-24T10:00:00.000Z", operations: [{ operation: "GET /orders", requests: 1, answers: { 200: 1 }, last: "2026-12-24T10:00:00.000Z" }], notSeen: ["GET /orders/{id}"], other: 0, unclear: 0 }],
+      next: 1,
+    });
+    assert.deepEqual(notes, ["1 request fits no API of the project, so nothing is said about it"]);
+    const { out } = run("t.jsonl");
+    assert.match(out, /^orders-v1 {2}deprecated, sunset 2027-01-05, in 10 days\n {2}Still used: 3 requests for 2 of 3 operations, last on 2026-12-20\n {4}GET \/orders {2}2 requests \(200: 2\), last on 2026-12-20\n/);
+    assert.match(out, /Not called in this recording:\n {4}DELETE \/orders\/\{id\}\n {2}orders-v2 replaces it: 1 request for 1 of 2 operations, last on 2026-12-24\n/);
+  });
+
+  it("never says that an API can go because nothing was recorded", () => {
+    project();
+    const unused = report([line("GET", "/v2/orders", "2026-12-01")]);
+    assert.equal(unused.apis[0]?.evidence, "not-seen");
+    assert.deepEqual(unused.notes, ["The recording covers 1 day. Clients that call less often, such as once a month, can be missing", "The last request in it is 25 days old. Clients can have come since then"]);
+    const { out } = run("t.jsonl");
+    assert.match(out, /No request in this recording\. That doesn't show that no clients are left/);
+    assert.doesNotMatch(out, /\bsafe\b|ready/i);
+    // Without a request for the new version, nothing shows that it was recorded at the right place
+    project("  other: { entry: other.json }\n");
+    put("other.json", api("https://api.example.com/other", "GET /things"));
+    assert.equal(report([line("GET", "/other/things")]).apis[0]?.evidence, "unknown");
+    assert.match(run("t.jsonl").out, /Unknown: no request was for it.*\n[^]*doesn't say when requests were sent/);
+  });
+
+  it("doesn't count what could be for either version", () => {
+    project();
+    put("v1.json", api("https://old.example.com", "GET /orders", "GET /old"));
+    put("v2.json", api("https://new.example.com", "GET /orders"));
+    // At a host that no description has
+    const either = report([line("GET", "http://localhost:3000/orders"), line("GET", "http://localhost:3000/orders")]);
+    assert.deepEqual([either.apis[0]?.evidence, either.apis[0]?.requests, either.apis[0]?.unclear, either.apis[0]?.replacements[0]?.unclear], ["unknown", 0, 2, 2]);
+    assert.match(run("t.jsonl").out, /2 requests could be for it or for another API at the same address, and aren't counted/);
+    const some = report([line("GET", "http://localhost:3000/orders"), line("GET", "http://localhost:3000/old")]);
+    assert.deepEqual([some.apis[0]?.evidence, some.apis[0]?.requests, some.apis[0]?.unclear], ["used", 1, 1]);
+    // The hosts say it
+    const clear = report([line("GET", "https://old.example.com/orders"), line("GET", "https://new.example.com/orders")]);
+    assert.deepEqual([clear.apis[0]?.requests, clear.apis[0]?.unclear, clear.apis[0]?.replacements[0]?.requests], [1, 0, 1]);
+  });
+
+  it("says what to do next, and changes no file", () => {
+    put("v1.json", api("https://api.example.com/v1", "GET /orders"));
+    const config = "apis:\n  a: { entry: v1.json, status: deprecated }\n";
+    put(".apiward.yaml", config);
+    const { apis } = report([line("GET", "/v1/orders", "2026-12-25")]);
+    assert.match(apis[0]?.next.join("\n") ?? "", /Keep it for now.*\nSet a `sunset` date.*\nIf another API replaces it, give that one `supersedes: a`/);
+    put(".apiward.yaml", "apis:\n  a: { entry: v1.json, status: deprecated, sunset: 2026-12-01 }\n");
+    assert.match(run("t.jsonl").out, /sunset 2026-12-01, 25 days ago[^]*Its sunset date has passed, and it is still called/);
+  });
+
+  it("shows nothing that was sent", () => {
+    project();
+    const secret = ["tok", "en", "4711"].join("");
+    const recording = put("t.jsonl", JSON.stringify({ request: { method: "GET", url: `/v1/orders/${secret}?key=${secret}`, headers: { authorization: secret } }, response: { status: 200, headers: { "x-a": secret }, body: secret } }));
+    for (const format of ["text", "json"]) {
+      const r = run(recording, "--format", format);
+      assert.match(r.out, /GET \/orders\/\{id\}/);
+      assert.ok(!`${r.out}${r.err}`.includes(secret), format);
+    }
+  });
+
+  it("counts GraphQL by field, also what only got errors", () => {
+    put("old.graphql", "type Query { a: Int, b: Int }\n");
+    put("new.graphql", "type Query { a: Int }\n");
+    put(".apiward.yaml", "apis:\n  old: { files: [\"ol*.graphql\"], endpoint: /old/graphql, status: deprecated }\n  new: { entry: new.graphql, endpoint: /new/graphql, supersedes: old }\n");
+    const query = (path: string, text: string, answer: object) => JSON.stringify({ request: { method: "POST", url: path, headers: { "content-type": "application/json" }, body: { query: text } }, response: { status: 200, headers: { "content-type": "application/json" }, body: answer } });
+    const [old] = report([query("/old/graphql", "{ a }", { data: { a: 1 } }), query("/old/graphql", "{ b }", { errors: [{ message: "no" }] }), query("/new/graphql", "{ a }", { data: { a: 1 } })]).apis;
+    assert.deepEqual([old?.evidence, old?.requests, old?.operations?.map((o) => o.operation), old?.replacements[0]?.requests], ["used", 2, ["Query.a"], 1]);
+    assert.equal(old?.other, 1);
+  });
+
+  it("has a clear message when there is nothing to report", () => {
+    project();
+    put("t.jsonl", line("GET", "/elsewhere"));
+    const fails = (pattern: RegExp, ...args: string[]) => {
+      const r = run(...args);
+      assert.equal(r.status, 3);
+      assert.match(r.err, pattern);
+    };
+    fails(/none of the 1 request fits an API/, "t.jsonl");
+    fails(/needs recorded traffic/);
+    fails(/no API "x"/, "t.jsonl", "--api", "x");
+    fails(/unknown format/, "t.jsonl", "--format", "sarif");
+    put(".apiward.yaml", "apis:\n  a: { entry: v1.json }\n");
+    fails(/no API in \.apiward\.yaml has "status: deprecated"/, "t.jsonl");
+    // One that can't be read is in the report
+    put(".apiward.yaml", "apis:\n  a: { entry: missing.json, status: deprecated }\n  b: { entry: v2.json, supersedes: a }\n");
+    put("t.jsonl", line("GET", "/v2/orders"));
+    const r = run("t.jsonl");
+    assert.equal(r.status, 3, r.err);
+    assert.match(r.out, /can't be compared: file not found/);
+  });
+});

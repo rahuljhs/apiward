@@ -134,8 +134,10 @@ function claimOf(e: Exchange, places: readonly Place[], server: Server | undefin
  *    the first one. The same goes for a problem with a request that any GraphQL API could get. But only if it is known whose host it is, as
  *    a recording of a browser has other sites, too: another request there was for the API, `server` or the endpoint names the host of a
  *    GraphQL API, or all requests are for the APIs (`sure`). Otherwise it is for none.
+ *
+ * `either` is told about each API that rule 4 could as well have given a request to: they have the same address, and the operation.
  */
-export function sortTraffic(exchanges: readonly Exchange[], apis: readonly TrafficApi[], server: Server | undefined, sure = false, rivals: readonly Rival[] = []): number {
+export function sortTraffic(exchanges: readonly Exchange[], apis: readonly TrafficApi[], server: Server | undefined, sure = false, rivals: readonly Rival[] = [], either?: (e: Exchange, api: TrafficApi) => void): number {
   const seen = new Set(exchanges.map((e) => e.origin));
   const places = [
     ...apis.flatMap((api) => placesOf(api, api.check.traffic.sites, seen, server)).sort((a, b) => b.base.length - a.base.length),
@@ -162,6 +164,10 @@ export function sortTraffic(exchanges: readonly Exchange[], apis: readonly Traff
       const result = place.site.compare(e, below(e, place));
       tried.push({ place, result });
       if (!("deviations" in result) || result.unsure === true) continue;
+      if (either !== undefined && place.site.takes === undefined) {
+        const same = candidates.filter((p) => p.api !== place.api && p.site.takes === undefined && p.base === place.base && hasHost(e, p) === hasHost(e, place) && "deviations" in p.site.compare(e, below(e, p)));
+        if (same.length > 0) for (const api of new Set([place, ...same].map((p) => p.api))) either(e, api);
+      }
       place.api.check.add(result, e);
       at.set(place.api, (at.get(place.api) ?? new Set()).add(e.origin));
       continue next;

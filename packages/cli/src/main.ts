@@ -141,6 +141,8 @@ async function main(argv: string[]): Promise<number> {
       return runCases(rest, values);
     case "verify":
       return runVerify(rest, values);
+    case "retirement":
+      return runRetirement(rest, values);
     case "upgrade":
       return runUpgrade(rest, values);
     case "import":
@@ -768,6 +770,23 @@ async function runVerify(files: string[], opts: CheckFlags): Promise<number> {
   // The other formats have no place for how much was checked
   if (format === "sarif" || format === "junit") process.stderr.write(trafficText(traffic));
   return gatedExitCode(result, config);
+}
+
+/** What recorded traffic says about APIs that are to go. */
+async function runRetirement(files: string[], opts: CheckFlags): Promise<number> {
+  const format = opts.format ?? "text";
+  if (!["text", "json"].includes(format)) throw new UsageError(`unknown format for retirement: ${format}`);
+  if (files.length === 0) throw new UsageError("retirement needs recorded traffic: apiward retirement traffic.har");
+  const config = await loadProject(opts);
+  if (config === undefined) throw new UsageError('no .apiward.yaml found here or in a parent folder; it says which APIs are deprecated, and "apiward init" writes one');
+  const [{ retirementReport, retirementText }, { VerifyProblem }] = await Promise.all([import("./verify/retirement.ts"), import("./verify/index.ts")]);
+  const report = await retirementReport(config, files, opts.api ?? []).catch((err: unknown) => {
+    throw err instanceof VerifyProblem ? new UsageError(err.message) : err;
+  });
+  const out = format === "json" ? `${JSON.stringify({ version: 1, ...report }, null, 2)}\n` : retirementText(report, opts.all === true);
+  if (opts.output !== undefined) await writeFile(resolve(process.cwd(), opts.output), out);
+  else process.stdout.write(out);
+  return report.apis.some((a) => a.failed !== undefined) ? 3 : 0;
 }
 
 /** Write APIs in a later version of OpenAPI. */
