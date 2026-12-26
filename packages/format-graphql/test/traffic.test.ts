@@ -365,6 +365,12 @@ describe("GraphQL traffic: requests", () => {
       return [Object.keys(summary.unchecked)[0], check.compared];
     };
     assert.deepEqual(of({ body: "[{},{}]" }, []), ["batches of several queries", 0]);
+    // As Relay, Hive and Hot Chocolate send the ID
+    for (const id of ["id", "documentId", "doc_id"]) {
+      assert.deepEqual(of({ body: `{"${id}":"x","variables":{}}` }), ["persisted queries, whose text isn't in the request", 0], id);
+      assert.deepEqual(of({ method: "GET", url: `${id}=x` }), ["persisted queries, whose text isn't in the request", 0], id);
+    }
+    for (const body of ["{}", '{"report":1}', '{"id":5}', '{"query":null}']) assert.deepEqual(of({ body }, { done: true }), ["requests without a query", 0], body);
     assert.deepEqual(of({ body: '{"extensions":{"persistedQuery":{"sha256Hash":"x"}}}' }), ["persisted queries, whose text isn't in the request", 0]);
     // Some clients send an empty text instead of none
     const hash = '"extensions":{"persistedQuery":{"version":1,"sha256Hash":"x"}}';
@@ -393,6 +399,7 @@ describe("GraphQL traffic: requests", () => {
     assert.deepEqual(["/query", "/query/", "/graphql", "/query/x"].map((p) => takes(p, "/query")), [4, 4, 0, 0]);
     assert.deepEqual([takes("/", "/"), takes("/a", "/"), takes("/", undefined, {}, true), takes("/", "/shop", {}, true)], [4, 0, 2, 2]);
     assert.deepEqual([{ method: "GET" }, { method: "GET", query: "query={a}" }, { method: "GET", query: "query={a}", answerHeaders: { "content-type": "text/html" } }, { method: "DELETE" }].map((m) => takes("/graphql", undefined, m)), [0, 1, 0, 0]);
+    assert.deepEqual(["documentId=x", "doc_id=x", "id=x", "extensions={}", "page=1"].map((query) => takes("/graphql", undefined, { method: "GET", query })), [1, 1, 1, 1, 0]);
     assert.deepEqual(graphqlPack.traffic!(graph, "2025", { endpoint: "HTTPS://API.example.com:443/graphql" }).sites.map((s) => [s.bases, s.origins]), [[["/graphql"], ["https://api.example.com"]]]);
   });
 });

@@ -3,7 +3,7 @@ import type { ApiGraph, ApiTraffic, Compared, Deviation, Exchange, TrafficOperat
 import type { Field } from "../model.ts";
 import { DataCheck, readAnswer } from "./answer.ts";
 import { Budget, TooLong } from "./budget.ts";
-import { accepted, checkRequest, parameters, readRequest } from "./request.ts";
+import { accepted, asksInUrl, checkRequest, parameters, readRequest } from "./request.ts";
 import { Schema } from "./schema.ts";
 
 /** Also below another path, as in `/api/graphql`. */
@@ -48,8 +48,7 @@ function siteOf(schema: Schema, operations: ReadonlyMap<Field, TrafficOperation>
       const { method, query, answerHeaders } = exchange;
       // A page to try queries is often at the same address, and WebSockets are opened there
       if (method === "GET") {
-        const asked = parameters(query);
-        if (!(asked.has("query") || asked.has("extensions")) || /^text\/html/i.test(answerHeaders["content-type"] ?? "")) return 0;
+        if (!asksInUrl(parameters(query)) || /^text\/html/i.test(answerHeaders["content-type"] ?? "")) return 0;
       } else if (method !== "POST") return 0;
       if (endpoint !== undefined && same(exchange.path, bare)) return 4;
       if (endpoint !== undefined && same(below, bare)) return 3;

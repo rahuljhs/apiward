@@ -324,7 +324,7 @@ export async function writeBaselines(judged: readonly Judged[], result: CheckRes
 const count = (n: number, word: string) => `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
 
 /** What wasn't looked into, if it was one. */
-const one = (what: string) => what.replace(/^bodies/, "body").replace(/^(persisted )?queries, whose text/, "$1query, whose text").replace(/^batches/, "batch").replace(/^subscriptions/, "subscription").replace(/^queries that are/, "query that is").replace(/^requests that take/, "request that takes").replace(/^answers without a result, such as redirects/, "answer without a result, such as a redirect").replace(/^answers that have/, "answer that has").replace(/^answers without an operation/, "answer without an operation").replace(/^errors that don't come/, "error that doesn't come");
+const one = (what: string) => what.replace(/^bodies/, "body").replace(/^(persisted )?queries, whose text/, "$1query, whose text").replace(/^batches/, "batch").replace(/^subscriptions/, "subscription").replace(/^queries that are/, "query that is").replace(/^requests that take/, "request that takes").replace(/^requests without/, "request without").replace(/^answers without a result, such as redirects/, "answer without a result, such as a redirect").replace(/^answers that have/, "answer that has").replace(/^answers without an operation/, "answer without an operation").replace(/^errors that don't come/, "error that doesn't come");
 
 /** How much was checked, for people. */
 export function trafficText(traffic: Verified["traffic"]): string {
