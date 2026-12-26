@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { fromValue, positionAt } from "../src/model.ts";
+import { fromValue, positionAt, type Document } from "../src/model.ts";
 import { compileSchema, validateValue, type CompileOptions, type SchemaError } from "../src/schema/index.ts";
 import { parseJson } from "../src/syntax/json.ts";
 
@@ -29,7 +29,7 @@ describe("messages", () => {
 
   it("looks at the first of two properties with the same name", () => {
     const schema = compileSchema({ properties: { a: { type: "string" }, b: { type: "string" }, c: {}, d: {} } }, OPTS);
-    const errorsIn = (text: string) => messages(schema.validate(parseJson(text, "mem:///a.json").doc.root));
+    const errorsIn = (text: string) => messages(schema.validate((parseJson(text, "mem:///a.json").doc as Document).root));
     assert.deepEqual(errorsIn('{"b": 1, "a": 1, "b": "x", "a": "x"}'), ["a: must be string (got integer)", "b: must be string (got integer)"]);
     assert.deepEqual(errorsIn('{"b": "x", "a": "x", "b": 1}'), []);
   });
