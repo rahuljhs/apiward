@@ -38,7 +38,7 @@ Tokens that begin with a prefix of their vendor:
 | Clouds | AWS access key IDs (`AKIA`), Google API keys (`AIza`), Azure Storage account keys, DigitalOcean (`dop_v1_`, `doo_v1_`, `dor_v1_`) |
 | Code | GitHub (`ghp_`, `github_pat_`, `gho_`, `ghu_`, `ghs_`, `ghr_`), GitLab (`glpat-` and its other prefixes), npm (`npm_`), PyPI (`pypi-`) |
 | Messages | Slack tokens (`xoxb-`, `xoxp-`, `xapp-`, `xwfp-`, `xoxe`) and webhook URLs, SendGrid (`SG.`) |
-| Payments and shops | Stripe live keys (`sk_live_`, `rk_live_`), Shopify (`shpat_`, `shppa_`, `shpss_`) |
+| Payments and shops | Stripe live keys (`sk_live_`, `rk_live_`), Shopify (`shpat_`, `shpca_`, `shppa_`, `shpss_`, `shprt_`, `shpsb_`, `shptka_`, `shpua_`) |
 | AI | Anthropic (`sk-ant-`), OpenAI (`sk-`), Hugging Face (`hf_`) |
 | Secrets | HashiCorp Vault (`hvs.`, `hvb.`, `hvr.`) |
 

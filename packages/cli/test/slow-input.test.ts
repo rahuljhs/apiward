@@ -952,7 +952,7 @@ describe("text made to be slow", () => {
 
   it("long texts that are nearly credentials, for apiward:secrets and a rule with secret", async () => {
     const starts = ["ghp_", "ghs_1_eyJ", "ghs_a_eyJa.", "github_pat_", "glpat-", "glpat-a.", "xoxb-", "xoxb-123456789-", "xoxe.xoxp-1-", "xapp-1-A1234567-", "sk_live_", "npm_", "pypi-", "AIza", "SG.", "SG.aaaaaaaaaaaaaaaaaaaa.", "dop_v1_", "shpat_", "hvs.", "hf_", "hf_oauth_", "sk-", "sk-ant-api03-", "T3Blbk" + "FJ", "sk-aaaaaaaaaaaaaaaaT3Blbk" + "FJ", "AccountKey=", "hooks.slack.com/services/T1234567/", "hooks.slack.com/workflows/T1234567/A1234567/1", "AccessKeyId=AKIA", "&amp;", "&amp;token=", "://a:b1@$", "://a:b1@sha256:", "eyJ", "eyJhbGciOiJ9.", "eyJhbGciOiJ9.eyJhbGciOiJ9.", "Bearer ", "bearer a", "Basic ", "Basic QWxhZGRpbjpv", "://", "://a:", "://a:b", "a:b@", "?token=", "&api_key=a1", "-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA ", "-----BEGIN A B C ", "\\n", "%3D", "=", "A", "a1", ".", "-", "_",
-      "glpat-aaaaaaaaaaaaaaaaaaaa...", "Bearer%20", "Bearer+", "Basic%20", "Basic+", "%20", "+", "\\nBearer ", "?api_key=0a", `?api_key=${"7c9e66f9".repeat(4)}`];
+      "glpat-aaaaaaaaaaaaaaaaaaaa...", "Bearer%20", "Bearer+", "Basic%20", "Basic+", "%20", "+", "\\nBearer ", "eyAi", "ewog.", "ewogICJhbGciOiJ9.ewogICJhbGciOiJ9.", "Bearer eyAi.ey", ".ey", "shpca_", "?api_key=0a", `?api_key=${"7c9e66f9".repeat(4)}`];
     const id = "AKIA" + "Q3V7XK2M" + "T5RZ4LWB";
     const base64 = (text: string) => Buffer.from(text).toString("base64");
     // What is long after a start, and what is read only if the start is right
@@ -963,6 +963,10 @@ describe("text made to be slow", () => {
       ...["\\", "\\\\n", "a:", ":\n", "A".repeat(39) + ":", "A".repeat(40) + " "].map((after): [string, string] => [`a key and ${JSON.stringify(after.slice(0, 5))}`, `-----BEGIN PRIVATE KEY-----${after.repeat(Math.ceil(1000 / after.length))}`.repeat(MB / 1000)]),
       ["a hexadecimal key", `?api_key=${"7c9e66f98a".repeat(MB / 10)}g`],
       ["a password of digits", `Basic ${base64(`anna:anna${"1".repeat(MB / 2)}a`)}`],
+      ["a password of weak words", `Basic ${base64(`anna:${"passroot7K".repeat(MB / 20)}`)}`],
+      ["a password of letters", `Basic ${base64(`anna:${"vKqmZrTwLp".repeat(MB / 20)}`)}`],
+      ["an ID in signed URLs, and without one at the end", `https://a.com/?AWSAccessKeyId=${id}&Signature=a `.repeat(MB / 60) + `AccessKeyId=${id}`],
+      ["a key after many placeholders", `${"-----BEGIN PRIVATE " + "KEY-----"}\n...\n`.repeat(MB / 30) + ["-----BEGIN PRIVATE ", "KEY-----"].join("") + "\n" + "k7VbQ2mXz9".repeat(8)],
       ["a long user", `Basic ${base64(`${"a7".repeat(MB / 4)}:${"a7".repeat(MB / 4)}1`)}`],
     ];
     const { rules } = compileRules({ "acme/a": { secret: "acme_[a-z0-9]{32}" }, "acme/b": { secret: "^(a+)+$" } }, { baseUri: "mem:///c.yaml" });

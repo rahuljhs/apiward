@@ -43,6 +43,7 @@ const KNOWN: Readonly<Record<string, () => string>> = {
   "a SendGrid": () => "SG." + random(22) + "." + random(43),
   "a DigitalOcean": () => "dop_v1_" + random(64, "abcdef" + DIGITS),
   "a Shopify": () => "shpat_" + random(32, "abcdef" + DIGITS),
+  "a Shopify token (shp…_…)": () => "shpca_" + random(32, "abcdef" + DIGITS),
   "a HashiCorp": () => "hvs." + random(24),
   "a Hugging Face": () => "hf_" + random(34),
   "an Anthropic": () => "sk-ant-" + "api03-" + random(95),
@@ -188,6 +189,27 @@ describe("what is easy to take for something else", () => {
       for (const written of [whole, whole.replaceAll("\n", " "), whole.replaceAll("\n", "\\n"), whole.replaceAll("\n", "\\\\n"), whole.replaceAll("\n", "\\\\r\\\\n")]) assert.deepEqual(kinds(written), PRIVATE, `${label}${written.slice(30, 60)}`);
     }
     for (const text of ["Version: GnuPG v2 ... =abcd", "Proc-Type: 4,ENCRYPTED DEK-Info: AES-128-CBC,... MIIE...", `Comment: ${"the key goes here ".repeat(10)}`]) assert.deepEqual(kinds(key("RSA ", text)), [], text.slice(0, 20));
+  });
+
+  it("private keys after headers of any length, with any kind of line end", () => {
+    // Whatever the first part that is read ends in: an escape, a line or the end of the key
+    for (const lines of [14, 25]) {
+      const body = Array.from({ length: lines }, () => random(64));
+      for (const end of ["\n", "\r\n", "\\n", "\\r\\n", "\\\\n", "\\\\r\\\\n", " "]) for (let length = 0; length <= 130; length++) {
+        const text = ["-----BEGIN PGP " + "PRIVATE KEY BLOCK-----", `Comment: ${"made by Anna for the shop ".repeat(6).slice(0, length)}`, "", ...body, "-----END PGP " + "PRIVATE KEY BLOCK-----"].join(end);
+        assert.deepEqual(kinds(text), PRIVATE, `${lines} lines, ${JSON.stringify(end)}, ${length}`);
+      }
+    }
+  });
+
+  it("signed JWTs that were written with spaces and line ends", () => {
+    const made = (space: string | number, claims: object) => [{ alg: "HS256" }, claims].map((part) => Buffer.from(typeof space === "string" ? JSON.stringify(part).replace("{", `{${space}`) : JSON.stringify(part, null, space)).toString("base64url")).join(".") + "." + random(43);
+    for (const space of [2, " ", "\t", "\r\n", "\n"]) {
+      for (const before of ["", "Bearer ", "?access_token="]) {
+        assert.deepEqual(kinds(before + made(space, { sub: "u-82" })), ["jwt: a signed JSON Web Token (JWT)"], JSON.stringify(space));
+        assert.deepEqual(kinds(before + made(space, { sub: "1234567890", name: "John Doe" })), [], JSON.stringify(space));
+      }
+    }
   });
 
   it("GitLab tokens before an ellipsis", () => {

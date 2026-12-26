@@ -66,8 +66,9 @@ const KNOWN: readonly Format[] = [
   format("a SendGrid API key (SG.…)", DOTTED, "SG\\.([A-Za-z0-9_-]{16,32}\\.[A-Za-z0-9_-]{32,64})(?![A-Za-z0-9_-])"),
   // https://docs.digitalocean.com/reference/api/reference/droplets/
   format("a DigitalOcean token (do…_v1_…)", ALNUM, "do[por]_v1_([a-f0-9]{40,})"),
-  // https://shopify.dev/docs/apps/build/authentication-authorization/access-tokens
-  format("a Shopify access token (shp…_…)", WORD, "shp(?:at|pa|ss)_([A-Za-z0-9_-]{32,})"),
+  // https://shopify.dev/docs/apps/build/authentication-authorization/access-tokens has two of them, and Shopify's own search for leaks all:
+  // https://github.com/Shopify/cli/blob/main/packages/app/src/cli/services/app-security-engine/rules/secret-rules.ts
+  format("a Shopify token (shp…_…)", WORD, "shp(?:at|ca|pa|ss|rt|sb|tka|ua)_([A-Za-z0-9_-]{32,})"),
   // https://developer.hashicorp.com/vault/docs/concepts/tokens
   format("a HashiCorp Vault token (hv….…)", DOTTED, "hv[sbr]\\.([A-Za-z0-9_-]{24,})"),
   // https://huggingface.co/docs/hub/security-tokens
@@ -96,8 +97,8 @@ const PUBLISHED: readonly string[] = [
 /** RFC 7468 and what OpenSSH and PGP write. */
 const PRIVATE_KEY = /-----BEGIN (?:[A-Z0-9]{1,20} ){0,3}PRIVATE KEY(?: BLOCK)?-----/g;
 const MOST_OF_A_KEY = 1000;
-/** RFC 7519, signed: the shortest signature, of HS256, has 43 characters. */
-const JWT = new RegExp(`${WORD}(eyJ[A-Za-z0-9_-]{10,})\\.(eyJ[A-Za-z0-9_-]{4,})\\.([A-Za-z0-9_-]{43,})`, "g");
+/** RFC 7519, signed: the shortest signature, of HS256, has 43 characters. The other parts begin with `{"`, or with `{` and a space or line end. */
+const JWT = new RegExp(`${WORD}(e[wy][A-Za-z0-9_-]{11,})\\.(e[wy][A-Za-z0-9_-]{5,})\\.([A-Za-z0-9_-]{43,})`, "g");
 /** RFC 6750 and RFC 7617. In a URL, the space is `%20` or `+`. */
 const SPACE = "(?:[ \\t+]|%20){1,5}";
 const BEARER = new RegExp(`${ALNUM}Bearer${SPACE}([A-Za-z0-9._~+/-]{20,}={0,2})`, "gi");
@@ -110,7 +111,7 @@ const QUERY = /[?&](?:amp;|#38;)?(access_?token|auth_?token|api_?token|refresh_?
 const VAGUE = /^(?:token|secret|password)$/i;
 
 /** Most values have none of these. Then only a password in a URL is looked for: thousands of values have a URL and nothing else. */
-const ANY = /AKIA|gh[pousr]_|github_pat_|gl[a-z]{2,6}-|xox|xapp-|xwfp-|hooks\.slack|_live_|npm_|pypi-|AIza|SG\.|_v1_|shp|hv[sbr]\.|hf_|sk-|AccountKey=|PRIVATE KEY|eyJ|bearer|basic|[?&](?:amp;|#38;)?[a-z_-]{5,13}=/i;
+const ANY = /AKIA|gh[pousr]_|github_pat_|gl[a-z]{2,6}-|xox|xapp-|xwfp-|hooks\.slack|_live_|npm_|pypi-|AIza|SG\.|_v1_|shp|hv[sbr]\.|hf_|sk-|AccountKey=|PRIVATE KEY|\.e[wy]|bearer|basic|[?&](?:amp;|#38;)?[a-z_-]{5,13}=/i;
 
 /** The credentials in a text, each place once: what is known best comes first. */
 export function findSecrets(text: string): readonly SecretHit[] {
@@ -124,7 +125,7 @@ export function findSecrets(text: string): readonly SecretHit[] {
   if (!isUrlOnly) {
     const isSigned = signedParts(text);
     for (const { kind, pattern } of KNOWN) for (const m of text.matchAll(pattern)) if (!isMadeUp(m[1] as string) && !(kind === AWS && SIGNER.test(text.slice(Math.max(0, m.index - 16), m.index)) && isSigned(m.index))) add("known-token", kind, m.index, m.index + m[0].length);
-    for (const m of text.matchAll(PRIVATE_KEY)) if (hasKeyMaterial(text.slice(m.index + m[0].length, m.index + m[0].length + MOST_OF_A_KEY))) add("private-key", "a private key", m.index, m.index + m[0].length);
+    for (const m of text.matchAll(PRIVATE_KEY)) if (hasKeyMaterial(text, m.index + m[0].length)) add("private-key", "a private key", m.index, m.index + m[0].length);
     for (const m of text.matchAll(JWT)) if (isRealJwt(m[1] as string, m[2] as string, m[3] as string)) add("jwt", "a signed JSON Web Token (JWT)", m.index, m.index + m[0].length);
     for (const m of text.matchAll(BASIC)) {
       const kind = kindOfBasic(m[1] as string);
@@ -192,10 +193,12 @@ const HEX = /^(?:0x)?[0-9a-f-]+$/i;
 
 /** For text without a known prefix. Hashes and UUIDs are random too, and are nearly always the ID of something. Of a JWT, its content says more. */
 function isRandom(text: string): boolean {
-  if (text.startsWith("eyJ") || HEX.test(text) || isMadeUp(text) || entropy(text) < 3.5) return false;
-  // Words with a number at the end change only once
-  return (text.match(/[0-9](?=[A-Za-z])|[A-Za-z](?=[0-9])/g) ?? []).length >= 3;
+  if (/^(?:eyJ|e[wy][A-Za-z0-9_-]+\.e[wy])/.test(text) || HEX.test(text) || isMadeUp(text) || entropy(text) < 3.5) return false;
+  return isMixed(text);
 }
+
+/** Words with a number at the end change only once between letters and digits. */
+const isMixed = (text: string) => (text.match(/[0-9](?=[A-Za-z])|[A-Za-z](?=[0-9])/g) ?? []).length >= 3;
 
 /** Not a UUID, and not `a1b2c3…`, whose letters and digits each count up, or a few characters again and again. */
 function isHexKey(text: string): boolean {
@@ -257,9 +260,12 @@ function isRealJwt(header: string, payload: string, signature: string): boolean 
 }
 
 /** Not `…` or a few characters, as in most descriptions. */
-function hasKeyMaterial(text: string): boolean {
-  const end = text.indexOf("-----");
-  const inside = (end === -1 ? text : text.slice(0, end)).replaceAll(/(?<!\\)\\+[nr]/g, "\n");
+function hasKeyMaterial(text: string, start: number): boolean {
+  // Another key would end it too, so each part of the text is read once
+  const end = text.indexOf("-----", start);
+  // Where it is cut, half of an escape can be left
+  const first = end !== -1 && end - start <= MOST_OF_A_KEY ? text.slice(start, end) : text.slice(start, start + MOST_OF_A_KEY).replace(/(?<!\\)\\+$/, "");
+  const inside = first.replaceAll(/(?<!\\)\\+[nr]/g, "\n");
   // Without the headers that PGP and older files have. If the lines were joined, the key comes after them: its lines have 64 characters
   const body = inside.split("\n").map((line) => (line.includes(":") ? (/[A-Za-z0-9+/]{40}.*/.exec(line)?.[0] ?? "") : line)).join("").replace(/\s+/g, "");
   return body.length >= 60 && /^[A-Za-z0-9+/=]+$/.test(body) && !/(.)\1{9}|example|placeholder|your/i.test(body) && entropy(body) >= 4;
