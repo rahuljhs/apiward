@@ -165,7 +165,9 @@ export async function serve(options: ServeOptions): Promise<number> {
     }
     if (page !== undefined && DocsPage.has(path)) {
       allow("GET");
-      const { status, headers, body } = (path === "/docs/apis.json" ? page.list([{ name: "Apiward", src: "../openapi.json", server: ".." }]) : page.file(path)) ?? { status: 404, headers: { "content-type": "application/problem+json" }, body: problemBody(404, "NOT_FOUND", "the documentation has no such file") };
+      const file = path === "/docs/apis.json" ? page.list([{ name: "Apiward", src: "../openapi.json", server: ".." }]) : page.file(path);
+      if (file === undefined) throw new RequestProblem(404, "NOT_FOUND", "the documentation has no such file");
+      const { status, headers, body } = file;
       return { status, type: headers["content-type"] ?? "text/plain", headers, body };
     }
     if (auth !== undefined) about.client = await auth.check(req.headers.authorization);
@@ -270,7 +272,13 @@ export async function serve(options: ServeOptions): Promise<number> {
     if (page !== undefined) say(`Documentation: http://${family === "IPv6" ? `[${address}]` : address}:${port}/docs/`);
     if (oauth2 !== undefined) say(`Requests need an access token from ${oauth2.issuer}`);
     if (open() && !LOOPBACK.test(options.host)) process.stderr.write("apiward: other computers may be able to use this service without a token; set APIWARD_TOKEN, or service.oauth2 in the config, to ask for one\n");
-    if (options.config !== undefined) follow(inputs).catch((err: unknown) => void (stop.signal.aborted || process.stderr.write(`apiward: changes to the rules are no longer picked up: ${String(err)}\n`)));
+    if (options.config !== undefined) {
+      follow(inputs).catch((err: unknown) => {
+        if (stop.signal.aborted) return;
+        mistakes = [`changes to the rules are no longer picked up: ${String(err)}`]; // so /health and /metrics say it too
+        process.stderr.write(`apiward: ${mistakes[0]}\n`);
+      });
+    }
 
     await stopped;
     say("Stopping");
