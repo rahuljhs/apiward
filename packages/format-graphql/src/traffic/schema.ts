@@ -77,7 +77,7 @@ export class Schema {
 
   type(name: string): TypeDef | undefined {
     if (name.startsWith("__")) return introspection().types.get(name);
-    return this.model.types.get(name) ?? (name.startsWith("_") ? this.federation?.types.get(name) : undefined);
+    return this.model.types.get(name) ?? (name.startsWith("_") ? this.federation?.types.get(name) : name === this.query?.name ? this.query : undefined);
   }
 
   ref(type: string): TypeRef {

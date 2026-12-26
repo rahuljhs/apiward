@@ -238,6 +238,17 @@ describe("GraphQL traffic: Apollo Federation", () => {
     const none = await comparer('type User @key(fields: "id") { id: ID!, name: String }');
     assert.deepEqual(none("query($r: [_Any!]!) { _entities(representations: $r) { ... on User { name } } }", { _entities: [{ name: 1 }] }, { r }), ["User.name must be String, and an answer has a whole number (line 1)"]);
   });
+  it("knows the Query that a subgraph doesn't write down, also by its name", async () => {
+    for (const more of ["", "\ntype Mutation { rename(id: ID!): User }"]) {
+      const of = await comparer(`type User @key(fields: "id") { id: ID!, name: String }${more}`);
+      const query = "query($r: [_Any!]!) { ... on Query { __typename _entities(representations: $r) { ...U } } ...Q } fragment Q on Query { _service { sdl } } fragment U on User { name }";
+      assert.deepEqual(of(query, { __typename: "Query", _entities: [{ name: "n" }], _service: { sdl: "" } }, { r }), []);
+      assert.deepEqual(of("{ ...Q } fragment Q on Query { __typename _service { sdl } }", { __typename: "Root", _service: { sdl: 1 } }), ["Query.__typename must be the name of the type, and an answer has something else (line 1)", "_Service.sdl must be String, and an answer has a whole number (line 1)"]);
+      if (more !== "") assert.deepEqual(of("mutation { __typename ... on Mutation { rename(id: 1) { name } } }", { __typename: "Mutation", rename: { name: 5 } }), ["User.name must be String, and an answer has a whole number (line 1)"]);
+    }
+    const explicit = await comparer('schema { mutation: M }\ntype M { a: User }\ntype User @key(fields: "id") { id: ID! }');
+    assert.deepEqual(explicit("{ ... on Query { _service { sdl } } }", { _service: { sdl: "" } }), []);
+  });
   it("knows its own names for @key", async () => {
     for (const [link, key] of [['import: [{ name: "@key", as: "@id" }]', "@id"], ['as: "fed"', "@fed__key"], ["", "@federation__key"]]) {
       const of = await comparer(`extend schema @link(url: "https://specs.apollo.dev/federation/v2.3" ${link})\ntype Query { a: Int }\ntype User ${key}(fields: "id") { id: ID!, name: String }`);
