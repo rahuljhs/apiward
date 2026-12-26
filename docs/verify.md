@@ -94,6 +94,8 @@ With `--spec`, use `--server http://localhost:3000/query`. This also works with 
 
 The report counts what can't be compared: batches of several queries, persisted queries without their text, requests without a query, subscriptions, uploads, answers in several parts (`@defer`), redirects, and errors that don't come from GraphQL, such as a 502 of a gateway. If nothing else is there, the exit code is 3. That is also so if no answer has data of a field of `Query` or `Mutation` and nothing is wrong, as when a token has expired and each answer only has errors: then nothing was verified. Problems that were found are still in the report. `--proxy` can't compare GraphQL yet. It leaves such APIs out with a message, but doesn't start if one of them has rules for traffic in its gate; name the others with `--api`.
 
+If the `files` of a GraphQL API match nothing, `apiward verify` says so and the exit code is 3, as for any file that can't be read; the other APIs are still compared. With `--proxy`, that API is only left out, as it couldn't be compared anyway.
+
 ## Recordings
 
 - **HAR**, which browsers (developer tools, Network, export), proxies and many test tools write.
