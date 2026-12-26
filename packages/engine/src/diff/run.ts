@@ -1,6 +1,7 @@
 import type { ToolsChange } from "../tools.ts";
 import type { ApiGraph, Diagnostic, FormatPack } from "../format.ts";
-import { encodePointer, positionAt, type Position } from "../model.ts";
+import { encodePointer, positionAt, type Document, type Position } from "../model.ts";
+import { Tracer, type Trace } from "../trace.ts";
 import { MOST_DETAILS, sizeOfDetails, type ChangeDetails } from "./details.ts";
 import { markOf } from "./place.ts";
 import { classify, type ChangeClass, type ChangeDirection, type ChangedText, type ChangeKind, type ChangeSide, type RawChange } from "./types.ts";
@@ -34,6 +35,8 @@ export interface DiffOptions {
   readonly root?: string;
   /** Also report changed summaries and descriptions, and the size as tools, which matter to AI agents. */
   readonly descriptions?: boolean;
+  /** Also say how each change is reached: from which operations, and through which references. */
+  readonly trace?: boolean;
 }
 
 export interface ChangeLocation {
@@ -62,6 +65,8 @@ export interface Change {
   readonly text?: ChangedText;
   /** The old and the new value, for programs. Only some kinds have them, and only for values that aren't too large. */
   readonly details?: ChangeDetails;
+  /** Which operations lead to `after`, or to `before` if that is missing, and through which references. Only if it was asked for. */
+  readonly trace?: Trace;
   /** True when this change fails the run: breaking, same-version lineage, not acknowledged. */
   readonly fails: boolean;
 }
@@ -139,11 +144,22 @@ export function diffApis(before: ApiGraph, after: ApiGraph, pack: FormatPack, op
     if (!(err instanceof DiffProblem)) throw err;
     return { ...base, beforeVersion, afterVersion, changes: [], summary: empty, toolErrors: [err.message] };
   }
-  const found = mergeShared(raw, options).map(({ usedBy, ...r }) => ({
-    ...toChange(r, kinds.get(r.kind) ?? UNKNOWN_KIND, lineage, options),
-    ...(usedBy !== undefined ? { usedBy } : {}),
-  }));
-  const changes = limitDetails(found.sort(compareChanges));
+  const rawOf = new Map<Change, RawChange>();
+  const found = mergeShared(raw, options).map(({ usedBy, ...r }) => {
+    const change: Change = { ...toChange(r, kinds.get(r.kind) ?? UNKNOWN_KIND, lineage, options), ...(usedBy !== undefined ? { usedBy } : {}) };
+    rawOf.set(change, r);
+    return change;
+  });
+  found.sort(compareChanges);
+  if (options.trace === true && found.length > 0) {
+    const uriOf = (doc: Document) => relativeUri(doc, options.root);
+    const tracers = { before: Tracer.for(before, pack, beforeVersion, uriOf), after: Tracer.for(after, pack, afterVersion, uriOf) };
+    for (const [i, change] of found.entries()) {
+      const trace = traceOf(change, rawOf.get(change) as RawChange, tracers);
+      if (trace !== undefined) found[i] = { ...change, trace };
+    }
+  }
+  const changes = limitDetails(found);
   const sizeOf = (graph: ApiGraph, version: string) => {
     const s = pack.tools?.(graph, version);
     return s && { operations: s.tools.length, characters: s.characters };
@@ -191,6 +207,16 @@ function mergeShared(raw: readonly RawChange[], options: DiffOptions): (RawChang
     return { ...rest, ...shared, ...(same ? { details } : {}), ...(direct.size > 0 ? { usedBy } : {}) };
   });
   return [...out, ...merged];
+}
+
+/** One trace is enough: of the new revision, where the change can be corrected, unless what changed is only in the old one. */
+function traceOf(change: Change, { before, after }: RawChange, tracers: { readonly before: Tracer | undefined; readonly after: Tracer | undefined }): Trace | undefined {
+  const side = after ?? before;
+  if (side === undefined) return undefined;
+  const flow = change.direction === "input" || change.direction === "output" ? change.direction : undefined;
+  // What belongs to a callback has the operation first: `POST /orders callback "paid"`
+  const names = new Set((change.usedBy ?? (change.group !== undefined ? [change.group] : [])).flatMap((name) => [name, name.replace(/ callback ".*/s, "")]));
+  return tracers[after !== undefined ? "after" : "before"]?.trace({ doc: side.doc, pointer: side.pointer, flow, names: [...names] });
 }
 
 /** Leaves out the details of the last changes, which matter least, when all together are too large. */
@@ -309,9 +335,12 @@ function reason(graph: ApiGraph, root: string | undefined): string {
   return `: ${uri}${at === undefined ? "" : `:${at.line}:${at.column}`}: ${d.message}`;
 }
 
+function relativeUri(doc: Document, root: string | undefined): string {
+  return root !== undefined && doc.uri.startsWith(root) ? doc.uri.slice(root.length) : doc.uri;
+}
+
 function locate(side: ChangeSide, root: string | undefined): ChangeLocation {
-  const uri = root !== undefined && side.doc.uri.startsWith(root) ? side.doc.uri.slice(root.length) : side.doc.uri;
-  return { uri, pointer: encodePointer(side.pointer), start: markOf(side.doc, side.pointer).start };
+  return { uri: relativeUri(side.doc, root), pointer: encodePointer(side.pointer), start: markOf(side.doc, side.pointer).start };
 }
 
 function compareChanges(a: Change, b: Change): number {
