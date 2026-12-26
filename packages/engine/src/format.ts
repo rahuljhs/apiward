@@ -2,6 +2,7 @@ import type { Fix } from "./fix.ts";
 import type { Host } from "./host.ts";
 import type { ApiDocs } from "./docs.ts";
 import type { ApiTools } from "./tools.ts";
+import type { ApiReferences } from "./trace.ts";
 import type { ApiTraffic, TrafficOptions } from "./traffic.ts";
 import type { ApiMock, MockOptions } from "./mock.ts";
 import type { Severity } from "./issue.ts";
@@ -159,6 +160,8 @@ export interface FormatPack {
   readonly optional?: Readonly<Record<string, (version: string) => readonly Rule[]>>;
   /** Breaking-change detection (FR-BC, FR-FMT-7). */
   readonly diff?: ChangeCatalog;
+  /** The operations of an API and all references, to say how a place is reached. Missing for a format without references. */
+  references?(graph: ApiGraph, version: string): ApiReferences;
   /** Answers requests as the API would (ADR 0008). */
   mock?(graph: ApiGraph, version: string, options: MockOptions): ApiMock;
   /** Compares recorded requests and answers with the API (FR-MOCK-9). */

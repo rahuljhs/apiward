@@ -1,10 +1,11 @@
 import { CONCEPTS, conceptKey, type ApiGraph, type Concept, type Diagnostic, type FormatPack, type Target, type TypeDef, type VersionProblem } from "./format.ts";
 import { HostError, type Host } from "./host.ts";
 import { setFixes, type Fix } from "./fix.ts";
-import { compareIssues, fingerprint, type Category, type Issue, type Severity } from "./issue.ts";
-import { encodePointer, getEntry, positionAt, type ArrayNode, type Document, type ObjectNode, type Node, type PointerSegment } from "./model.ts";
+import { compareIssues, fingerprint, SEVERITY_ORDER, type Category, type Issue, type Severity } from "./issue.ts";
+import { decodePointer, encodePointer, getEntry, positionAt, type ArrayNode, type Document, type ObjectNode, type Node, type PointerSegment } from "./model.ts";
 import { applyBaseline, applyWaivers, inlineWaivers, versionless, type Baseline, type BaselineEntry, type Waiver, type WaiverProblem } from "./project/suppress.ts";
 import { toolsLimit } from "./tools-limit.ts";
+import { Tracer } from "./trace.ts";
 import { severityFor, type Ancestor, type SeveritySetting, type Rule, type RuleContext, type RuleVisitors, type Visit } from "./rules.ts";
 
 export interface ApiSpec {
@@ -46,6 +47,8 @@ export interface CheckOptions {
   readonly waivers?: readonly Waiver[];
   /** Today's date as YYYY-MM-DD (from the host clock), for waiver expiry. */
   readonly today?: string;
+  /** Also say how each issue is reached: from which operations, and through which references. */
+  readonly trace?: boolean;
 }
 
 export interface ApiResult {
@@ -285,6 +288,7 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
     issues = b.issues;
     fixed = b.fixed;
   }
+  if (options.trace === true && issues.length > 0) issues = withTraces(issues, graph, pack, version);
   return {
     ...base,
     version,
@@ -294,6 +298,19 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
     ...(expiredWaivers.length > 0 ? { expiredWaivers } : {}),
     ...(inline.problems.length > 0 ? { waiverProblems: inline.problems } : {}),
   };
+}
+
+/** The worst issues first: they keep their traces if all together are too large. */
+function withTraces(issues: readonly Issue[], graph: ApiGraph, pack: FormatPack, version: string): Issue[] {
+  const tracer = Tracer.for(graph, pack, version, (doc) => doc.uri);
+  if (tracer === undefined) return [...issues];
+  const traced = new Map<Issue, Issue>();
+  for (const issue of issues.toSorted((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])) {
+    const doc = graph.documents.get(issue.location.uri);
+    const trace = doc && tracer.trace({ doc, pointer: decodePointer(issue.location.pointer) ?? [] });
+    if (trace !== undefined) traced.set(issue, { ...issue, trace });
+  }
+  return issues.map((i) => traced.get(i) ?? i);
 }
 
 function pickPack(api: ApiSpec, uri: string, text: string, packs: readonly FormatPack[]): FormatPack | undefined {

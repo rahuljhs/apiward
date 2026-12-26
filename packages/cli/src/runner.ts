@@ -142,6 +142,7 @@ export interface ViewOptions {
   readonly host: Host;
   readonly context: string;
   readonly recommended?: boolean;
+  readonly trace?: boolean;
 }
 
 /** What each API of a view is checked with. */
@@ -156,6 +157,7 @@ const optionsOf = ({ config, run }: View, rules: readonly Rule[], options: ViewO
   today: today(),
   recommended: run.recommended || options.recommended === true,
   optional: run.optional,
+  ...(options.trace === true ? { trace: true } : {}),
 });
 
 /** Which rules `checkViews` runs for each API of a view, without running them. `before` can refuse the rules. */

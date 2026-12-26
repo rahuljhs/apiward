@@ -25,14 +25,25 @@ export function trafficGraphql(graph: ApiGraph, { endpoint }: TrafficOptions = {
   };
 }
 
+/** An address, or only a path. The origin is without the usual port. */
+function partsOf(endpoint: string): { readonly origin: string | undefined; readonly path: string } {
+  const scheme = /^https?:\/\//i.exec(endpoint)?.[0].toLowerCase();
+  if (scheme === undefined) return { origin: undefined, path: endpoint };
+  const slash = endpoint.indexOf("/", scheme.length);
+  const end = slash === -1 ? endpoint.length : slash;
+  const origin = endpoint.slice(0, end).toLowerCase();
+  const usual = scheme === "https://" ? ":443" : ":80";
+  return { origin: origin.endsWith(usual) ? origin.slice(0, -usual.length) : origin, path: endpoint.slice(end) };
+}
+
 function siteOf(schema: Schema, operations: ReadonlyMap<Field, TrafficOperation>, endpoint: string | undefined): TrafficSite {
   const budget = new Budget();
-  const [, origin, path = ""] = endpoint === undefined ? [] : (/^(https?:\/\/[^/]+)?(.*)$/i.exec(endpoint) ?? []);
+  const { origin, path } = partsOf(endpoint ?? "");
   const bare = path.replace(/\/$/, "");
   const same = (a: string, b: string) => a === b || a === `${b}/`;
   return {
     bases: [bare],
-    origins: origin === undefined ? [] : [origin.toLowerCase().replace(/^(https:.*):443$|^(http:.*):80$/, "$1$2")],
+    origins: origin === undefined ? [] : [origin],
     takes(exchange, below, named) {
       const { method, query, answerHeaders } = exchange;
       // A page to try queries is often at the same address, and WebSockets are opened there

@@ -23,6 +23,13 @@ the fix probably goes.
 - **Impact:** a file of several megabytes that is made for this keeps `diff` or `serve` busy for seconds. Real descriptions don't have such chains.
 - **Fix:** not looked into yet. It is in the normal comparison (`packages/format-openapi/src/diff/schema.ts`), as it is the same without `--descriptions`.
 
+### A chain of 1,000 schemas under `not` stops `diff`
+
+- **Found by:** writing the hostile input test for #214.
+- **Repro:** `S0: { not: { $ref: "#/components/schemas/S1" } }` and so on up to `S999`, with another `maxLength` in the last one. `apiward diff` ends with "Maximum call stack size exceeded" and exit code 3. The same chain under `items` works. `if` and other conditions go the same way in the code, but weren't tried.
+- **Impact:** low. Nothing is missed without a word, and real descriptions don't have such chains.
+- **Fix:** `hasChanges` in `packages/format-openapi/src/diff/schema.ts` compares what is inside a condition with a call for each level.
+
 ### `diff` compares only the first `multipleOf` of several in an `allOf`
 
 - **Found by:** the review of #216.
