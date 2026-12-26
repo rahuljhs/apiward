@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { check, MemoryHost, parseJson } from "@apiward/engine";
 import { endlessCircles } from "../../format-openapi/src/kong/circular.ts";
 import { packs } from "../src/runner.ts";
-import { quick } from "./slow-input.ts";
+import { cpuTime, quick } from "./slow-input.ts";
 
 describe("text made to be slow: Kong", () => {
   it("thousands of Kong plugins for thousands of routes", async () => {
@@ -14,9 +14,9 @@ describe("text made to be slow: Kong", () => {
     const plugins = Array.from({ length: many }, (_, i) => ({ name: `key-auth-${i}`, route: `a_p${i % 2 === 0 ? i : `${i}x`}_get${i % 7 === 0 ? "_0" : ""}` }));
     const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api), "mem:///k.json": JSON.stringify({ plugins }) });
     const time = async (companions: string[]) => {
-      const start = performance.now();
+      const start = cpuTime();
       await check([{ id: "a", entry: "mem:///a.json", companions }], { host, packs, optional: ["kong"] });
-      return performance.now() - start;
+      return cpuTime() - start;
     };
     const without = await time([]);
     const ms = (await time(["mem:///k.json"])) - without;
@@ -30,9 +30,9 @@ describe("text made to be slow: Kong", () => {
       const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, servers: [{ url: "https://a.internal" }], security: [{ k: [] }], paths: Object.fromEntries(each((i) => [`/p${i}`, { $ref: "#/components/pathItems/x" }])), components: { pathItems: { x: item } } };
       const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api), "mem:///k.json": JSON.stringify({ plugins }) });
       const time = async (overrides?: Map<string, "off">) => {
-        const start = performance.now();
+        const start = cpuTime();
         await check([{ id: "a", entry: "mem:///a.json", ...(plugins !== undefined ? { companions: ["mem:///k.json"] } : {}) }], { host, packs, optional: ["kong"], ...(overrides ? { overrides } : {}) });
-        return performance.now() - start;
+        return cpuTime() - start;
       };
       const off = new Map(["security-enforced", "plugin-scope", "plugin-twice", "plugin-file-unchecked"].map((r) => [`kong/${r}`, "off"] as const));
       await time(off);
@@ -54,9 +54,9 @@ describe("text made to be slow: Kong", () => {
     const item = { parameters: each((i) => ({ name: `X${i}`, in: "header", schema: {} })), get: { responses: { 200: { description: "OK" } } } };
     const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: Object.fromEntries(each((i) => [`/p${i}`, { $ref: "#/components/pathItems/x" }])), components: { pathItems: { x: item } } };
     const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api) });
-    const start = performance.now();
+    const start = cpuTime();
     await check([{ id: "a", entry: "mem:///a.json" }], { host, packs });
-    const ms = performance.now() - start;
+    const ms = cpuTime() - start;
     assert.ok(ms < 1500, `${ms.toFixed(0)} ms`);
   });
 

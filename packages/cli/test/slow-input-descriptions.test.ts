@@ -6,7 +6,7 @@ import { builtInIds, unusedRules, check, closest, compileSchema, diffApis, fromV
 import { findPrefixes, openapiPack, upgradeOpenApi } from "@apiward/format-openapi";
 import { normalizeTemplate } from "../../format-openapi/src/diff/catalog.ts";
 import { packs } from "../src/runner.ts";
-import { MB, quick } from "./slow-input.ts";
+import { cpuTime, MB, quick } from "./slow-input.ts";
 
 describe("text made to be slow: descriptions and configs", () => {
   it("is recognised (or not) at once by every format", () => {
@@ -44,19 +44,19 @@ describe("text made to be slow: descriptions and configs", () => {
     };
     for (const [what, link] of Object.entries(links)) {
       const before = chain(many, link, "string");
-      const start = performance.now();
+      const start = cpuTime();
       const { apis } = await check([{ id: "a", entry: "mem:///a.json" }], { host: before, packs, recommended: true, optional: ["kong"] });
       assert.deepEqual(apis[0]?.toolErrors, [], what);
-      const checked = performance.now();
+      const checked = cpuTime();
       const [b, a] = [await openapiPack.assemble("mem:///a.json", before), await openapiPack.assemble("mem:///a.json", chain(many, link, "integer"))];
       const { changes, toolErrors } = diffApis(b, a, openapiPack);
       // Every change is found, or it is an error: never a result that misses one
       if (what === "allOf") assert.match(toolErrors.join(), /more than 2000 parts/);
       else assert.equal(changes.length, 1, what);
-      const compared = performance.now();
+      const compared = cpuTime();
       const { files } = await upgradeOpenApi("mem:///a.json", before, "3.2");
       assert.equal(files.length, 1, what);
-      const times = [checked - start, compared - checked, performance.now() - compared];
+      const times = [checked - start, compared - checked, cpuTime() - compared];
       assert.ok(times.every((ms) => ms < 5000), `${what}: ${times.map((ms) => ms.toFixed(0)).join(", ")} ms`);
     }
   });
@@ -75,18 +75,18 @@ describe("text made to be slow: descriptions and configs", () => {
       const names = Object.keys(make("string")).slice(0, 50);
       const text = (type: string) => JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: Object.fromEntries(names.map((n) => [`/${n}`, { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: { $ref: `#/components/schemas/${n}` }, example: {} } } } } } }])), components: { schemas: make(type) } });
       const host = new MemoryHost({ "mem:///a.json": text("string"), "mem:///b.json": text("integer") });
-      const start = performance.now();
+      const start = cpuTime();
       const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs: [openapiPack], root: "mem:///" });
-      const checked = performance.now();
+      const checked = cpuTime();
       assert.ok(!issues.some((i) => i.ruleId === "apiward/rule-crashed"), what);
       const [before, after] = [await openapiPack.assemble("mem:///a.json", host), await openapiPack.assemble("mem:///b.json", host)];
       diffApis(before, after, openapiPack);
-      const compared = performance.now();
+      const compared = cpuTime();
       const mock = openapiPack.mock!(before, "3.1.0", { seed: 1, invalidStatus: 422 });
       const found = mock.find("GET", `/${names[0]}`);
       assert.ok(found !== undefined && "answer" in found);
       found.answer({ path: `/${names[0]}`, query: "", headers: {}, body: "" });
-      const answered = performance.now();
+      const answered = cpuTime();
       if (process.env["SHOW"]) console.log("$id", what, Math.round(checked - start), Math.round(compared - checked), Math.round(answered - compared));
       // Tighter than the others: each part takes less than 0.3 s on a Mac, and one that got ten times slower should show
       for (const [part, ms] of [["check", checked - start], ["diff", compared - checked], ["mock", answered - compared]] as const) assert.ok(ms < 2_000, `${what}, ${part}: ${ms.toFixed(0)} ms`);
@@ -101,9 +101,9 @@ describe("text made to be slow: descriptions and configs", () => {
     };
     for (const [what, S] of Object.entries(shapes)) {
       const text = JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: {}, components: { schemas: { S } } });
-      const start = performance.now();
+      const start = cpuTime();
       const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": text }), packs: [openapiPack], root: "mem:///" });
-      const ms = performance.now() - start;
+      const ms = cpuTime() - start;
       if (process.env["SHOW"]) console.log("$id", what, Math.round(ms));
       assert.ok(issues.some((i) => i.ruleId === "apiward/remote-ref-unchecked"), what);
       assert.ok(ms < 10_000, `${what}: ${ms.toFixed(0)} ms`);
@@ -137,16 +137,16 @@ describe("text made to be slow: descriptions and configs", () => {
         const content = { "multipart/form-data": { schema: ref(0), encoding: { x: { contentType: "text/plain" } } } };
         return new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.0.3", info: { title: "A", version: "1" }, paths: Object.fromEntries(times(operations, (i) => [`/a${i}`, { post: { parameters, requestBody: { content }, responses: { 200: { description: "OK" } } } }])), components: { schemas } }) });
       };
-      const start = performance.now();
+      const start = cpuTime();
       const { apis } = await check([{ id: "a", entry: "mem:///a.json" }], { host: host(schemas), packs, optional: ["kong"] });
       assert.deepEqual(apis[0]?.toolErrors, [], what);
-      const checked = performance.now();
+      const checked = cpuTime();
       const { toolErrors } = diffApis(await openapiPack.assemble("mem:///a.json", host(schemas)), await openapiPack.assemble("mem:///a.json", host(after ?? schemas)), openapiPack);
       if (error === undefined) assert.deepEqual(toolErrors, [], what);
       else assert.match(toolErrors.join(), error, what);
-      const compared = performance.now();
+      const compared = cpuTime();
       await upgradeOpenApi("mem:///a.json", host(schemas), "3.1");
-      const ms = [checked - start, compared - checked, performance.now() - compared];
+      const ms = [checked - start, compared - checked, cpuTime() - compared];
       if (process.env["SHOW"]) console.log(what, ms.map(Math.round));
       assert.ok(ms.every((x) => x < 60_000), `${what}: ${ms.map((x) => x.toFixed(0)).join(", ")} ms`);
     }
@@ -162,9 +162,9 @@ describe("text made to be slow: descriptions and configs", () => {
     const right = { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: { type: "string" }, example: "ok" } } } } } };
     const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/first": { post: paths["/a0"]?.post }, ...paths, "/other": other, "/right": right }, components: { schemas } };
     const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api) });
-    const start = performance.now();
+    const start = cpuTime();
     const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs });
-    const ms = performance.now() - start;
+    const ms = cpuTime() - start;
     const found = issues.filter((i) => i.ruleId.endsWith("/examples-valid"));
     assert.equal(found.filter((i) => /^Example can't be checked completely, because the schema takes too many steps$/.test(i.message)).length, 2002);
     assert.deepEqual(found.filter((i) => !/can't be checked/.test(i.message)).map((i) => i.message), ["Example doesn't match its schema: must be string (got integer)"], "others are still checked after them");
@@ -193,11 +193,11 @@ describe("text made to be slow: descriptions and configs", () => {
   it("a config with very many rules that don't exist", () => {
     const builtIn = builtInIds(packs, ["3.1.0"]);
     const settings = new Map(Array.from({ length: 100_000 }, (_, i) => [`apiward/${"a".repeat(i % 50)}${i}`, "warn" as const]));
-    const start = performance.now();
+    const start = cpuTime();
     const found = unusedRules(settings, { builtIn, own: new Set(), extended: new Set(), where: "rules" });
     assert.equal(found.length, 21);
     assert.match(found.at(-1)?.note ?? "", /99980 more entries do nothing/);
-    assert.ok(performance.now() - start < 1000);
+    assert.ok(cpuTime() - start < 1000);
   });
 
   it("conditions inside each other, with a pattern that can't be read", () => {

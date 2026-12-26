@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { diffApis, MemoryHost } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
+import { cpuTime } from "./slow-input.ts";
 
 describe("text made to be slow: what thousands of operations share", () => {
   it("security, servers, callbacks and anchors that thousands of operations share", async () => {
@@ -62,9 +63,9 @@ describe("text made to be slow: what thousands of operations share", () => {
     };
     for (const [what, [before, after, error]] of Object.entries(cases)) {
       const host = new MemoryHost({ "mem:///a.json": before, "mem:///b.json": after });
-      const start = performance.now();
+      const start = cpuTime();
       const { toolErrors } = diffApis(await openapiPack.assemble("mem:///a.json", host), await openapiPack.assemble("mem:///b.json", host), openapiPack);
-      const ms = performance.now() - start;
+      const ms = cpuTime() - start;
       if (process.env["SHOW"]) console.log(what, Math.round(ms), toolErrors.join());
       if (error === undefined) assert.deepEqual(toolErrors, [], what);
       else assert.match(toolErrors.join(), error, what);

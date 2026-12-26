@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { check, MemoryHost } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 import { packs } from "../src/runner.ts";
-import { MB } from "./slow-input.ts";
+import { cpuTime, MB } from "./slow-input.ts";
 
 describe("text made to be slow: apiward:agents and the size as tools", () => {
   it("thousands of paths that share a path item with thousands of operations, for apiward:agents", async () => {
@@ -13,9 +13,9 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
     const api = { openapi: "3.2.0", info: { title: "A", version: "1" }, paths: each((i) => [`/p${i}`, { $ref: "#/components/pathItems/x" }]), components: { pathItems: { x: { additionalOperations: each((i) => [`M${i}`, { operationId: `a.${i}`, responses: {} }]) } } } };
     const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api) });
     const time = async (optional: string[]) => {
-      const start = performance.now();
+      const start = cpuTime();
       const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, optional });
-      return { ms: performance.now() - start, found: issues.filter((i) => i.ruleId.startsWith("agents/")).length };
+      return { ms: cpuTime() - start, found: issues.filter((i) => i.ruleId.startsWith("agents/")).length };
     };
     const without = await time([]);
     const { ms, found } = await time(["agents"]);
@@ -32,9 +32,9 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
     const two = { swagger: "2.0", info: { title: "A", version: "1" }, produces: times((i) => `a/b${i}`), consumes: times((i) => `a/b${i}`), paths: Object.fromEntries(times((i) => [`/a${i}`, { post: { parameters: [{ $ref: "#/parameters/B" }], responses: { 201: { $ref: "#/responses/R" }, 409: { $ref: "#/responses/R" } } } }])), parameters: { B: { name: "b", in: "body", schema: list } }, responses: { R: { description: "", schema: list } } };
     for (const api of [three, two]) {
       const time = async (optional: string[]) => {
-        const start = performance.now();
+        const start = cpuTime();
         await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": JSON.stringify(api) }), packs, optional });
-        return performance.now() - start;
+        return cpuTime() - start;
       };
       const without = await time([]);
       const more = (await time(["agents"])) - without;
@@ -47,9 +47,9 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
     const schemas = Object.fromEntries(Array.from({ length: many }, (_, i) => [`S${i}`, { properties: { "a-b": { $ref: `#/components/schemas/S${(i + 1) % many}` }, c: { $ref: `#/components/schemas/S${(i * 7) % many}` } } }]));
     const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { put: { requestBody: { content: { "application/json": { schema: { $ref: "#/components/schemas/S0" } } } }, responses: {} } } }, components: { schemas } };
     const time = async (optional: string[]) => {
-      const start = performance.now();
+      const start = cpuTime();
       const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": JSON.stringify(api) }), packs, optional });
-      return { ms: performance.now() - start, found: issues.filter((i) => i.ruleId === "agents/argument-has-simple-name").length };
+      return { ms: cpuTime() - start, found: issues.filter((i) => i.ruleId === "agents/argument-has-simple-name").length };
     };
     const without = await time([]);
     const all = await time(["agents"]);
@@ -63,9 +63,9 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
       const schemas = Object.fromEntries(Array.from({ length: many }, (_, i) => [`S${i}`, { properties: { a: ref(i + 1), b: ref(i * 7 + 3) } }]));
       const paths = Object.fromEntries(Array.from({ length: many }, (_, i) => [`/a${i}`, { put: { requestBody: { content: { "application/json": { schema: ref(i) } } }, responses: {} } }]));
       const graph = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } }) }));
-      const start = performance.now();
+      const start = cpuTime();
       const found = openapiPack.tools?.(graph, "3.1.0");
-      return { found, ms: performance.now() - start };
+      return { found, ms: cpuTime() - start };
     };
     assert.equal((await measure(500)).found?.tools.length, 500);
     const { found, ms } = await measure(10_000);
@@ -81,9 +81,9 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
       for (let i = 0; i < levels; i++) deep = { items: deep };
       const all = Array.from({ length: levels }, (_, i) => ({ $ref: `#/components/schemas/D${"/items".repeat(i)}` }));
       const graph = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { put: { requestBody: { content: { "application/json": { schema: { allOf: all } } } }, responses: {} } } }, components: { schemas: { D: deep } } }) }));
-      const start = performance.now();
+      const start = cpuTime();
       assert.equal(openapiPack.tools?.(graph, "3.1.0"), undefined, "too large to measure");
-      const ms = performance.now() - start;
+      const ms = cpuTime() - start;
       assert.ok(ms < 4000, `${ms.toFixed(0)} ms`);
     }
   });
@@ -99,9 +99,9 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
     ];
     for (const api of apis) {
       const graph = await openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, ...api }) }));
-      const start = performance.now();
+      const start = cpuTime();
       openapiPack.tools?.(graph, "3.1.0");
-      const ms = performance.now() - start;
+      const ms = cpuTime() - start;
       assert.ok(ms < 3000, `${ms.toFixed(0)} ms`);
     }
   });
@@ -112,9 +112,9 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
     const additionalOperations = Object.fromEntries(Array.from({ length: many }, (_, i) => [`M${i}`, { responses: {} }]));
     const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.2.0", info: { title: "A", version: "1" }, paths: { "/a": { parameters, additionalOperations } } }) });
     const time = async (optional: string[]) => {
-      const start = performance.now();
+      const start = cpuTime();
       const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, optional });
-      return { ms: performance.now() - start, found: issues.filter((i) => i.ruleId === "agents/money-has-currency").length };
+      return { ms: cpuTime() - start, found: issues.filter((i) => i.ruleId === "agents/money-has-currency").length };
     };
     const without = await time([]);
     const more = await time(["agents"]);
@@ -129,9 +129,9 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
     const paths = Object.fromEntries(Array.from({ length: many }, (_, i) => [`/a${i}`, { get: { parameters, responses: { 200: { description: "OK", content: { "application/json": { schema: { $ref: "#/components/schemas/S" } } } } } } }]));
     const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas: { S: { type: "object", properties } } } }) });
     const time = async (optional: string[]) => {
-      const start = performance.now();
+      const start = cpuTime();
       const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, optional, overrides: new Map([["agents/list-can-be-narrowed", "info"]]) });
-      return { ms: performance.now() - start, found: (rule: string) => issues.filter((i) => i.ruleId === `agents/${rule}`).length };
+      return { ms: cpuTime() - start, found: (rule: string) => issues.filter((i) => i.ruleId === `agents/${rule}`).length };
     };
     const without = await time([]);
     const more = await time(["agents"]);
@@ -147,9 +147,9 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
     const paths = Object.fromEntries(all.map((r, i) => [`/a${i}`, { get: { parameters: [{ name: "cursor", in: "query", schema: { type: "string" } }], responses: { 200: { description: "OK", content: { "application/json": { schema: { type: "array", items: r } } } } } } }]));
     const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } }) });
     const time = async (optional: string[]) => {
-      const start = performance.now();
+      const start = cpuTime();
       const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, optional });
-      return { ms: performance.now() - start, found: (rule: string) => issues.filter((i) => i.ruleId === `agents/${rule}`).length };
+      return { ms: cpuTime() - start, found: (rule: string) => issues.filter((i) => i.ruleId === `agents/${rule}`).length };
     };
     const without = await time([]);
     const more = await time(["agents"]);
@@ -166,9 +166,9 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
     const own = (i: number) => ({ description: "", content: { "application/json": { schema: { $ref: `#/components/schemas/S${i}` } } } });
     const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: Object.fromEntries(times((i) => [`/n${i}`, { get: { responses: { 200: { $ref: "#/components/responses/R" }, 201: own(i) } } }])), components: { responses: { R: { description: "", content } }, schemas } };
     const time = async (optional: string[]) => {
-      const start = performance.now();
+      const start = cpuTime();
       await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": JSON.stringify(api) }), packs, optional });
-      return performance.now() - start;
+      return cpuTime() - start;
     };
     const without = await time([]);
     const more = (await time(["agents"])) - without;
@@ -182,9 +182,9 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
     const api = (i: number) => `  /a${i}: { get: { description: *t, summary: *t, responses: { "202": *r } } }\n`;
     const yaml = `openapi: 3.1.0\ninfo: { title: A, version: "1" }\nx-t: &t ${JSON.stringify(text)}\nx-r: &r { description: *t, content: { ${Array.from({ length: 50 }, (_, i) => `a${i}/json: { schema: { type: object } }`).join(", ")} } }\npaths:\n${Array.from({ length: many }, (_, i) => api(i)).join("")}`;
     const time = async (optional: string[]) => {
-      const start = performance.now();
+      const start = cpuTime();
       const { issues } = await check([{ id: "a", entry: "mem:///a.yaml" }], { host: new MemoryHost({ "mem:///a.yaml": yaml }), packs, optional });
-      return { ms: performance.now() - start, found: (rule: string) => issues.filter((i) => i.ruleId === `agents/${rule}`).length };
+      return { ms: cpuTime() - start, found: (rule: string) => issues.filter((i) => i.ruleId === `agents/${rule}`).length };
     };
     const without = await time([]);
     const more = await time(["agents"]);
@@ -198,9 +198,9 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
     const paths = Object.fromEntries(Array.from({ length: many }, (_, i) => [`/a${i}`, { post: { responses: { 202: { $ref: "#/components/responses/R" } } } }]));
     const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { responses: { R: { description: "Accepted", content } } } }) });
     const time = async (optional: string[]) => {
-      const start = performance.now();
+      const start = cpuTime();
       const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, optional });
-      return { ms: performance.now() - start, found: issues.filter((i) => i.ruleId === "agents/accepted-says-next").length };
+      return { ms: cpuTime() - start, found: issues.filter((i) => i.ruleId === "agents/accepted-says-next").length };
     };
     const without = await time([]);
     const more = await time(["agents"]);
@@ -212,9 +212,9 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
     const texts = ["1,".repeat(MB / 2), "rate-limit-".repeat(MB / 11), "retry after ".repeat(MB / 12), "9 ".repeat(MB / 2), "back".repeat(MB / 4), "try 1.1".repeat(MB / 7), "requests a ".repeat(MB / 11), "in 1.".repeat(MB / 5), "in a a a ".repeat(MB / 9), "resets 1.1".repeat(MB / 10), "one ".repeat(MB / 4), "\n".repeat(MB)];
     for (const text of texts) {
       const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 429: { description: text, headers: { [text]: {} } } }, description: text } } } };
-      const start = performance.now();
+      const start = cpuTime();
       await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": JSON.stringify(api) }), packs, optional: ["agents"] });
-      const ms = performance.now() - start;
+      const ms = cpuTime() - start;
       assert.ok(ms < 1500, `${JSON.stringify(text.slice(0, 12))}: ${ms.toFixed(0)} ms`);
     }
   });
@@ -235,9 +235,9 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
     const paths = Object.fromEntries(Array.from({ length: many }, (_, i) => [`/a${i}`, { parameters: i === 0 ? parameters : [], get: operation(i), post: operation(i) }]));
     const graph = JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } });
     const time = async (optional: string[]) => {
-      const start = performance.now();
+      const start = cpuTime();
       await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": graph }), packs, optional });
-      return performance.now() - start;
+      return cpuTime() - start;
     };
     const without = await time([]);
     const more = (await time(["agents"])) - without;
@@ -249,11 +249,11 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
     const each = (f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i)).join("\n");
     const text = `scalar Decimal\ninput Page {\n${each((i) => `p${i}: Int`)}\n}\ninterface I { amount: Decimal }\ntype Query {\n${each((i) => `a${i}(page: Page): [T${i}]`)}\nwide(${each((i) => `x${i}Interval: Int`)}): Wide\n}\ntype Wide {\n${Array.from({ length: 60_000 }, (_, i) => `f${i}: Int @deprecated`).join("\n")}\n${each((i) => `x${i}Width: Int`)}\n${each((i) => `y${i}Interval: Int`)}\n}\n${each((i) => `type T${i} implements I { amount: Decimal, next: T${(i + 1) % n}, i: I }`)}`;
     const host = new MemoryHost({ "mem:///a.graphql": text });
-    const start = performance.now();
+    const start = cpuTime();
     const plain = await check([{ id: "a", files: ["mem:///a.graphql"] }], { host, packs: [graphqlPack] });
-    const between = performance.now();
+    const between = cpuTime();
     const all = await check([{ id: "a", files: ["mem:///a.graphql"] }], { host, packs: [graphqlPack], recommended: true, optional: ["agents"] });
-    const more = performance.now() - between - (between - start);
+    const more = cpuTime() - between - (between - start);
     assert.deepEqual([plain.issues.length, all.issues.some((i) => i.message.includes("crashed"))], [0, false]);
     assert.ok(more < 2000, `${Math.round(more)} ms more than without the packs`);
   });

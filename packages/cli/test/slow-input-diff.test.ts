@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { diffApis, MemoryHost } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
-import { MB, quick } from "./slow-input.ts";
+import { cpuTime, MB, quick } from "./slow-input.ts";
 
 describe("text made to be slow: changes", () => {
   it("changed values that are huge or deep, in a schema that thousands of operations share", async () => {
@@ -22,9 +22,9 @@ describe("text made to be slow: changes", () => {
     for (const [what, [n, make, withDetails]] of Object.entries(shapes)) {
       const host = new MemoryHost({ "mem:///a.json": api(n, make("a")), "mem:///b.json": api(n, make("b")) });
       const [before, after] = [await openapiPack.assemble("mem:///a.json", host), await openapiPack.assemble("mem:///b.json", host)];
-      const start = performance.now();
+      const start = cpuTime();
       const { changes, toolErrors } = quick(what, () => diffApis(before, after, openapiPack), 5000);
-      if (process.env["SHOW"]) console.log(what, Math.round(performance.now() - start));
+      if (process.env["SHOW"]) console.log(what, Math.round(cpuTime() - start));
       assert.deepEqual(toolErrors, [], what);
       assert.ok(changes.length >= n, what);
       const details = changes.flatMap((c) => c.details ?? []);

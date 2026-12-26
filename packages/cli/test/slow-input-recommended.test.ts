@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { check, MemoryHost } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
 import { packs } from "../src/runner.ts";
+import { cpuTime } from "./slow-input.ts";
 
 describe("text made to be slow: apiward:recommended", () => {
   it("thousands of schemas that share very large ones, for apiward:recommended", async () => {
@@ -18,10 +19,10 @@ describe("text made to be slow: apiward:recommended", () => {
     const paths = Object.fromEntries(times((i) => [`/a${i}`, { get: { responses: { 200: { description: "", content: { "application/json": { schema: { anyOf: [S(`S${i}`), S(`T${i}`)] } } } }, 429: { description: `rate-limit-${"rate-limit-1,1,".repeat(3)}`, content: { "application/json": { schema: S(`T${i}`) } } } } } }]));
     const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } }) });
     const time = async (more: object) => {
-      const start = performance.now();
+      const start = cpuTime();
       const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, ...more });
       assert.deepEqual(issues.filter((i) => i.message.includes("crashed")), []);
-      return performance.now() - start;
+      return cpuTime() - start;
     };
     const without = await time({});
     const more = (await time({ recommended: true, optional: ["agents"] })) - without;
@@ -36,9 +37,9 @@ describe("text made to be slow: apiward:recommended", () => {
     const paths = { "/a": { get: { responses: { 200: { description: "", content: { "application/json": { schema: { anyOf: times((i) => S(`S${i}`)) } } } } } } } };
     const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } }) });
     const time = async (recommended: boolean) => {
-      const start = performance.now();
+      const start = cpuTime();
       const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, recommended });
-      return { ms: performance.now() - start, issues };
+      return { ms: cpuTime() - start, issues };
     };
     const without = await time(false);
     const more = await time(true);
@@ -60,10 +61,10 @@ describe("text made to be slow: apiward:recommended", () => {
     const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas, callbacks } }) });
     const ids = ["required-property-described", "returned-property-described"].map((r) => `apiward/${r}`);
     const time = async (severity: "off" | "warn") => {
-      const start = performance.now();
+      const start = cpuTime();
       const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, recommended: true, overrides: new Map(ids.map((id) => [id, severity])) });
       assert.deepEqual(issues.filter((i) => ids.includes(i.ruleId) && i.message.includes("crashed")), []);
-      return performance.now() - start;
+      return cpuTime() - start;
     };
     const without = await time("off");
     const more = (await time("warn")) - without;
@@ -74,9 +75,9 @@ describe("text made to be slow: apiward:recommended", () => {
     const wide = { $ref: "#/components/schemas/T", ...Object.fromEntries(Array.from({ length: 100_000 }, (_, i) => [`x-${i}`, 0])) };
     const properties = Object.fromEntries(Array.from({ length: 10_000 }, (_, i) => [`p${i}`, { $ref: "#/components/schemas/N" }]));
     const text = JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "", content: { "application/json": { schema: { properties } } } } } } } }, components: { schemas: { N: wide, T: { type: "string" } } } });
-    const start = performance.now();
+    const start = cpuTime();
     const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": text }), packs: [openapiPack], recommended: true });
-    const ms = performance.now() - start;
+    const ms = cpuTime() - start;
     assert.ok(!issues.some((i) => i.message.includes("crashed")));
     assert.ok(ms < 3000, `${ms.toFixed(0)} ms`);
   });

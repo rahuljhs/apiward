@@ -6,7 +6,7 @@ import { packs } from "../src/runner.ts";
 import { openSession, parseMarkdown, readPage } from "@apiward/docs";
 import { namesOf, sameOperation } from "../../docs/src/apis.ts";
 import { textFor } from "../../engine/src/schema/pattern.ts";
-import { MB, quick } from "./slow-input.ts";
+import { cpuTime, MB, quick } from "./slow-input.ts";
 
 describe("text made to be slow: mocks, requests and the documentation", () => {
   it("patterns to make text for", () => {
@@ -199,9 +199,9 @@ describe("text made to be slow: mocks, requests and the documentation", () => {
     const schema = { type: "string", pattern: "^(a+)+$" };
     const paths = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`/a${i}`, { get: { parameters: [{ name: "q", in: "query", schema, example: text }], responses: { 200: { description: "OK" } } } }]));
     const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths }) });
-    const start = performance.now();
+    const start = cpuTime();
     const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs });
-    const ms = performance.now() - start;
+    const ms = cpuTime() - start;
     assert.equal(issues.filter((i) => /must match pattern/.test(i.message)).length, 300);
     assert.ok(ms < 5000, `${ms.toFixed(0)} ms`);
     const mock = openapiPack.mock?.(await openapiPack.assemble("mem:///a.json", host), "3.1.0", { seed: 1, invalidStatus: 422 });

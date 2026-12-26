@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { check, diffApis, MemoryHost, Tracer } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
-import { MB, quick } from "./slow-input.ts";
+import { cpuTime, MB, quick } from "./slow-input.ts";
 
 describe("text made to be slow: traces", () => {
   it("traces through long chains, dense circles, and what thousands of operations share", async () => {
@@ -32,21 +32,21 @@ describe("text made to be slow: traces", () => {
       const host = new MemoryHost({ "mem:///a.json": text, "mem:///b.json": text.replaceAll('"maxLength":"x"', '"maxLength":5') });
       const [a, b] = [await openapiPack.assemble("mem:///a.json", host), await openapiPack.assemble("mem:///b.json", host)];
       // As `check` does, for a finding in each schema
-      const began = performance.now();
+      const began = cpuTime();
       const [size, count] = quick(what, () => {
         const tracer = Tracer.for(a, openapiPack, "3.2.0", (doc) => doc.uri) as Tracer;
         const doc = a.entry as NonNullable<typeof a.entry>;
         const traces = Object.keys((components as { schemas: object }).schemas).flatMap((name) => tracer.trace({ doc, pointer: ["components", "schemas", name, "maxLength"] }) ?? []);
         return [JSON.stringify(traces).length, traces.length];
       }, 5000);
-      if (process.env["SHOW"]) console.log(what, Math.round(performance.now() - began), { size, count });
+      if (process.env["SHOW"]) console.log(what, Math.round(cpuTime() - began), { size, count });
       assert.ok(count > 0, what);
       assert.ok(size < 30 * MB, `${what}: ${size} characters`);
       if (compared === false) continue;
       const [plain, traced] = [false, true].map((trace) => {
-        const start = performance.now();
+        const start = cpuTime();
         diffApis(a, b, openapiPack, { trace });
-        return performance.now() - start;
+        return cpuTime() - start;
       }) as [number, number];
       if (process.env["SHOW"]) console.log(what, { size, count, plain, traced });
       assert.ok(traced < plain * 2 + 5000, `${what}: ${plain.toFixed(0)} ms, and ${traced.toFixed(0)} ms with traces`);

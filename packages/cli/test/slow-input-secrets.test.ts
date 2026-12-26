@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { check, compileRules, MemoryHost } from "@apiward/engine";
 import { packs } from "../src/runner.ts";
-import { MB } from "./slow-input.ts";
+import { cpuTime, MB } from "./slow-input.ts";
 
 describe("text made to be slow: apiward:secrets", () => {
   it("long texts that are nearly credentials, for apiward:secrets and a rule with secret", async () => {
@@ -34,9 +34,9 @@ describe("text made to be slow: apiward:secrets", () => {
     const { rules } = compileRules({ "acme/a": { secret: "acme_[a-z0-9]{32}" }, "acme/b": { secret: "^(a+)+$" } }, { baseUri: "mem:///c.yaml" });
     for (const [start, text] of [...starts.map((s) => [s, s.repeat(Math.ceil(MB / s.length))] as const), ...long]) {
       const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1", description: text }, paths: {}, [`x-${text}`]: { a: 1 } }) });
-      const began = performance.now();
+      const began = cpuTime();
       const result = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, optional: ["secrets"], rules });
-      assert.ok(performance.now() - began < 3000, `${start}: ${(performance.now() - began).toFixed(0)} ms`);
+      assert.ok(cpuTime() - began < 3000, `${start}: ${(cpuTime() - began).toFixed(0)} ms`);
       assert.deepEqual(result.issues.filter((i) => i.ruleId === "apiward/rule-crashed"), [], start);
     }
   });
@@ -51,9 +51,9 @@ describe("text made to be slow: apiward:secrets", () => {
     for (let i = 0; i < 10; i++) below = { [`${i}${"y".repeat(MB / 1000)}`]: below };
     const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } }), "mem:///b.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: {}, "x-a": below }) });
     const time = async (entry: string, optional: string[]) => {
-      const start = performance.now();
+      const start = cpuTime();
       const { issues } = await check([{ id: "a", entry }], { host, packs, optional });
-      return { ms: performance.now() - start, found: issues.filter((i) => i.ruleId.startsWith("secrets/")).length };
+      return { ms: cpuTime() - start, found: issues.filter((i) => i.ruleId.startsWith("secrets/")).length };
     };
     for (const [entry, found] of [["mem:///a.json", 1], ["mem:///b.json", many]] as const) {
       const without = await time(entry, []);
@@ -72,9 +72,9 @@ describe("text made to be slow: apiward:secrets", () => {
     // The second one is written with an escape after each, so that the file doesn't have the same text
     for (const more of [{ description: ids.map((id) => `AccessKeyId=${id}`).join(" ") }, { description: ids.join("\n") }, { "x-a": Object.fromEntries(ids.map((id) => [id, 1])) }]) {
       const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1", ...more }, paths: {} }) });
-      const began = performance.now();
+      const began = cpuTime();
       const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, optional: ["secrets"], rules });
-      assert.ok(performance.now() - began < 3000, `${(performance.now() - began).toFixed(0)} ms`);
+      assert.ok(cpuTime() - began < 3000, `${(cpuTime() - began).toFixed(0)} ms`);
       assert.ok(issues.filter((i) => i.ruleId === "secrets/known-token").length > many * 0.8);
     }
   });
