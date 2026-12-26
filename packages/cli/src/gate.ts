@@ -2,7 +2,7 @@
  * What decides whether an API passes (`gate:` in the config). The owner of the rules lists the mandatory ones;
  * everything else is reported and doesn't fail anything. Without a gate, errors and breaking changes do.
  */
-import { severityFor, TOOLS_LIMIT, TRAFFIC_RULES, viewPointer, type CheckResult, type ConfigError, type DiffResult, type Gate, type Issue, type ProjectConfig, type Rule, type Severity } from "@apiward/engine";
+import { severityFor, TOOLS_LIMIT, TRAFFIC_RULES, viewPointer, type CheckResult, type ConfigError, type DiffResult, type FormatPack, type Gate, type Issue, type ProjectConfig, type Rule, type Severity, type TrafficRule } from "@apiward/engine";
 import { ConfigProblem, type ProjectRun } from "./project.ts";
 import { OPTIONAL_PACKS } from "./packs.ts";
 import { complianceRules, optionalRules, recommendedRules } from "./runner.ts";
@@ -38,6 +38,10 @@ const covers = (entry: string, rule: string) => entry === rule || (entry.endsWit
 
 /** The mandatory rules that only `apiward verify` looks at. */
 export const trafficRulesIn = (gate: Gate | undefined): readonly string[] => (gate?.mandatory ?? []).filter((m) => m.startsWith("traffic/"));
+
+/** Those of an entry of `mandatory` that `apiward verify` checks for a format; for any format without one. None if nothing can break it. */
+export const trafficRulesFor = (entry: string, pack?: FormatPack): readonly string[] =>
+  Object.entries(TRAFFIC_RULES).flatMap(([name, { id }]) => (covers(entry, id) && (pack === undefined || pack.trafficRules?.includes(name as TrafficRule) === true) ? [id] : []));
 
 /** Accepted by the owner of the rules. A description can't excuse itself from a mandatory rule with `x-apiward-waive`. */
 const accepted = (i: Issue) => i.suppressed !== undefined && !/\/x-apiward-waive \[\d+\]$/.test(i.suppressed.source ?? "");

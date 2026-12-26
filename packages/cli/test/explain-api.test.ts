@@ -178,7 +178,7 @@ describe("apiward explain --api", () => {
     ]);
     assert.deepEqual(shop.notApplicable.find((r: Json) => r.id === "oas3.0/path-params-declared"), { id: "oas3.0/path-params-declared", why: "format", needs: ["openapi"] });
     const entry = (api: Json, name: string) => api.gate.mandatory.find((m: Json) => m.entry === name);
-    assert.deepEqual([entry(orders, "traffic/*").checkedBy, entry(orders, "traffic/*").applies, entry(shop, "traffic/*").applies, entry(orders, "breaking-changes").checkedBy], ["verify", true, false, "diff"]);
+    assert.deepEqual([entry(orders, "traffic/*").checkedBy, entry(orders, "traffic/*").applies, entry(shop, "traffic/*").applies, entry(orders, "breaking-changes").checkedBy], ["verify", true, true, "diff"]);
     assert.ok(entry(orders, "traffic/*").rules.includes("traffic/body-valid"));
     assert.deepEqual(notes, []);
     // A limit for tools and rules for traffic do nothing for a format that has neither, whatever is set

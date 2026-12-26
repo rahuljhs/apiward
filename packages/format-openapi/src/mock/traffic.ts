@@ -48,6 +48,7 @@ function siteOf(places: Places, servers: readonly string[], paths: readonly Temp
   return {
     bases: pathsOfServers(servers),
     origins: [...new Set(servers.flatMap((s) => originOf(s) ?? []))],
+    names: ({ method }, path) => match(paths, path).some((f) => f.values.size === 0 && f.target.has(method)),
     compare(exchange, path) {
       const found = match(paths, path);
       for (const method of exchange.method === "HEAD" ? ["HEAD", "GET"] : [exchange.method]) {
@@ -117,13 +118,13 @@ class Operation implements TrafficOperation {
     if (status >= 200 && status < 300) for (const i of wrong) deviations.push({ rule: "wrong-request-refused", place: this.place, message: `${this.label} accepts a wrong request: ${steady(i.message)}`, detail: `; it answered ${status}` });
     const name = [String(status), `${Math.floor(status / 100)}XX`, "default"].find((k) => this.all.has(k) || this.lost.has(k));
     // 304 is an answer to what the client asked of HTTP, and not of this API
-    if (status === 304 && name !== "304") return { operation: this, refused: false, deviations, unchecked };
+    if (status === 304 && name !== "304") return { operations: [this], refused: false, deviations, unchecked };
     if (name === undefined) {
       const has = [...this.all.keys()].slice(0, 20).join(", ");
       deviations.push({ rule: "status-documented", place: step(this.place, "responses") ?? this.place, message: `${this.label} answered ${status}, which the contract doesn't have`, detail: has === "" ? "" : `; it has ${has}` });
     } else if (this.lost.has(name)) unchecked.push("answers whose description is a reference that leads nowhere");
     else this.places.schemas.together(() => this.answer(exchange, this.all.get(name) as Place, deviations, unchecked));
-    return { operation: this, ...(name !== undefined ? { answer: name } : {}), refused: wrong.length > 0 && status >= 400 && status < 500, deviations, unchecked };
+    return { operations: [this], ...(name !== undefined ? { answer: name } : {}), refused: wrong.length > 0 && status >= 400 && status < 500, deviations, unchecked };
   }
 
   private wrongIn(exchange: Exchange, request: MockRequest, path: ReadonlyMap<string, string>, unchecked: string[]): readonly MockIssue[] {
