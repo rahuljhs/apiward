@@ -288,6 +288,12 @@ describe("GraphQL traffic: requests", () => {
     };
     assert.deepEqual(of({ body: "[{},{}]" }, []), ["batches of several queries", 0]);
     assert.deepEqual(of({ body: '{"extensions":{"persistedQuery":{"sha256Hash":"x"}}}' }), ["persisted queries, whose text isn't in the request", 0]);
+    // Some clients send an empty text instead of none
+    const hash = '"extensions":{"persistedQuery":{"version":1,"sha256Hash":"x"}}';
+    const persisted = ["persisted queries, whose text isn't in the request", 0];
+    assert.deepEqual(of({ body: `{"query":"",${hash}}` }), persisted);
+    assert.deepEqual(of({ method: "GET", url: `query=&extensions=${encodeURIComponent(hash.slice(13))}` }), persisted);
+    for (const sent of [{ body: '{"query":"","extensions":{"persistedQuery":{}}}' }, { body: '{"query":"","extensions":5}' }, { method: "GET", url: "query=&extensions={" }]) assert.deepEqual(messages(sent, me), [accepts("its query isn't valid GraphQL from line 1, column 1 on")]);
     assert.deepEqual(of({ query: "subscription { paid { id } }" }), ["subscriptions", 0]);
     assert.deepEqual(of({ body: "--x", type: "multipart/form-data; boundary=x" }), ["request bodies in multipart/form-data", 0]);
     assert.deepEqual(of({ body: undefined }), ["request bodies that the recording leaves out", 0]);

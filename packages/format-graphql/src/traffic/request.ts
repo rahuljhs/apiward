@@ -50,12 +50,19 @@ export type Asked =
   | { readonly wrong: string; readonly detail?: string }
   | { readonly document: QueryDocument; readonly operation: Operation; readonly variables: Record_ };
 
+/** Of a persisted query, which stands for its text. */
+function hasHash(extensions: unknown): boolean {
+  const persisted = isRecord(extensions) ? extensions["persistedQuery"] : undefined;
+  return isRecord(persisted) && typeof persisted["sha256Hash"] === "string" && persisted["sha256Hash"] !== "";
+}
+
 /** The operation that a request asks for (spec §6.1 "Executing Requests"). */
 export function readRequest(exchange: Exchange, budget: Budget): Asked {
   const read = sent(exchange);
   if (!("fields" in read)) return read;
-  const { query, operationName: name, variables = {} } = read.fields;
-  if (query === undefined || query === null) return { skipped: "persisted queries, whose text isn't in the request" };
+  const { query, operationName: name, variables = {}, extensions } = read.fields;
+  // Some clients send the text as empty
+  if (query === undefined || query === null || (query === "" && hasHash(extensions))) return { skipped: "persisted queries, whose text isn't in the request" };
   if (typeof query !== "string") return { wrong: "its query isn't a text" };
   // Some clients send an empty name if there is none
   if (name !== undefined && name !== null && typeof name !== "string") return { wrong: "its operationName isn't a text" };
@@ -88,7 +95,7 @@ function sent({ method, query, headers, body }: Exchange): { readonly fields: Re
   if (method === "GET" || (body === "" && inUrl.has("query"))) {
     const variables = inUrl.get("variables");
     const read = variables === undefined || variables === "" ? { value: undefined } : parsed(variables);
-    return read === undefined ? { wrong: "its variables aren't valid JSON" } : { fields: { query: inUrl.get("query"), operationName: inUrl.get("operationName"), variables: read.value } };
+    return read === undefined ? { wrong: "its variables aren't valid JSON" } : { fields: { query: inUrl.get("query"), operationName: inUrl.get("operationName"), variables: read.value, extensions: parsed(inUrl.get("extensions") ?? "")?.value } };
   }
   if (body === undefined) return { skipped: "request bodies that the recording leaves out" };
   const type = mediaType(headers["content-type"]);
