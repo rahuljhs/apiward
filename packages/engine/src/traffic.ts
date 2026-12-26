@@ -172,7 +172,7 @@ export class TrafficCheck {
   /** Told about each problem when it is seen for the first time. */
   onNew: ((deviation: Deviation) => void) | undefined;
   /** Counts what the requests use, if somebody wants to know. */
-  usage: Pick<ApiUsage, "add"> | undefined;
+  usage: ApiUsage | undefined;
   /** Parts of the paths in the contract. */
   private words: ReadonlySet<string> | undefined;
   private notListed = 0;

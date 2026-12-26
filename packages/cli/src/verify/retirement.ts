@@ -1,14 +1,15 @@
 /** `apiward retirement`: what recorded traffic says about APIs that are to go. It has numbers and names of the contract, and nothing that was sent. */
-import { visible, type ApiConfig, type ApiStatus, type Compared, type Exchange, type ProjectConfig } from "@apiward/engine";
+import { visible, type ApiConfig, type ApiStatus, type Exchange, type ProjectConfig } from "@apiward/engine";
 import { displayPath, expandGlobs } from "../project.ts";
 import { host, today } from "../runner.ts";
-import { loadRival, loadTrafficApi, sortTraffic, UnclearTraffic, type Rival, type TrafficApi, type TrafficSource } from "./apis.ts";
+import { loadTrafficApi, type TrafficSource } from "./apis.ts";
+import { findCallers, originsOf, type Callable } from "./callers.ts";
 import { readRecordings, VerifyProblem } from "./index.ts";
 
 export interface OperationCalls {
   readonly operation: string;
   readonly requests: number;
-  /** By status, as the API answered. */
+  /** By status, as the API answered, or "no answer". */
   readonly answers: Readonly<Record<string, number>>;
   /** When the last request was sent, if the recording says it. */
   readonly last?: string;
@@ -18,11 +19,11 @@ export interface Calls {
   readonly requests: number;
   readonly last?: string;
   readonly operations: readonly OperationCalls[];
-  /** Operations without a request. */
+  /** Operations without a request, as far as that can be told: some of `other` and `unclear` can be for them. */
   readonly notSeen: readonly string[];
-  /** Requests for it that are for no operation that can be told. */
+  /** Requests at its address that are for no operation that can be told. */
   readonly other: number;
-  /** Requests that another API of the project could have got as well. They aren't in the other numbers. */
+  /** Requests that can be for it or for something else. They aren't in the other numbers. */
   readonly unclear: number;
 }
 
@@ -32,7 +33,7 @@ export interface Retirement extends Partial<Calls> {
   readonly sunset?: string;
   /** Days from today to the sunset date; negative after it. */
   readonly daysLeft?: number;
-  /** `not-seen`: none in this recording, which has requests for the replacement. `unknown`: the recording can't tell. */
+  /** `not-seen`: none in this recording, which was made where they would be. `unknown`: the recording can't tell. */
   readonly evidence: "used" | "not-seen" | "unknown";
   /** The APIs that supersede it. `failed`: they can't be read. */
   readonly replacements: readonly (Partial<Calls> & { readonly api: string; readonly failed?: string })[];
@@ -43,7 +44,7 @@ export interface Retirement extends Partial<Calls> {
 
 export interface RetirementReport {
   readonly today: string;
-  readonly recording: { readonly requests: number; readonly from?: string; readonly to?: string; /** Requests without a time. */ readonly undated: number };
+  readonly recording: { readonly requests: number; readonly from?: string; readonly to?: string; /** On which there are requests. */ readonly days: number; /** Requests without a time. */ readonly undated: number };
   readonly apis: readonly Retirement[];
   readonly notes: readonly string[];
 }
@@ -61,48 +62,43 @@ const daysBetween = (from: string, to: string) => Math.round((Date.parse(to.slic
 
 /** Counts the requests of one API. */
 class Counter {
-  private readonly api: TrafficApi;
+  readonly api: Callable;
   private readonly calls = new Map<string, { requests: number; answers: Record<string, number>; last: string | undefined }>();
-  private readonly unclear = new Set<Exchange>();
+  private unclear = 0;
   private requests = 0;
   private other = 0;
   private last: string | undefined;
 
-  constructor(api: TrafficApi) {
+  constructor(api: Callable) {
     this.api = api;
-    api.check.usage = this;
   }
 
-  /** Another API could have got it, too. */
-  either(e: Exchange): void {
-    this.unclear.add(e);
+  addUnclear(): void {
+    this.unclear++;
   }
 
-  add({ operations }: Compared, e: Exchange): void {
-    if (this.unclear.has(e)) return;
+  add(operations: readonly string[], e: Exchange): void {
     this.requests++;
     this.last = later(this.last, e.time);
     if (operations.length === 0) this.other++;
-    for (const label of new Set(operations.map((o) => o.label))) {
+    const answer = e.status === 0 ? "no answer" : String(e.status);
+    for (const label of operations) {
       const calls = this.calls.get(label) ?? { requests: 0, answers: {}, last: undefined };
       this.calls.set(label, calls);
       calls.requests++;
-      calls.answers[e.status] = (calls.answers[e.status] ?? 0) + 1;
+      calls.answers[answer] = (calls.answers[answer] ?? 0) + 1;
       calls.last = later(calls.last, e.time);
     }
   }
 
   result(): Calls {
-    const { check } = this.api;
-    // Those that succeeded, for operations that the contract doesn't have
-    const unknown = check.compared - check.matched;
     return {
-      requests: this.requests + unknown,
+      requests: this.requests,
       ...(this.last !== undefined ? { last: this.last } : {}),
       operations: [...this.calls].map(([operation, { last, ...rest }]) => ({ operation, ...rest, ...(last !== undefined ? { last } : {}) })).sort((a, b) => b.requests - a.requests || (a.operation < b.operation ? -1 : 1)),
-      notSeen: check.traffic.operations.map((o) => o.label).filter((label) => !this.calls.has(label)),
-      other: this.other + unknown,
-      unclear: this.unclear.size,
+      notSeen: this.api.traffic.operations.map((o) => o.label).filter((label) => !this.calls.has(label)),
+      other: this.other,
+      unclear: this.unclear,
     };
   }
 }
@@ -119,69 +115,76 @@ export async function retirementReport(config: ProjectConfig, recordings: readon
   const asked = config.apis.filter((a) => (only.length > 0 ? only.includes(a.id) : a.status === "deprecated"));
   if (asked.length === 0) throw new VerifyProblem(`no API in ${where} has "status: deprecated"; set it, or name an API with --api`);
 
-  const { exchanges, unanswered } = await readRecordings(recordings);
+  const { exchanges: answered, lost } = await readRecordings(recordings);
+  // Somebody called, also if there was no answer
+  const exchanges = [...answered, ...lost];
+  if (exchanges.length === 0) throw new VerifyProblem("there are no requests in the recording");
   const notes: string[] = [];
   const failed = new Map<string, string>();
   const counters = new Map<string, Counter>();
-  const apis: TrafficApi[] = [];
-  const rivals: Rival[] = [];
-  // All of them: a request for another API must not count for these
+  // All that can still get requests: one for another API must not count for these
   for (const own of config.apis) {
-    const source = await sourceOf(own, config.root);
-    const api = await loadTrafficApi(source, host);
+    if (own.status === "retired" && !asked.includes(own)) continue;
+    const api = await loadTrafficApi(await sourceOf(own, config.root), host);
     if ("check" in api) {
-      apis.push(api);
-      counters.set(own.id, new Counter(api));
+      const { traffic } = api.check;
+      counters.set(own.id, new Counter({ id: own.id, traffic }));
+      if (traffic.problems.length > 0 && asked.includes(own)) notes.push(`${own.id} has ${some(traffic.problems.length, "part")} that can't be read, such as in ${displayPath(traffic.problems[0]?.uri ?? "", process.cwd())}: ${traffic.problems[0]?.message}`);
       continue;
     }
-    const why = "failed" in api ? api.failed : `it ${api.other}`;
-    failed.set(own.id, why);
-    const rival = await loadRival(source, host);
-    if (rival !== undefined) rivals.push(rival);
-    else if (!asked.includes(own) && "failed" in api) notes.push(`${own.id} can't be read (${why}), so requests for it can be counted for another API`);
+    failed.set(own.id, "failed" in api ? api.failed : `it ${api.other}`);
+    if (!asked.includes(own) && "failed" in api) notes.push(`${own.id} can't be read (${api.failed}), so requests for it can be counted for another API`);
   }
 
-  let left: number;
-  try {
-    left = sortTraffic(exchanges, apis, undefined, false, rivals, { either: (e, api) => counters.get(api.id)?.either(e) });
-  } catch (err) {
-    if (!(err instanceof UnclearTraffic)) throw err;
-    throw new VerifyProblem(`nothing says which GraphQL requests are for which of ${err.ids.join(", ")}; give each an "endpoint" of its own in .apiward.yaml, such as /shop/graphql`);
-  }
-  if (exchanges.length === 0) throw new VerifyProblem("there are no requests with an answer in the recording");
-  if (apis.length > 0 && left === exchanges.length) throw new VerifyProblem(`none of the ${some(exchanges.length, "request")} fits an API in ${where}; the paths of the "servers" in the descriptions must be those that were called`);
+  const left = findCallers(exchanges, [...counters.values()].map((c) => c.api), {
+    called: (api, operations, e) => counters.get(api.id)?.add(operations, e),
+    unclear: (apis, _e) => {
+      for (const { id } of apis) counters.get(id)?.addUnclear();
+    },
+  });
+  if (counters.size > 0 && left === exchanges.length) throw new VerifyProblem(`none of the ${some(exchanges.length, "request")} fits an API in ${where}; the paths of the "servers" in the descriptions must be those that were called`);
   if (left > 0) notes.push(`${some(left, "request fits", "requests fit")} no API of the project, so nothing is said about ${left === 1 ? "it" : "them"}`);
-  if (unanswered > 0) notes.push(`${some(unanswered, "request has", "requests have")} no answer in the recording, so ${unanswered === 1 ? "it isn't" : "they aren't"} counted`);
 
   let from: string | undefined;
   let to: string | undefined;
   let undated = 0;
+  const days = new Set<string>();
   for (const { time } of exchanges) {
     if (time === undefined) undated++;
     else {
+      days.add(time.slice(0, 10));
       if (from === undefined || time < from) from = time;
       to = later(to, time);
     }
   }
   const now = today();
-  const recording = { requests: exchanges.length, ...(from !== undefined && to !== undefined ? { from, to } : {}), undated };
+  const recording = { requests: exchanges.length, ...(from !== undefined && to !== undefined ? { from, to } : {}), days: days.size, undated };
   return {
     today: now,
     recording,
-    apis: asked.map((api) => retirementOf(api, config, counters, failed, now)),
+    apis: asked.map((api) => retirementOf(api, config, counters, failed, new Set(exchanges.flatMap((e) => e.origin ?? [])), now)),
     notes: [...limitsOf(recording, now), ...notes].map(visible),
   };
 }
 
-function retirementOf(api: ApiConfig, config: ProjectConfig, counters: ReadonlyMap<string, Counter>, failed: ReadonlyMap<string, string>, now: string): Retirement {
+function retirementOf(api: ApiConfig, config: ProjectConfig, counters: ReadonlyMap<string, Counter>, failed: ReadonlyMap<string, string>, origins: ReadonlySet<string>, now: string): Retirement {
   const { id, status, sunset } = api;
   const daysLeft = sunset === undefined ? NaN : daysBetween(now, sunset);
   const head = { api: id, status, ...(sunset !== undefined ? { sunset } : {}), ...(Number.isNaN(daysLeft) ? {} : { daysLeft }) };
   const replacements = config.apis.filter((a) => a.supersedes === id).map((a) => ({ api: a.id, ...(counters.get(a.id)?.result() ?? { failed: failed.get(a.id) ?? "it can't be read" }) }));
-  const calls = counters.get(id)?.result();
-  if (calls === undefined) return { ...head, evidence: "unknown", replacements, next: [], failed: failed.get(id) ?? "it can't be read" };
-  // Otherwise nothing shows that the recording was made where its clients call
-  const isCovered = replacements.some((r) => "requests" in r && r.requests > 0);
+  const counter = counters.get(id);
+  if (counter === undefined) return { ...head, evidence: "unknown", replacements, next: [], failed: failed.get(id) ?? "it can't be read" };
+  const calls = counter.result();
+  // Otherwise nothing shows that the recording was made where its clients call: at its host, or where those of the replacement do
+  const own = originsOf(counter.api);
+  const isCovered =
+    [...own].some((o) => origins.has(o)) ||
+    replacements.some((r) => {
+      const other = counters.get(r.api);
+      if (other === undefined || !("requests" in r) || r.requests === 0) return false;
+      const theirs = originsOf(other.api);
+      return own.size === 0 || theirs.size === 0 || [...own].some((o) => theirs.has(o));
+    });
   const evidence = calls.requests > 0 ? "used" : calls.unclear === 0 && isCovered ? "not-seen" : "unknown";
   const names = replacements.map((r) => r.api).join(" or ");
   return {
@@ -194,7 +197,7 @@ function retirementOf(api: ApiConfig, config: ProjectConfig, counters: ReadonlyM
       ...(evidence === "used" && daysLeft < 0 ? ["Its sunset date has passed, and it is still called: tell its clients, or set a later date"] : []),
       ...(evidence === "not-seen" ? ["Look for clients that the recording can't have, such as monthly jobs, other regions or partners. Then its owner can decide on `status: retired`"] : []),
       ...(evidence === "unknown" && calls.unclear === 0 ? ["Record where its clients call it, such as at the gateway"] : []),
-      ...(calls.unclear > 0 ? ["Record with full addresses, and give each API its own `servers`, so that the versions can be told apart"] : []),
+      ...(calls.unclear > 0 ? ["Record with full addresses, and list all addresses of each API in its `servers`, so that its requests can be told apart"] : []),
       ...(sunset === undefined && status === "deprecated" ? ["Set a `sunset` date in .apiward.yaml, so that clients know how long it works"] : []),
       ...(replacements.length === 0 ? [`If another API replaces it, give that one \`supersedes: ${id}\``] : []),
     ],
@@ -202,11 +205,11 @@ function retirementOf(api: ApiConfig, config: ProjectConfig, counters: ReadonlyM
 }
 
 /** What the recording can't show, whatever is in it. */
-function limitsOf({ requests, from, to, undated }: RetirementReport["recording"], now: string): string[] {
-  if (from === undefined || to === undefined) return ["The recording doesn't say when requests were sent, so it can be old, or short"];
-  const [length, age] = [daysBetween(from, to) + 1, daysBetween(to, now)];
+function limitsOf({ requests, to, days, undated }: RetirementReport["recording"], now: string): string[] {
+  if (to === undefined) return ["The recording doesn't say when requests were sent, so it can be old, or short"];
+  const age = daysBetween(to, now);
   return [
-    ...(length < MONTH ? [`The recording covers ${some(length, "day")}. Clients that call less often, such as once a month, can be missing`] : []),
+    ...(days < MONTH ? [`The recording has requests on ${some(days, "day")}. Clients that call less often, such as once a month, can be missing`] : []),
     ...(age > STALE ? [`The last request in it is ${some(age, "day")} old. Clients can have come since then`] : []),
     ...(undated > 0 ? [`${number(undated)} of the ${some(requests, "request")} ${undated === 1 ? "has" : "have"} no time`] : []),
   ];
@@ -240,11 +243,11 @@ export function retirementText({ recording, apis, notes }: RetirementReport, who
     if (a.evidence === "used") {
       lines.push(`  Still used: ${some(requests, "request")} for ${number(operations.length)} of ${some(operations.length + notSeen.length, "operation")}${lastOf(a.last)}`);
       lines.push(...shown(operations.map((o) => `${o.operation}  ${some(o.requests, "request")} (${Object.entries(o.answers).map(([status, n]) => `${status}: ${number(n)}`).join(", ")})${lastOf(o.last)}`), whole).map((l) => `    ${l}`));
-      if (other > 0) lines.push(`    ${some(other, "request")} for no operation that can be told`);
-      if (notSeen.length > 0) lines.push("  Not called in this recording:", ...shown(notSeen, whole).map((l) => `    ${l}`));
+      if (other > 0) lines.push(`    ${some(other, "request")} at its address, for no operation that can be told`);
+      if (notSeen.length > 0) lines.push(other + unclear > 0 ? "  No request that can be told for:" : "  Not called in this recording:", ...shown(notSeen, whole).map((l) => `    ${l}`));
     } else if (a.evidence === "not-seen") lines.push("  No request in this recording. That doesn't show that no clients are left");
-    else lines.push(unclear > 0 ? "  Unknown: the recording can't tell its requests from those for another version" : "  Unknown: no request was for it, and nothing shows that the recording would have them");
-    if (unclear > 0) lines.push(`  ${some(unclear, "request")} could be for it or for another API at the same address, and ${unclear === 1 ? "isn't" : "aren't"} counted`);
+    else lines.push(unclear > 0 ? "  Unknown: the recording can't tell which requests were for it" : "  Unknown: no request was for it, and nothing shows that the recording would have them");
+    if (unclear > 0) lines.push(`  ${some(unclear, "request")} could be for it or for something else, and ${unclear === 1 ? "isn't" : "aren't"} counted`);
     lines.push(...a.replacements.map(replacementText), ...a.next.map((n) => `  → ${n}`), "");
   }
   const { from, to } = recording;

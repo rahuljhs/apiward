@@ -786,7 +786,7 @@ async function runRetirement(files: string[], opts: CheckFlags): Promise<number>
   const out = format === "json" ? `${JSON.stringify({ version: 1, ...report }, null, 2)}\n` : retirementText(report, opts.all === true);
   if (opts.output !== undefined) await writeFile(resolve(process.cwd(), opts.output), out);
   else process.stdout.write(out);
-  return report.apis.some((a) => a.failed !== undefined) ? 3 : 0;
+  return report.apis.some((a) => a.failed !== undefined || a.replacements.some((r) => r.failed !== undefined)) ? 3 : 0;
 }
 
 /** Write APIs in a later version of OpenAPI. */
