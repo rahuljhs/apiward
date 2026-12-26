@@ -79,7 +79,7 @@ It reads each query, chooses its operation as the GraphQL specification says, an
 
 Custom scalars can have any value. The operations in the report are the fields of `Query` and `Mutation`, and `traffic/not-covered` lists those that no answer had. Messages have names from the query, but no values.
 
-Requests count if their path ends with `/graphql`. If the API is somewhere else, or if there are several GraphQL APIs, name the endpoint of each. With a full address, only requests to that host count if there are any:
+Requests count if their path ends with `/graphql`. If the API is somewhere else, or if there are several GraphQL APIs, name the endpoint of each. With a full address, only requests to that host count if there are any. Requests at the endpoint of another API of the project are left out, also with `--api`:
 
 ```yaml
 # .apiward.yaml
@@ -88,9 +88,11 @@ apis:
   users: { files: ["users/**/*.graphql"], endpoint: https://users.example.com/query }
 ```
 
-With `--spec`, use `--server http://localhost:3000/query`. A request that asks only for fields that the schema doesn't have is taken for one to another API, unless others at the same host fit.
+Without endpoints, nobody knows which requests are for which of several GraphQL APIs. They are left out with a message, and the exit code is 3 if you named one with `--api`, or if one has rules for traffic in its [gate](configuration.md). The exit code is also 3 if a request fits the endpoints of several.
 
-The report counts what can't be compared: batches of several queries, persisted queries without their text, subscriptions, uploads, and answers in several parts (`@defer`). If nothing else is there, the exit code is 3. `--proxy` can't compare GraphQL yet.
+With `--spec`, use `--server http://localhost:3000/query`. This also works with `--api`, for one API that was called somewhere else. A request that asks only for fields that the schema doesn't have is taken for one to another API, unless others at the same host ask for something that the schema has.
+
+The report counts what can't be compared: batches of several queries, persisted queries without their text, subscriptions, uploads, answers in several parts (`@defer`), redirects, and errors that don't come from GraphQL, such as a 502 of a gateway. If nothing else is there, the exit code is 3. `--proxy` can't compare GraphQL yet.
 
 ## Recordings
 
