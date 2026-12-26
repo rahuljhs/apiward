@@ -48,7 +48,7 @@ rules:
           expect: [{ pointer: "/paths/~1orders/post/responses/422" }]
 ```
 
-Required fields: `given`, one of `then` / `assert` / `function`, and `message`. Recommended: `why`, `docs`, `tests`. `apiward rules lint` warns when they are missing.
+Required fields: `given`, one of `then` / `assert` / `function`, and `message`; or only `secret`, a regular expression that is looked for in every value ([credentials](../secrets.md#tokens-of-your-own)). Recommended: `why`, `docs`, `tests`. `apiward rules lint` warns when they are missing.
 
 ## 3. The three tiers
 

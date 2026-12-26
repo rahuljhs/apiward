@@ -445,9 +445,13 @@ const parameterNames = rule(
   },
 );
 
-const RULES: readonly Rule[] = [pathsRequired, bundled, circular, circularUnchecked, server, oneServer, security, extensions, settings, pluginName, tags, stripPath, routeNames, parameterNames, ...fileRules];
+const withFiles = (rules: readonly Rule[]) => rules.map((r): Rule => ({ ...r, readsCompanions: true }));
+
+const RULES: readonly Rule[] = [pathsRequired, bundled, circular, circularUnchecked, server, oneServer, ...withFiles([security]), extensions, ...withFiles([settings, pluginName]), tags, stripPath, routeNames, parameterNames, ...withFiles(fileRules)];
+// It doesn't read them, but it says why no other rule does
+const SWAGGER_2 = withFiles([swagger2]);
 
 /** The `apiward:kong` rules. Nothing else matters as long as decK can't read the description. */
 export function kongRules(family: Family): readonly Rule[] {
-  return family === "2.0" ? [swagger2] : RULES;
+  return family === "2.0" ? SWAGGER_2 : RULES;
 }

@@ -79,10 +79,13 @@ class Search {
     const group = [...new Map(given.map((p) => this.target(p)).map((p) => [p.node, p])).values()];
     const [first] = group;
     if (first === undefined || (group.length > 1 && (this.left -= group.length) < 0) || !this.isNew(group)) return;
-    const choices = ["oneOf", "anyOf"].filter((k) => get(first.node, k) !== undefined);
-    if (group.length === 1 && choices.length < 2 && !hasAny(first.node, STRUCTURES)) {
+    const oneOf = get(first.node, "oneOf");
+    const anyOf = get(first.node, "anyOf");
+    const choices = Number(oneOf !== undefined) + Number(anyOf !== undefined);
+    if (group.length === 1 && choices < 2 && !hasAny(first.node, STRUCTURES)) {
       // A choice between schemas: each has to describe what it requires
-      for (const key of choices) for (const variant of subs(first, key)) open.push([variant]);
+      if (oneOf !== undefined) for (const variant of subs(first, "oneOf")) open.push([variant]);
+      if (anyOf !== undefined) for (const variant of subs(first, "anyOf")) open.push([variant]);
       this.children([first], open);
       return;
     }

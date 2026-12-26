@@ -18,6 +18,7 @@
 - [Service](service.md): the checks over HTTP, for other systems such as a gateway pipeline
 - [Gateways](gateways.md): checking APIs before they reach a gateway, and [the rules for Kong](kong.md)
 - [Editors](editors.md): results as you type in VS Code and others
+- [Leaked credentials](secrets.md): finding API keys, passwords and private keys in descriptions
 - [APIs that AI agents use](agents.md): rules for descriptions that become tools
 - [AI agents](mcp.md): the checks as tools for Claude and others, over MCP
 

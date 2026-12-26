@@ -1,5 +1,6 @@
 import { resolveUri } from "../host.ts";
 import { at, positionAt, toValue, type Document, type Node, type Position, type PointerSegment } from "../model.ts";
+import { readsCompanions, type ApiSpec, type CheckOptions } from "../engine.ts";
 import type { SeveritySetting } from "../rules.ts";
 import { compileSchema, type CompiledSchema } from "../schema/index.ts";
 import { parseJson } from "../syntax/json.ts";
@@ -46,7 +47,7 @@ export interface ApiConfig {
   readonly files?: readonly string[];
   /** Where a GraphQL API is called: a path or an address. */
   readonly endpoint?: string;
-  /** Absolute URIs of decK files with the plugins for this API, which `apiward:kong` reads too. */
+  /** Absolute URIs of decK files with the plugins for this API, which `apiward:kong` and the rules for leaked credentials read too. */
   readonly kong?: readonly string[];
   readonly status: ApiStatus;
   readonly sunset?: string;
@@ -221,10 +222,11 @@ export function unusedFields(config: ProjectConfig): string[] {
   return config.unused.map((f) => `${f} in ${config.uri.replace(/^.*\//, "")} does nothing yet`);
 }
 
-/** What to tell about `kong:` files that no rule looks at. `optional`: the built-in packs in use. */
-export function unusedCompanions(view: ProjectConfig, optional: readonly string[]): string[] {
-  if (optional.includes("kong")) return [];
-  return view.apis.filter((a) => a.kong !== undefined).map((a) => `apis.${a.id}.kong does nothing without apiward:kong in ${view.ruleset === undefined ? "extends" : `rulesets.${view.ruleset}.extends`}`);
+/** What to tell about `kong:` files that no rule looks at. `apis`: those that are checked, and `options` what they are checked with. */
+export async function unusedCompanions(view: ProjectConfig, apis: readonly ApiSpec[], options: CheckOptions, versions: readonly string[]): Promise<string[]> {
+  const notes: string[] = [];
+  for (const a of apis) if (a.companions !== undefined && !(await readsCompanions(a, options, versions))) notes.push(`apis.${a.id}.kong does nothing without apiward:kong in ${view.ruleset === undefined ? "extends" : `rulesets.${view.ruleset}.extends`}`);
+  return notes;
 }
 
 /** Severity overrides in a rules map: `id: warn` or `id: { severity: … }` with no rule body. */

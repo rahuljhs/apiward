@@ -1,5 +1,5 @@
 import type { ApiGraph, FormatPack, Target } from "./format.ts";
-import { at, encodePointer, type Document, type Node, type PointerSegment } from "./model.ts";
+import { at, decodePointer, encodePointer, type Document, type Node, type PointerSegment } from "./model.ts";
 
 /**
  * How a definition is reached: from an operation, through each reference, to the definition that a finding or a change
@@ -397,6 +397,15 @@ export class Tracer {
     for (let w: Way = way; w.last !== undefined; w = w.last.before) hops.push(this.hop(w.last.edge));
     return { name: use.name, ...this.place(use.doc, use.pointer), hops: [...use.through.map((h) => this.hopFrom(h)), ...hops.reverse()] };
   }
+}
+
+/** Without the operations and references that have a name for which `isSecret`. Such operations are counted. */
+export function withoutNames({ uses, more = 0, cycle, ...rest }: Trace, isSecret: (name: string) => boolean): Trace {
+  const has = ({ pointer }: TracePlace) => (decodePointer(pointer) ?? []).some((key) => typeof key === "string" && isSecret(key));
+  const hopHas = (h: TraceHop) => has(h) || has(h.to);
+  const shown = uses.filter((u) => !isSecret(u.name) && !has(u) && !u.hops.some(hopHas));
+  const others = more + uses.length - shown.length;
+  return { uses: shown, ...(others > 0 ? { more: others } : {}), ...rest, ...(cycle !== undefined && !hopHas(cycle) ? { cycle } : {}) };
 }
 
 /** The keys that lead from the first step to this one. */

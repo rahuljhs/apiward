@@ -1136,6 +1136,9 @@ export class SchemaDiffer {
       items.find((x) => (wrapped ? !this.hasChanges(single, x.loc, dir, NULLABILITY) : !this.hasChanges(x.loc, single, dir, NULLABILITY)));
     if (match === undefined) return false;
     const kept = viewOf(graph, match.loc);
+    const keptFormat = first(kept, "format")?.node;
+    const keptFormatValue = keptFormat === undefined ? undefined : toValue(keptFormat);
+    const keptTypes = typesOf(kept).types;
     const refused = new Set<string>();
     for (const x of items) {
       if (x === match) continue;
@@ -1143,9 +1146,10 @@ export class SchemaDiffer {
       if (wrapped && kw === "oneOf") for (const t of this.overlap(graph, kept, variant)) refused.add(t);
       // All of its values are also values of the schema that is still there, or was there before
       const { types } = this.typesWithVariants(graph, variant);
-      const size = (v: View) => { const f = first(v, "format"); return f === undefined ? undefined : toValue(f.node); };
+      const variantFormat = first(variant, "format")?.node;
+      const variantFormatValue = variantFormat === undefined ? undefined : toValue(variantFormat);
       // Every integer is a `double` too
-      const fits = size(kept) === undefined || size(kept) === size(variant) || ["same", "number-format-widened"].includes(numberRange(types, typesOf(kept).types, size(variant), size(kept)) ?? "") || (size(kept) === "double" && types?.has("number") === false);
+      const fits = keptFormatValue === undefined || keptFormatValue === variantFormatValue || ["same", "number-format-widened"].includes(numberRange(types, keptTypes, variantFormatValue, keptFormatValue) ?? "") || (keptFormatValue === "double" && types?.has("number") === false);
       if (variant.lost === undefined && types !== undefined && types.size > 0 && fits && allCovered(types, wholeOf(kept))) continue;
       const name = refName(refOf(x.raw) ?? `#${x.i}`) ?? `variant ${x.i + 1}`;
       out.push(

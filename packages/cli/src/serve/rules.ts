@@ -1,9 +1,9 @@
 /** The rules of the service, ready to be used: the project's own, and each rule set. */
-import type { ProjectConfig, SeveritySetting } from "@apiward/engine";
+import { MemoryHost, type ProjectConfig, type SeveritySetting } from "@apiward/engine";
 import { verifyGates } from "../gate.ts";
 import { OPTIONAL_PACKS } from "../packs.ts";
 import type { ProjectRun } from "../project.ts";
-import { builtInRules, optionalRules, packs, withProjectRules } from "../runner.ts";
+import { builtInRules, noteCompanions, optionalRules, packs, withProjectRules } from "../runner.ts";
 
 export interface View {
   readonly run: ProjectRun;
@@ -45,6 +45,7 @@ export async function serviceOf(views: readonly View[], config: ProjectConfig | 
   for (const view of views) {
     const ruleset = view.config?.ruleset;
     sets.set(ruleset, { ...view, ...(ruleset !== undefined ? { ruleset } : {}), context: use.context, revision: use.revision, ruleTimeoutMs: Math.ceil(use.timeoutMs / 2) });
+    if (view.config !== undefined) await noteCompanions({ config: view.config, run: view.run }, new MemoryHost(new Map()), use.context);
     infos[ruleset ?? ""] = await listRules(view, use.context);
   }
   return { sets, infos, rulesetOf: new Map((config?.apis ?? []).flatMap((a) => (a.ruleset !== undefined ? [[a.id, a.ruleset]] : []))) };

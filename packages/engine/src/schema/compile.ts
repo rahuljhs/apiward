@@ -403,6 +403,7 @@ function compiledBy(compiler: Compiler, schema: unknown): CompiledSchema {
 }
 
 function dedupe(errs: SchemaError[]): SchemaError[] {
+  if (errs.length < 2) return errs;
   const seen = new Set<string>();
   const out: SchemaError[] = [];
   for (const e of errs) {

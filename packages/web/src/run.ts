@@ -350,7 +350,6 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
       };
       groups = all.map((v) => {
         const optional = v.extends.flatMap((x) => builtIn.get(x) ?? []);
-        notes.push(...unusedCompanions(v, optional));
         let recommended = v.extends.includes("apiward:recommended");
         const rules = new Map<string, Rule>();
         const overrides = new Map<string, SeveritySetting>();
@@ -405,6 +404,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
         apis.push(spec);
         groups[all.findIndex((v) => v.apis.includes(api))]?.apis.push(spec);
       }
+      for (const [i, { apis: mine, ...settings }] of groups.entries()) notes.push(...(await unusedCompanions(all[i] as (typeof all)[number], mine, { host, packs, context, ...settings }, VERSIONS)));
       views = groups.flatMap((group, i) => { const view = all[i]; return view === undefined ? [] : [{ view, group }]; });
       const waiverText = memory.get(config.waivers);
       if (waiverText !== undefined) {
