@@ -68,13 +68,17 @@ export class Inputs {
   }
 
   get size(): number {
-    return [...this.files.values()].filter((s) => s !== "").length;
+    return [...this.files.values()].filter((s) => s.includes(":")).length;
   }
 }
 
 function signature(path: string): string {
-  const s = statSync(path, { throwIfNoEntry: false });
-  return s === undefined ? "" : `${s.mtimeMs}:${s.size}:${s.ino}`;
+  try {
+    const s = statSync(path, { throwIfNoEntry: false });
+    return s === undefined ? "" : `${s.mtimeMs}:${s.size}:${s.ino}`;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code ?? "unreadable"; // such as a network drive that is away: it can come back
+  }
 }
 
 /** Folders end with a separator. */

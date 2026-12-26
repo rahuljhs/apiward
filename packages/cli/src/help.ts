@@ -181,6 +181,7 @@ export const COMMANDS: Readonly<Record<string, CommandHelp>> = {
       ["--max-batch <number>", "Most APIs in one POST /v1/precheck/batch (default: 50)"],
       ["--workers <number>", "How many requests are checked at the same time"],
       ["--docs", "Show the service at /docs, with a form to try it"],
+      ["--metrics", "Numbers for Prometheus at /metrics: requests, workers, state of the rules"],
       ["APIWARD_TOKEN", 'If this variable is set, requests need "Authorization: Bearer <token>"\n(for OAuth 2, use service.oauth2 in the config)'],
     ],
     examples: [["apiward serve --config rules --docs", "With the rules in rules/.apiward.yaml"]],
