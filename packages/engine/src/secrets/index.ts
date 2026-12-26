@@ -7,7 +7,7 @@ import type { Rule, RuleContext, RuleMeta } from "../rules.ts";
 import { Effort } from "../schema/index.ts";
 import { matches } from "../schema/match.ts";
 import type { SecretRule } from "./formats.ts";
-import { isSecretName, remembered, safePointer, secretsIn, textsOf } from "./scan.ts";
+import { hiddenNames, hideNames, numbering, safePointer, secretsIn, textsOf, whereIs, type FoundSecret } from "./scan.ts";
 
 const DOCS = "https://github.com/rahuljhs/apiward/blob/main/docs/secrets.md";
 const REPLACE = "Revoke it where it was made, as everyone who could read this file may have it, also in the history of git. Then write a placeholder here, such as";
@@ -16,16 +16,21 @@ const rule = (name: SecretRule, severity: "error" | "warn", why: string, howToFi
   const meta: RuleMeta = { id: `secrets/${name}`, category: "security", severity, why, howToFix, docs: `${DOCS}#secrets${name}` };
   return {
     meta,
-    create: (ctx) => ({
-      visit: {},
-      end: () => quietly(() => {
-        for (const s of secretsIn(ctx.graph)) if (s.rule === name) report(ctx, s, `${s.isName ? "A name in here" : "This"} looks like ${s.kind}`);
-      }),
-    }),
+    create: (ctx) => {
+      hideNames(ctx.graph);
+      return {
+        visit: {},
+        end: () => quietly(() => {
+          for (const s of secretsIn(ctx.graph)) if (s.rule === name) report(ctx, s, s.number === 1 ? `${FIRST[s.where]} looks like ${s.kind}` : `${NEXT[s.where]} looks like ${s.kind} (number ${s.number})`);
+        }),
+      };
+    },
   };
 };
+const FIRST = { text: "This", name: "A name in here", value: "A value in here" } as const;
+const NEXT = { text: "Another part of this", name: "Another name in here", value: "Another value in here" } as const;
 
-const report = (ctx: RuleContext, place: Pick<ReturnType<typeof secretsIn>[number], "doc" | "pointer" | "range">, message: string): void =>
+const report = (ctx: RuleContext, place: Pick<FoundSecret, "doc" | "pointer" | "range">, message: string): void =>
   // Without the value, which nothing else needs
   ctx.reportAt(place.doc, place.pointer, { kind: "scalar", value: null, range: place.range }, message);
 
@@ -59,19 +64,27 @@ const MOST_FOR_ALL = 50_000_000;
 export function ownSecretRule(meta: RuleMeta, pattern: RegExp, message: string): Rule {
   return {
     meta,
-    create: (ctx) => ({
-      visit: {},
-      end: () => quietly(() => {
-        const steps = new Effort(MOST_FOR_ALL);
-        const test = (text: string) => steps.part(MOST_FOR_ONE, (effort) => matches(pattern, text, effort));
-        // What can't be told counts here, as it would be printed
-        const isSecret = remembered((name) => isSecretName(name) || test(name) !== false);
-        for (const { doc, text, range, isName, path } of textsOf(ctx.graph)) {
-          const is = test(text);
-          if (is === false) continue;
-          report(ctx, { doc, range, pointer: safePointer(path, isSecret) }, is === true ? (isName ? `${message} (a name in here)` : message) : `This can't be checked for ${meta.id}, because its regular expression takes too long for it`);
-        }
-      }),
-    }),
+    create: (ctx) => {
+      const test = (steps: Effort) => (text: string) => steps.part(MOST_FOR_ONE, (effort) => matches(pattern, text, effort));
+      // What can't be told counts here, as it would be printed. With steps of its own: other rules ask too
+      const isName = test(new Effort(MOST_FOR_ALL));
+      hideNames(ctx.graph, (name) => isName(name) !== false);
+      return {
+        visit: {},
+        end: () => quietly(() => {
+          const isSecret = hiddenNames(ctx.graph) as (name: string) => boolean;
+          const isToken = test(new Effort(MOST_FOR_ALL));
+          const numberOf = numbering();
+          for (const { doc, text, range, isName, path } of textsOf(ctx.graph, true)) {
+            const is = isToken(text);
+            if (is === false) continue;
+            const { pointer, isCut } = safePointer(path, isSecret);
+            const where = whereIs(isName, isCut);
+            const number = is === true ? numberOf(doc, pointer, where) : 0;
+            report(ctx, { doc, range, pointer }, is === undefined ? `This can't be checked for ${meta.id}, because its regular expression takes too long for it` : where === "text" && number === 1 ? message : `${message} (${number === 1 ? `a ${where}` : `${where} ${number}`} in here)`);
+          }
+        }),
+      };
+    },
   };
 }

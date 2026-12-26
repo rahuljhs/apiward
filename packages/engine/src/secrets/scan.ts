@@ -1,6 +1,6 @@
 /** Every value and name in the files of an API, each once: not once for each reference to it. */
 import type { ApiGraph } from "../format.ts";
-import type { Document, Node, PointerSegment, Range } from "../model.ts";
+import { encodePointer, type Document, type Node, type PointerSegment, type Range } from "../model.ts";
 import { findSecrets, type SecretHit } from "./formats.ts";
 
 /** Where a text is: a value, or the name of one. */
@@ -18,8 +18,11 @@ export interface Path {
   readonly above: Path | undefined;
 }
 
-/** Referenced files as a whole, with what nothing refers to, and files that are deployed with the API. */
-export function* textsOf(graph: ApiGraph): Generator<TextPlace> {
+/**
+ * Referenced files as a whole, with what nothing refers to, and files that are deployed with the API. Numbers only if
+ * they are asked for, as the file writes them: `48…` with 16 digits needs no quotes, and as a number it can lose some.
+ */
+export function* textsOf(graph: ApiGraph, numbers = false): Generator<TextPlace> {
   for (const doc of new Set([...graph.documents.values(), ...(graph.companions ?? [])])) {
     // An alias in YAML is the same node again
     const seen = new Set<Node>();
@@ -30,6 +33,7 @@ export function* textsOf(graph: ApiGraph): Generator<TextPlace> {
       seen.add(node);
       if (node.kind === "scalar") {
         if (typeof node.value === "string") yield { doc, text: node.value, range: node.range, isName: false, path };
+        else if (numbers && typeof node.value === "number") yield { doc, text: doc.text.slice(node.range.start, node.range.end), range: node.range, isName: false, path };
       } else if (node.kind === "array") {
         for (let i = node.items.length - 1; i >= 0; i--) open.push({ node: node.items[i] as Node, path: { key: i, above: path } });
       } else {
@@ -43,26 +47,66 @@ export function* textsOf(graph: ApiGraph): Generator<TextPlace> {
   }
 }
 
-/** A pointer that has no name for which `isSecret`: it ends above the first one. */
-export function safePointer(path: Path | undefined, isSecret: (name: string) => boolean): PointerSegment[] {
+/** What the active rules with `secret` look for, for each run. A name that one rule finds must not be in what another one says. */
+const ownTests = new WeakMap<ApiGraph, ((name: string) => boolean)[]>();
+const hidden = new WeakMap<ApiGraph, (name: string) => boolean>();
+
+/** Every active rule calls this before any of them searches. `isSecret` is for what it finds in addition to the formats that are known. */
+export function hideNames(graph: ApiGraph, isSecret?: (name: string) => boolean): void {
+  const tests = ownTests.get(graph) ?? [];
+  if (isSecret !== undefined) tests.push(isSecret);
+  ownTests.set(graph, tests);
+  hidden.delete(graph);
+}
+
+/** Whether a name is a credential for any active rule. Undefined if none of these rules is active. */
+export function hiddenNames(graph: ApiGraph): ((name: string) => boolean) | undefined {
+  const tests = ownTests.get(graph);
+  if (tests === undefined) return undefined;
+  let is = hidden.get(graph);
+  if (is === undefined) hidden.set(graph, (is = remembered((name) => findSecrets(name).length > 0 || tests.some((t) => t(name)))));
+  return is;
+}
+
+/** A pointer without names that are credentials: it ends above the first one. */
+export function safePointer(path: Path | undefined, isSecret: (name: string) => boolean): { readonly pointer: PointerSegment[]; readonly isCut: boolean } {
   const keys: PointerSegment[] = [];
   for (let p = path; p !== undefined; p = p.above) keys.push(p.key);
   keys.reverse();
   const first = keys.findIndex((k) => typeof k === "string" && isSecret(k));
-  return first === -1 ? keys : keys.slice(0, first);
+  return first === -1 ? { pointer: keys, isCut: false } : { pointer: keys.slice(0, first), isCut: true };
 }
 
 export interface FoundSecret extends SecretHit {
   readonly doc: Document;
   readonly pointer: readonly PointerSegment[];
-  readonly isName: boolean;
+  readonly where: Where;
+  /** From 1, of those that are the same in all that is told about them. */
+  readonly number: number;
   readonly range: Range;
 }
 
-export const isSecretName = (name: string): boolean => findSecrets(name).length > 0;
+/** What the pointer leads to: the text itself, or an object that has the credential as a name or somewhere below such a name. */
+export type Where = "text" | "name" | "value";
+
+export const whereIs = (isName: boolean, isCut: boolean): Where => (isName ? "name" : isCut ? "value" : "text");
+
+/**
+ * Numbers findings that would be the same otherwise, and so be reported once. The number is in the message and with it
+ * in the fingerprint: a baseline for two of them doesn't accept a third one, and still fits when one is removed.
+ */
+export function numbering(): (doc: Document, pointer: readonly PointerSegment[], what: string) => number {
+  const known = new Map<string, number>();
+  return (doc, pointer, what) => {
+    const key = `${what} ${doc.uri}#${encodePointer(pointer)}`;
+    const number = (known.get(key) ?? 0) + 1;
+    known.set(key, number);
+    return number;
+  };
+}
 
 /** Many findings can be below the same names. */
-export function remembered(test: (name: string) => boolean): (name: string) => boolean {
+function remembered(test: (name: string) => boolean): (name: string) => boolean {
   const known = new Map<string, boolean>();
   return (name) => {
     let is = known.get(name);
@@ -78,17 +122,21 @@ export function secretsIn(graph: ApiGraph): readonly FoundSecret[] {
   let all = found.get(graph) as FoundSecret[] | undefined;
   if (all === undefined) {
     all = [];
-    const isSecret = remembered(isSecretName);
+    const isSecret = hiddenNames(graph) ?? ((name) => findSecrets(name).length > 0);
+    const numberOf = numbering();
     for (const place of textsOf(graph)) {
       const hits = findSecrets(place.text);
       if (hits.length === 0) continue;
-      const pointer = safePointer(place.path, isSecret);
-      const kinds = new Set<string>();
+      const { pointer, isCut } = safePointer(place.path, isSecret);
+      const where = whereIs(place.isName, isCut);
+      const rangeOf = rangesIn(place);
+      const values = new Set<string>();
       for (const hit of hits) {
-        // Two of a kind in one text are one finding: nothing that is told about them would differ
-        if (kinds.has(hit.kind)) continue;
-        kinds.add(hit.kind);
-        all.push({ ...hit, doc: place.doc, pointer, isName: place.isName, range: rangeIn(place, hit) });
+        // An example often has the same token twice
+        const value = place.text.slice(hit.start, hit.end);
+        if (values.has(value)) continue;
+        values.add(value);
+        all.push({ ...hit, doc: place.doc, pointer, where, number: numberOf(place.doc, pointer, `${where} ${hit.kind}`), range: rangeOf(hit) });
       }
     }
     found.set(graph, all);
@@ -96,9 +144,13 @@ export function secretsIn(graph: ApiGraph): readonly FoundSecret[] {
   return all;
 }
 
-/** The place inside a long text, if the file has it without escapes. */
-function rangeIn({ doc, text, range }: TextPlace, hit: SecretHit): Range {
-  if (hit.end - hit.start === text.length) return range;
-  const at = doc.text.slice(range.start, range.end).indexOf(text.slice(hit.start, hit.end));
-  return at === -1 ? range : { file: range.file, start: range.start + at, end: range.start + at + hit.end - hit.start };
+/** The places inside a long text, if the file has them without escapes. In the order of the text, so that it is read once. */
+function rangesIn({ doc, text, range }: TextPlace): (hit: SecretHit) => Range {
+  const source = doc.text.slice(range.start, range.end);
+  let from = 0;
+  return (hit) => {
+    if (from === -1 || hit.end - hit.start === text.length) return range;
+    const at = (from = source.indexOf(text.slice(hit.start, hit.end), from));
+    return at === -1 ? range : { file: range.file, start: range.start + at, end: range.start + at + hit.end - hit.start };
+  };
 }

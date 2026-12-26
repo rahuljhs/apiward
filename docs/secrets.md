@@ -15,7 +15,7 @@ openapi.yaml
 To see it at work, open the sample **Couriers** in the [playground](https://rahuljhs.github.io/apiward/).
 
 - **It looks at every value and name in every file of the API:** examples, defaults, enums, server URLs, descriptions, extensions, GraphQL directives, and also parts that nothing refers to and [decK files](kong.md#plugins-in-a-file-of-their-own). It doesn't look at comments.
-- **A finding never shows the value.** You get the place and the kind, such as "a GitHub personal access token (ghp_…)". The fingerprint is made of the same two, so a baseline has nothing that can be guessed. If a name is a credential, the finding points to the object that it is in.
+- **A finding never shows the value.** You get the place and the kind, such as "a GitHub personal access token (ghp_…)". The fingerprint is made of the same two, so a baseline has nothing that can be guessed. If a name is a credential, the finding points to the object that it is in, and so do findings below that name. Several of a kind in the same place are numbered.
 - **Nothing leaves your computer.** Apiward doesn't try out what it finds, so it can't tell whether a token still works.
 
 Only these rules hide the value. Others can quote an example that they are about, and so can `apiward diff` for a default that changed.
@@ -25,7 +25,7 @@ Only these rules hide the value. Others can quote an example that they are about
 1. **Revoke the credential** or change the password. Removing it from the file isn't enough: it stays in the history of git, and in every copy.
 2. **Write a placeholder:** `<token>`, `YOUR_API_KEY`, `${TOKEN}`, `xxxx` or `***`. None of them is reported.
 
-If it is only an example that looks real, make it look like one. If you can't, [waive it](configuration.md#waivers). A baseline or waiver is for the place and the kind: if another token of the same kind comes to the same place, it is accepted too. So don't put a real credential in a baseline.
+If it is only an example that looks real, make it look like one. If you can't, [waive it](configuration.md#waivers). A baseline is for the place, the kind and how many there are: one more of the same kind is reported, but another token instead of the old one isn't. A waiver accepts all in its place. So don't put a real credential in either.
 
 ## Rules
 
@@ -79,7 +79,7 @@ rules:
     severity: error
 ```
 
-It looks at the same values as the rules above, and doesn't need `apiward:secrets`. It has no `given` or `then`. `message` is optional and shown as it is, without `{{value}}`. The [other fields](rules.md#all-fields-of-a-rule) are the same as for every rule, so it can be in a [rule pack](rules.md#sharing-rules) and have tests. Every match is reported, so make the expression as exact as you can. `/…/i` ignores upper and lower case.
+It looks at the same values as the rules above, and doesn't need `apiward:secrets`. It has no `given` or `then`. `message` is optional and shown as it is, without `{{value}}`. The [other fields](rules.md#all-fields-of-a-rule) are the same as for every rule, so it can be in a [rule pack](rules.md#sharing-rules) and have tests. It also looks at numbers, as the file writes them. Every value that matches is reported, once for a text with several matches, so make the expression as exact as you can. `/…/i` ignores upper and lower case.
 
 ## How often it is wrong
 

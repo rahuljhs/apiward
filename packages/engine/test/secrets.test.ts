@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
-import { check, compileRules, createBaseline, formatJson, formatJunit, formatSarif, formatText, MemoryHost, parseJson, secretRules, type Issue } from "../src/index.ts";
+import { check, compileRules, createBaseline, formatJson, formatJunit, formatSarif, formatText, MemoryHost, parseBaseline, parseJson, secretRules, type Baseline, type Issue } from "../src/index.ts";
 import { findSecrets } from "../src/secrets/formats.ts";
 
 const LOWER = "abcdefghijklmnopqrstuvwxyz";
@@ -200,6 +200,32 @@ components: { schemas: { S: &s { const: ${TOKEN} }, T: *s } }
     assert.deepEqual(other.issues.map((i) => i.fingerprint), result.issues.map((i) => i.fingerprint));
   });
 
+  it("reports a second one of a kind in the same place, also with a baseline for the first", async () => {
+    const tokens = [1, 2, 3].map(() => "ghp_" + random(36)) as [string, string, string];
+    const [a, b, c] = tokens;
+    const messages = async (more: string, baseline?: string) => {
+      const files = { "a.yaml": yaml(`paths: {}\n${more}\n`) };
+      const spec = { id: "a", entry: "mem:///a.yaml", ...(baseline === undefined ? {} : { baseline: parseBaseline(baseline, "mem:///b.json").baseline as Baseline }) };
+      const result = await check([spec], { host: new MemoryHost({ "mem:///a.yaml": files["a.yaml"] }), packs: [openapiPack], optional: ["secrets"], root: "mem:///" });
+      for (const t of tokens) assert.ok(!JSON.stringify(result).includes(t));
+      return { result, said: result.issues.filter((i) => i.suppressed === undefined).map((i) => `${i.location.pointer} ${i.message.replace("a GitHub personal access token (ghp_…)", "one")}`) };
+    };
+    const places: [string, string, string][] = [
+      [`x-keys: { ${a}: 1, ${b}: 1 }`, `x-keys: { ${a}: 1 }`, "name in here"],
+      [`x-keys: { ${"k"}: 1, ${a}: { x: ${b}, y: ${c} } }`, `x-keys: { ${"k"}: 1, ${a}: { x: ${b} } }`, "value in here"],
+      [`x-keys: "${a} and ${b}, or ${a}"`, `x-keys: "${a}"`, "part of this"],
+    ];
+    for (const [two, one, what] of places) {
+      const { said, result } = await messages(two);
+      const first = what === "part of this" ? "This" : `A ${what}`;
+      assert.deepEqual(said.filter((s) => s.includes(what) || s.includes(first)).sort(), [`/x-keys ${first} looks like one`, `/x-keys Another ${what} looks like one (number 2)`].sort());
+      const before = await messages(one);
+      assert.deepEqual((await messages(two, createBaseline("a", before.result.issues))).said, [`/x-keys Another ${what} looks like one (number 2)`]);
+      // And one that is removed doesn't make the other one new
+      assert.deepEqual((await messages(one, createBaseline("a", result.issues))).said, []);
+    }
+  });
+
   it("says nothing about the value when a rule crashes", () => {
     const { doc } = parseJson(JSON.stringify({ a: TOKEN }), "mem:///a.json");
     for (const rule of [...secretRules(), ...compileRules({ "acme/a": { secret: "ghp_" } }, { baseUri: "mem:///c.yaml" }).rules]) {
@@ -229,6 +255,37 @@ describe("a rule with secret", () => {
     assert.ok(!JSON.stringify(result).includes(own));
     const named = compile({ secret: "/ACME_[a-z0-9]{20}/i", message: "An Acme token", severity: "error" }).rules;
     assert.deepEqual((await run({ "a.yaml": yaml(`paths: {}\nx-a: ${own}\n`) }, { rules: named, optional: [] })).issues.map((i) => `${i.severity} ${i.message}`), ["error An Acme token"]);
+  });
+
+  it("hides the names that any other active rule finds, and those of its own", async () => {
+    const other = "umbrella-" + random(12, DIGITS);
+    const { rules } = compileRules({ "acme/token": { secret: "acme_[a-z0-9]{20}" }, "acme/other": { secret: "^umbrella-[0-9]{12}$" } }, { baseUri: "mem:///c.yaml" });
+    const text = yaml(`paths: {}\nx-a: { ${own}: { a: ${TOKEN}, b: ${other} } }\nx-b: { ${other}: { a: ${TOKEN}, b: ${own} } }\nx-c: { ${TOKEN}: { a: ${own}, b: ${other} } }\n`);
+    const result = await run({ "a.yaml": text }, { rules });
+    const found = at(result.issues);
+    assert.equal(found.length, 9);
+    for (const f of found) assert.match(f, /#\/x-[abc] /);
+    for (const secret of [own, other, TOKEN]) assert.ok(!JSON.stringify(result).includes(secret));
+  });
+
+  it("reports each one in the same place", async () => {
+    const { rules } = compile({ secret: "acme_[a-z0-9]{20}", message: "An Acme token" });
+    const names = [1, 2, 3].map(() => "acme_" + random(20, LOWER + DIGITS));
+    const result = await run({ "a.yaml": yaml(`paths: {}\nx-a: { ${names.map((n) => `${n}: ${own}`).join(", ")} }\n`) }, { rules, optional: [] });
+    assert.deepEqual(result.issues.map((i) => i.message).sort(), ["(a name in here)", "(a value in here)", "(name 2 in here)", "(name 3 in here)", "(value 2 in here)", "(value 3 in here)"].map((m) => `An Acme token ${m}`));
+  });
+
+  it("finds numbers without quotes, as they are written", async () => {
+    const { rules } = compile({ secret: "^48[0-9]{16}$" });
+    // As a number it would end with other digits
+    const number = "48" + random(15, DIGITS) + "7";
+    for (const [name, text] of [["a.yaml", yaml(`paths: {}\nx-a: { b: ${number}, c: &c ${number} , ${number}: 1 }\n`)], ["a.json", JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: {}, "x-a": { b: "N", c: "N", N: 1 } }).replaceAll('"N",', `${number},`).replace('"N"', `"${number}"`)]] as const) {
+      const result = await run({ [name]: text }, { rules, optional: [] });
+      assert.deepEqual(result.issues.map((i) => i.location.pointer).sort(), ["/x-a", "/x-a/b", "/x-a/c"], name);
+      assert.ok(!JSON.stringify(result).includes(number));
+    }
+    const graphql = await run({ "a.graphql": `type Query { a(b: Float = ${number}): Int }\n` }, { rules, optional: [], graphql: true });
+    assert.deepEqual(at(graphql.issues), ["acme/token a.graphql#/types/Query/fields/a/args/b/default 1"]);
   });
 
   it("says what is wrong with its definition", () => {

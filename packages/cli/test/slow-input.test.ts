@@ -985,6 +985,22 @@ describe("text made to be slow", () => {
     }
   });
 
+  it("thousands of credentials in one text and one object, for apiward:secrets and a rule with secret", async () => {
+    const many = 20_000;
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let seed = 7;
+    const ids = Array.from({ length: many }, () => "AKIA" + Array.from({ length: 16 }, () => letters[(seed = (seed * 48271) % 2147483647) % 32]).join(""));
+    const { rules } = compileRules({ "acme/a": { secret: "^AKIA[A-Z0-9]{16}$" } }, { baseUri: "mem:///c.yaml" });
+    // The second one is written with an escape after each, so that the file doesn't have the same text
+    for (const more of [{ description: ids.map((id) => `AccessKeyId=${id}`).join(" ") }, { description: ids.join("\n") }, { "x-a": Object.fromEntries(ids.map((id) => [id, 1])) }]) {
+      const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1", ...more }, paths: {} }) });
+      const began = performance.now();
+      const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, optional: ["secrets"], rules });
+      assert.ok(performance.now() - began < 3000, `${(performance.now() - began).toFixed(0)} ms`);
+      assert.ok(issues.filter((i) => i.ruleId === "secrets/known-token").length > many * 0.8);
+    }
+  });
+
   it("changed descriptions: a long one that became thousands, and schemas that all meet each other", async () => {
     const load = (api: object) => openapiPack.assemble("mem:///a.json", new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, ...api }) }));
     const paths = (response: (i: number) => object) => Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [`/a${i}`, { get: { responses: { 200: response(i) } } }]));
