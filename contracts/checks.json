@@ -150,6 +150,118 @@
         }
       }
     },
+    "/v1/precheck/batch": {
+      "post": {
+        "operationId": "precheckBatch",
+        "tags": [
+          "API descriptions"
+        ],
+        "summary": "Check several APIs before a deployment",
+        "description": "Does a precheck of each item, all with the same rules, also when the rules change in the meantime. An item that can't be checked has a `problem`, and the others keep their results. The size and the time are limited as for one request.",
+        "requestBody": {
+          "required": true,
+          "description": "JSON, or the description as it is if nothing else is needed",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "items"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "description": "The APIs to check. Each takes the same fields as POST /v1/precheck",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "spec"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "spec": {
+                          "$ref": "#/components/schemas/Source"
+                        },
+                        "base": {
+                          "$ref": "#/components/schemas/Source",
+                          "description": "An earlier version of the same description, such as the last release. Not the one of a gateway: POST /v1/compare is for that"
+                        },
+                        "api": {
+                          "$ref": "#/components/schemas/ApiName"
+                        },
+                        "ruleset": {
+                          "$ref": "#/components/schemas/RulesetName"
+                        },
+                        "kong": {
+                          "$ref": "#/components/schemas/PluginFiles"
+                        },
+                        "acceptBreaking": {
+                          "type": "string",
+                          "description": "The reason for intended breaking changes. They then don't fail the check, if the config has `acceptBreaking: true` in its gate",
+                          "minLength": 1
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "items": [
+                  {
+                    "api": "orders",
+                    "spec": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n",
+                    "base": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n"
+                  },
+                  {
+                    "api": "payments",
+                    "spec": "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Check several APIs before a deployment: the result. It is also 200 when the description did not pass",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrecheckBatchResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          },
+          "504": {
+            "$ref": "#/components/responses/Problem504"
+          }
+        }
+      }
+    },
     "/v1/check": {
       "post": {
         "operationId": "check",
@@ -1694,6 +1806,241 @@
           }
         ]
       },
+      "PrecheckBatchResult": {
+        "type": "object",
+        "description": "Several prechecks with the same rules",
+        "required": [
+          "version",
+          "pass",
+          "report",
+          "summary",
+          "revision",
+          "results"
+        ],
+        "properties": {
+          "version": {
+            "const": 1,
+            "description": "Version of this format"
+          },
+          "pass": {
+            "type": "boolean",
+            "description": "Whether all APIs can be deployed: every item was checked and passed"
+          },
+          "report": {
+            "type": "string",
+            "description": "The reports of all items as one text to print"
+          },
+          "summary": {
+            "type": "object",
+            "description": "How many there are",
+            "required": [
+              "apis",
+              "passed",
+              "failed",
+              "unchecked"
+            ],
+            "properties": {
+              "apis": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Items"
+              },
+              "passed": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Items that passed"
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Items that were checked and did not pass"
+              },
+              "unchecked": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Items with a `problem`"
+              }
+            }
+          },
+          "revision": {
+            "type": "string",
+            "description": "The rules that every item was checked with; see GET /v1/rules"
+          },
+          "results": {
+            "type": "array",
+            "description": "One for each item, in the order of the request",
+            "items": {
+              "type": "object",
+              "description": "One item: its result or its problem",
+              "required": [
+                "api",
+                "pass",
+                "result",
+                "problem"
+              ],
+              "properties": {
+                "api": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Name of the API in the request. Null if it has none"
+                },
+                "pass": {
+                  "type": "boolean",
+                  "description": "Whether this API can be deployed. False if there is a `problem`"
+                },
+                "result": {
+                  "description": "What POST /v1/precheck answers for this item. Null if there is a `problem`",
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PrecheckResult"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "problem": {
+                  "description": "Why this item could not be checked. Null if there is a `result`",
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "examples": [
+          {
+            "version": 1,
+            "pass": false,
+            "report": "✖ 2 of 2 APIs did not pass\n\n✖ orders did not pass\n\napiward/operation-description\n  openapi.yaml:6:5  GET /orders has no summary or description\n\n✖ payments was not checked\n\nthe text in \"spec\" is not an OpenAPI or Swagger description, or a GraphQL schema\n",
+            "summary": {
+              "apis": 2,
+              "passed": 0,
+              "failed": 1,
+              "unchecked": 1
+            },
+            "revision": "6b24d9321c7b",
+            "results": [
+              {
+                "api": "orders",
+                "pass": false,
+                "result": {
+                  "version": 1,
+                  "pass": false,
+                  "reasons": [
+                    "apiward/operation-description failed in 1 place",
+                    "1 breaking change"
+                  ],
+                  "advice": [
+                    "If it is intended, deprecate first and remove later, or publish a new version"
+                  ],
+                  "report": "✖ orders did not pass\n\napiward/operation-description\n  openapi.yaml:6:5  GET /orders has no summary or description\n",
+                  "notChecked": [],
+                  "gate": {
+                    "mandatory": [
+                      "apiward/operation-description",
+                      "breaking-changes"
+                    ],
+                    "failed": [
+                      "apiward/operation-description",
+                      "breaking-changes"
+                    ]
+                  },
+                  "check": {
+                    "pass": false,
+                    "api": {
+                      "name": "orders",
+                      "format": "openapi",
+                      "version": "3.1.0"
+                    },
+                    "summary": {
+                      "errors": 0,
+                      "warnings": 1,
+                      "infos": 0,
+                      "accepted": 0
+                    },
+                    "problems": [],
+                    "issues": [
+                      {
+                        "rule": "apiward/operation-description",
+                        "severity": "warn",
+                        "message": "GET /orders has no summary or description",
+                        "why": "Summaries are what people see in lists of operations, and what they search for.",
+                        "howToFix": "Add a `summary` that says in a few words what it does, such as \"List the pets of a store\".",
+                        "docs": "https://github.com/rahuljhs/apiward/blob/main/packages/format-openapi/src/recommended/README.md#apiwardoperation-description",
+                        "file": "openapi.yaml",
+                        "line": 6,
+                        "column": 5,
+                        "pointer": "/paths/~1orders/get"
+                      }
+                    ]
+                  },
+                  "diff": {
+                    "pass": false,
+                    "from": "3.1.0",
+                    "to": "3.1.0",
+                    "summary": {
+                      "breaking": 1,
+                      "risky": 0,
+                      "safe": 0,
+                      "accepted": 0,
+                      "failing": 1
+                    },
+                    "problems": [],
+                    "changes": [
+                      {
+                        "kind": "constraint-tightened",
+                        "class": "breaking",
+                        "message": "The query parameter \"limit\" of GET /orders maximum changed from 100 to 50",
+                        "subject": "GET /orders query limit",
+                        "why": "Requests that were valid before will be rejected.",
+                        "instead": "Deprecate first and remove later, or publish a new version",
+                        "fails": true,
+                        "before": {
+                          "file": "openapi.yaml",
+                          "line": 8,
+                          "column": 46,
+                          "pointer": "/paths/~1orders/get/parameters/0/schema"
+                        },
+                        "after": {
+                          "file": "openapi.yaml",
+                          "line": 8,
+                          "column": 46,
+                          "pointer": "/paths/~1orders/get/parameters/0/schema"
+                        }
+                      }
+                    ]
+                  },
+                  "rules": {
+                    "revision": "6b24d9321c7b",
+                    "ruleset": null
+                  }
+                },
+                "problem": null
+              },
+              {
+                "api": "payments",
+                "pass": false,
+                "result": null,
+                "problem": {
+                  "title": "What was sent can't be used",
+                  "status": 422,
+                  "code": "DESCRIPTION_UNREADABLE",
+                  "detail": "the text in \"spec\" is not an OpenAPI or Swagger description, or a GraphQL schema"
+                }
+              }
+            ]
+          }
+        ]
+      },
       "Verdict": {
         "type": "object",
         "description": "The result of one description with one version of the rules",
@@ -2684,7 +3031,7 @@
           },
           "code": {
             "type": "string",
-            "description": "The reason, for programs. Later versions can have more:\n- `INVALID_REQUEST`: The request isn't valid JSON or UTF-8, or isn't an object\n- `UNKNOWN_FIELD`: The request has a field that this operation doesn't take\n- `MISSING_FIELD`: A field that is needed is missing\n- `INVALID_FIELD`: A field has a value that can't be used\n- `AMBIGUOUS_ENTRY`: Several files could be the description to use: name one in `entry`\n- `UNKNOWN_RULESET`: The service has no rule set with this name\n- `RULESET_NOT_ALLOWED`: The rule set can't be used for this API, or lacks rules that the request needs\n- `TOKEN_REQUIRED`: There is no token, or not the right one\n- `TOKEN_INVALID`: The access token can't be used, for example because it has expired\n- `SCOPE_MISSING`: The access token lacks a scope\n- `LOCAL_ONLY`: Without a token, the service only answers to localhost\n- `NOT_FOUND`: There is nothing at this path\n- `METHOD_NOT_ALLOWED`: The path takes another method, which is in `Allow`\n- `TOO_LARGE`: The request is larger than the service takes, or needs more memory than it has\n- `UNSUPPORTED_CONTENT_TYPE`: Another `Content-Type` is needed\n- `UNSUPPORTED_ENCODING`: The request is compressed\n- `DESCRIPTION_UNREADABLE`: The text isn't an API description, or is nested too deeply\n- `DESCRIPTION_NOT_SUPPORTED`: The operation can't be used for this kind of description\n- `UPGRADE_NOT_POSSIBLE`: The description can't be changed to this version, or already has it\n- `FORMATS_DIFFER`: `spec` and `base` are different kinds of descriptions\n- `RULES_INVALID`: The rules in the request have a mistake\n- `INTERNAL_ERROR`: Something went wrong in the service. Its log has the details\n- `BUSY`: There are too many requests. Wait as long as `Retry-After` says\n- `IDENTITY_PROVIDER_UNREACHABLE`: The token can't be checked at the moment. Wait as long as `Retry-After` says\n- `TIMEOUT`: It took longer than the service allows",
+            "description": "The reason, for programs. Later versions can have more:\n- `INVALID_REQUEST`: The request isn't valid JSON or UTF-8, or isn't an object\n- `UNKNOWN_FIELD`: The request has a field that this operation doesn't take\n- `MISSING_FIELD`: A field that is needed is missing\n- `INVALID_FIELD`: A field has a value that can't be used\n- `AMBIGUOUS_ENTRY`: Several files could be the description to use: name one in `entry`\n- `UNKNOWN_RULESET`: The service has no rule set with this name\n- `RULESET_NOT_ALLOWED`: The rule set can't be used for this API, or lacks rules that the request needs\n- `TOKEN_REQUIRED`: There is no token, or not the right one\n- `TOKEN_INVALID`: The access token can't be used, for example because it has expired\n- `SCOPE_MISSING`: The access token lacks a scope\n- `LOCAL_ONLY`: Without a token, the service only answers to localhost\n- `NOT_FOUND`: There is nothing at this path\n- `METHOD_NOT_ALLOWED`: The path takes another method, which is in `Allow`\n- `TOO_LARGE`: The request is larger than the service takes, or needs more memory than it has\n- `UNSUPPORTED_CONTENT_TYPE`: Another `Content-Type` is needed\n- `UNSUPPORTED_ENCODING`: The request is compressed\n- `DESCRIPTION_UNREADABLE`: The text isn't an API description, or is nested too deeply\n- `DESCRIPTION_NOT_SUPPORTED`: The operation can't be used for this kind of description\n- `UPGRADE_NOT_POSSIBLE`: The description can't be changed to this version, or already has it\n- `FORMATS_DIFFER`: `spec` and `base` are different kinds of descriptions\n- `RULES_INVALID`: The rules in the request have a mistake\n- `INTERNAL_ERROR`: Something went wrong in the service. Its log has the details\n- `BUSY`: There are too many requests. Wait as long as `Retry-After` says\n- `IDENTITY_PROVIDER_UNREACHABLE`: The token can't be checked at the moment. Wait as long as `Retry-After` says\n- `TIMEOUT`: It took longer than the service allows\n- `NOT_REACHED`: Only for an item of a batch: the batch was stopped before it. Send it again",
             "enum": [
               "INVALID_REQUEST",
               "UNKNOWN_FIELD",
@@ -2710,7 +3057,8 @@
               "INTERNAL_ERROR",
               "BUSY",
               "IDENTITY_PROVIDER_UNREACHABLE",
-              "TIMEOUT"
+              "TIMEOUT",
+              "NOT_REACHED"
             ]
           },
           "detail": {

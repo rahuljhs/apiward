@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads";
 import { ConfigProblem } from "../project.ts";
+import { BatchAnswer } from "./batch.ts";
 import { RequestProblem } from "./problem.ts";
 import type { Snapshot } from "./snapshot.ts";
 import type { Answer, FromWorker, Job } from "./worker.ts";
@@ -19,6 +20,8 @@ interface Member {
   readonly worker: Worker;
   readonly snapshot: Snapshot;
   task?: Task;
+  /** What there is of a batch so far. */
+  batch?: BatchAnswer;
   timer?: NodeJS.Timeout;
 }
 
@@ -91,6 +94,12 @@ export class Pool {
           begun();
           void worker.terminate();
           reject(new ConfigProblem(message.failed));
+        } else if ("batch" in message) {
+          if (member.task !== undefined) member.batch = new BatchAnswer(message.batch);
+        } else if ("item" in message) {
+          const { batch } = member;
+          batch?.add(message.item);
+          if (batch?.complete) this.finish(member, (task) => task.resolve(batch.answer()));
         } else this.finish(member, (task) => task.resolve(message.answer));
       });
       worker.on("error", (err: NodeJS.ErrnoException) => {
@@ -101,7 +110,7 @@ export class Pool {
         const memory = err.code === "ERR_WORKER_OUT_OF_MEMORY";
         if (!memory) process.stderr.write(`apiward: internal error: ${err.stack ?? err.message}\n`);
         this.drop(member);
-        this.finish(member, (task) => task.reject(new RequestProblem(memory ? 413 : 500, memory ? "TOO_LARGE" : "INTERNAL_ERROR", memory ? "there was not enough memory to check this description" : "internal error; the log of the service has the details")));
+        this.fail(member, new RequestProblem(memory ? 413 : 500, memory ? "TOO_LARGE" : "INTERNAL_ERROR", memory ? "there was not enough memory to check this description" : "internal error; the log of the service has the details"));
       });
     });
   }
@@ -111,10 +120,17 @@ export class Pool {
     void member.worker.terminate();
   }
 
+  /** The worker is gone. The items of a batch that were done keep their results. */
+  private fail(member: Member, problem: RequestProblem): void {
+    const { batch } = member;
+    this.finish(member, (task) => (batch === undefined ? task.reject(problem) : task.resolve(batch.stop(problem))));
+  }
+
   private finish(member: Member, tell: (task: Task) => void): void {
     const { task } = member;
     clearTimeout(member.timer);
     delete member.task;
+    delete member.batch;
     if (task !== undefined) tell(task);
     if (member.snapshot !== this.snapshot && this.members.has(member)) this.drop(member);
     this.next();
@@ -130,7 +146,7 @@ export class Pool {
       member.task = task;
       member.timer = setTimeout(() => {
         this.drop(member);
-        this.finish(member, (t) => t.reject(new RequestProblem(504, "TIMEOUT", `the request took longer than ${this.timeoutMs / 1000} seconds and was stopped; "apiward serve --timeout" sets the limit`)));
+        this.fail(member, new RequestProblem(504, "TIMEOUT", `the request took longer than ${this.timeoutMs / 1000} seconds and was stopped; "apiward serve --timeout" sets the limit`));
       }, this.timeoutMs);
       member.worker.postMessage(task.job);
     }

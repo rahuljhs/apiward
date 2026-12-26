@@ -167,6 +167,7 @@ export const COMMANDS: Readonly<Record<string, CommandHelp>> = {
       ["--context <name>", "Severity context (default: from config, else dev)"],
       ["--timeout <seconds>", "Stop a request that takes longer (default: 30)"],
       ["--max-body <MB>", "Largest request (default: 32)"],
+      ["--max-batch <number>", "Most APIs in one POST /v1/precheck/batch (default: 50)"],
       ["--workers <number>", "How many requests are checked at the same time"],
       ["--docs", "Show the service at /docs, with a form to try it"],
       ["APIWARD_TOKEN", 'If this variable is set, requests need "Authorization: Bearer <token>"\n(for OAuth 2, use service.oauth2 in the config)'],
