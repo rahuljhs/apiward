@@ -1,6 +1,6 @@
 /** What a GraphQL request asks for, and what is wrong with it. */
 import type { Deviation, Exchange, TrafficPlace } from "@apiward/engine";
-import { isNonNull, namedType, type TypeDef } from "../model.ts";
+import { isNonNull, type TypeDef } from "../model.ts";
 import { parseQuery, TooDeep, type Operation, type QueryDocument, type Selections, type Variable } from "../syntax/query.ts";
 import type { Budget } from "./budget.ts";
 import { clipped } from "./names.ts";
@@ -103,6 +103,8 @@ export interface Checked {
   readonly deviations: readonly Deviation[];
   /** The request asks for something, and for nothing that the schema has. */
   readonly foreign: boolean;
+  /** It asks for something that the schema has. */
+  readonly known: boolean;
 }
 
 const ACCEPTS = "The API accepts a wrong request: ";
@@ -112,9 +114,12 @@ export const accepted = (message: string, place: TrafficPlace): Deviation => ({ 
 /** What the schema doesn't allow: fields, arguments, their values, and variables. Each fragment is looked at once. */
 export function checkRequest(schema: Schema, budget: Budget, { document, operation, variables: given }: Extract<Asked, { document: unknown }>): Checked {
   const root = schema.root(operation.type);
-  if (root === undefined) return { deviations: [{ rule: "operation-documented", place: schema.home, message: `The API has a ${operation.type}, and the contract has none` }], foreign: true };
+  if (root === undefined) return { deviations: [{ rule: "operation-documented", place: schema.home, message: `The API has a ${operation.type}, and the contract has none` }], foreign: true, known: false };
   const out: Deviation[] = [];
-  const wrong: Wrong = (message, place) => void out.push(accepted(message, place));
+  const wrong: Wrong = (message, place) => {
+    budget.spendOn(message);
+    out.push(accepted(message, place));
+  };
   const variables = new Map<string, Variable>();
   for (const v of operation.variables) {
     budget.spend(1);
@@ -186,24 +191,25 @@ export function checkRequest(schema: Schema, budget: Budget, { document, operati
       if (type === root && !s.name.startsWith("__")) field === undefined ? unknown++ : known++;
       if (field === undefined) {
         // An API can have an older or newer version of the types that every API has
+        budget.spendOn(label);
         if (!type.name.startsWith("__")) out.push(type === root ? { rule: "operation-documented", place: schema.at(root.loc), message: `The API has ${label}, and the contract doesn't` } : accepted(`${type.name} has no field "${clipped(s.name)}"`, schema.at(type.loc)));
         if (s.selections !== undefined) work.push({ selections: s.selections, type: undefined, inside });
         continue;
       }
       if (!type.name.startsWith("__")) args(label, field.args, s.args, schema.at(field.loc));
-      const target = schema.type(namedType(field.type));
+      const target = schema.type(schema.named(field.type));
       const leaf = target?.kind === "SCALAR" || target?.kind === "ENUM";
       if (target !== undefined && leaf !== (s.selections === undefined)) wrong(leaf ? `${label} is ${field.type}, which has no fields to ask for` : `${label} is ${field.type}, and the request doesn't say which fields it wants`, schema.typeOf(field.loc));
       if (s.selections !== undefined) work.push({ selections: s.selections, type: leaf ? undefined : target, inside });
     }
   }
   if (hasCircle(spreads)) wrong("a fragment contains itself", schema.home);
-  return { deviations: out, foreign: known === 0 && unknown > 0 };
+  return { deviations: out, foreign: known === 0 && unknown > 0, known: known > 0 };
 }
 
 function checkVariable(schema: Schema, budget: Budget, v: Variable, given: Record_, wrong: Wrong): void {
   const label = `the variable "$${clipped(v.name)}"`;
-  const target = schema.type(namedType(v.type));
+  const target = schema.type(schema.named(v.type));
   if (target === undefined || !["SCALAR", "ENUM", "INPUT_OBJECT"].includes(target.kind)) return wrong(`${label} is ${clipped(v.type)}, ${target === undefined ? "which the contract doesn't have" : "which can't be sent"}`, schema.home);
   const where = { label, place: schema.home, preset: false };
   const type = schema.ref(v.type);

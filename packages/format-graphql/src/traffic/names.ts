@@ -8,7 +8,7 @@ export function some(names: Iterable<string>): string {
   const first: string[] = [];
   for (const name of names) {
     if (first.length === MOST) return `${first.join(", ")}, …`;
-    first.push(name);
+    first.push(clipped(name));
   }
   return first.join(", ");
 }

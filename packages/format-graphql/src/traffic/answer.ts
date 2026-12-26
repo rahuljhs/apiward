@@ -2,7 +2,7 @@
 import type { Deviation, Exchange, TrafficPlace } from "@apiward/engine";
 import type { Field, TypeDef } from "../model.ts";
 import type { Directive, Fragment, Selections, Variable } from "../syntax/query.ts";
-import { printTypeRef, type TypeRef } from "../typeref.ts";
+import type { TypeRef } from "../typeref.ts";
 import type { Budget } from "./budget.ts";
 import { some } from "./names.ts";
 import { isJson, isRecord, mediaType, parsed, type Asked, type Record_ } from "./request.ts";
@@ -17,31 +17,33 @@ export interface Answer {
   /** Undefined if it has none, or none that can be compared. */
   readonly data?: Record_;
   readonly errors: Paths;
-  /** It says that something went wrong. */
+  /** It says that something went wrong, as GraphQL does. */
   readonly failed: boolean;
 }
 
 export function readAnswer({ status, answerHeaders, answerBody: body }: Exchange, budget: Budget, place: TrafficPlace): Answer {
-  const none = { deviations: [], errors: new Map(), failed: status >= 400 };
+  const none = { deviations: [], errors: new Map(), failed: false };
+  const elsewhere = { ...none, unchecked: status < 400 ? "answers without a result, such as redirects" : "errors that don't come from GraphQL" };
   const wrong = (rule: Deviation["rule"], message: string): Answer => ({ ...none, deviations: [{ rule, place, message: `An answer ${message}` }] });
   const type = mediaType(answerHeaders["content-type"]);
   // Any other error can come from a gateway, and not from GraphQL
   const sure = (status >= 200 && status < 300) || (type !== undefined && /^application\/graphql(?:-response)?\+json$/.test(type));
-  if (status < 200 || (status >= 300 && status < 400)) return none;
-  if (body === undefined) return sure ? { ...none, unchecked: "bodies that the recording leaves out" } : none;
-  if (body === "") return sure ? wrong("body-valid", "has no body") : none;
+  if (status < 200 || (status >= 300 && status < 400)) return elsewhere;
+  if (body === undefined) return sure ? { ...none, unchecked: "bodies that the recording leaves out" } : elsewhere;
+  if (body === "") return sure ? wrong("body-valid", "has no body") : elsewhere;
   if (type !== undefined && !isJson(type)) {
-    if (!sure) return none;
+    if (!sure) return elsewhere;
     // Several answers to one request, one after the other
     if (type === "multipart/mixed" || type === "text/event-stream") return { ...none, unchecked: `bodies in ${type}` };
     return wrong("media-type-documented", `is ${type}, and GraphQL answers in application/json or application/graphql-response+json`);
   }
   const read = parsed(body);
-  if (read === undefined) return sure ? wrong("body-valid", "is not valid JSON") : none;
+  if (read === undefined) return sure ? wrong("body-valid", "is not valid JSON") : elsewhere;
   const { value } = read;
-  if (!isRecord(value) || !(Object.hasOwn(value, "data") || Object.hasOwn(value, "errors"))) return sure ? wrong("body-valid", isRecord(value) ? 'has neither "data" nor "errors"' : "is not a JSON object") : none;
+  if (!isRecord(value) || !(Object.hasOwn(value, "data") || Object.hasOwn(value, "errors"))) return sure ? wrong("body-valid", isRecord(value) ? 'has neither "data" nor "errors"' : "is not a JSON object") : elsewhere;
   if (Object.hasOwn(value, "hasNext")) return { ...none, unchecked: "answers in several parts" };
   const { data, errors: listed } = value;
+  if (!sure && !isRecord(data) && !(Array.isArray(listed) && listed.length > 0)) return elsewhere;
   const deviations: Deviation[] = [];
   const say = (message: string) => void (sure && deviations.push({ rule: "body-valid", place, message: `An answer ${message}` }));
   const errors: Paths = new Map();
@@ -156,8 +158,13 @@ export class DataCheck {
     for (let next = work.pop(); next !== undefined; next = work.pop()) this.value(next, work);
   }
 
+  private report(deviation: Deviation): void {
+    this.budget.spendOn(deviation.message);
+    this.deviations.push(deviation);
+  }
+
   private say(v: Value, what: string): void {
-    this.deviations.push({ rule: "body-valid", place: v.place, message: `${v.item ? "An item of " : ""}${v.label} ${what}` });
+    this.report({ rule: "body-valid", place: v.place, message: `${v.item ? "An item of " : ""}${v.label} ${what}` });
   }
 
   private value(v: Value, work: Value[]): void {
@@ -166,12 +173,12 @@ export class DataCheck {
     if (type.kind === "nonnull") {
       if (value !== null) work.push({ ...v, type: type.of });
       // An error for it, or for something in it
-      else if (v.errors === undefined) this.say(v, `must be ${printTypeRef(type)}, and an answer has null without an error that explains it`);
+      else if (v.errors === undefined) this.say(v, `must be ${this.schema.print(type)}, and an answer has null without an error that explains it`);
       return;
     }
     if (value === null) return;
     if (type.kind === "list") {
-      if (!Array.isArray(value)) return this.say(v, `must be ${printTypeRef(type)}, and an answer has ${kindOf(value)}`);
+      if (!Array.isArray(value)) return this.say(v, `must be ${this.schema.print(type)}, and an answer has ${kindOf(value)}`);
       value.forEach((item, i) => work.push({ ...v, value: item, type: type.of, errors: v.errors?.get(i), item: true }));
       return;
     }
@@ -200,21 +207,21 @@ export class DataCheck {
       const { field, name } = part;
       const below = errors?.get(key);
       if (!Object.hasOwn(value, key)) {
-        if (part.sure && !part.unclear && below === undefined && (field !== undefined || name === "__typename")) this.deviations.push({ rule: "body-valid", place: schema.at(field?.loc ?? type.loc), message: `An answer has no ${part.owner}.${name}, which the request asks for` });
+        if (part.sure && !part.unclear && below === undefined && (field !== undefined || name === "__typename")) this.report({ rule: "body-valid", place: schema.at(field?.loc ?? type.loc), message: `An answer has no ${part.owner}.${name}, which the request asks for` });
         continue;
       }
       there.push(part);
       if (part.unclear) continue;
       const own = value[key];
       if (name === "__typename") {
-        if (type.kind === "OBJECT" && own !== type.name) this.deviations.push({ rule: "body-valid", place: schema.at(type.loc), message: `${type.name}.__typename must be the name of the type, and an answer has something else` });
+        if (type.kind === "OBJECT" && own !== type.name) this.report({ rule: "body-valid", place: schema.at(type.loc), message: `${type.name}.__typename must be the name of the type, and an answer has something else` });
       } else if (field !== undefined) work.push({ value: own, type: schema.ref(field.type), group: part.group, errors: below, label: `${part.owner}.${name}`, place: schema.typeOf(field.loc), item: false });
     }
     for (const key of keys) {
       if (parts.has(key)) continue;
       const field = type.fields.get(key);
       // The name can be anything if the schema doesn't have it, so it isn't shown
-      this.deviations.push({ rule: "body-valid", place: schema.at(field?.loc ?? type.loc), message: field !== undefined ? `An answer has ${type.name}.${key}, which the request doesn't ask for` : `An answer has a field in ${type.name} that the request doesn't ask for, and that the contract doesn't have` });
+      this.report({ rule: "body-valid", place: schema.at(field?.loc ?? type.loc), message: field !== undefined ? `An answer has ${type.name}.${key}, which the request doesn't ask for` : `An answer has a field in ${type.name} that the request doesn't ask for, and that the contract doesn't have` });
     }
     return there;
   }
@@ -229,7 +236,7 @@ export class DataCheck {
       if (part.name !== "__typename" || part.unclear || !Object.hasOwn(value, key)) continue;
       const type = typeof name === "string" && possible.has(name) ? this.schema.type(name) : undefined;
       if (type !== undefined) return type;
-      this.deviations.push({ rule: "body-valid", place: from?.place ?? this.schema.at(def.loc), message: `${from?.item === true ? "An item of " : ""}${from?.label ?? def.name} is ${def.name}, and the __typename in an answer isn't one of its types` });
+      this.report({ rule: "body-valid", place: from?.place ?? this.schema.at(def.loc), message: `${from?.item === true ? "An item of " : ""}${from?.label ?? def.name} is ${def.name}, and the __typename in an answer isn't one of its types` });
       return undefined;
     }
     return def;
@@ -288,8 +295,10 @@ export class DataCheck {
   /** What @skip and @include say; undefined if that isn't known. */
   private included(directives: readonly Directive[]): boolean | undefined {
     let result: boolean | undefined = true;
+    this.budget.spend(directives.length);
     for (const { name, args } of directives) {
       if (name !== "skip" && name !== "include") continue;
+      this.budget.spend(args.length);
       const value = args.find(([n]) => n === "if")?.[1];
       const read = value?.kind === "variable" ? this.variable(value.name) : value?.kind === "boolean" ? value.value : undefined;
       if (read === undefined) result = result === false ? false : undefined;

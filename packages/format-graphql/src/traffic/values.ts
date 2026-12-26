@@ -5,7 +5,7 @@
 import type { TrafficPlace } from "@apiward/engine";
 import { isNonNull, type InputValue } from "../model.ts";
 import type { Literal, Variable } from "../syntax/query.ts";
-import { isSubtype, printTypeRef, type TypeRef } from "../typeref.ts";
+import { isSubtype, type TypeRef } from "../typeref.ts";
 import type { Budget } from "./budget.ts";
 import { clipped, some } from "./names.ts";
 import type { Schema } from "./schema.ts";
@@ -64,11 +64,12 @@ export function checkInput(schema: Schema, budget: Budget, type: TypeRef, value:
     if (given.kind === "variable") {
       const variable = variables.get(given.name);
       // One that isn't declared is reported once, by the caller
-      if (variable !== undefined && !fits(schema, variable, t, w.preset)) say(`takes ${printTypeRef(t)}, and the variable "$${clipped(given.name)}" is ${clipped(variable.type)}`);
+      budget.spendOn(variable?.type ?? "");
+      if (variable !== undefined && !fits(schema, variable, t, w.preset)) say(`takes ${schema.print(t)}, and the variable "$${clipped(given.name)}" is ${clipped(variable.type)}`);
       continue;
     }
     if (t.kind === "nonnull") {
-      if (given.kind === "null") say(`takes ${printTypeRef(t)}, and it got null`);
+      if (given.kind === "null") say(`takes ${schema.print(t)}, and it got null`);
       else work.push({ ...next, type: t.of, value: given });
       continue;
     }
@@ -85,7 +86,7 @@ export function checkInput(schema: Schema, budget: Budget, type: TypeRef, value:
     const def = schema.type(t.name);
     if (def?.kind === "SCALAR") {
       const accepts = Object.hasOwn(SCALARS, t.name) ? SCALARS[t.name] : undefined;
-      if (accepts?.(given) === false) say(`takes ${t.name}, and it got ${given.kind === "int" ? "a number that is out of its range" : WORDS[given.kind]}`);
+      if (accepts?.(given) === false) say(`takes ${t.name}, and it got ${given.kind === "int" && (t.name === "Int" || t.name === "Float") ? "a number that is out of its range" : WORDS[given.kind]}`);
     } else if (def?.kind === "ENUM") {
       if (!((given.kind === "enum" || given.kind === "text") && def.values.has(given.value))) say(`takes ${t.name}, which is one of ${some(def.values.keys())}, and it got ${given.kind === "enum" || given.kind === "text" ? "another value" : WORDS[given.kind]}`);
     } else if (def?.kind === "INPUT_OBJECT") {
@@ -104,7 +105,7 @@ export function checkInput(schema: Schema, budget: Budget, type: TypeRef, value:
         if (field === undefined) wrong(`${t.name} has no field "${clipped(name)}"`, place);
         else work.push({ type: schema.ref(field.type), value: v, where: inputWhere(schema, `${t.name}.${name}`, field), item: false });
       }
-      if (def.directives.some((d) => d.name === "oneOf")) {
+      if (schema.isOneOf(def)) {
         const [only] = given.fields.map(([, v]) => read(v));
         const variable = only?.kind === "variable" ? variables.get(only.name) : undefined;
         if (given.fields.length !== 1 || only?.kind === "null" || (variable !== undefined && !isNonNull(variable.type))) wrong(`${t.name} takes exactly one field that isn't null`, place);

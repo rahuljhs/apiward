@@ -17,6 +17,11 @@ export class Budget {
     this.shared = Math.floor(this.extra / 2);
   }
 
+  /** For a message: a schema can have names and types that are very long, and each problem has them in it. */
+  spendOn(message: string): void {
+    this.spend(message.length >> 3);
+  }
+
   spend(steps: number): void {
     this.left -= steps;
     if (this.left >= 0) return;

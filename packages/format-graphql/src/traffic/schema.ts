@@ -2,7 +2,7 @@
 import { get, type ApiGraph, type TrafficPlace } from "@apiward/engine";
 import { schemaModel, type Field, type Loc, type SchemaModel, type TypeDef } from "../model.ts";
 import { parseGraphql } from "../syntax/parser.ts";
-import { parseTypeRef, type TypeRef } from "../typeref.ts";
+import { parseTypeRef, printTypeRef, type TypeRef } from "../typeref.ts";
 
 /** The types that every API has (spec §4 "Introspection"). */
 const INTROSPECTION = `
@@ -38,6 +38,8 @@ export class Schema {
   readonly home: TrafficPlace;
   private readonly graph: ApiGraph;
   private readonly refs = new Map<string, TypeRef>();
+  private readonly printed = new Map<TypeRef, string>();
+  private readonly oneOf = new Map<TypeDef, boolean>();
   /** The object types that a value of an interface or a union can have. */
   private readonly possible = new Map<string, Set<string>>();
   private readonly interfaces = new Map<string, ReadonlySet<string>>();
@@ -70,6 +72,25 @@ export class Schema {
     let ref = this.refs.get(type);
     if (ref === undefined) this.refs.set(type, (ref = parseTypeRef(type)));
     return ref;
+  }
+
+  /** Such as "Order" for "[Order!]!". */
+  named(type: string): string {
+    let ref = this.ref(type);
+    while (ref.kind !== "named") ref = ref.of;
+    return ref.name;
+  }
+
+  print(ref: TypeRef): string {
+    let text = this.printed.get(ref);
+    if (text === undefined) this.printed.set(ref, (text = printTypeRef(ref)));
+    return text;
+  }
+
+  isOneOf(type: TypeDef): boolean {
+    let is = this.oneOf.get(type);
+    if (is === undefined) this.oneOf.set(type, (is = type.directives.some((d) => d.name === "oneOf")));
+    return is;
   }
 
   field(type: TypeDef, name: string): Field | undefined {
