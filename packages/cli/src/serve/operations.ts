@@ -5,6 +5,7 @@ import {
   diffExitCode,
   formatSarif,
   MemoryHost,
+  readsCompanions,
   type ApiSpec,
   type CheckResult, type Issue,
   type DiffResult,
@@ -225,11 +226,13 @@ export async function readSource(value: unknown, field: string): Promise<Source>
 /** The description with the decK files that were sent as `kong`. */
 function withPlugins(source: Source, value: unknown, rules: Rules, api: string | undefined): Source {
   // The service has the names of an API's plugin files, and not what is in them
-  const configured = rules.run.optional.includes("kong") ? (rules.run.apis.find((a) => a.id === api)?.companions ?? []).map((uri) => pathOf(uri, rules.config?.root)) : [];
+  const own = rules.run.apis.find((a) => a.id === api);
+  const isRead = readsCompanions(rules.run, own);
+  const configured = isRead ? (own?.companions ?? []).map((uri) => pathOf(uri, rules.config?.root)) : [];
   if (value === undefined || value === null) return { ...source, missing: configured };
   const shape = '"kong" must be the text of a decK file, or { "files": { "plugins.yaml": "…" } }';
   // Ignoring it would pass what nobody looked at
-  if (!rules.run.optional.includes("kong")) throw bad("RULESET_NOT_ALLOWED", `"kong" needs rules with apiward:kong in extends${rules.ruleset === undefined ? '; name a rule set that has it in "ruleset"' : `, and the rule set "${rules.ruleset}" doesn't have it`}`);
+  if (!isRead) throw bad("RULESET_NOT_ALLOWED", `"kong" needs rules with apiward:kong or apiward:secrets in extends, or a rule with "secret"${rules.ruleset === undefined ? '; name a rule set that has one in "ruleset"' : `, and the rule set "${rules.ruleset}" has none`}`);
   if (source.entry === undefined) throw new RequestProblem(422, "DESCRIPTION_NOT_SUPPORTED", '"kong" is only for OpenAPI and Swagger descriptions');
   if (value === "" || (typeof value !== "string" && !isRecord(value))) throw bad("INVALID_FIELD", shape);
   const extra = typeof value === "string" ? undefined : Object.keys(value).find((k) => k !== "files");
@@ -239,8 +242,8 @@ function withPlugins(source: Source, value: unknown, rules: Rules, api: string |
   const missing = configured.length === 1 && sent.length === 1 ? [] : configured.filter((path) => !sent.includes(path));
   const plugins = new Map(Object.entries(files).map(([path, text]) => [uriOf(path), text]));
   for (const path of Object.keys(files)) if (source.paths.has(path)) throw bad("INVALID_FIELD", `"${path}" is in "spec" and in "kong"; give one of them another name`);
-  const own = new MemoryHost(plugins);
-  return { ...source, missing, companions: [...plugins.keys()], host: { readText: (uri) => (plugins.has(uri) ? own : source.host).readText(uri) } };
+  const sentHost = new MemoryHost(plugins);
+  return { ...source, missing, companions: [...plugins.keys()], host: { readText: (uri) => (plugins.has(uri) ? sentHost : source.host).readText(uri) } };
 }
 
 /** A text is the API's only plugin file, so that waivers for that file count. */

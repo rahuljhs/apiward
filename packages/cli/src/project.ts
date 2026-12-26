@@ -119,7 +119,7 @@ export async function prepareProject(
   packIds: readonly string[] = [],
   packSet?: PackSet,
 ): Promise<ProjectRun> {
-  const notes: string[] = [...unusedFields(config), ...unusedCompanions(config, packSet?.optional ?? []), ...(packSet?.notes ?? [])];
+  const notes: string[] = [...unusedFields(config), ...(packSet?.notes ?? [])];
   const errors: ConfigError[] = [...(packSet?.errors ?? [])];
   const unknown = only.filter((id) => !config.apis.some((a) => a.id === id));
   if (unknown.length > 0) {
@@ -180,6 +180,8 @@ export async function prepareProject(
     apis.push(spec);
   }
   if (errors.length > 0) throw new ConfigProblem(errors);
+  const used = { optional: packSet?.optional ?? [], rules: [...byId.values()], overrides };
+  notes.push(...unusedCompanions(config, used, apis));
 
   let waivers: Waiver[] = [];
   let acceptedChanges: ChangeWaiver[] = [];
@@ -199,9 +201,7 @@ export async function prepareProject(
     notes,
     limits: packSet?.notes ?? [],
     recommended: packSet?.recommended ?? config.extends.includes("apiward:recommended"),
-    optional: packSet?.optional ?? [],
-    rules: [...byId.values()],
-    overrides,
+    ...used,
     overridesFrom,
     modules,
     packFiles: [...new Set([...(packSet?.layers ?? []).map((l) => l.uri), ...(packSet?.files ?? [])])],

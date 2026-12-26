@@ -1,6 +1,7 @@
 import { resolveUri } from "../host.ts";
 import { at, positionAt, toValue, type Document, type Node, type Position, type PointerSegment } from "../model.ts";
-import type { SeveritySetting } from "../rules.ts";
+import type { ApiSpec } from "../engine.ts";
+import type { Rule, SeveritySetting } from "../rules.ts";
 import { compileSchema, type CompiledSchema } from "../schema/index.ts";
 import { parseJson } from "../syntax/json.ts";
 import { parseYaml } from "../syntax/yaml/index.ts";
@@ -44,7 +45,7 @@ export interface ApiConfig {
   readonly entry?: string;
   /** Globs, relative to the config file, for file-set formats (GraphQL). */
   readonly files?: readonly string[];
-  /** Absolute URIs of decK files with the plugins for this API, which `apiward:kong` reads too. */
+  /** Absolute URIs of decK files with the plugins for this API, which `apiward:kong` and the rules for leaked credentials read too. */
   readonly kong?: readonly string[];
   readonly status: ApiStatus;
   readonly sunset?: string;
@@ -217,10 +218,22 @@ export function unusedFields(config: ProjectConfig): string[] {
   return config.unused.map((f) => `${f} in ${config.uri.replace(/^.*\//, "")} does nothing yet`);
 }
 
-/** What to tell about `kong:` files that no rule looks at. `optional`: the built-in packs in use. */
-export function unusedCompanions(view: ProjectConfig, optional: readonly string[]): string[] {
-  if (optional.includes("kong")) return [];
-  return view.apis.filter((a) => a.kong !== undefined).map((a) => `apis.${a.id}.kong does nothing without apiward:kong in ${view.ruleset === undefined ? "extends" : `rulesets.${view.ruleset}.extends`}`);
+/** The built-in packs whose rules look at the files that are deployed with an API. */
+const READ_COMPANIONS: readonly string[] = ["kong", "secrets"];
+
+/** Whether anything in use looks at the files that are deployed with an API: the decK files of `kong:`. `api`: with its own rules. */
+export function readsCompanions(run: { readonly optional: readonly string[]; readonly rules: readonly Rule[]; readonly overrides: ReadonlyMap<string, SeveritySetting> }, api?: Pick<ApiSpec, "rules" | "overrides">): boolean {
+  const isOn = ({ meta, readsCompanions }: Rule) => {
+    const severity = api?.overrides?.get(meta.id) ?? run.overrides.get(meta.id) ?? meta.severity;
+    // Only OpenAPI has such files
+    return readsCompanions === true && meta.formats?.includes("openapi") !== false && !(typeof severity === "string" ? severity === "off" : Object.values(severity).every((s) => s === "off"));
+  };
+  return run.optional.some((name) => READ_COMPANIONS.includes(name)) || [...run.rules, ...(api?.rules ?? [])].some(isOn);
+}
+
+/** What to tell about `kong:` files that no rule looks at. `apis`: those that are checked. */
+export function unusedCompanions(view: ProjectConfig, run: Parameters<typeof readsCompanions>[0], apis: readonly ApiSpec[]): string[] {
+  return apis.filter((a) => a.companions !== undefined && !readsCompanions(run, a)).map((a) => `apis.${a.id}.kong does nothing without apiward:kong in ${view.ruleset === undefined ? "extends" : `rulesets.${view.ruleset}.extends`}`);
 }
 
 /** Severity overrides in a rules map: `id: warn` or `id: { severity: … }` with no rule body. */

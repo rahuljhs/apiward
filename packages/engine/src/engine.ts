@@ -15,7 +15,7 @@ export interface ApiSpec {
   readonly entry?: string;
   /** URIs of every file of a file-set API (GraphQL); used instead of `entry`. */
   readonly files?: readonly string[];
-  /** URIs of files that are deployed with the API and that optional packs read too, such as Kong's plugins. Needs `entry`. */
+  /** URIs of files that are deployed with the API and that some rules read too (`readsCompanions`), such as Kong's plugins. Needs `entry`. */
   readonly companions?: readonly string[];
   /** Format pack ID; auto-detected when omitted. */
   readonly format?: string;

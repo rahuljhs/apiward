@@ -127,6 +127,10 @@ apis: { gateway: { entry: g.yaml, ruleset: gw }, pets: { entry: p.yaml } }
     assert.ok(out.issues.some((i) => i.path === "kong/plugins.yaml" && i.ruleId === "kong/plugin-scope" && i.message.includes('did you mean "orders"?')));
     const config = files[".apiward.yaml"] as string;
     assert.deepEqual((await check({ ...files, ".apiward.yaml": config.replace("extends: [apiward:kong]", "extends: []") })).notes, ["apis.orders-gateway.kong does nothing without apiward:kong in extends"]);
+    for (const other of ["extends: [apiward:secrets]", 'extends: []\nrules: { acme/token: { secret: "acme_[a-z0-9]{8}" } }']) {
+      const found = await check({ ...files, ".apiward.yaml": config.replace("extends: [apiward:kong]", other) });
+      assert.deepEqual([found.configErrors, found.notes.filter((n) => n.includes(".kong does nothing"))], [[], []], other);
+    }
     const { "kong/plugins.yaml": _plugins, ...without } = files;
     assert.match((await check(without)).apis[0]?.toolErrors.join() ?? "", /file not found: .*kong\/plugins\.yaml/);
   });

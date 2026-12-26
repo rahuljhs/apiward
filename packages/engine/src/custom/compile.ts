@@ -252,6 +252,7 @@ function compileOne(
     source: options.baseUri,
     ...(tests ? { tests } : {}),
     meta,
+    ...(secret !== undefined ? { readsCompanions: true } : {}),
     create,
   };
 }

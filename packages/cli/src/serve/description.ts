@@ -16,7 +16,7 @@ const NOT_CHECKED = "What could not be checked: `breaking-changes` when they are
 
 const schemas: Json = {
   PluginFiles: {
-    description: "decK files with the plugins that are deployed with the description. Needs rules with `apiward:kong`",
+    description: "decK files with the plugins that are deployed with the description. Needs rules with `apiward:kong` or `apiward:secrets`, or a rule with `secret`",
     oneOf: [
       { type: "string", minLength: 1, description: "The text of one file (YAML or JSON)" },
       {
