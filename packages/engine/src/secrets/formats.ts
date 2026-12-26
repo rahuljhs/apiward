@@ -86,6 +86,11 @@ const PUBLISHED: readonly string[] = [
   "CvmS4c0DPTvHv5" + "eJgXWMJg9r", // Vault's page about tokens
   "Eby8vdM02xNOcq" + "FlqUwJPLlm", // the storage emulator of Azure
   "16C7e42F292c69" + "12E7710c", // GitHub's reference of its REST API
+  // RFC 6749, OAuth 2.0: the access token, the refresh token and the two passwords of the client
+  "2YotnFZFEjr1zC" + "sicMWpAA",
+  "tGzv3JOkF0XG5Q" + "x2TlKWIA",
+  "gX1fB" + "at3bV",
+  "7Fjfp0ZBr1KtDR" + "bnfVdmIw",
 ];
 
 /** RFC 7468 and what OpenSSH and PGP write. */
@@ -142,9 +147,11 @@ const SIGNATURE = /Signature(?:=|%3D)/i;
 
 const PLACEHOLDER = /example|sample|placeholder|your|dummy|fake|redacted|change_?me|secret|token|passw|insert|replace|testtest|not_?real|x{4}|\*{3}|\.{3}|(.)\1{4}|01234|12345|23456|34567|45678|56789|abcde|bcdef|98765|87654|76543|65432|54321|qwert/i;
 
+const isPublished = (text: string) => PUBLISHED.some((p) => text.includes(p));
+
 /** Text that stands for a credential: `xxxx`, `YOUR_TOKEN`, `1234567890abcdef`, a word, or what a vendor's documentation has. */
 function isMadeUp(random: string): boolean {
-  if (PLACEHOLDER.test(random) || PUBLISHED.some((p) => random.includes(p))) return true;
+  if (PLACEHOLDER.test(random) || isPublished(random)) return true;
   // Words. An AWS key has 16 characters of 32, and one in 30 has no digit
   if (random.length >= 20 && !/[0-9]/.test(random) && (random === random.toLowerCase() || random === random.toUpperCase())) return true;
   return entropy(random) < (random.length < 20 ? 2.7 : 3);
@@ -169,12 +176,14 @@ function isRandom(text: string): boolean {
 }
 
 const LEET: Readonly<Record<string, string>> = { "@": "a", "4": "a", "0": "o", "1": "i", "!": "i", "3": "e", $: "s", "5": "s", "7": "t" };
-const WEAK = /passw|pwd|secret|example|sample|change|admin|user|test|demo|your|token|apikey|api_key|placeholder|letmein|welcome|foobar|hunter|sesame|x{3}|\*{2}|\.{3}|(.)\1{3}/;
+const WEAK = /pass|pwd|root|postgres|secret|example|sample|change|admin|user|test|demo|your|token|apikey|api_key|placeholder|letmein|welcome|foobar|hunter|sesame|x{3}|\*{2}|\.{3}|(.)\1{3}/;
 
 /** Whether it can be the password of someone, and not a word that stands for one. */
 function isPassword(text: string, user: string): boolean {
-  if (text.length < 8 || /[{}<>[\]]|\$\(|^\$\w+$|^%\w+%$|%7b|%3c/i.test(text) || text.toLowerCase() === user.toLowerCase()) return false;
+  if (text.length < 8 || /[{}<>[\]]|\$\(|^\$\w+$|^%\w+%$|%7b|%3c/i.test(text) || isPublished(text)) return false;
   const plain = text.toLowerCase();
+  // The name of the user, also with a number
+  if (plain.startsWith(user.toLowerCase()) && /^[0-9]*$/.test(plain.slice(user.length))) return false;
   const read = plain.replace(/[@401!3$57]/g, (c) => LEET[c] as string);
   if (WEAK.test(plain) || WEAK.test(read) || /12345|abcde|qwert/.test(plain)) return false;
   return /[A-Za-z]/.test(text) && /[^A-Za-z]/.test(text) && entropy(text) >= 2.5;

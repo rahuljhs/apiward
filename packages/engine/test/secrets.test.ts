@@ -136,6 +136,19 @@ describe("credentials next to what looks harmless", () => {
 
 describe("what is easy to take for something else", () => {
   const PRIVATE = ["private-key: a private key"];
+  const URL_PASSWORD = ["url-credentials: a password in a URL"];
+
+  it("passwords in the URLs of examples: common words, and the name of the user with a number", () => {
+    for (const [user, password] of [["app", "pass1234"], ["app", "P@ss1234"], ["postgres", "postgres123"], ["app", "postgres123"], ["root", "root1234"], ["app", "root1234"], ["shopware", "shopware2026"], ["Shopware", "shopware1"]])
+      assert.deepEqual(kinds(`postgres://${user}:${password}@localhost/db`), [], `${user} ${password}`);
+    assert.deepEqual(kinds("postgres://anna:" + "anna-vK8" + "mq2Zr@localhost/db"), URL_PASSWORD);
+  });
+
+  it("the tokens and the clients of RFC 6749", () => {
+    // Sections 2.3.1, 4.1.3, 4.1.4 and 6
+    const [access, refresh, secret, other] = ["2YotnFZFEjr1" + "zCsicMWpAA", "tGzv3JOkF0XG" + "5Qx2TlKWIA", "gX1fBa" + "t3bV", "7Fjfp0ZBr1Kt" + "DRbnfVdmIw"];
+    for (const text of [`Bearer ${access}`, `?access_token=${access}`, `Bearer ${refresh}`, `?refresh_token=${refresh}`, `?client_secret=${other}`, `https://s6BhdRkqt3:${secret}@a.com`, ...[secret, other].map((s) => `Basic ${base64(`s6BhdRkqt3:${s}`)}`)]) assert.deepEqual(kinds(text), [], text.slice(0, 20));
+  });
 
   it("private keys with headers, in one line or escaped twice", () => {
     const body = [1, 2, 3, 4].map(() => random(64)).join("\n");
