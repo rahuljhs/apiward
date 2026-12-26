@@ -226,6 +226,22 @@ components: { schemas: { S: &s { const: ${TOKEN} }, T: *s } }
     }
   });
 
+  it("leaves operations with a credential in a name out of a trace, and counts them", async () => {
+    const { rules } = compileRules({ "acme/token": { secret: "^acme_[a-z0-9]{20}$" } }, { baseUri: "mem:///c.yaml" });
+    const own = "acme_" + random(20, LOWER + DIGITS);
+    const answer = (ref: string) => ({ get: { responses: { 200: { description: "OK", content: { "application/json": { schema: { $ref: `#/components/schemas/${ref}` } } } } } } });
+    const api = (paths: object) => JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas: { S: { default: TOKEN, properties: { a: { default: own } } }, [TOKEN]: { items: { $ref: "#/components/schemas/S" } }, [own]: { items: { $ref: "#/components/schemas/S" } } } } });
+    const paths = { "/ok": answer("S"), "/hop": answer(TOKEN), "/own": answer(own), [`/in/${TOKEN}`]: answer("S") };
+    const traced = await run({ "a.json": api(paths) }, { rules, trace: true });
+    const traces = traced.issues.filter((i) => i.location.pointer.startsWith("/components/schemas/S/")).map((i) => [i.ruleId, i.trace?.uses.map((u) => u.name), i.trace?.more]);
+    assert.deepEqual(traces, [["secrets/known-token", ["GET /ok"], 3], ["acme/token", ["GET /ok"], 3]]);
+    for (const secret of [TOKEN, own]) assert.ok(!JSON.stringify(traced).includes(secret));
+    // Also a circle that such a name closes
+    const circle = await run({ "a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/ok": answer("S") }, components: { schemas: { S: { default: TOKEN, properties: { [own]: { $ref: "#/components/schemas/S" } } } } } }) }, { rules, trace: true });
+    assert.deepEqual(circle.issues.filter((i) => i.ruleId === "secrets/known-token").map((i) => [i.trace?.uses.length, i.trace?.cycle]), [[1, undefined]]);
+    assert.ok(!JSON.stringify(circle).includes(own));
+  });
+
   it("says nothing about the value when a rule crashes", () => {
     const { doc } = parseJson(JSON.stringify({ a: TOKEN }), "mem:///a.json");
     for (const rule of [...secretRules(), ...compileRules({ "acme/a": { secret: "ghp_" } }, { baseUri: "mem:///c.yaml" }).rules]) {

@@ -61,6 +61,16 @@ describe("a credential that was found", () => {
     }
   });
 
+  it("isn't in the operations and references that --trace adds", () => {
+    const dir = project();
+    const schema = (name: string) => `{ get: { responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/${name}" } } } } } } }`;
+    writeFileSync(join(dir, "a.yaml"), description(`components: { schemas: { S: { default: ${TOKEN}, example: ${OWN}, type: string }, ${OWN}: { $ref: "#/components/schemas/S" } } }\n`).replace("paths: {}", `paths: { /a: ${schema("S")}, /b: ${schema(OWN)}, /c/${TOKEN}: ${schema("S")} }`));
+    const { text } = run(dir, "check", "--format", "json", "--trace");
+    assert.match(text, /"name": "GET \/a"/);
+    assert.match(text, /"more": 2/);
+    shows(text, "--trace");
+  });
+
   it("isn't in a baseline, a comparison, or what --fix says", () => {
     const dir = project();
     writeFileSync(join(dir, "before.json"), run(dir, "check", "--format", "json").text);

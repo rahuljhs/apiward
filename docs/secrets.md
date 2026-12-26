@@ -15,7 +15,7 @@ openapi.yaml
 To see it at work, open the sample **Couriers** in the [playground](https://rahuljhs.github.io/apiward/).
 
 - **It looks at every value and name in every file of the API:** examples, defaults, enums, server URLs, descriptions, extensions, GraphQL directives, and also parts that nothing refers to and [decK files](kong.md#plugins-in-a-file-of-their-own). It doesn't look at comments.
-- **A finding never shows the value.** You get the place and the kind, such as "a GitHub personal access token (ghp_…)". The fingerprint is made of the same two, so a baseline has nothing that can be guessed. If a name is a credential, the finding points to the object that it is in, and so do findings below that name. Several of a kind in the same place are numbered.
+- **A finding never shows the value.** You get the place and the kind, such as "a GitHub personal access token (ghp_…)". The fingerprint is made of the same two, so a baseline has nothing that can be guessed. If a name is a credential, the finding points to the object that it is in, and so do findings below that name. Several of a kind in the same place are numbered. With `--trace`, operations and references that have a credential in a name are left out and only counted.
 - **Nothing leaves your computer.** Apiward doesn't try out what it finds, so it can't tell whether a token still works.
 
 Only these rules hide the value. Others can quote an example that they are about, and so can `apiward diff` for a default that changed.

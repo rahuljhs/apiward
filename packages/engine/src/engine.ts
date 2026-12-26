@@ -5,7 +5,8 @@ import { compareIssues, fingerprint, SEVERITY_ORDER, type Category, type Issue, 
 import { decodePointer, encodePointer, getEntry, positionAt, type ArrayNode, type Document, type ObjectNode, type Node, type PointerSegment } from "./model.ts";
 import { applyBaseline, applyWaivers, inlineWaivers, versionless, type Baseline, type BaselineEntry, type Waiver, type WaiverProblem } from "./project/suppress.ts";
 import { toolsLimit } from "./tools-limit.ts";
-import { Tracer } from "./trace.ts";
+import { hiddenNames } from "./secrets/scan.ts";
+import { Tracer, withoutNames } from "./trace.ts";
 import { severityFor, type Ancestor, type SeveritySetting, type Rule, type RuleContext, type RuleVisitors, type Visit } from "./rules.ts";
 
 export interface ApiSpec {
@@ -304,11 +305,12 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
 function withTraces(issues: readonly Issue[], graph: ApiGraph, pack: FormatPack, version: string): Issue[] {
   const tracer = Tracer.for(graph, pack, version, (doc) => doc.uri);
   if (tracer === undefined) return [...issues];
+  const isSecret = hiddenNames(graph);
   const traced = new Map<Issue, Issue>();
   for (const issue of issues.toSorted((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])) {
     const doc = graph.documents.get(issue.location.uri);
     const trace = doc && tracer.trace({ doc, pointer: decodePointer(issue.location.pointer) ?? [] });
-    if (trace !== undefined) traced.set(issue, { ...issue, trace });
+    if (trace !== undefined) traced.set(issue, { ...issue, trace: isSecret === undefined ? trace : withoutNames(trace, isSecret) });
   }
   return issues.map((i) => traced.get(i) ?? i);
 }
