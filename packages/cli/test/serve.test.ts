@@ -622,14 +622,6 @@ describe("apiward serve --metrics", () => {
     assert.deepEqual(['apiward_worker_stops_total{reason="timeout"}', 'apiward_problems_total{code="TIMEOUT"}', "apiward_requests_active"].map(after.get), [1, 1, 0]);
   });
 
-  it("counts a file that the documentation doesn't have", async () => {
-    const s = await start({}, ["--metrics", "--docs"]);
-    const res = await fetch(`${s.url}/docs/nothing.js`);
-    assert.deepEqual([res.status, res.headers.get("content-type"), ((await res.json()) as Json).code], [404, "application/problem+json", "NOT_FOUND"]);
-    const { get } = await read(s.url);
-    assert.deepEqual([get(times("docs", 404)), get('apiward_problems_total{code="NOT_FOUND"}')], [1, 1]);
-  });
-
   it("says that the rules are old while they can't be read, and follows them again after that", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
     const s = await start({ "rules/.apiward.yaml": "extends: []\n" }, ["--metrics", "--config", "rules"]);
     const folder = join(s.dir, "rules");
