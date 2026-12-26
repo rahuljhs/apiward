@@ -97,6 +97,7 @@ Most functions ignore a missing value. To require it, add a `truthy` or `defined
 | Field | |
 |---|---|
 | `given`, `then`, `message` | Required |
+| `secret` | Instead of these three: a regular expression for [tokens of your own](secrets.md#tokens-of-your-own), which looks at every value and never shows it |
 | `severity` | `error`, `warn` (default), `info`, `hint` or `off`, or one per context: `{ dev: info, ci: error }` |
 | `why`, `howToFix`, `docs` | Why it matters, what to do about it, and a link to your style guide |
 | `category` | `compliance`, `security`, `design` (default), `naming`, `docs`, `governance` or `lifecycle` |
