@@ -1,7 +1,7 @@
 /** Running a project's rules, shared by the commands and the language server. */
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { builtInIds, check, mergeResults, misplacedEndpoint, NEEDS_LIMIT, planApi, satisfies, severityOverrides, TOOLS_LIMIT, TRAFFIC_RULES, tier3Rules, tier3Warnings, unusedRules, unusedSets, viewsOf, type ApiPlan, type BuiltInIds, type CheckOptions, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
+import { builtInIds, check, mergeResults, misplacedEndpoint, NEEDS_LIMIT, planApi, satisfies, severityOverrides, TOOLS_LIMIT, TRAFFIC_RULES, tier3Rules, tier3Warnings, unusedCompanions, unusedRules, unusedSets, viewsOf, type ApiPlan, type BuiltInIds, type CheckOptions, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
@@ -47,8 +47,8 @@ export interface View {
   readonly rulesets: readonly string[];
 }
 
-/** Packs (extends), the lock file, the engine pin, then rules, baselines and waivers. `readOnly` never writes a lock file, and `recommended` is for `--recommended`. `all` is the whole config, if this is a part of it. */
-export async function prepare(config: ProjectConfig, only: readonly string[], options: { readonly readOnly?: boolean; readonly recommended?: boolean; readonly all?: ProjectConfig } = {}): Promise<View[]> {
+/** Packs (extends), the lock file, the engine pin, then rules, baselines and waivers. `readOnly` never writes a lock file, `recommended` is for `--recommended`, and `context` for `--context`. `all` is the whole config, if this is a part of it. */
+export async function prepare(config: ProjectConfig, only: readonly string[], options: { readonly readOnly?: boolean; readonly recommended?: boolean; readonly context?: string | undefined; readonly all?: ProjectConfig } = {}): Promise<View[]> {
   const unknown = only.filter((id) => !config.apis.some((a) => a.id === id));
   if (unknown.length > 0) throw new ConfigProblem(unknown.map((id) => ({ uri: config.uri, pointer: "/apis", message: `no API named "${id}" in ${config.uri}` })));
   const views: View[] = [];
@@ -62,9 +62,16 @@ export async function prepare(config: ProjectConfig, only: readonly string[], op
     // Rules in TypeScript that packs have get their IDs when they are loaded
     const later = run.modules.some((m) => m.id === undefined);
     if (!later) run.notes.push(...unused([]));
-    views.push({ config: view, run: later ? { ...run, unused } : run, packs: packSet.packs, rulesets: rulesetsIn(packSet) });
+    const prepared: View = { config: view, run: later ? { ...run, unused } : run, packs: packSet.packs, rulesets: rulesetsIn(packSet) };
+    await noteCompanions(prepared, host, options.context ?? config.context);
+    views.push(prepared);
   }
   return views;
+}
+
+/** Notes about decK files that no rule looks at. */
+export async function noteCompanions(view: Pick<View, "config" | "run">, host: Host, context: string): Promise<void> {
+  view.run.notes.push(...(await unusedCompanions(view.config, view.run.apis, optionsOf(view, view.run.rules, { host, context }), VERSIONS)));
 }
 
 /** What isn't in a folder with a manifest is a ruleset. */
@@ -73,7 +80,7 @@ function rulesetsIn(packSet: PackSet): string[] {
   return packSet.layers.map((l) => l.uri).filter((uri) => !inPacks.has(uri));
 }
 
-const VERSIONS = ["2.0", "3.0.0", "3.1.0", "3.2.0", GRAPHQL_EDITION];
+export const VERSIONS = ["2.0", "3.0.0", "3.1.0", "3.2.0", GRAPHQL_EDITION];
 let ids: BuiltInIds | undefined;
 
 /** Why a built-in rule doesn't run for an API, and what it would need. */
@@ -146,7 +153,7 @@ export interface ViewOptions {
 }
 
 /** What each API of a view is checked with. */
-const optionsOf = ({ config, run }: View, rules: readonly Rule[], options: ViewOptions): CheckOptions => ({
+const optionsOf = ({ config, run }: Pick<View, "config" | "run">, rules: readonly Rule[], options: ViewOptions): CheckOptions => ({
   host: options.host,
   packs,
   context: options.context,

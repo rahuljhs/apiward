@@ -208,6 +208,18 @@ For APIs whose operations become the tools of AI agents, with `extends: [apiward
 | [`agents/page-says-more`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentspage-says-more) | info | design | An agent often takes the first page for the whole list, and then adds up or reports a part of it. Only the answer can tell it that there is more. | Add a property such as `next_cursor` or `has_more` to the answer, or describe the `Link` header if the API sends one. |
 | [`agents/quantity-has-unit`](https://github.com/rahuljhs/apiward/blob/main/docs/agents.md#agentsquantity-has-unit) | info | design | An agent that reads `duration: 30` can't tell seconds from milliseconds, and one that sends `timeout: 30` guesses. | Name the unit in the description, such as "In seconds". In a new API, put it in the name too: `timeout_ms`. |
 
+## `apiward:secrets` (5 rules)
+
+Credentials that were left in a description, for OpenAPI and GraphQL, with `extends: [apiward:secrets]`. See [Leaked credentials](secrets.md).
+
+| Rule | Severity | Category | Why it matters | How to fix |
+|---|---|---|---|---|
+| [`secrets/authorization-header`](https://github.com/rahuljhs/apiward/blob/main/docs/secrets.md#secretsauthorization-header) | warn | security | An example of this header that was copied from a real request lets others make requests as the same user. | Revoke it where it was made, as everyone who could read this file may have it, also in the history of git. Then write a placeholder here, such as `Bearer <token>`. |
+| [`secrets/jwt`](https://github.com/rahuljhs/apiward/blob/main/docs/secrets.md#secretsjwt) | warn | security | A signed token works for whoever has it until it expires, and anyone can read the names and addresses in it. | Revoke it if it can still be used. Then write a placeholder here, such as `<token>`, or the token that jwt.io shows, which everyone knows as an example. |
+| [`secrets/known-token`](https://github.com/rahuljhs/apiward/blob/main/docs/secrets.md#secretsknown-token) | error | security | Whoever reads this description can use the token, and descriptions are published, sent to partners and turned into documentation. | Revoke it where it was made, as everyone who could read this file may have it, also in the history of git. Then write a placeholder here, such as `<token>`. |
+| [`secrets/private-key`](https://github.com/rahuljhs/apiward/blob/main/docs/secrets.md#secretsprivate-key) | error | security | Whoever has a private key can sign, decrypt or log in as its owner. | Revoke it where it was made, as everyone who could read this file may have it, also in the history of git. Then write a placeholder here, such as `<private key>`. |
+| [`secrets/url-credentials`](https://github.com/rahuljhs/apiward/blob/main/docs/secrets.md#secretsurl-credentials) | error | security | URLs end up in logs, in the history of browsers and in generated clients, and a password or token in them with it. | Change the password or revoke the token. Leave it out of the URL, and describe how to log in under `securitySchemes`. |
+
 ## A limit of your own
 
 It runs for each OpenAPI description that has `tools.maxCharacters` in `.apiward.yaml`. See [a limit for CI](agents.md#a-limit-for-ci).

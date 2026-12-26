@@ -58,6 +58,7 @@ Prove the architecture end to end on real data before building the remaining par
 - [x] `apiward serve`: the checks over HTTP, for teams to run themselves ([docs/service.md](docs/service.md))
 - [x] Service: a Docker image, `POST /v1/compare` for a backend and what its gateway publishes, and a guide for Kong ([docs/gateways.md](docs/gateways.md))
 - [x] `extends: [apiward:kong]`: what Kong can't import or ignores, each rule proven with decK and Kong ([docs/kong.md](docs/kong.md))
+- [x] `extends: [apiward:secrets]`: credentials that were left in a description, without showing them ([docs/secrets.md](docs/secrets.md))
 - [x] Kong's plugins in decK files next to the description ([docs/kong.md](docs/kong.md#plugins-in-a-file-of-their-own))
 - [ ] Kong's plugins in Kubernetes manifests (`KongPlugin`)
 - [ ] The same for AWS API Gateway, Apigee and Envoy

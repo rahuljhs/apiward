@@ -17,7 +17,6 @@ import {
   resolveUri,
   discoverApis,
   viewPointer,
-  unusedCompanions,
   unusedFields,
   type CustomRule,
   type DiscoveredApi,
@@ -119,7 +118,7 @@ export async function prepareProject(
   packIds: readonly string[] = [],
   packSet?: PackSet,
 ): Promise<ProjectRun> {
-  const notes: string[] = [...unusedFields(config), ...unusedCompanions(config, packSet?.optional ?? []), ...(packSet?.notes ?? [])];
+  const notes: string[] = [...unusedFields(config), ...(packSet?.notes ?? [])];
   const errors: ConfigError[] = [...(packSet?.errors ?? [])];
   const unknown = only.filter((id) => !config.apis.some((a) => a.id === id));
   if (unknown.length > 0) {

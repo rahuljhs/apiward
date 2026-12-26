@@ -431,7 +431,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
   for (const uri of [config.uri, config.waivers, `${config.root}${LOCK_FILE}`, ...config.apis.map((a) => a.baseline)]) inputs?.addFile(uri);
   for (const ref of viewsOf(config).flatMap((v) => v.extends)) if (/^\.\.?\//.test(ref)) inputs?.addFile(resolveUri(config.uri, /\.(?:ya?ml|json)$/i.test(ref) ? ref : `${ref.replace(/\/$/, "")}/${PACK_FILE}`));
   for (const pattern of config.apis.flatMap((a) => a.files ?? [])) inputs?.addFolder(resolve(fileURLToPath(config.root), startOf(pattern)));
-  let views = await prepare(config, opts.api ?? [], { recommended: opts.recommended === true, ...(project !== undefined ? { all: project } : {}) });
+  let views = await prepare(config, opts.api ?? [], { recommended: opts.recommended === true, context: opts.context, ...(project !== undefined ? { all: project } : {}) });
   let before = notesOf(views);
   const limits = new Set(views.flatMap((v) => v.run.limits ?? []));
   const notes: string[] = [];
@@ -924,7 +924,7 @@ async function runBaseline(opts: CheckFlags): Promise<number> {
   const config = await loadProject(opts);
   if (config === undefined) throw new UsageError('baselines need a project: run "apiward init" first');
   // Record everything that isn't waived: ignore the old baseline so fixed entries are pruned.
-  const views = (await prepare(config, opts.api ?? [])).map((v) => ({ ...v, run: { ...v.run, apis: v.run.apis.map(({ baseline: _old, ...api }) => api) } }));
+  const views = (await prepare(config, opts.api ?? [], { context: opts.context })).map((v) => ({ ...v, run: { ...v.run, apis: v.run.apis.map(({ baseline: _old, ...api }) => api) } }));
   const result = await checkViews(views, { host, context: opts.context ?? config.context, order: config.apis.map((a) => a.id) });
   // What a waiver should accept for a while is recorded for good if the waiver can't be used
   for (const n of [...notesOf(views), ...unusableWaivers(result)]) process.stderr.write(`apiward: ${n}\n`);

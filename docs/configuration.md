@@ -38,7 +38,7 @@ The second line gives you completion and checking in editors that support YAML s
 | Field | Default | |
 |---|---|---|
 | `apis` | | Your APIs, by a name you choose |
-| `extends` | `[apiward:recommended]` | [Rule packs](rules.md#sharing-rules) and [Spectral rulesets](from-spectral.md#use-it-as-it-is), in order. `apiward:kong` adds [the rules for Kong](kong.md), and `apiward:agents` [those for APIs that AI agents use](agents.md). `[]` runs only the specification checks and your own rules |
+| `extends` | `[apiward:recommended]` | [Rule packs](rules.md#sharing-rules) and [Spectral rulesets](from-spectral.md#use-it-as-it-is), in order. `apiward:kong` adds [the rules for Kong](kong.md), `apiward:agents` [those for APIs that AI agents use](agents.md), and `apiward:secrets` [those for leaked credentials](secrets.md). `[]` runs only the specification checks and your own rules |
 | `rules` | | Severities of existing rules, and [your own rules](rules.md) |
 | `context` | `dev` | Which severity applies when a rule has one per context. `--context ci` overrides it |
 | `gate` | none | What is [mandatory](service.md#decide-what-is-mandatory), for `serve` and for the exit codes of `check` and `diff`. An API can have its own |
@@ -54,7 +54,7 @@ Each API has:
 | `entry` | The main file of an OpenAPI description. Files it refers to are included |
 | `files` | For GraphQL: the schema files. Use `entry` or `files`, not both. Patterns such as `**/*.graphql` skip folders such as `node_modules`, `vendor`, `dist` and `build`, unless they start there: `vendor/shop/**/*.graphql`. `apiward diff --base` needs the files in git |
 | `endpoint` | For GraphQL: where the API is called, such as `/shop/graphql` or `https://api.example.com/graphql`. [`apiward verify`](verify.md#graphql) compares the requests there. Default: any path that ends with `/graphql` |
-| `kong` | [decK files](kong.md#plugins-in-a-file-of-their-own) with this API's plugins, such as `[kong/plugins.yaml]`. `apiward:kong` reads them with the description |
+| `kong` | [decK files](kong.md#plugins-in-a-file-of-their-own) with this API's plugins, such as `[kong/plugins.yaml]`. `apiward:kong` reads them with the description, and so do [`apiward:secrets`](secrets.md) and rules with `secret` |
 | `format` | `openapi` or `graphql`. Usually detected |
 | `rules` | Severities for this API only |
 | `ruleset` | The [rule set](#rule-sets) for this API, instead of the rules above |

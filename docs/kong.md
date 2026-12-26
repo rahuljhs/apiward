@@ -52,7 +52,7 @@ deck file merge api.yaml kong/plugins.yaml -o kong.yaml
 - **Names:** the service is called like the title of the API, and a route like the service and the `operationId`, or else the path and the method, in small letters: `orders_createorder`, `orders_orders-id_get`. `x-kong-name` changes that. A message about such a name ends with what decK makes it from, such as `info.title` or the `operationId`, so you know what to look at. That part doesn't count for a baseline.
 - **Several files** can be listed, such as one with plugins for all APIs and one for this API.
 - **A file can have JSON** instead of YAML.
-- **Rules of your own** see only the description. For one such as "every API needs a rate limit", keep that plugin in the description, or [add it with `deck file patch`](gateways.md#in-the-pipeline-with-kong) and check the result.
+- **Rules of your own** see only the description, except those with [`secret`](secrets.md#tokens-of-your-own). `apiward:secrets` looks for credentials in the file too. For one such as "every API needs a rate limit", keep that plugin in the description, or [add it with `deck file patch`](gateways.md#in-the-pipeline-with-kong) and check the result.
 - **[Waivers](configuration.md#waivers)** for a problem in the file need its name: `file: kong/plugins.yaml`.
 - **Values that decK fills in later**, such as `${{ env "DECK_SERVICE" }}`, aren't checked. A warning says so.
 - Kubernetes manifests (`kind: KongPlugin`) and files for `deck file add-plugins` aren't supported, and an error says so.

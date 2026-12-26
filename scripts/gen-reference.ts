@@ -45,6 +45,7 @@ const oas32 = openapiPack.compliance("3.2.0");
 const recommended = [...(openapiPack.recommended?.("3.0.0") ?? []), ...(openapiPack.recommended?.("3.1.0") ?? [])];
 const kong = [...(openapiPack.optional?.["kong"]?.("2.0") ?? []), ...(openapiPack.optional?.["kong"]?.("3.0.0") ?? [])];
 const agents = openapiPack.optional?.["agents"]?.("3.1.0") ?? [];
+const secrets = openapiPack.optional?.["secrets"]?.("3.1.0") ?? [];
 const gqlRecommended = graphqlPack.recommended?.(GRAPHQL_EDITION) ?? [];
 const gqlAgents = graphqlPack.optional?.["agents"]?.(GRAPHQL_EDITION) ?? [];
 const gql = graphqlPack.compliance(GRAPHQL_EDITION);
@@ -88,6 +89,12 @@ const text = [
   "For APIs whose operations become the tools of AI agents, with `extends: [apiward:agents]`. See [APIs that AI agents use](agents.md).",
   "",
   ...rulesTable(agents),
+  "",
+  `## \`apiward:secrets\` (${count(secrets)} rules)`,
+  "",
+  "Credentials that were left in a description, for OpenAPI and GraphQL, with `extends: [apiward:secrets]`. See [Leaked credentials](secrets.md).",
+  "",
+  ...rulesTable(secrets),
   "",
   "## A limit of your own",
   "",

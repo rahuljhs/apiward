@@ -92,6 +92,12 @@ describe("playground check (packages/web/src/run.ts)", () => {
     assert.ok(out.issues.some((i) => i.path === "specs/orders/v2/paths/orders.yaml"), "issues in referenced files");
   });
 
+  it("shows where a credential is, and not what it is", async () => {
+    const out = await check(folder(join(SAMPLES, "secrets")));
+    assert.deepEqual(out.issues.map((i) => `${i.path} ${i.ruleId}`), ["openapi.yaml secrets/url-credentials", "schemas/delivery.yaml shop/courier-token"]);
+    for (const part of ["q7Rk2ZpX", "k3v9x2m7"]) assert.ok(!JSON.stringify(out).includes(part));
+  });
+
   it("tells you about a pattern in a rule that can't work", async () => {
     const rule = (pattern: string) => `rules:\n  acme/a: { message: M, given: "$..properties[?search(key(@), '${pattern}')]", then: { function: truthy } }\n`;
     const typed = await check({ "p.yaml": pets }, { rules: rule("^am") });
@@ -121,6 +127,10 @@ apis: { gateway: { entry: g.yaml, ruleset: gw }, pets: { entry: p.yaml } }
     assert.ok(out.issues.some((i) => i.path === "kong/plugins.yaml" && i.ruleId === "kong/plugin-scope" && i.message.includes('did you mean "orders"?')));
     const config = files[".apiward.yaml"] as string;
     assert.deepEqual((await check({ ...files, ".apiward.yaml": config.replace("extends: [apiward:kong]", "extends: []") })).notes, ["apis.orders-gateway.kong does nothing without apiward:kong in extends"]);
+    for (const other of ["extends: [apiward:secrets]", 'extends: []\nrules: { acme/token: { secret: "acme_[a-z0-9]{8}" } }']) {
+      const found = await check({ ...files, ".apiward.yaml": config.replace("extends: [apiward:kong]", other) });
+      assert.deepEqual([found.configErrors, found.notes.filter((n) => n.includes(".kong does nothing"))], [[], []], other);
+    }
     const { "kong/plugins.yaml": _plugins, ...without } = files;
     assert.match((await check(without)).apis[0]?.toolErrors.join() ?? "", /file not found: .*kong\/plugins\.yaml/);
   });

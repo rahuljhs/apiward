@@ -886,7 +886,7 @@
   "components": {
     "schemas": {
       "PluginFiles": {
-        "description": "decK files with the plugins that are deployed with the description. Needs rules with `apiward:kong`",
+        "description": "decK files with the plugins that are deployed with the description. Needs rules with `apiward:kong` or `apiward:secrets`, or a rule with `secret`",
         "oneOf": [
           {
             "type": "string",

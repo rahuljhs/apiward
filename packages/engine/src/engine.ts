@@ -5,7 +5,8 @@ import { compareIssues, fingerprint, SEVERITY_ORDER, type Category, type Issue, 
 import { decodePointer, encodePointer, getEntry, positionAt, type ArrayNode, type Document, type ObjectNode, type Node, type PointerSegment } from "./model.ts";
 import { applyBaseline, applyWaivers, inlineWaivers, versionless, type Baseline, type BaselineEntry, type Waiver, type WaiverProblem } from "./project/suppress.ts";
 import { toolsLimit } from "./tools-limit.ts";
-import { Tracer } from "./trace.ts";
+import { hiddenNames } from "./secrets/scan.ts";
+import { Tracer, withoutNames } from "./trace.ts";
 import { severityFor, type Ancestor, type SeveritySetting, type Rule, type RuleContext, type RuleVisitors, type Visit } from "./rules.ts";
 
 export interface ApiSpec {
@@ -14,7 +15,7 @@ export interface ApiSpec {
   readonly entry?: string;
   /** URIs of every file of a file-set API (GraphQL); used instead of `entry`. */
   readonly files?: readonly string[];
-  /** URIs of files that are deployed with the API and that optional packs read too, such as Kong's plugins. Needs `entry`. */
+  /** URIs of files that are deployed with the API and that some rules read too (`readsCompanions`), such as Kong's plugins. Needs `entry`. */
   readonly companions?: readonly string[];
   /** Format pack ID; auto-detected when omitted. */
   readonly format?: string;
@@ -260,6 +261,21 @@ export async function planApi(api: ApiSpec, options: CheckOptions): Promise<ApiP
   return { api: api.id, format: pack.id, version, rules: planRules(pack, version, api, options) };
 }
 
+/**
+ * Whether a rule that runs for the API looks at its `companions`. What `planApi` says, for each of `versions`; only if
+ * it depends on the version, the API is read. True if that can't be told, such as for an API without a file.
+ */
+export async function readsCompanions(api: ApiSpec, options: CheckOptions, versions: readonly string[]): Promise<boolean> {
+  const isRead = (rules: readonly PlannedRule[]) => rules.some((r) => r.rule.readsCompanions === true && r.notFor === undefined && r.severity !== "off");
+  // Only formats with an entry file have companions
+  const pack = options.packs.find((p) => (api.format !== undefined ? p.id === api.format : p.assembleFiles === undefined));
+  const found = new Set(versions.filter((v) => pack?.supports(v)).map((v) => isRead(planRules(pack as FormatPack, v, api, options))));
+  if (found.size < 2 || api.entry === undefined) return found.has(true);
+  const { companions: _notNeeded, ...alone } = api;
+  const { rules } = await planApi(alone, options);
+  return rules === undefined || isRead(rules);
+}
+
 export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<ApiResult> {
   const opened = await openApi(api, options);
   if ("stopped" in opened) return opened.stopped;
@@ -304,11 +320,12 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
 function withTraces(issues: readonly Issue[], graph: ApiGraph, pack: FormatPack, version: string): Issue[] {
   const tracer = Tracer.for(graph, pack, version, (doc) => doc.uri);
   if (tracer === undefined) return [...issues];
+  const isSecret = hiddenNames(graph);
   const traced = new Map<Issue, Issue>();
   for (const issue of issues.toSorted((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])) {
     const doc = graph.documents.get(issue.location.uri);
     const trace = doc && tracer.trace({ doc, pointer: decodePointer(issue.location.pointer) ?? [] });
-    if (trace !== undefined) traced.set(issue, { ...issue, trace });
+    if (trace !== undefined) traced.set(issue, { ...issue, trace: isSecret === undefined ? trace : withoutNames(trace, isSecret) });
   }
   return issues.map((i) => traced.get(i) ?? i);
 }
