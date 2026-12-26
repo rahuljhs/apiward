@@ -4,7 +4,7 @@ Performance budgets are requirements (NFR-PERF-1/2): a cold `apiward check` of e
 
 ```bash
 npm run bench:fetch   # download the pinned specs into bench/specs/ (gitignored), verify sha256
-npm run bench         # measure each spec in a fresh process; exit 1 if a budget is exceeded
+npm run bench         # measure each spec in a fresh process; exit 1 if a budget is exceeded. Then show where the time goes
 ```
 
 | Spec | Source | Size |
@@ -13,6 +13,28 @@ npm run bench         # measure each spec in a fresh process; exit 1 if a budget
 | `github` | github/rest-api-description `api.github.com.json` | 14.7 MB |
 
 Specs are pinned by commit and sha256 in [`specs.json`](specs.json). `JSON.parse` time is shown as the floor for comparison. See [the baseline of existing tools](../docs/benchmarks/2026-12-baseline.md) for why these budgets were chosen.
+
+## Where the time goes
+
+After the budgets, `npm run bench` shows the time of each stage of `check` and `diff`, to tell where a slower version lost it. Each number is the median of 5 cold runs, with the fastest and the slowest. `npm run bench -- --runs 9` takes more of them. This takes about half a minute on a recent Mac.
+
+| Stage | What is in it |
+|---|---|
+| load Apiward | Importing the code, from source. The published package is JavaScript already, so loading it takes less |
+| read | Reading the file, and finding out its format |
+| parse | JSON to a tree that knows its positions |
+| references and graph | Collecting the references, and putting the API together. References are followed later, in the walk or in the comparison |
+| compliance and schemas | The walk over the API with the rules of the specification, which validate schemas, examples and defaults too. Making an issue of each finding is part of it |
+| waivers and order | What else `check` does: looking for waivers in the description, and sorting the issues |
+| compare | Finding the changes between the two versions |
+| classify and locate | What else `diff` does: merging changes in shared schemas, their class, and their lines |
+| report | The text that the command prints |
+
+- All rules share one walk, so their time can't be separated within a run. What recommended and custom rules add is the difference between runs with and without them. The 20 custom rules are those of `bench:rules`, which measures them after a warm-up and so shows less.
+- The stages of a run add up to its whole time, but medians don't have to: each can be from another run. Starting Node isn't included, as in the budgets.
+- `diff` compares a spec with a changed copy, which [`changed.ts`](changed.ts) makes the same way each time. It has about 400 changes, in a mix like that between real versions of these specs.
+- Stages have no budgets. They vary too much between computers and with what else is running, so compare two versions on the same one. The budgets above come from a run of their own, without these measurements.
+- The measuring is all in [`stages.ts`](stages.ts), which passes its own host, format pack and rule to the engine. Apiward itself has no code for it.
 
 ## Your own rules
 
