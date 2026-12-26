@@ -37,6 +37,13 @@ the fix probably goes.
 - **Impact:** low. The change is reported, but its kind and message can be wrong, and a change of the second `multipleOf` alone is missed. We know of no real description with two.
 - **Fix:** compare with the smallest number that is a multiple of all of them, in `packages/format-openapi/src/diff/schema.ts` (`scalar`).
 
+### `verify` gives a request at the endpoint of a left-out GraphQL API to an OpenAPI API whose paths fit
+
+- **Found by:** fixing the review of #238.
+- **Repro:** a project with `any`, an OpenAPI description with `POST /{collection}`, and `shop`, a GraphQL API with `endpoint: /graphql`. `apiward verify traffic.har --api any` compares the requests to `/graphql` with `POST /{collection}`. Without `--api`, they go to `shop`. The same happens if `shop` is left out because it has no endpoint and there are several GraphQL APIs.
+- **Impact:** false problems, but only for descriptions with a path that starts with a parameter.
+- **Fix:** in `sortTraffic` (`packages/cli/src/verify/apis.ts`), don't try OpenAPI APIs if only a rival claims the request. A description that has `POST /graphql` itself should still get it.
+
 ## Fixed
 
 | Fixed in | Issue | Found by |
