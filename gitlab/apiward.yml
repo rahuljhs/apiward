@@ -1,7 +1,7 @@
 # Apiward in GitLab CI: the rules and the breaking changes of each merge request, with its test report.
 #
 #   include:
-#     - remote: https://raw.githubusercontent.com/rahuljhs/apiward/v0.54/gitlab/apiward.yml
+#     - remote: https://raw.githubusercontent.com/rahuljhs/apiward/v0.55/gitlab/apiward.yml
 #
 # To change something, add a job with the same name to your .gitlab-ci.yml, such as
 #
@@ -11,7 +11,7 @@
 
 # Here and not in the job, so that the variables of your .gitlab-ci.yml win
 variables:
-  APIWARD_VERSION: "0.54"
+  APIWARD_VERSION: "0.55"
   APIWARD_CONTEXT: ci
 
 apiward:
