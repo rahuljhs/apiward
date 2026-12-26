@@ -62,6 +62,10 @@ export async function openChrome(path = process.env["CHROME_PATH"] ?? PLACES.fin
     return start(path);
   });
 
+  // Otherwise it runs on for days when somebody interrupts the tests
+  process.once("exit", () => chrome.kill("SIGKILL"));
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => process.exit(1));
+
   const ws = new WebSocket(wsUrl);
   await new Promise((r) => ws.addEventListener("open", r, { once: true }));
   let seq = 0;

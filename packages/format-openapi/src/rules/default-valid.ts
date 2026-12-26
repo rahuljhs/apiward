@@ -14,7 +14,7 @@ export function defaultValid(family: Family): Rule {
       { severity: "warn" },
     ),
     create: (ctx) => {
-      const { check } = valueChecker(ctx, family);
+      const { check, end } = valueChecker(ctx, family);
       const own: VisitFn = (owner, visit) => {
         const value = get(owner, "default");
         if (value === undefined) return;
@@ -24,7 +24,7 @@ export function defaultValid(family: Family): Rule {
       };
       // In 2.0, parameters and headers are like schemas themselves
       const visit: Readonly<Record<string, VisitFn>> = family === "2.0" ? { Schema: own, Parameter: own, Items: own, Header: own } : { Schema: own };
-      return { visit };
+      return { visit, end };
     },
   };
 }

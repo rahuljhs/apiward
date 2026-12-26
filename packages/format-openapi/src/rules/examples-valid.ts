@@ -21,7 +21,7 @@ export function examplesValid(family: Family): Rule {
       locked: false,
     },
     create: (ctx) => {
-      const { schemaLocation, check } = valueChecker(ctx, family);
+      const { schemaLocation, check, end } = valueChecker(ctx, family);
 
       /** Check `example`, and `value` or `dataValue` of every entry in `examples`, on a MediaType, Parameter or Header. */
       const checkOwner = (owner: Node, visit: Visit) => {
@@ -60,6 +60,7 @@ export function examplesValid(family: Family): Rule {
       };
 
       return {
+        end,
         visit: {
           MediaType: checkOwner,
           Parameter: checkOwner,
