@@ -1,4 +1,5 @@
 import type { Position } from "./model.ts";
+import type { Trace } from "./trace.ts";
 
 export type Severity = "error" | "warn" | "info" | "hint";
 
@@ -37,6 +38,8 @@ export interface Issue {
   readonly fingerprint: string;
   /** Set when a baseline or waiver accepts this issue: reported, but never fails the run. */
   readonly suppressed?: Suppression;
+  /** Which operations lead to it, and through which references. Only if it was asked for (`CheckOptions.trace`). */
+  readonly trace?: Trace;
 }
 
 /** Why an issue doesn't count (FR-BL-2, FR-WV-1). */

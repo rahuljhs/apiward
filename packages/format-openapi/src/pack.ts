@@ -7,6 +7,7 @@ import { trafficOpenApi } from "./mock/traffic.ts";
 import { recommendedRules } from "./recommended/index.ts";
 import { complianceRules } from "./rules/index.ts";
 import { toolsOf } from "./tools.ts";
+import { referencesOf } from "./references.ts";
 import { familyOf, typesFor } from "./types.ts";
 import { reading } from "./reading.ts";
 
@@ -55,6 +56,7 @@ export const openapiPack: FormatPack = {
   recommended: (version) => recommendedRules(family(version)),
   optional: { kong: (version) => kongRules(family(version)), agents: (version) => agentRules(family(version)) },
   diff: openapiChangeCatalog,
+  references: (graph, version) => referencesOf(graph, family(version), version),
   tools: toolsOf,
   traffic: (graph, version) => trafficOpenApi(graph, family(version)),
   resolveName,
