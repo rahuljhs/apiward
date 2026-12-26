@@ -176,10 +176,14 @@ export class TrafficCheck {
     this.traffic = traffic;
   }
 
-  /** False if there is no such operation, and "unsure" if the request could be for another API. */
-  add(exchange: Exchange, path: string, site: TrafficSite): "sure" | "unsure" | false {
+  /**
+   * False if there is no such operation, and "unsure" if the request could be for another API.
+   * If something is wrong with one of those, it is "held" and not counted, unless it is `known` that this API got it.
+   */
+  add(exchange: Exchange, path: string, site: TrafficSite, known = true): "sure" | "unsure" | "held" | false {
     const result = site.compare(exchange, path);
     if (!("deviations" in result)) return false;
+    if (!known && result.unsure === true && result.deviations.length > 0) return "held";
     if (result.skipped !== true) this.matched++;
     this.count(result, exchange);
     return result.unsure === true ? "unsure" : "sure";

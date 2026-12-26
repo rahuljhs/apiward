@@ -90,7 +90,7 @@ apis:
 
 Without endpoints, nobody knows which requests are for which of several GraphQL APIs. They are left out with a message, also from what is said about the OpenAPI descriptions of the project, and the exit code is 3 if you named one with `--api`, or if one has rules for traffic in its [gate](configuration.md). The exit code is also 3 if a request fits the endpoints of several.
 
-With `--spec`, use `--server http://localhost:3000/query`. This also works with `--api`, for one API that was called somewhere else. A request that asks only for fields that the schema doesn't have is taken for one to another API, unless others at the same host ask for something that the schema has.
+With `--spec`, use `--server http://localhost:3000/query`. This also works with `--api`, for one API that was called somewhere else. A request that asks only for fields that the schema doesn't have is taken for one to another API, unless others at the same host ask for something that the schema has. The same goes for a problem with a request that any API could get, such as `{ __typename }` or a query that can't be read.
 
 The report counts what can't be compared: batches of several queries, persisted queries without their text, subscriptions, uploads, answers in several parts (`@defer`), redirects, and errors that don't come from GraphQL, such as a 502 of a gateway. If nothing else is there, the exit code is 3. `--proxy` can't compare GraphQL yet.
 

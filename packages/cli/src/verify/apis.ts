@@ -103,6 +103,8 @@ export function sortTraffic(exchanges: readonly Exchange[], apis: readonly Traff
   for (const { api, own } of [...places, ...others]) hosts.set(api, new Set([...(hosts.get(api) ?? []), ...own]));
   const at = new Map<TrafficApi, Set<string | undefined>>();
   const unknown: { readonly exchange: Exchange; readonly place: (typeof places)[number]; readonly path: string }[] = [];
+  /** Something is wrong with them, and any API could get them. */
+  const held: typeof unknown = [];
   let none = 0;
   for (const e of exchanges) {
     // A browser asks first whether a page may call the API
@@ -128,8 +130,9 @@ export function sortTraffic(exchanges: readonly Exchange[], apis: readonly Traff
     const rank = (p: (typeof places)[number]) => (p.site.takes !== undefined ? 2 : owns(p) ? 1 : 0);
     const here = fits.sort((a, b) => rank(b) - rank(a));
     const found = { fit: "" as string | false };
-    const hit = here.find(({ api, site, base }) => (found.fit = api.check.add(e, below(base), site)) !== false);
-    if (hit !== undefined) {
+    const hit = here.find((p) => (found.fit = p.api.check.add(e, below(p.base), p.site, sure || server !== undefined || owns(p))) !== false);
+    if (hit !== undefined && found.fit === "held") held.push({ exchange: e, place: hit, path: below(hit.base) });
+    else if (hit !== undefined) {
       // What any API could get says nothing about whose host it is
       if (found.fit !== "unsure") at.set(hit.api, (at.get(hit.api) ?? new Set()).add(e.origin));
     } else if (foreign) none++;
@@ -139,6 +142,10 @@ export function sortTraffic(exchanges: readonly Exchange[], apis: readonly Traff
       if (place === undefined) none++;
       else unknown.push({ exchange: e, place, path: below(place.base) });
     }
+  }
+  for (const { exchange, place: { api, site }, path } of held) {
+    if (at.get(api)?.has(exchange.origin) === true) api.check.add(exchange, path, site);
+    else none++;
   }
   for (const { exchange, place: { api, site }, path } of unknown) {
     // Only where the API is for certain: a recording of a browser has other sites, too

@@ -151,6 +151,17 @@ describe("apiward verify: recorded GraphQL traffic", () => {
     har(entry({ ...GOOD, url: strange }), viewer);
     assert.deepEqual(issuesOf(run("t.har", "--spec", "one.graphql", "--format", "json").out).map((i) => i.ruleId), ["traffic/operation-documented"]);
   });
+  it("says nothing about a request that any API could get, unless its host is known", () => {
+    const at = (url: string) => [entry({ url, query: "{ __typename }", data: { __typename: "QueryRoot" } }), entry({ url, query: "{ me {", data: { me: null } })];
+    har(entry(GOOD), ...at("https://other.example/graphql"));
+    const { status, out, err } = run("t.har", "--spec", "one.graphql", "--format", "json");
+    assert.deepEqual([status, issuesOf(out), /2 requests aren't for this API/.test(err)], [0, [], true], err);
+    // Also if the request that shows it comes later
+    har(...at("https://api.example.com/graphql"), entry(GOOD));
+    assert.deepEqual(issuesOf(run("t.har", "--spec", "one.graphql", "--format", "json").out).map((i) => i.ruleId).sort(), ["traffic/body-valid", "traffic/wrong-request-refused"]);
+    har(...at("https://other.example/graphql"));
+    assert.equal(run("t.har", "--spec", "one.graphql", "--server", "https://other.example/graphql").status, 1);
+  });
   it("doesn't blame an OpenAPI API for requests to GraphQL APIs that are left out", () => {
     const config = (gate: string) => put(".apiward.yaml", `extends: []\napis:\n  rest: { entry: rest.json }\n  shop: { files: [schema/*.graphql]${gate} }\n  b: { files: [b.graphql] }\n`);
     har(other("https://api.example.com/health", "{}"), entry(GOOD));
