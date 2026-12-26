@@ -312,6 +312,27 @@ components: { schemas: { S: &s { const: ${TOKEN} }, T: *s } }
     for (const line of keys.flatMap((k) => k.split("\n").slice(1, -1))) for (const text of [JSON.stringify(both), formatText(both, { color: false } as never), formatSarif(both, { toolVersion: "1" }), createBaseline("a", both.issues)]) assert.ok(!text.includes(line.slice(0, 12)));
   });
 
+  it("points to the credential, and not to the same text before it that is none", async () => {
+    const id = "AKIA" + random(16, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567");
+    const placeholder = ["-----BEGIN ", "PRIVATE KEY-----\n...\n-----END ", "PRIVATE KEY-----\n"].join("");
+    const two = [key(""), key("")] as const;
+    const texts: [string, string, number][] = [
+      ["secrets/private-key", `${placeholder}Then ${two[0]}`, 1],
+      ["secrets/private-key", `${placeholder}${two[0]}\n${placeholder}${placeholder}${two[0]}\n${two[1]}`, 1],
+      ["secrets/known-token", `https://a.com/?AWSAccessKeyId=${id}&Signature=abc\nThen AccessKeyId=${id}`, 1],
+    ];
+    for (const [rule, text, nth] of texts) {
+      const written = JSON.stringify(text);
+      const file = `{"openapi":"3.1.0","info":{"title":"A","version":"1","description":${written}},"paths":{}}`;
+      const { issues } = await run({ "a.json": file });
+      const what = rule === "secrets/known-token" ? id : "-----BEGIN";
+      const all = [...file.matchAll(new RegExp(what, "g"))].map((m) => m.index + 1);
+      const found = issues.filter((i) => i.ruleId === rule).map((i) => i.location.range.start.column);
+      assert.equal(found[0], all[nth], rule);
+      if (text.includes(two[1])) assert.deepEqual(found, [all[1], all[5]]);
+    }
+  });
+
   it("leaves operations with a credential in a name out of a trace, and counts them", async () => {
     const { rules } = compileRules({ "acme/token": { secret: "^acme_[a-z0-9]{20}$" } }, { baseUri: "mem:///c.yaml" });
     const own = "acme_" + random(20, LOWER + DIGITS);

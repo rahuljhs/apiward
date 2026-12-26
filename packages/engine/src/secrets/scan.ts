@@ -132,14 +132,12 @@ export function secretsIn(graph: ApiGraph): readonly FoundSecret[] {
       const rangeOf = rangesIn(place);
       const values = new Set<string>();
       for (const hit of hits) {
-        // Also for one that is skipped: the next one can have the same text and is found after it
-        const range = rangeOf(hit);
         // An example often has the same token twice. All private keys begin with the same line: what comes after it tells them apart
         const end = hit.rule === "private-key" ? place.text.indexOf("-----", hit.end) : hit.end;
         const value = place.text.slice(hit.start, end === -1 ? undefined : end);
         if (values.has(value)) continue;
         values.add(value);
-        all.push({ ...hit, doc: place.doc, pointer, where, number: numberOf(place.doc, pointer, `${where} ${hit.kind}`), range });
+        all.push({ ...hit, doc: place.doc, pointer, where, number: numberOf(place.doc, pointer, `${where} ${hit.kind}`), range: rangeOf(hit) });
       }
     }
     found.set(graph, all);
@@ -147,14 +145,24 @@ export function secretsIn(graph: ApiGraph): readonly FoundSecret[] {
   return all;
 }
 
-/** The places inside a long text, if the file has them without escapes. In the order of the text, so that it is read once. */
+/**
+ * The places inside a long text, if the file has them without escapes. The same text can be there before a credential
+ * without being one, so it is counted in both. In the order of the text, so that each is read once.
+ */
 function rangesIn({ doc, text, range }: TextPlace): (hit: SecretHit) => Range {
   const source = doc.text.slice(range.start, range.end);
-  let from = 0;
-  return (hit) => {
-    if (from === -1 || hit.end - hit.start === text.length) return range;
-    const at = source.indexOf(text.slice(hit.start, hit.end), from);
-    from = at === -1 ? -1 : at + hit.end - hit.start;
-    return at === -1 ? range : { file: range.file, start: range.start + at, end: range.start + at + hit.end - hit.start };
+  let [inText, inSource] = [0, 0];
+  return ({ start, end }) => {
+    if (inSource === -1 || end - start === text.length) return range;
+    const value = text.slice(start, end);
+    while (inText <= start) {
+      const next = text.indexOf(value, inText);
+      const at = source.indexOf(value, inSource);
+      inText = next + value.length;
+      inSource = at === -1 ? -1 : at + value.length;
+      if (at === -1) return range;
+      if (next === start) return { file: range.file, start: range.start + at, end: range.start + at + value.length };
+    }
+    return range;
   };
 }
