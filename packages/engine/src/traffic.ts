@@ -260,7 +260,8 @@ export class TrafficCheck {
     const all: { readonly d: Deviation; readonly more: string }[] = [...this.found.values()].map(({ deviation: d, first, count }) => ({ d, more: `${d.detail ?? ""} (${count === 1 ? first : `${count.toLocaleString("en-US")} times, first in ${first}`})` }));
     for (const o of this.traffic.operations) {
       const seen = this.covered.get(o.label);
-      if (seen === undefined) all.push({ d: { rule: "not-covered", place: o.place, message: `No request for ${o.label}` }, more: "" });
+      // With errors in answers, there can have been requests for it
+      if (seen === undefined) all.push({ d: { rule: "not-covered", place: o.place, message: `No request for ${o.label}${this.failed > 0 ? " got data" : ""}` }, more: "" });
       else for (const a of o.answers) if (a.name !== "default" && !seen.has(a.name)) all.push({ d: { rule: "not-covered", place: a.place, message: `No answer ${a.name} from ${o.label}` }, more: "" });
     }
     return all

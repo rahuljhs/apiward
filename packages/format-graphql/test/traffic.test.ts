@@ -176,6 +176,8 @@ describe("GraphQL traffic: errors", () => {
     assert.equal(covered("{ me { id } order(id: 1) { id } }", { data: { ...me, order: null }, errors: [error(["order"])] }), 1);
     assert.equal(covered("{ me { id } o: order(id: 1) { id } }", { data: { ...me, o: null }, errors: [error(["o"])] }), 1);
     assert.equal(covered("{ me { id } order(id: 1) { id } }", { data: { ...me, order: null }, errors: [error(["order", "id"])] }), 1);
+    const open = (answer: object) => run("{ me { id } }", answer).open.map((i) => i.message).filter((m) => m.includes("Query.me"));
+    assert.deepEqual(open({ data: { me: null }, errors: [error(["me"])] }), ["No request for Query.me got data"]);
     // Null is an answer, too, and so is what has an error only in a part of it
     assert.equal(covered("{ me { id } order(id: 1) { id } }", { data: { ...me, order: null } }), 2);
     assert.equal(covered("{ me { id } order(id: 1) { total } }", { data: { ...me, order: { total: null } }, errors: [error(["order", "total"])] }), 2);
