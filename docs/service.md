@@ -204,6 +204,7 @@ Extensions such as `x-kong-…` or `x-amazon-apigateway-…`, and servers, don't
 | `POST /v1/rules/test` | [What changed rules would mean](#try-changed-rules-first), before they are in use |
 | `GET /v1/rules` | The rules in use, yours included, and their revision. `?ruleset=kong` lists those of a rule set. `?limit=50` answers with the first 50, and `next`: send it as `after` for the ones that follow |
 | `GET /health` | For load balancers and containers. Until 0.43 it was `/healthz` |
+| `GET /metrics` | [How the service is doing](#monitoring), with `--metrics` |
 | `GET /openapi.json` | All of this in OpenAPI 3.1, to generate a client from |
 
 To see and try them in a browser, start the service with `--docs` and open `/docs`. The page needs no token, but the requests that it sends do: fill it in under **Authorization**.
@@ -386,7 +387,54 @@ curl -sS -H "Authorization: Bearer $token" -H "Content-Type: application/yaml" \
 | `--max-batch` | 50 | Items in [a batch](#several-apis-at-once), at most 1000 |
 | `--workers` | up to 4 | How many requests are checked at the same time |
 | `--docs` | off | A page at `/docs` that shows [the endpoints](#endpoints), with a form to try them |
+| `--metrics` | off | Numbers for Prometheus at `/metrics`: see [Monitoring](#monitoring) |
 
 Most descriptions are checked in milliseconds and need little memory. For very large ones (GitHub's has 14 MB), allow about 500 MB for each worker. When too much arrives at once, the answer is 503 with `Retry-After`.
 
 Ask for [a token](#who-can-use-it) if other computers can reach the service. It speaks plain HTTP, so put it behind a proxy with TLS if the network isn't yours. The log has a line for each request with its path, status, duration and the OAuth 2 client, never what was sent.
+
+## Monitoring
+
+With `--metrics`, `GET /metrics` tells how the service is doing, in the text format of Prometheus. Many other tools read it too.
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: apiward
+    authorization: { credentials_file: /etc/prometheus/apiward-token } # if the service asks for a token
+    static_configs: [{ targets: ["apiward:8080"] }]
+```
+
+It needs [the same token](#who-can-use-it) as the checks. With OAuth 2, use `oauth2` in the configuration of Prometheus instead of `authorization`.
+
+| Metric | |
+|---|---|
+| `apiward_http_request_duration_seconds` | Requests and how long they took, by `operation` (such as `precheck`) and `status`. It is a histogram, so `…_count` is the number of requests. `status` is `cancelled` if the client didn't wait |
+| `apiward_problems_total` | Requests that were answered with a problem, by its [`code`](#endpoints): `TOO_LARGE`, `BUSY`, `TIMEOUT` and so on |
+| `apiward_requests_active`, `apiward_requests_queued` | Requests that a worker is doing, and that wait for one |
+| `apiward_request_bytes_held` | Size of the requests that aren't answered yet |
+| `apiward_workers`, `apiward_workers_max` | Workers there are, and `--workers` |
+| `apiward_worker_stops_total` | Workers that had to be replaced, by `reason`: `timeout`, `memory`, `error`, or `start` if one couldn't start |
+| `apiward_rules_up_to_date` | 0 if the files of the rules have a mistake, so that older rules are in use |
+| `apiward_rules_reloads_total` | Times that changed rules were loaded, by `result`: `success` or `failure` |
+| `apiward_rules_loaded_timestamp_seconds`, `apiward_rules_info` | When the rules in use were loaded, and their `revision` |
+| `apiward_build_info` | The `version` of Apiward |
+| `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_start_time_seconds` | Processor, memory and start of the service |
+
+Three alerts to start with:
+
+```yaml
+- alert: ApiwardIsFull # more --workers, or another instance
+  expr: apiward_requests_queued > 0
+  for: 5m
+- alert: ApiwardUsesOldRules
+  expr: apiward_rules_up_to_date == 0
+  for: 5m
+- alert: ApiwardStopsRequests # too slow or too large: see --timeout
+  expr: increase(apiward_worker_stops_total[15m]) > 0
+```
+
+- Nothing in it comes from a request: no names of APIs, paths, clients or texts. Paths that the service doesn't have are all counted as `other`.
+- A batch is one request. An item that couldn't be checked isn't in `apiward_problems_total`, but a worker that was stopped is counted.
+- Each instance has its own numbers, which start at 0 with it.
+- Requests to `/metrics` and `/health` that work aren't in the log.

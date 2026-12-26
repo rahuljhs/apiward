@@ -2,6 +2,7 @@ import { Worker } from "node:worker_threads";
 import { ConfigProblem } from "../project.ts";
 import { BatchAnswer } from "./batch.ts";
 import { RequestProblem } from "./problem.ts";
+import type { Stop } from "./metrics.ts";
 import type { Snapshot } from "./snapshot.ts";
 import type { Answer, FromWorker, Job } from "./worker.ts";
 
@@ -63,9 +64,12 @@ export class Pool {
   private starting = 0;
   private readonly queue: Task[] = [];
   private closed = false;
+  /** Told when a worker has to be replaced. */
+  private readonly stopped: (reason: Stop) => void;
 
-  constructor(size: number, timeoutMs: number) {
+  constructor(size: number, timeoutMs: number, stopped: (reason: Stop) => void) {
     this.size = size;
+    this.stopped = stopped;
     this.timeoutMs = timeoutMs;
   }
 
@@ -90,6 +94,11 @@ export class Pool {
       }, { once: true });
       this.next();
     });
+  }
+
+  /** What it does at the moment. */
+  get now(): { readonly active: number; readonly queued: number; readonly workers: number } {
+    return { active: [...this.members].filter((m) => m.task !== undefined).length, queued: this.queue.length, workers: this.members.size };
   }
 
   async close(): Promise<void> {
@@ -144,6 +153,7 @@ export class Pool {
         }
         const memory = err.code === "ERR_WORKER_OUT_OF_MEMORY";
         if (!memory) process.stderr.write(`apiward: internal error: ${err.stack ?? err.message}\n`);
+        this.stopped(memory ? "memory" : "error");
         this.drop(member);
         this.fail(member, new RequestProblem(memory ? 413 : 500, memory ? "TOO_LARGE" : "INTERNAL_ERROR", memory ? "there was not enough memory to check this description" : "internal error; the log of the service has the details"));
       });
@@ -185,6 +195,7 @@ export class Pool {
       if (task === undefined) return;
       member.task = task;
       member.timer = setTimeout(() => {
+        this.stopped("timeout");
         this.drop(member);
         this.fail(member, new RequestProblem(504, "TIMEOUT", `the request took longer than ${this.timeoutMs / 1000} seconds and was stopped; "apiward serve --timeout" sets the limit`));
       }, this.timeoutMs);
@@ -194,7 +205,9 @@ export class Pool {
       this.start(snapshot).then(
         () => this.next(),
         (err: Error) => {
+          if (this.closed) return;
           // These rules worked before, so this is about the computer
+          this.stopped("start");
           process.stderr.write(`apiward: a worker could not start: ${err.message}\n`);
           if (this.members.size === 0) for (const task of this.queue.splice(0)) task.reject(new RequestProblem(500, "INTERNAL_ERROR", "a worker could not start; the log of the service has the details"));
         },

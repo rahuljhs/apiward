@@ -110,6 +110,15 @@ describe("--docs", { concurrency: 3 }, () => {
     assert.deepEqual([(await m.get("/docs/api/b", { headers })).status, (await m.get("/docs/api/..%2fa", { headers })).status], [404, 404]);
   });
 
+  it("counts a file that it doesn't have in the metrics of serve", async () => {
+    const s = await start(["serve", "--docs", "--metrics"], {});
+    const res = await s.get("/docs/nothing.js");
+    assert.deepEqual([res.status, res.headers.get("content-type"), ((await res.json()) as { code: string }).code], [404, "application/problem+json", "NOT_FOUND"]);
+    const metrics = await (await s.get("/metrics")).text();
+    assert.match(metrics, /^apiward_http_request_duration_seconds_count\{operation="docs",status="404"\} 1$/m);
+    assert.match(metrics, /^apiward_problems_total\{code="NOT_FOUND"\} 1$/m);
+  });
+
   it("shows the service of the checks, which still asks for its token", async () => {
     const s = await start(["serve", "--docs"], {}, { APIWARD_TOKEN: "secret" });
     assert.match(s.output(), /Documentation: http:\S+\/docs\/\n/);

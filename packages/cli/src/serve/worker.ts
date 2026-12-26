@@ -6,7 +6,7 @@ import { packs } from "../runner.ts";
 import { onProcess } from "../sandbox/index.ts";
 import { precheckBatch, type BatchItem, type BatchStart } from "./batch.ts";
 import { perform, type Operation } from "./operations.ts";
-import { problemBody, problemOf, RequestProblem } from "./problem.ts";
+import { problemBody, problemOf, RequestProblem, type Code } from "./problem.ts";
 import { testRules } from "./rules-test.ts";
 import { serviceOf, type RuleInfo, type Service, type View } from "./rules.ts";
 import type { Snapshot } from "./snapshot.ts";
@@ -30,6 +30,8 @@ export interface Answer {
   readonly type: string;
   readonly body: string;
   readonly pass?: boolean;
+  /** Of a problem. */
+  readonly code?: Code;
   readonly headers?: Readonly<Record<string, string>>;
 }
 
@@ -86,7 +88,7 @@ async function answer(job: Job, service: Service): Promise<Answer | undefined> {
     return { status: 200, type: job.sarif ? "application/sarif+json" : "application/json", body: `${JSON.stringify(body, null, 2)}\n`, ...(pass !== undefined ? { pass } : {}) };
   } catch (err) {
     const { status, code, detail } = problemOf(err);
-    return { status, type: "application/problem+json", body: problemBody(status, code, detail), ...(err instanceof RequestProblem ? { headers: err.headers } : {}) };
+    return { status, type: "application/problem+json", body: problemBody(status, code, detail), code, ...(err instanceof RequestProblem ? { headers: err.headers } : {}) };
   }
 }
 

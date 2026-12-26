@@ -13,6 +13,7 @@ import { mostText } from "./batch.ts";
 import { describeService, MOST_RULES } from "./description.ts";
 import { OPERATIONS, type Operation } from "./operations.ts";
 import { DocsPage } from "../docs-page.ts";
+import { Metrics, METRICS_TYPE, type Purpose } from "./metrics.ts";
 import { oauth, OAuthProblem, type OAuth } from "./oauth.ts";
 import { Pool, type Ready } from "./pool.ts";
 import { problemBody, RequestProblem } from "./problem.ts";
@@ -33,6 +34,8 @@ export interface ServeOptions {
   readonly token?: string;
   /** Show the service itself at /docs. */
   readonly docs?: boolean;
+  /** Tell how the service is doing at /metrics. */
+  readonly metrics?: boolean;
 }
 
 /** The service can't start. */
@@ -45,6 +48,21 @@ const LOOPBACK = /^(?:localhost|127(?:\.\d+){3}|\[?::1\]?)$/i;
 const json = (status: number, body: unknown): Answer => ({ status, type: "application/json", body: `${JSON.stringify(body, null, 2)}\n` });
 const say = (line: string) => void process.stdout.write(`${line}\n`);
 
+/** What is known of a request by the time it is answered. */
+interface About {
+  purpose: Purpose;
+  client?: string | undefined;
+}
+
+function purposeOf(path: string): Purpose {
+  if (path === "/health" || path === "/metrics") return path === "/health" ? "health" : "metrics";
+  if (path === "/openapi.json") return "openapi";
+  if (path === "/v1/rules") return "rules";
+  if (DocsPage.has(path)) return "docs";
+  const operation = path.startsWith("/v1/") ? path.slice(4) : "";
+  return Object.hasOwn(OPERATIONS, operation) ? (operation as Operation) : "other";
+}
+
 /** Runs until the process is told to stop. */
 export async function serve(options: ServeOptions): Promise<number> {
   let page: DocsPage | undefined;
@@ -55,7 +73,8 @@ export async function serve(options: ServeOptions): Promise<number> {
   }
   const temp = mkdtempSync(join(tmpdir(), "apiward-serve-"));
   const stop = new AbortController();
-  const pool = new Pool(options.workers, options.timeoutMs);
+  const metrics = new Metrics();
+  const pool = new Pool(options.workers, options.timeoutMs, (reason) => metrics.stopped(reason));
   const explain = (err: unknown) =>
     err instanceof ConfigProblem
       ? err.errors.map((e) => `${displayPath(e.uri, process.cwd())}${e.start ? `:${e.start.line}:${e.start.column}` : ""}: ${e.message}`)
@@ -83,11 +102,13 @@ export async function serve(options: ServeOptions): Promise<number> {
       try {
         await load(inputs);
         mistakes = [];
+        metrics.reloaded("success");
         if (serviceSettings() !== settings) process.stderr.write("apiward: a change under service: in the config needs a restart of the service\n");
         say(`Rules loaded again: revision ${current.snapshot.revision}`);
       } catch (err) {
         if (stop.signal.aborted) return;
         mistakes = explain(err);
+        metrics.reloaded("failure");
         process.stderr.write(`apiward: the new rules have a mistake, so revision ${current.snapshot.revision} stays in use:\n${mistakes.map((m) => `  ${m}\n`).join("")}`);
         inputs.include(before); // it stopped early: what it used last time still matters
       }
@@ -122,9 +143,10 @@ export async function serve(options: ServeOptions): Promise<number> {
   };
   const busy = () => new RequestProblem(503, "BUSY", "there are too many requests at the moment; try again soon", { "retry-after": "2", connection: "close" });
 
-  const respond = async (req: IncomingMessage, signal: AbortSignal, who: { client?: string | undefined }): Promise<Answer> => {
+  const respond = async (req: IncomingMessage, signal: AbortSignal, about: About): Promise<Answer> => {
     const url = new URL(req.url ?? "/", "http://service");
     const path = url.pathname;
+    about.purpose = purposeOf(path);
     const allow = (method: string) => {
       if (req.method !== method && !(method === "GET" && req.method === "HEAD")) throw new RequestProblem(405, "METHOD_NOT_ALLOWED", `${path} takes ${method}`, { allow: method === "GET" ? "GET, HEAD" : method });
     };
@@ -143,13 +165,21 @@ export async function serve(options: ServeOptions): Promise<number> {
     }
     if (page !== undefined && DocsPage.has(path)) {
       allow("GET");
-      const { status, headers, body } = (path === "/docs/apis.json" ? page.list([{ name: "Apiward", src: "../openapi.json", server: ".." }]) : page.file(path)) ?? { status: 404, headers: { "content-type": "application/problem+json" }, body: problemBody(404, "NOT_FOUND", "the documentation has no such file") };
+      const file = path === "/docs/apis.json" ? page.list([{ name: "Apiward", src: "../openapi.json", server: ".." }]) : page.file(path);
+      if (file === undefined) throw new RequestProblem(404, "NOT_FOUND", "the documentation has no such file");
+      const { status, headers, body } = file;
       return { status, type: headers["content-type"] ?? "text/plain", headers, body };
     }
-    if (auth !== undefined) who.client = await auth.check(req.headers.authorization);
+    if (auth !== undefined) about.client = await auth.check(req.headers.authorization);
     else if (secret !== undefined) {
       const given = /^Bearer +(\S+) *$/i.exec(req.headers.authorization ?? "")?.[1];
       if (given === undefined || !timingSafeEqual(digest(given), secret)) throw new RequestProblem(401, "TOKEN_REQUIRED", 'send "Authorization: Bearer <token>" with the token of this service', { "www-authenticate": "Bearer", connection: "close" });
+    }
+    if (path === "/metrics") {
+      if (options.metrics !== true) throw new RequestProblem(404, "NOT_FOUND", 'this service has no metrics; "apiward serve --metrics" turns them on');
+      allow("GET");
+      const { revision, loadedAt } = current.snapshot;
+      return { status: 200, type: METRICS_TYPE, body: metrics.write({ ...pool.now, version: VERSION, revision, loadedAt, upToDate: mistakes.length === 0, mostWorkers: options.workers, heldBytes: held }) };
     }
     if (path === "/v1/rules") {
       allow("GET");
@@ -191,23 +221,27 @@ export async function serve(options: ServeOptions): Promise<number> {
     const start = performance.now();
     const gone = new AbortController();
     res.on("close", () => gone.abort());
-    const who: { client?: string | undefined } = {};
+    const about: About = { purpose: "other" };
     let answer: Answer;
     try {
-      answer = await respond(req, gone.signal, who);
+      answer = await respond(req, gone.signal, about);
     } catch (err) {
       const known = err instanceof RequestProblem ? err : undefined;
       if (known === undefined && !gone.signal.aborted) process.stderr.write(`apiward: internal error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
       const status = known?.status ?? 500;
-      answer = { status, type: "application/problem+json", body: problemBody(status, known?.code ?? "INTERNAL_ERROR", known?.message ?? "internal error; the log of the service has the details"), ...(known ? { headers: known.headers } : {}) };
+      answer = { status, type: "application/problem+json", body: problemBody(status, known?.code ?? "INTERNAL_ERROR", known?.message ?? "internal error; the log of the service has the details"), code: known?.code ?? "INTERNAL_ERROR", ...(known ? { headers: known.headers } : {}) };
     }
     if (!res.destroyed) {
       res.writeHead(answer.status, { "content-type": answer.type, "content-length": Buffer.byteLength(answer.body), "cache-control": "no-store", "x-content-type-options": "nosniff", ...(stop.signal.aborted ? { connection: "close" } : {}), ...answer.headers });
       res.end(req.method === "HEAD" ? undefined : answer.body);
     }
+    const cancelled = res.destroyed && !res.writableFinished;
+    const ms = performance.now() - start;
+    metrics.request(about.purpose, cancelled ? "cancelled" : answer.status, ms / 1000);
+    if (!cancelled && answer.code !== undefined) metrics.problem(answer.code);
     const path = (req.url ?? "/").split("?")[0] as string;
-    if (path === "/health" && answer.status === 200) return; // asked every few seconds
-    say(`${new Date().toISOString()} ${req.method} ${JSON.stringify(path).slice(1, -1)} ${res.destroyed && !res.writableFinished ? "cancelled" : answer.status}${answer.pass === undefined ? "" : answer.pass ? " pass" : " fail"} ${Math.round(performance.now() - start)} ms${who.client === undefined ? "" : ` ${who.client}`}`);
+    if ((about.purpose === "health" || about.purpose === "metrics") && answer.status === 200) return; // asked every few seconds
+    say(`${new Date().toISOString()} ${req.method} ${JSON.stringify(path).slice(1, -1)} ${cancelled ? "cancelled" : answer.status}${answer.pass === undefined ? "" : answer.pass ? " pass" : " fail"} ${Math.round(ms)} ms${about.client === undefined ? "" : ` ${about.client}`}`);
   });
 
   // -------------------------------------------------------------------------
@@ -238,7 +272,13 @@ export async function serve(options: ServeOptions): Promise<number> {
     if (page !== undefined) say(`Documentation: http://${family === "IPv6" ? `[${address}]` : address}:${port}/docs/`);
     if (oauth2 !== undefined) say(`Requests need an access token from ${oauth2.issuer}`);
     if (open() && !LOOPBACK.test(options.host)) process.stderr.write("apiward: other computers may be able to use this service without a token; set APIWARD_TOKEN, or service.oauth2 in the config, to ask for one\n");
-    if (options.config !== undefined) follow(inputs).catch((err: unknown) => void (stop.signal.aborted || process.stderr.write(`apiward: changes to the rules are no longer picked up: ${String(err)}\n`)));
+    if (options.config !== undefined) {
+      follow(inputs).catch((err: unknown) => {
+        if (stop.signal.aborted) return;
+        mistakes = [`changes to the rules are no longer picked up: ${String(err)}`]; // so /health and /metrics say it too
+        process.stderr.write(`apiward: ${mistakes[0]}\n`);
+      });
+    }
 
     await stopped;
     say("Stopping");
