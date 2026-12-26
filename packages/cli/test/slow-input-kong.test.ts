@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { check, MemoryHost, parseJson } from "@apiward/engine";
+import { endlessCircles } from "../../format-openapi/src/kong/circular.ts";
+import { packs } from "../src/runner.ts";
+import { quick } from "./slow-input.ts";
+
+describe("text made to be slow: Kong", () => {
+  it("thousands of Kong plugins for thousands of routes", async () => {
+    const many = 5000;
+    const header = { name: "X", in: "header", required: true, schema: { enum: Array.from({ length: 1000 }, (_, i) => String(i)) } };
+    const paths = Object.fromEntries(Array.from({ length: many }, (_, i) => [`/p${i}`, { get: { responses: { 200: { description: "OK" } }, ...(i < 5 ? { parameters: [header, { ...header, name: "Y" }, { ...header, name: "Z" }] } : {}) } }]));
+    const api = { openapi: "3.0.3", info: { title: "A", version: "1" }, servers: [{ url: "https://a.internal" }], security: [{ k: [] }], paths };
+    const plugins = Array.from({ length: many }, (_, i) => ({ name: `key-auth-${i}`, route: `a_p${i % 2 === 0 ? i : `${i}x`}_get${i % 7 === 0 ? "_0" : ""}` }));
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api), "mem:///k.json": JSON.stringify({ plugins }) });
+    const time = async (companions: string[]) => {
+      const start = performance.now();
+      await check([{ id: "a", entry: "mem:///a.json", companions }], { host, packs, optional: ["kong"] });
+      return performance.now() - start;
+    };
+    const without = await time([]);
+    const ms = (await time(["mem:///k.json"])) - without;
+    assert.ok(ms < 1500, `${ms.toFixed(0)} ms more than without the file (${without.toFixed(0)} ms)`);
+  });
+
+  it("a path that thousands of others refer to, with thousands of headers and Kong plugins", async () => {
+    const many = 4000;
+    const each = <T>(make: (i: number) => T) => Array.from({ length: many }, (_, i) => make(i));
+    const kong = async (item: object, plugins?: object[]) => {
+      const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, servers: [{ url: "https://a.internal" }], security: [{ k: [] }], paths: Object.fromEntries(each((i) => [`/p${i}`, { $ref: "#/components/pathItems/x" }])), components: { pathItems: { x: item } } };
+      const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api), "mem:///k.json": JSON.stringify({ plugins }) });
+      const time = async (overrides?: Map<string, "off">) => {
+        const start = performance.now();
+        await check([{ id: "a", entry: "mem:///a.json", ...(plugins !== undefined ? { companions: ["mem:///k.json"] } : {}) }], { host, packs, optional: ["kong"], ...(overrides ? { overrides } : {}) });
+        return performance.now() - start;
+      };
+      const off = new Map(["security-enforced", "plugin-scope", "plugin-twice", "plugin-file-unchecked"].map((r) => [`kong/${r}`, "off"] as const));
+      await time(off);
+      const ms = (await time()) - (await time(off));
+      assert.ok(ms < 500, `${ms.toFixed(0)} ms`);
+    };
+    const get = { operationId: "x", responses: { 200: { description: "OK" } } };
+    await kong({ parameters: [{ name: "X", in: "header", required: true, schema: { enum: each(String) } }], get }, [{ name: "key-auth", route: "a_x" }, ...each((i) => ({ name: "key-auth", route: `a_x_${i}` }))]);
+    await kong({ parameters: each((i) => ({ name: `X${i}`, in: "header" })), get });
+    const enums = each((i) => ({ name: `X${i}`, in: "header", required: true, schema: { enum: ["a"] } }));
+    await kong({ parameters: enums, get: { parameters: enums, responses: get.responses } }, []);
+    await kong({ get: { ...get, operationId: "a".repeat(400_000) } }, []);
+    await kong({ "x-kong-name": "a".repeat(400_000), get: { responses: get.responses } }, []);
+    await kong({ ...Object.fromEntries(each((i) => [`x-kong-plugin-auth-${i}`, { enabled: false }])), get });
+  });
+
+  it("a path with thousands of parameters that thousands of others refer to", async () => {
+    const each = <T>(make: (i: number) => T) => Array.from({ length: 8000 }, (_, i) => make(i));
+    const item = { parameters: each((i) => ({ name: `X${i}`, in: "header", schema: {} })), get: { responses: { 200: { description: "OK" } } } };
+    const api = { openapi: "3.1.0", info: { title: "A", version: "1" }, paths: Object.fromEntries(each((i) => [`/p${i}`, { $ref: "#/components/pathItems/x" }])), components: { pathItems: { x: item } } };
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify(api) });
+    const start = performance.now();
+    await check([{ id: "a", entry: "mem:///a.json" }], { host, packs });
+    const ms = performance.now() - start;
+    assert.ok(ms < 1500, `${ms.toFixed(0)} ms`);
+  });
+
+  it("schemas that refer to each other in thousands of ways, for Kong", () => {
+    const ref = (name: string | number) => ({ $ref: `#/components/schemas/S${name}` });
+    const each = (n: number, make: (i: number) => object) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`S${i}`, make(i)]));
+    const nest = (depth: number, inside: object) => Array.from({ length: depth }).reduce<object>((o) => ({ not: o }), inside);
+    const many = 20_000;
+    const next = (i: number) => ref((i + 1) % many);
+    const wide = 130_000;
+    const shapes: Record<string, [schemas: object, circles: number | "many", tangled?: true]> = {
+      "each refers to itself, and needs the next": [each(many, (i) => ({ required: i === many - 1 ? [] : ["next"], properties: { self: ref(i), next: next(i) } })), 0],
+      "all in one circle": [each(many, (i) => ({ required: ["next"], properties: { self: ref(i), next: next(i) } })), "many"],
+      "each needs itself and the next": [each(many, (i) => ({ required: ["self", "next"], properties: { self: ref(i), next: next(i) } })), "many"],
+      "each has the next as a choice": [each(many, (i) => ({ required: ["next"], properties: { next: { oneOf: [next(i), ref(i)] } } })), 0],
+      "a chain of choices, each deep inside": [each(200, (i) => nest(200, { oneOf: [ref((i + 1) % 200)] })), 0],
+      "one with very many references": [{ S0: { properties: each(wide, () => ref(1)) }, S1: { properties: { a: ref(0) } } }, 0],
+      "one that very many need": [{ ...each(wide, () => ({ required: ["a"], properties: { a: ref("A") } })), SA: { required: ["a"], properties: { a: ref("A") } } }, 1],
+      "references to each level of one": [{ SA: nest(400, { properties: each(many, () => ref("B")) }), SB: { properties: Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`p${i}`, ref(`A${"/not".repeat(i)}`)])) } }, 0, true],
+      "references to each level of one choice": [{ SA: nest(400, { oneOf: Array.from({ length: many }, () => ref("B")) }), SB: { properties: Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`p${i}`, ref(`A${"/not".repeat(i)}`)])) } }, 0, true],
+      "a hub that all need, and that needs all": [{ SHub: { required: Array.from({ length: many }, (_, i) => `S${i}`), properties: each(many, ref) }, ...each(many, (i) => ({ required: ["hub"], properties: { self: ref(i), hub: ref("Hub") } })) }, "many"],
+    };
+    for (const [what, [schemas, circles, tangled]] of Object.entries(shapes)) {
+      const { doc } = parseJson(JSON.stringify({ components: { schemas } }), "mem:///a.json");
+      quick(what, () => {
+        const found = endlessCircles(doc!.root);
+        if (circles === "many") assert.ok(found.circles.length > 1000, what);
+        else assert.equal(found.circles.length, circles, what);
+        assert.equal(found.tangled, tangled === true, what);
+      });
+    }
+  });
+});
