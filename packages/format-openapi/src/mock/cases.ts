@@ -6,7 +6,7 @@ import { Effort, FORMATS, type ApiCases, type ApiGraph, type ContractCase, type 
 import { isJson } from "../rules/util.ts";
 import type { Family } from "../types.ts";
 import { FormOf } from "./form.ts";
-import { operationsIn, pathsIn, pathsOfServers } from "./index.ts";
+import { pathsIn, pathsOfServers } from "./index.ts";
 import { isObj, pointerText, serverUrl, step, text, type Place, Places } from "./place.ts";
 import { mediaType, RequestCheck, type Parameter } from "./request.ts";
 import { match, template } from "./route.ts";
@@ -19,8 +19,11 @@ const MOST_MEMBERS = 20;
 const LONGEST_TEXT = 10_000;
 const LONGEST_LIST = 200;
 const DEEPEST = 6;
-/** Characters in all requests of an API: thousands of operations can share a large body. */
-const MOST_TEXT = 50_000_000;
+/** Characters in all requests of an API, and some for each operation: thousands of operations can share a large body. */
+const MOST_TEXT = 20_000_000;
+const TEXT_OF_OPERATION = 3000;
+/** A parameter takes about as long as so many characters. */
+const TEXT_OF_PARAMETER = 100;
 const STEPS = 500_000_000;
 const OPERATION_STEPS = 10_000_000;
 
@@ -29,19 +32,21 @@ interface Change {
   readonly kind: string;
   readonly about: string;
   readonly valid: boolean;
-  readonly value: unknown;
+  /** Made when it is needed: a large object has thousands of changes. */
+  readonly value: () => unknown;
 }
 type Skip = OperationCases["skipped"][number];
 
 export function casesOpenApi(graph: ApiGraph, family: Family, seed: number): ApiCases {
   const places = new Places(graph, family);
   const effort = new Effort(STEPS);
-  const room = { left: MOST_TEXT };
+  const paths = pathsIn(places, family);
+  const room = { left: MOST_TEXT + TEXT_OF_OPERATION * paths.reduce((n, p) => n + p.operations.length, 0) };
   const urls = family === "2.0" ? [text(places.root, "basePath") ?? ""] : places.list(places.root, "servers").map((server) => serverUrl(places, server));
   return {
     base: pathsOfServers(urls)[0] ?? "",
-    operations: pathsIn(places, family).flatMap(({ path, item }) =>
-      operationsIn(places, item, family).map(([method, place]) => {
+    operations: paths.flatMap(({ path, item, operations }) =>
+      operations.map(([method, place]) => {
         const id = text(place, "operationId");
         return { ...(id !== undefined ? { id } : {}), method, path, make: () => effort.part(OPERATION_STEPS, (steps) => places.schemas.together(() => new Maker(places, family, path, item, place, seed, room).make(), steps)) };
       }),
@@ -63,7 +68,6 @@ class Maker {
   private readonly cases: ContractCase[] = [];
   private readonly skipped: Skip[] = [];
   private readonly names = new Set<string>();
-  private tooMany = 0;
 
   constructor(places: Places, family: Family, path: string, item: Place, operation: Place, seed: number, room: { left: number }) {
     this.places = places;
@@ -79,6 +83,7 @@ class Maker {
   }
 
   make(): OperationCases {
+    if (this.room.left < 0) return { cases: [], skipped: [{ name: "all", reason: TOO_LARGE }] };
     const { fields, bodies } = this.form.form([]);
     const body = bodies.find((b) => isJson(mediaType(b.type) ?? "")) ?? bodies[0];
     const base = this.form.request(fields, body);
@@ -96,9 +101,14 @@ class Maker {
     for (const p of this.check.parameters) if (p.in !== "body") this.parameter(p, fields, body, good);
     this.unknownParameter(fields, body);
     this.unknownResource(fields, body);
-    if (body !== undefined) this.body(fields, body, good);
-    if (this.tooMany > 0) this.skipped.push({ name: "more", reason: `there would be ${this.tooMany} more cases; ${MOST_CASES} for each operation is the limit` });
+    if (body !== undefined && !this.full) this.body(fields, body, good);
+    if (this.full) this.skipped.push({ name: "more", reason: this.room.left < 0 ? TOO_LARGE : `an operation has at most ${MOST_CASES} cases` });
     return { cases: this.cases, skipped: this.skipped };
+  }
+
+  /** Nothing more fits. */
+  private get full(): boolean {
+    return this.cases.length >= MOST_CASES || this.room.left < 0;
   }
 
   // -------------------------------------------------------------------------
@@ -127,16 +137,16 @@ class Maker {
 
   /** Every request goes through here, so that the check has to agree. */
   private add(name: string, about: string, expect: ContractCase["expect"], request: MockRequest, { statuses = [], needs = [], agreed = false }: { readonly statuses?: readonly string[]; readonly needs?: readonly string[]; readonly agreed?: boolean }): void {
-    if (this.names.has(name)) return;
-    if (this.cases.length >= MOST_CASES) return void this.tooMany++;
+    if (this.full || this.names.has(name)) return;
     this.names.add(name);
+    // Also for one that turns out not to be a case: it has to be checked
+    this.room.left -= request.body.length + request.query.length + request.path.length + TEXT_OF_PARAMETER * this.check.parameters.length;
+    if (this.room.left < 0) return;
     if (!agreed) {
       const is = this.outcome(request);
       if (is !== "valid" && is.unchecked) return void this.skipped.push({ name, reason: is.reason });
       if ((is === "valid") !== (expect !== "refused")) return void this.skipped.push({ name, reason: is === "valid" ? "the contract allows it" : `something else in the contract forbids it: ${is.reason}` });
     }
-    this.room.left -= request.body.length + request.query.length + request.path.length;
-    if (this.room.left < 0) return void this.skipped.push({ name, reason: "the requests for this API are too large together" });
     const { path, query, headers, body } = request;
     this.cases.push({ name, about, expect, statuses, ...(needs.length > 0 ? { needs } : {}), request: { path, query, headers, body } });
   }
@@ -201,6 +211,7 @@ class Maker {
   // Values
 
   private parameter(p: Parameter, fields: readonly MockField[], body: MockBody | undefined, good: { readonly statuses: readonly string[]; readonly needs: readonly string[] }): void {
+    if (this.full) return;
     const field = fields.find((f) => f.in === p.in && f.name === p.name);
     if (field === undefined || field.credential) return;
     const name = `${p.in}/${p.name}`;
@@ -212,9 +223,11 @@ class Maker {
     const { types } = this.schemas.shape(schema);
     const typed = types.has("array") || types.has("object") ? this.listOf(sample) : types.has("integer") || types.has("number") ? Number(sample) : types.has("boolean") ? sample === "true" : sample;
     for (const c of this.changes(schema, typed, true)) {
-      const value = c.value === null || c.value === undefined ? "" : typeof c.value === "object" ? JSON.stringify(c.value) : String(c.value);
+      if (this.full) return;
+      const changed = c.value();
+      const value = changed === null || changed === undefined ? "" : typeof changed === "object" ? JSON.stringify(changed) : String(changed);
       // Nothing is sent for an empty text, so that is another case
-      if (value === "" || (Array.isArray(c.value) && c.value.length === 0)) this.skipped.push({ name: `${name}/${c.kind}`, reason: "an empty value can't be told from none" });
+      if (value === "" || (Array.isArray(changed) && changed.length === 0)) this.skipped.push({ name: `${name}/${c.kind}`, reason: "an empty value can't be told from none" });
       else this.add(`${name}/${c.kind}`, `${label(p)}: ${c.about}`, c.valid ? "accepted" : "refused", this.form.request([...others, { ...field, value }], body), c.valid ? good : { statuses: this.refused() });
     }
   }
@@ -256,11 +269,8 @@ class Maker {
     const pointer = pointerText(at);
     const where = at.length === 0 ? "The body" : `The body at ${pointer}`;
     for (const c of this.changes(schema, value, false)) {
-      if (this.cases.length >= MOST_CASES) {
-        this.tooMany++;
-        continue;
-      }
-      this.add(`body${pointer}/${c.kind}`, `${where}: ${c.about}`, c.valid ? "accepted" : "refused", send(JSON.stringify(put(c.value))), c.valid ? good : { statuses: this.refused() });
+      if (this.full) return;
+      this.add(`body${pointer}/${c.kind}`, `${where}: ${c.about}`, c.valid ? "accepted" : "refused", send(JSON.stringify(put(c.value()))), c.valid ? good : { statuses: this.refused() });
     }
     if (typeof value !== "object" || value === null) return;
     if (depth >= DEEPEST) return void this.skipped.push({ name: `body${pointer}`, reason: `values more than ${DEEPEST} levels deep aren't changed` });
@@ -268,6 +278,7 @@ class Maker {
     if (Array.isArray(value)) {
       if (items !== undefined && value.length > 0) this.walk(items, value[0], [...at, 0], (v) => put([v, ...value.slice(1)]), send, good, depth + 1);
     } else for (const [name, inner] of Object.entries(value)) {
+      if (this.full) return;
       const property = properties.get(name);
       if (property !== undefined) this.walk(property, inner, [...at, name], (v) => put({ ...value, [name]: v }), send, good, depth + 1);
     }
@@ -276,8 +287,8 @@ class Maker {
   /** `value` is valid. For text, as in a query, everything is a text already, so only that of a number can have the wrong type. */
   private changes(schema: SchemaAt, value: unknown, asText: boolean): Change[] {
     const out: Change[] = [];
-    const yes = (kind: string, about: string, value: unknown) => void out.push({ kind, about, valid: true, value });
-    const no = (kind: string, about: string, value: unknown) => void out.push({ kind, about, valid: false, value });
+    const yes = (kind: string, about: string, value: () => unknown) => void out.push({ kind, about, valid: true, value });
+    const no = (kind: string, about: string, value: () => unknown) => void out.push({ kind, about, valid: false, value });
     const { types } = this.schemas.shape(schema);
     // Limits can be in several schemas that all count. The closest one is the one that decides
     const all = this.schemas.view([schema], 0).parts.map((p) => p.value as Readonly<Record<string, unknown>>);
@@ -286,17 +297,17 @@ class Maker {
     const allowed = all.map((p) => (Object.hasOwn(p, "const") ? [p["const"]] : p["enum"])).find((list): list is unknown[] => Array.isArray(list));
 
     if (allowed !== undefined) {
-      for (const [i, member] of allowed.slice(0, MOST_MEMBERS).entries()) if (member !== null) yes(`value-${i + 1}`, `the value ${brief(member)}`, member);
+      for (const [i, member] of allowed.slice(0, MOST_MEMBERS).entries()) if (member !== null) yes(`value-${i + 1}`, `the value ${brief(member)}`, () => member);
       if (allowed.length > MOST_MEMBERS) this.skipped.push({ name: "values", reason: `only the first ${MOST_MEMBERS} of ${allowed.length} allowed values are used` });
-      no("not-allowed", "a value that isn't in the list", typeof value === "number" ? Math.max(0, ...allowed.filter((v) => typeof v === "number")) + 1 : "apiward-not-allowed");
+      no("not-allowed", "a value that isn't in the list", () => typeof value === "number" ? Math.max(0, ...allowed.filter((v) => typeof v === "number")) + 1 : "apiward-not-allowed");
     }
     if (!asText) {
       const nullable = types.has("null") || all.some((p) => p["nullable"] === true);
-      if (nullable) yes("null", "null, which is allowed", null);
-      else if (types.size > 0) no("null", "null", null);
+      if (nullable) yes("null", "null, which is allowed", () => null);
+      else if (types.size > 0) no("null", "null", () => null);
     }
     const wrong = [["text", "string"], [[], "array"], [12345, "integer"]].find(([v, type]) => types.size > 0 && !types.has(type as string) && !(type === "integer" && types.has("number")) && (!asText || typeof v === "string"));
-    if (wrong !== undefined && !(asText && (types.has("array") || types.has("object")))) no("wrong-type", `${wrong[1] === "string" ? "a text" : wrong[1] === "array" ? "a list" : "a number"} instead of ${[...types].filter((t) => t !== "null").join(" or ")}`, wrong[0]);
+    if (wrong !== undefined && !(asText && (types.has("array") || types.has("object")))) no("wrong-type", `${wrong[1] === "string" ? "a text" : wrong[1] === "array" ? "a list" : "a number"} instead of ${[...types].filter((t) => t !== "null").join(" or ")}`, () => wrong[0]);
     if (allowed !== undefined) return out;
 
     if (typeof value === "number") {
@@ -307,32 +318,32 @@ class Maker {
         const at = strict ? exclusive : limit;
         if (at === undefined) return;
         const open = strict || isOld;
-        yes(`at-${name}`, `the ${name} of ${at}${open ? " isn't allowed itself, so the closest value" : ""}`, open ? round(at - by * way) : at);
-        no(way === 1 ? "above-maximum" : "below-minimum", `just ${way === 1 ? "above" : "below"} what is allowed`, open ? at : round(at + by * way));
+        yes(`at-${name}`, `the ${name} of ${at}${open ? " isn't allowed itself, so the closest value" : ""}`, () => open ? round(at - by * way) : at);
+        no(way === 1 ? "above-maximum" : "below-minimum", `just ${way === 1 ? "above" : "below"} what is allowed`, () => open ? at : round(at + by * way));
       };
       side(least("minimum"), least("exclusiveMinimum"), old("exclusiveMinimum"), -1, "minimum");
       side(most("maximum"), most("exclusiveMaximum"), old("exclusiveMaximum"), 1, "maximum");
-      if (types.has("integer") && !types.has("number")) no("not-whole", "a number that isn't whole", value + 0.5);
+      if (types.has("integer") && !types.has("number")) no("not-whole", "a number that isn't whole", () => value + 0.5);
       const multiple = least("multipleOf");
-      if (multiple !== undefined && multiple > 0) no("not-a-multiple", `a number that isn't a multiple of ${multiple}`, round(value + multiple / 2));
+      if (multiple !== undefined && multiple > 0) no("not-a-multiple", `a number that isn't a multiple of ${multiple}`, () => round(value + multiple / 2));
     }
     if (typeof value === "string") {
       const length = (n: number) => Array.from({ length: Math.ceil(n / Math.max(value.length, 1)) }, () => value || "a").join("").slice(0, n);
       const [from, to] = [least("minLength"), most("maxLength")];
       if (from !== undefined && from > 0) {
-        if (from <= LONGEST_TEXT) yes("shortest", `the least length, ${from}`, length(from));
-        if (from <= LONGEST_TEXT) no("too-short", `one character less than ${from}`, length(from - 1));
+        if (from <= LONGEST_TEXT) yes("shortest", `the least length, ${from}`, () => length(from));
+        if (from <= LONGEST_TEXT) no("too-short", `one character less than ${from}`, () => length(from - 1));
       }
       if (to !== undefined && to < LONGEST_TEXT) {
-        yes("longest", `the greatest length, ${to}`, length(to));
-        no("too-long", `one character more than ${to}`, length(to + 1));
+        yes("longest", `the greatest length, ${to}`, () => length(to));
+        no("too-long", `one character more than ${to}`, () => length(to + 1));
       }
       if ((from ?? 0) > LONGEST_TEXT || (to ?? 0) >= LONGEST_TEXT) this.skipped.push({ name: "length", reason: `texts of more than ${LONGEST_TEXT} characters aren't made` });
       const format = all.map((p) => p["format"]).find((f) => typeof f === "string" && Object.hasOwn(FORMATS, f)) as string | undefined;
-      if (format !== undefined && FORMATS[format]?.("not a valid value") === false) no("wrong-format", `a text that isn't a valid ${format}`, "not a valid value");
+      if (format !== undefined && FORMATS[format]?.("not a valid value") === false) no("wrong-format", `a text that isn't a valid ${format}`, () => "not a valid value");
       if (all.some((p) => typeof p["pattern"] === "string")) {
         const other = ["~", " ", "", "a", "0", "~".repeat(Math.max(from ?? 0, 1))].find((t) => (from ?? 0) <= t.length && this.schemas.validate(schema, t, "input").some((e) => e.keyword === "pattern"));
-        if (other !== undefined) no("wrong-pattern", "a text that doesn't match the pattern", other);
+        if (other !== undefined) no("wrong-pattern", "a text that doesn't match the pattern", () => other);
       }
     }
     if (Array.isArray(value)) {
@@ -341,27 +352,28 @@ class Maker {
       const unique = all.some((p) => p["uniqueItems"] === true);
       const items = (n: number) => Array.from({ length: n }, (_, i) => value[i] ?? (unique ? other(first, i) : first));
       if (from !== undefined && from > 0 && from <= LONGEST_LIST) {
-        yes("fewest", `the least number of items, ${from}`, items(from));
-        no("too-few", `one item less than ${from}`, items(from - 1));
-      } else if (!asText && value.length > 0) yes("empty", "an empty list", []);
+        yes("fewest", `the least number of items, ${from}`, () => items(from));
+        no("too-few", `one item less than ${from}`, () => items(from - 1));
+      } else if (!asText && value.length > 0) yes("empty", "an empty list", () => []);
       if (to !== undefined && to < LONGEST_LIST && (value.length > 0 || to === 0)) {
-        yes("most", `the greatest number of items, ${to}`, items(to));
-        no("too-many", `one item more than ${to}`, items(to + 1));
+        yes("most", `the greatest number of items, ${to}`, () => items(to));
+        no("too-many", `one item more than ${to}`, () => items(to + 1));
       }
       if ((from ?? 0) > LONGEST_LIST || (to ?? 0) >= LONGEST_LIST) this.skipped.push({ name: "items", reason: `lists of more than ${LONGEST_LIST} items aren't made` });
-      if (unique && value.length > 0) no("repeated", "the same item twice", [first, ...value]);
+      if (unique && value.length > 0) no("repeated", "the same item twice", () => [first, ...value]);
     }
     if (isObj(value) && !asText) {
       const required = new Set(all.flatMap((p) => (Array.isArray(p["required"]) ? p["required"].filter((n) => typeof n === "string") : [])));
       const names = Object.keys(value);
       const without = (name: string) => Object.fromEntries(Object.entries(value).filter(([n]) => n !== name));
-      if (names.some((n) => !required.has(n))) yes("only-required", "without what isn't required", Object.fromEntries(Object.entries(value).filter(([n]) => required.has(n))));
-      for (const name of names) if (required.has(name)) no(`missing-${name}`, `without the required "${name}"`, without(name));
+      if (names.some((n) => !required.has(n))) yes("only-required", "without what isn't required", () => Object.fromEntries(Object.entries(value).filter(([n]) => required.has(n))));
+      for (const name of names) if (required.has(name)) no(`missing-${name}`, `without the required "${name}"`, () => without(name));
     }
     return out;
   }
 }
 
+const TOO_LARGE = "the requests for this API are too large together";
 /** Hardly a name that an API has. */
 const UNKNOWN = "apiwardUnknown";
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
