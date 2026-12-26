@@ -31,7 +31,7 @@ Each line is a JSON object:
 | `refused` | The contract forbids it. `statuses` has the documented ones that fit best, such as `401` without credentials. If it is empty, the contract doesn't say how the API refuses a wrong request |
 | `undefined` | The contract allows it, but doesn't say what it does |
 
-`needs` says what the contract can't know: for `GET /orders/{id}`, that the order must exist, or must not. The IDs are examples, so replace them with real ones, or expect a `404`. For the same reason, an API can refuse an `accepted` request, for example an order of a drink that isn't on the menu.
+`needs` says what the contract can't know: for `GET /orders/{id}`, that the order must exist, or must not. For an upload, that the file must be one that the API takes. The IDs are examples, so replace them with real ones, or expect a `404`. For the same reason, an API can refuse an `accepted` request, for example an order of a drink that isn't on the menu.
 
 `headers` has made-up credentials, such as `Bearer mock-token`. Replace them with those of a test account. In the case `no-credentials`, there are none.
 
@@ -63,7 +63,14 @@ import { createInterface } from "node:readline";
 for await (const line of createInterface({ input: process.stdin })) {
   const test = JSON.parse(line);
   const { method, url, headers, body } = test.request;
-  const answer = await fetch(process.argv[2] + url, { method, headers, body, redirect: "manual" });
+  let answer;
+  try {
+    answer = await fetch(process.argv[2] + url, { method, headers, body, redirect: "manual" });
+  } catch (err) {
+    // Also for what fetch can't send, such as a GET with a body
+    console.error(`${test.case}: not sent, ${err.cause?.message ?? err.message}`);
+    continue;
+  }
   const { status } = answer;
   const right = test.expect === "refused" ? status >= 400 && status < 500 : test.expect === "undefined" || status < 400;
   if (!right) console.error(`${test.case}: ${status}, expected ${test.statuses.join(" or ") || test.expect}`);
@@ -81,7 +88,9 @@ To try all of this without an API, start [a mock](mock.md): `npx apiward mock op
 
 ## What it can't do
 
-- Only the values of JSON bodies are changed. Forms and other media types have the cases for the whole request.
+- In bodies, only the values of JSON and `application/x-www-form-urlencoded` are changed. Uploads have the cases for the whole request, with a small text as the file. For XML and binary bodies, there are no valid requests.
+- Some values in queries and forms can be written in several ways, and OpenAPI doesn't say which, such as a list with `style: deepObject`. They have no cases.
+- Read-only fields aren't sent. Long bodies only have what is required and the field that is tested.
 - Limits that belong together aren't tried together, such as the largest number of the largest items.
 - In `oneOf` and `anyOf`, only one variant is used.
 - GraphQL has no such cases.
