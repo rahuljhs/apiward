@@ -966,7 +966,7 @@ describe("text made to be slow", () => {
   it("recorded GraphQL: queries, variables, answers and schemas that are made to take long", async () => {
     const each = (n: number, f: (i: number) => string, by = " ") => Array.from({ length: n }, (_, i) => f(i)).join(by);
     const wide = 5000;
-    const schema = `type Query { a: A, i: I, list: [A!]!, u: U, f(in: In, wide: Wide): Int }\ntype A { a: A, b: A, x: Int, i: I }\ninterface I { x: Int }\nunion U = ${each(wide, (i) => `T${i}`, " | ")}
+    const schema = `type Query { a: A, i: I, list: [A!]!, u: U, f(in: In, wide: Wide): Int, g(s: String): Int, l: ${"[".repeat(900)}Int${"]".repeat(900)}, e: [E], t(v: [Tagged]): Int }\nenum E { ${"A".repeat(MB)} }\ninput Tagged ${"@d ".repeat(20_000)} { x: Int }\ntype A { a: A, b: A, x: Int, i: I }\ninterface I { x: Int }\nunion U = ${each(wide, (i) => `T${i}`, " | ")}
       ${each(wide, (i) => `type T${i} implements I { x: Int, i: I, u: U }`, "\n")}\ninput In { in: In, list: [In], x: Int }\ninput Wide { ${each(wide, (i) => `f${i}: Int!`)} }`;
     const host = new MemoryHost({ "mem:///a.graphql": schema });
     const n = 20_000;
@@ -987,6 +987,12 @@ describe("text made to be slow", () => {
       "a list of nulls": ["{ list { x } }", `{"list":[${each(500_000, () => "null", ",")}]}`],
       "a fragment for each type of a union": [`{ u { __typename ${each(wide, (i) => `... on T${i} { x }`)} } i { u: x ... on U { x } ${each(wide, () => "... on I { x }")} } }`, `{"u":{"__typename":"T7","x":1},"i":{"u":1}}`],
       "many objects without what they need": ["query($v: [Wide]) { f(wide: $v) }", '{"f":1}', `{"v":[${each(100_000, () => "{}", ",")}]}`],
+      "many directives at each level": [`{ a { ...F } } fragment F on A { a { ...F } x ${"@include(if: true) ".repeat(100_000)} }`, nest(n, "null")],
+      "a directive with many arguments at each level": [`{ a { ...F } } fragment F on A { a { ...F } x @include(${each(100_000, (i) => `a${i}: 1`)}) }`, nest(n, "null")],
+      "a text with many empty lines": [`{ g(s: """${"\n".repeat(400_000)}""") }`, '{"g":1}'],
+      "a type with many lists": [`{ l }`, `{"l":[${each(100_000, () => "1", ",")}]}`],
+      "a long enum value": [`{ e }`, `{"e":[${each(50_000, () => "1", ",")}]}`],
+      "an input with many directives": [`query($v: [Tagged]) { t(v: $v) }`, '{"t":1}', `{"v":[${each(100_000, () => "{}", ",")}]}`],
       "a long name": [`{ ${"a".repeat(MB)}(${"b".repeat(MB)}: 1) }`, "{}"],
     };
     const api = (await loadTrafficApi({ id: "a", entry: "mem:///a.graphql" }, host)) as TrafficApi;
@@ -1000,8 +1006,13 @@ describe("text made to be slow", () => {
     // Those that took too long don't keep others from being compared
     quick("many small ones", () => sortTraffic(Array.from({ length: 5000 }, () => small), [api], undefined), 3000);
     const { unchecked, requests } = api.check.summary();
-    assert.deepEqual([requests, unchecked["requests that take too long to compare"], unchecked["queries that are nested too deeply"]], [Object.keys(tried).length + 5000, 3, 2]);
+    assert.deepEqual([requests, unchecked["requests that take too long to compare"], unchecked["queries that are nested too deeply"]], [Object.keys(tried).length + 5000, 7, 2]);
     assert.ok(quick("issues", () => api.check.issues({ api: "a", format: "graphql", context: "dev" })).some((i) => /^Query\.list must be|^A\.x must be Int, and an answer has a boolean \(5,000 times/.test(i.message)));
+  });
+
+  it("GraphQL: a description with very many empty lines", () => {
+    const { doc } = quick("parse", () => graphqlPack.parse(`"""${"\n".repeat(MB)}"""\ntype Query { a: Int }`, "mem:///a.graphql"));
+    assert.notEqual(doc, undefined);
   });
 
   it("GraphQL: thousands of fields, types and arguments for the rules of agents", async () => {

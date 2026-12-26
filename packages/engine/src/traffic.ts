@@ -66,6 +66,8 @@ export interface Compared {
   readonly failed?: boolean;
   /** Nothing of it could be compared. `unchecked` says why. */
   readonly skipped?: boolean;
+  /** Nothing in the request is only in this contract, so it could be for another API. */
+  readonly unsure?: boolean;
 }
 
 /** Without an operation for a request. */
@@ -83,10 +85,11 @@ export interface TrafficSite {
   /** The addresses of the servers that have a host, such as "https://api.example.com". */
   readonly origins: readonly string[];
   /**
-   * Whether a request is for the API at all, by its path below the server. Without this, each one is.
+   * How well a request fits the address of the API, by its path below the server; 0 if it isn't for the API at all.
+   * Only the API that it fits best gets it. Without this, each API can get what is below its servers.
    * `named`: the user said where the API is.
    */
-  takes?(exchange: Exchange, path: string, named: boolean): boolean;
+  takes?(exchange: Exchange, path: string, named: boolean): number;
   /** `path`: below the server. */
   compare(exchange: Exchange, path: string): Compared | Unmatched;
 }
@@ -173,13 +176,13 @@ export class TrafficCheck {
     this.traffic = traffic;
   }
 
-  /** False if there is no such operation. */
-  add(exchange: Exchange, path: string, site: TrafficSite): boolean {
+  /** False if there is no such operation, and "unsure" if the request could be for another API. */
+  add(exchange: Exchange, path: string, site: TrafficSite): "sure" | "unsure" | false {
     const result = site.compare(exchange, path);
     if (!("deviations" in result)) return false;
     if (result.skipped !== true) this.matched++;
     this.count(result, exchange);
-    return true;
+    return result.unsure === true ? "unsure" : "sure";
   }
 
   private count(result: Compared, exchange: Exchange): void {

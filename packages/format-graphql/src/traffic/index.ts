@@ -38,10 +38,12 @@ function siteOf(schema: Schema, operations: ReadonlyMap<Field, TrafficOperation>
       // A page to try queries is often at the same address, and WebSockets are opened there
       if (method === "GET") {
         const asked = parameters(query);
-        if (!(asked.has("query") || asked.has("extensions")) || /^text\/html/i.test(answerHeaders["content-type"] ?? "")) return false;
-      } else if (method !== "POST") return false;
-      if (named && below === "/") return true;
-      return endpoint === undefined ? below.endsWith(USUAL) || below.endsWith(`${USUAL}/`) : same(exchange.path, bare) || same(below, bare);
+        if (!(asked.has("query") || asked.has("extensions")) || /^text\/html/i.test(answerHeaders["content-type"] ?? "")) return 0;
+      } else if (method !== "POST") return 0;
+      if (endpoint !== undefined && same(exchange.path, bare)) return 4;
+      if (endpoint !== undefined && same(below, bare)) return 3;
+      if (named && below === "/") return 2;
+      return endpoint === undefined && (below.endsWith(USUAL) || below.endsWith(`${USUAL}/`)) ? 1 : 0;
     },
     compare: (exchange) => compare(schema, operations, budget, exchange),
   };
@@ -53,19 +55,23 @@ function compare(schema: Schema, operations: ReadonlyMap<Field, TrafficOperation
   const result = { operations: [], refused: false, deviations: [], unchecked: [] };
   try {
     const asked = readRequest(exchange, budget);
-    if ("skipped" in asked) return { ...result, unchecked: [asked.skipped], skipped: true };
+    if ("skipped" in asked) return { ...result, unchecked: [asked.skipped], skipped: true, unsure: true };
     const answer = readAnswer(exchange, budget, schema.home);
-    // Nobody knows whether the API did what was asked
-    if (answer.unchecked !== undefined) return { ...result, unchecked: [answer.unchecked], skipped: true };
+    /** Nobody knows whether the API did what was asked, unless it refused it. */
+    const open = (isWrong: boolean): Compared | undefined => (answer.unchecked === undefined ? undefined : { ...result, refused: isWrong && status >= 400 && status < 500, unchecked: [answer.unchecked], skipped: true });
     const { data } = answer;
     // Without data, nothing was done. A server can also answer with null for each of them
     const done = data !== undefined && !(answer.failed && Object.values(data).every((v) => v === null));
     const { failed } = answer;
     if ("wrong" in asked) {
+      const unknown = open(true);
+      if (unknown !== undefined) return { ...unknown, unsure: true };
       const wrong = { ...accepted(asked.wrong, schema.home), detail: `${asked.detail ?? ""}; it answered ${status}` };
-      return { ...result, refused: failed && !done, failed, deviations: [...(done ? [wrong] : []), ...answer.deviations] };
+      return { ...result, unsure: true, refused: failed && !done, failed, deviations: [...(done ? [wrong] : []), ...answer.deviations] };
     }
     const checked = checkRequest(schema, budget, asked);
+    const unknown = open(checked.deviations.length > 0);
+    if (unknown !== undefined) return checked.foreign ? { path: exchange.path, unknown } : { ...unknown, unsure: !checked.known };
     const wrong = done ? checked.deviations.map((d) => ({ ...d, detail: `; it answered ${status}` })) : [];
     const root = schema.root(asked.operation.type);
     const check = new DataCheck(schema, budget, asked);
@@ -74,6 +80,7 @@ function compare(schema: Schema, operations: ReadonlyMap<Field, TrafficOperation
       operations: [...check.answered].flatMap((f) => operations.get(f) ?? []),
       refused: checked.deviations.length > 0 && failed && !done,
       failed,
+      unsure: !checked.known,
       deviations: [...wrong, ...answer.deviations, ...check.deviations],
       unchecked: [...check.unchecked],
     };
@@ -81,6 +88,6 @@ function compare(schema: Schema, operations: ReadonlyMap<Field, TrafficOperation
     return checked.foreign ? { path: exchange.path, unknown: { ...compared, deviations: done ? compared.deviations : [] } } : compared;
   } catch (err) {
     if (!(err instanceof TooLong)) throw err;
-    return { ...result, unchecked: ["requests that take too long to compare"], skipped: true };
+    return { ...result, unchecked: ["requests that take too long to compare"], skipped: true, unsure: true };
   }
 }

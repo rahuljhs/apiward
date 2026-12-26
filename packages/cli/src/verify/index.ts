@@ -9,7 +9,7 @@ import { MockProblem } from "../mock/load.ts";
 import { displayPath, readOptional } from "../project.ts";
 import { findUnused, host, notesOf, prepare, today, withProjectRules } from "../runner.ts";
 import { gateFor, trafficRulesIn, verifyGates } from "../gate.ts";
-import { loadTrafficApi, sortTraffic, type Server, type TrafficApi, type TrafficSource } from "./apis.ts";
+import { loadRival, loadTrafficApi, sortTraffic, UnclearTraffic, type Rival, type Server, type TrafficApi, type TrafficSource } from "./apis.ts";
 import { readRecording, RecordingProblem } from "./recorded.ts";
 
 export class VerifyProblem extends Error {}
@@ -47,7 +47,7 @@ export interface Verified {
 }
 
 /** `live`: for a proxy, and not for a recording. */
-export async function loadApis(command: VerifyCommand, live = false): Promise<{ readonly apis: readonly Judged[]; readonly root: string; readonly notes: readonly string[] }> {
+export async function loadApis(command: VerifyCommand, live = false): Promise<{ readonly apis: readonly Judged[]; readonly rivals: readonly Rival[]; readonly root: string; readonly notes: readonly string[] }> {
   const cwd = process.cwd();
   const notes: string[] = [];
   const apis: Judged[] = [];
@@ -72,8 +72,8 @@ export async function loadApis(command: VerifyCommand, live = false): Promise<{ 
       const entry = pathToFileURL(resolve(cwd, f)).href;
       await load({ id: displayPath(entry, cwd), entry }, true, { overrides: new Map(), waivers: [] });
     }
-    onlyOneGuess(apis, true);
-    return { apis, root: pathToFileURL(cwd).href.replace(/\/?$/, "/"), notes };
+    onlyOneGuess(apis, [], command);
+    return { apis, rivals: [], root: pathToFileURL(cwd).href.replace(/\/?$/, "/"), notes };
   }
   const { config } = command;
   if (config === undefined) throw new VerifyProblem('no .apiward.yaml found here or in a parent folder; name the description: "apiward verify traffic.har --spec openapi.yaml"');
@@ -93,20 +93,34 @@ export async function loadApis(command: VerifyCommand, live = false): Promise<{ 
       await load(own.endpoint === undefined ? spec : { ...spec, endpoint: own.endpoint }, command.only.length > 0, { overrides, complete, mandatory: trafficRulesIn(gate).length > 0, waivers: run.waivers, baseline: own.baseline.replace(/(?:\.json)?$/, ".traffic.json") });
     }
   }
-  notes.push(...onlyOneGuess(apis, command.only.length > 0));
+  const rivals: Rival[] = [];
+  for (const { id, entry, files, format, endpoint, status } of config.apis) {
+    if (status === "retired" || apis.some(({ api }) => api.id === id && "check" in api)) continue;
+    const rival = await loadRival({ id, ...(entry !== undefined ? { entry } : {}), ...(files !== undefined ? { files } : {}), ...(format !== undefined ? { format } : {}), ...(endpoint !== undefined ? { endpoint } : {}) }, host);
+    if (rival !== undefined) rivals.push(rival);
+  }
+  notes.push(...onlyOneGuess(apis, rivals, command));
   notes.unshift(...notesOf(views));
   if (apis.length === 0) throw new VerifyProblem(["there is no API to compare with the traffic", ...notes].join("\n  "));
-  return { apis, root: config.root, notes };
+  return { apis, rivals, root: config.root, notes };
 }
 
+const NAME_THEM = 'give each an "endpoint" in .apiward.yaml, such as /shop/graphql';
+
 /** Leaves out APIs that would all get the same requests, and says so. The first one would get those of the others. */
-function onlyOneGuess(apis: Judged[], named: boolean): string[] {
+function onlyOneGuess(apis: Judged[], rivals: readonly Rival[], command: VerifyCommand): string[] {
   const guessed = apis.filter(({ api }) => "check" in api && api.check.traffic.guessed !== undefined);
-  if (guessed.length < 2) return [];
-  const problem = `nothing says which GraphQL requests are for which of ${guessed.map(({ api }) => api.id).join(", ")}`;
-  if (named) throw new VerifyProblem(`${problem}; give each an "endpoint" in .apiward.yaml, such as /shop/graphql, or list the files of one schema there under "files"`);
-  apis.splice(0, apis.length, ...apis.filter((a) => !guessed.includes(a)));
-  return [`${problem}, so they are left out; give each an "endpoint" in .apiward.yaml, such as /shop/graphql`];
+  const others = rivals.filter((r) => r.traffic.guessed !== undefined);
+  if (guessed.length === 0 || guessed.length + others.length < 2) return [];
+  const named = command.specs.length > 0 || command.only.length > 0;
+  // `--api shop --server http://localhost:3000/shop/graphql` says it. If it doesn't say enough, that is found with the requests
+  if (guessed.length === 1 && named && command.server !== undefined) return [];
+  const problem = `nothing says which GraphQL requests are for which of ${[...guessed.map(({ api }) => api.id), ...others.map((r) => r.id)].join(", ")}`;
+  if (named) throw new VerifyProblem(`${problem}; ${NAME_THEM}, or list the files of one schema there under "files"`);
+  const left = guessed.filter((a) => a.mandatory !== true && a.complete !== true);
+  // Its gate asks for what nobody looked at
+  apis.splice(0, apis.length, ...apis.flatMap((a) => (left.includes(a) ? [] : guessed.includes(a) ? [{ ...a, api: { id: a.api.id, failed: `${problem}, so its rules for traffic weren't checked; ${NAME_THEM}` } }] : [a])));
+  return left.length === 0 ? [] : [`${problem}, so ${left.length === guessed.length ? "they are" : `${left.map(({ api }) => api.id).join(", ")} ${left.length === 1 ? "is" : "are"}`} left out; ${NAME_THEM}`];
 }
 
 export function serverFrom(text: string): Server {
@@ -162,7 +176,7 @@ export async function verifyProxy(command: VerifyCommand, proxy: ProxyCommand): 
   const upstream = new URL(`${origin}${base}`);
   const server = command.server === undefined ? undefined : serverFrom(command.server);
   if (server !== undefined && server.origin !== origin) throw new VerifyProblem(`--server must be an address at ${origin}, where --proxy sends the requests`);
-  const { apis, root, notes } = await loadApis(command, true);
+  const { apis, rivals, root, notes } = await loadApis(command, true);
   const usable: TrafficApi[] = [];
   for (const { api, overrides } of apis) {
     if ("failed" in api) throw new VerifyProblem(`${api.id}: ${api.failed}`);
@@ -189,7 +203,7 @@ export async function verifyProxy(command: VerifyCommand, proxy: ProxyCommand): 
       all++;
       tell(`${exchange.method} ${exchange.path} ${exchange.status} ${Math.round(ms)} ms`);
       try {
-        left += sortTraffic([exchange], usable, server, true);
+        left += sortTraffic([exchange], usable, server, true, rivals);
       } catch (err) {
         crashed++;
         tell(`apiward: internal error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
@@ -213,9 +227,15 @@ export async function verifyProxy(command: VerifyCommand, proxy: ProxyCommand): 
 export async function verifyRecordings(command: VerifyCommand, files: readonly string[]): Promise<VerifyRun> {
   const server = command.server === undefined ? undefined : serverFrom(command.server);
   const { exchanges, unanswered } = await readRecordings(files);
-  const { apis, root, notes: loaded } = await loadApis(command);
+  const { apis, rivals, root, notes: loaded } = await loadApis(command);
   const usable = apis.flatMap(({ api }) => ("failed" in api ? [] : [api]));
-  const left = sortTraffic(exchanges, usable, server);
+  let left: number;
+  try {
+    left = sortTraffic(exchanges, usable, server, false, rivals);
+  } catch (err) {
+    if (!(err instanceof UnclearTraffic)) throw err;
+    throw new VerifyProblem(`nothing says which GraphQL requests are for which of ${err.ids.join(", ")}: some fit ${err.ids.length === 2 ? "both" : "all of them"}; give each an "endpoint" of its own in .apiward.yaml, such as /shop/graphql, or name one with --api and its address with --server`);
+  }
   if (usable.length > 0 && usable.every(untouched)) throw new VerifyProblem([nothingFits(exchanges, usable, server), ...loaded].join("\n  "));
   const either = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
   const notes = [
@@ -298,7 +318,7 @@ export async function writeBaselines(judged: readonly Judged[], result: CheckRes
 const count = (n: number, word: string) => `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
 
 /** What wasn't looked into, if it was one. */
-const one = (what: string) => what.replace(/^bodies/, "body").replace(/^(persisted )?queries, whose text/, "$1query, whose text").replace(/^batches/, "batch").replace(/^subscriptions/, "subscription").replace(/^queries that are/, "query that is").replace(/^requests that take/, "request that takes");
+const one = (what: string) => what.replace(/^bodies/, "body").replace(/^(persisted )?queries, whose text/, "$1query, whose text").replace(/^batches/, "batch").replace(/^subscriptions/, "subscription").replace(/^queries that are/, "query that is").replace(/^requests that take/, "request that takes").replace(/^answers without a result, such as redirects/, "answer without a result, such as a redirect").replace(/^errors that don't come/, "error that doesn't come");
 
 /** How much was checked, for people. */
 export function trafficText(traffic: Verified["traffic"]): string {

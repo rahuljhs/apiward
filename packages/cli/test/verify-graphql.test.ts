@@ -88,10 +88,89 @@ describe("apiward verify: recorded GraphQL traffic", () => {
     const { status, out } = run("t.har", "--format", "json");
     assert.equal(status, 1);
     assert.deepEqual(JSON.parse(out).traffic.map((t: { api: string; summary: { requests: number } }) => [t.api, t.summary.requests]), [["rest", 1], ["shop", 1], ["b", 1]]);
-    config(", endpoint: graphql", "");
+    // One of them alone still has to share the address with the other
+    config("", "");
+    const alone = run("t.har", "--api", "shop");
+    assert.deepEqual([alone.status, /which GraphQL requests are for which of shop, b; give each an "endpoint"/.test(alone.err)], [3, true], alone.err);
+    config("", ", status: retired");
+    assert.equal(run("t.har", "--api", "shop").status, 1);
+    // Its gate can't pass if nobody looked
+    config(", gate: { mandatory: [traffic/*] }", "");
+    const gated = run("t.har");
+    assert.deepEqual([gated.status, /which of shop, b, so its rules for traffic weren't checked/.test(gated.out + gated.err), /so b is left out/.test(gated.err)], [3, true, true], gated.out + gated.err);
+    rmSync(join(dir, ".apiward.yaml"));
+  });
+  it("leaves out what is for another GraphQL API of the project", () => {
+    const config = (shop: string, b: string) => put(".apiward.yaml", `extends: []\napis:\n  shop: { files: [schema/*.graphql]${shop} }\n  b: { files: [b.graphql]${b} }\n`);
+    const both = [entry({ ...GOOD, url: "http://localhost:4000/shop/graphql" }), entry({ query: "{ me { nick } other }", data: { me: { nick: "x" }, other: 1 }, url: "http://localhost:4000/b/graphql" })];
+    har(...both);
+    // Neither with an endpoint of its own nor by the usual one
+    for (const shop of ["", ", endpoint: /shop/graphql"]) {
+      config(shop, ", endpoint: /b/graphql");
+      for (const more of [[], ["--server", "http://localhost:4000"]]) {
+        const { status, out, err } = run("t.har", "--api", "shop", "--format", "json", ...more);
+        assert.deepEqual([status, issuesOf(out), JSON.parse(out).traffic[0].summary.requests], [0, [], 1], err);
+        assert.match(err, /1 request isn't for this API/);
+      }
+    }
+    // One that can't be read has requests, too
+    put("b.graphql", "type Query {");
+    assert.doesNotMatch(run("t.har").out, /nick/);
+    put("b.graphql", "type Query { other: Int }\n");
+    rmSync(join(dir, ".apiward.yaml"));
+  });
+  it("gives requests to the endpoint that they went to, also with --server", () => {
+    const config = (shop: string, b: string) => put(".apiward.yaml", `extends: []\napis:\n  shop: { files: [schema/*.graphql], endpoint: ${shop} }\n  b: { files: [b.graphql], endpoint: ${b} }\n`);
+    const other = { query: "{ other }", data: { other: 1 } };
+    const counts = (...args: string[]) => {
+      const { status, out, err } = run("t.har", "--format", "json", ...args);
+      return status === 3 ? err : [status, ...JSON.parse(out).traffic.map((t: { summary: { requests: number } }) => t.summary.requests)];
+    };
+    config("/shop/graphql", "/b/graphql");
+    har(entry({ ...other, url: "http://localhost:4000/b/graphql" }));
+    assert.deepEqual(counts("--server", "http://localhost:4000/b/graphql"), [0, 0, 1]);
+    assert.deepEqual(counts("--server", "http://localhost:4000"), [0, 0, 1]);
+    har(entry({ ...other, url: "http://localhost:4000/query" }));
+    assert.match(String(counts("--server", "http://localhost:4000/query")), /which GraphQL requests are for which of shop, b: some fit both/);
+    assert.deepEqual(counts("--api", "b", "--server", "http://localhost:4000/query"), [0, 1]);
+    // Two hosts with the same path
+    config("https://shop.example.com/graphql", "https://b.example.com/graphql");
+    har(entry({ ...GOOD, url: "https://shop.example.com/graphql" }), entry({ ...other, url: "https://b.example.com/graphql" }));
+    assert.deepEqual(counts(), [0, 1, 1]);
+    har(entry({ ...other, url: "http://localhost:4000/graphql" }));
+    assert.match(String(counts()), /some fit both/);
+    rmSync(join(dir, ".apiward.yaml"));
+  });
+  it("takes a host for the API's only if a request there asks for something of the schema", () => {
+    const strange = "https://api.other.example/graphql";
+    const batch = { request: { method: "POST", url: strange, headers: [{ name: "Content-Type", value: "application/json" }], bodySize: 9, postData: { mimeType: "application/json", text: "[{}]" } }, response: { status: 200, headers: [], content: { size: 2, mimeType: "application/json", text: "[]" } } };
+    const persisted = entry({ url: strange, query: undefined as unknown as string, data: {} });
+    const viewer = entry({ url: strange, query: "{ viewer { login } }", data: { viewer: { login: "x" } } });
+    har(entry(GOOD), batch, persisted, entry({ url: strange, query: "{ __typename }", data: { __typename: "Query" } }), viewer);
+    assert.deepEqual(issuesOf(run("t.har", "--spec", "one.graphql", "--format", "json").out), []);
+    har(entry({ ...GOOD, url: strange }), viewer);
+    assert.deepEqual(issuesOf(run("t.har", "--spec", "one.graphql", "--format", "json").out).map((i) => i.ruleId), ["traffic/operation-documented"]);
+  });
+  it("doesn't pass if all answers are redirects or errors of a gateway", () => {
+    for (const [status, text] of [[302, /3 answers without a result, such as redirects/], [502, /3 errors that don't come from GraphQL/]] as const) {
+      const failed = { request: entry(GOOD).request, response: { status, headers: [{ name: "content-type", value: "text/html" }], content: { size: 4, mimeType: "text/html", text: "<h1>" } } };
+      har(failed, failed, failed);
+      const { status: exit, err } = run("t.har", "--spec", "one.graphql");
+      assert.deepEqual([exit, text.test(err)], [3, true], err);
+    }
+  });
+  it("knows by the file whether an endpoint is for GraphQL", () => {
+    har(entry({ ...GOOD, url: "http://localhost:4000/shop/api" }));
+    put("schema.sdl", readFileSync(join(dir, "one.graphql"), "utf8"));
+    put(".apiward.yaml", "extends: []\napis: { shop: { entry: schema.sdl, endpoint: /shop/api } }\n");
+    const { status, out, err } = run("t.har");
+    assert.deepEqual([status, /shop: 1 request for 1 of 2 operations/.test(out)], [0, true], err);
+    for (const format of ["", ", format: openapi"]) {
+      put(".apiward.yaml", `extends: []\napis: { rest: { entry: rest.json, endpoint: /graphql${format} } }\n`);
+      for (const r of [run("t.har"), cli("check")]) assert.deepEqual([r.status, /apis\.rest\.endpoint: only for GraphQL; an OpenAPI description has servers/.test(r.err)], [3, true], r.err);
+    }
+    put(".apiward.yaml", "extends: []\napis: { shop: { entry: schema.sdl, endpoint: graphql } }\n");
     assert.match(run("t.har").err, /apis\.shop\.endpoint: must match/);
-    put(".apiward.yaml", "extends: []\napis: { rest: { entry: rest.json, endpoint: /graphql } }\n");
-    assert.match(run("t.har").err, /apis\.rest\.endpoint: only for GraphQL; an OpenAPI description has servers/);
     rmSync(join(dir, ".apiward.yaml"));
   });
   it("finds the API at another address, and doesn't pass if nothing was compared", () => {

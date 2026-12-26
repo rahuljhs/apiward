@@ -169,6 +169,10 @@ describe("GraphQL traffic: errors", () => {
   });
   it("takes an error of a gateway for what it is, unless the media type says that it is GraphQL's", () => {
     for (const answer of ["<h1>", "", '{"error":"no"}', '{"errors":"no"}']) for (const answerType of ["text/html", "application/json"]) assert.deepEqual(messages({ query: "{ me { id } }", status: 502, answerType }, answer), []);
+    for (const status of [101, 302, 304, 401, 502]) {
+      const { check, summary, fits } = run({ query: "{ me { id } }", status }, status === 401 ? { errors: "no" } : "");
+      assert.deepEqual([check.matched, check.compared, summary.failed, Object.keys(summary.unchecked), fits], [0, 0, undefined, [status < 400 ? "answers without a result, such as redirects" : "errors that don't come from GraphQL"], "sure"]);
+    }
     const graphql = { query: "{ me { id } }", status: 400, answerType: "application/graphql-response+json" };
     assert.deepEqual(messages(graphql, { errors: [error()] }), []);
     assert.deepEqual(messages(graphql, { message: "no" }), ['body-valid: An answer has neither "data" nor "errors"']);
@@ -195,6 +199,8 @@ describe("GraphQL traffic: requests", () => {
   });
   it("counts wrong requests that got an error, as they should", () => {
     for (const sent of [{ query: "{" }, { query: "{ nothing: me { nothing } }" }, { query: "query A { me { id } } query B { me { id } }" }]) {
+      const refused = run({ ...sent, status: 400 }, '{"error":"no"}');
+      assert.deepEqual([refused.messages, refused.summary.refused, refused.check.compared], [[], 1, 0], "not by GraphQL, and refused");
       const { messages: none, summary } = run(sent, { errors: [{ message: "no" }] });
       assert.deepEqual([none, summary.refused, summary.failed], [[], 1, 1]);
     }
@@ -234,6 +240,14 @@ describe("GraphQL traffic: requests", () => {
     assert.deepEqual(of("$n: Ghost", "first: 1"), ['the variable "$n" is Ghost, which the contract doesn\'t have']);
     assert.deepEqual(of("$f: Filter", "filter: $f", { f: { and: [{ status: "secret" }], page: { size: 1.5 }, x: 1 } }), ['Filter has no field "x"', "Filter.status takes Status, which is one of OPEN, DONE, and it got another value", "Page.size takes Int, and it got a number with a fraction"]);
   });
+  it("names what it got, and a range only for numbers", () => {
+    const of = (query: string, variables?: unknown) => messages({ query, variables }, data(query.includes("search") ? { search: null } : { order: null })).map((m) => m.replace("wrong-request-refused: The API accepts a wrong request: ", "").replace("; it answered 200", ""));
+    assert.deepEqual(of("{ search(text: 5) { __typename } }"), ["Query.search(text) takes String, and it got a whole number"]);
+    assert.deepEqual(of("query($t: String!) { search(text: $t) { __typename } }", { t: 5 }), ['the variable "$t" takes String, and it got a whole number']);
+    assert.deepEqual(of("{ order(id: 1) { note(long: 1) } }"), ["Order.note(long) takes Boolean, and it got a whole number"]);
+    assert.deepEqual(of("query($b: Boolean!) { order(id: 1) { note(long: $b) } }", { b: 3_000_000_000 }), ['the variable "$b" takes Boolean, and it got a whole number']);
+    assert.deepEqual(of("query($n: Int) { order(id: 1) { id } }", { n: 3_000_000_000 }), ['the variable "$n" takes Int, and it got a number that is out of its range']);
+  });
   it("reads what is in the address", () => {
     const get = (url: string, answer: unknown = me) => run({ method: "GET", url }, answer);
     assert.deepEqual(get(`query=${encodeURIComponent("query($i: ID!) { order(id: $i) { id } me { id } }")}&variables=${encodeURIComponent('{"i":"a b"}')}`, data({ order: null, me: { id: "1" } })).messages, []);
@@ -244,7 +258,7 @@ describe("GraphQL traffic: requests", () => {
   it("says what it can't compare", () => {
     const of = (sent: Sent, ...[answer]: [unknown?]) => {
       const { messages: none, summary, check, fits } = run(sent, answer);
-      assert.deepEqual([none, summary.requests, fits], [[], 1, true]);
+      assert.deepEqual([none, summary.requests, fits], [[], 1, sent.query === "{ me { id } }" ? "sure" : "unsure"]);
       return [Object.keys(summary.unchecked)[0], check.compared];
     };
     assert.deepEqual(of({ body: "[{},{}]" }, []), ["batches of several queries", 0]);
@@ -264,12 +278,12 @@ describe("GraphQL traffic: requests", () => {
     const takes = (path: string, endpoint?: string, more: Partial<Exchange> = {}, named = false) => {
       const [site] = graphqlPack.traffic!(graph, "2025", endpoint === undefined ? {} : { endpoint }).sites;
       const [base = ""] = site!.bases;
-      return path.startsWith(base) && site!.takes!({ at: "", method: "POST", path, query: "", headers: {}, status: 200, answerHeaders: {}, ...more }, path.slice(base.length) || "/", named);
+      return !path.startsWith(base) && !named ? 0 : site!.takes!({ at: "", method: "POST", path, query: "", headers: {}, status: 200, answerHeaders: {}, ...more }, (named ? path : path.slice(base.length)) || "/", named);
     };
-    assert.deepEqual(["/graphql", "/api/graphql/", "/", "/graphqlx", "/graphql/schema", "/query"].map((p) => takes(p)), [true, true, false, false, false, false]);
-    assert.deepEqual(["/query", "/query/", "/graphql", "/query/x"].map((p) => takes(p, "/query")), [true, true, false, false]);
-    assert.deepEqual([takes("/", "/"), takes("/a", "/"), takes("/", undefined, {}, true)], [true, false, true]);
-    assert.deepEqual([{ method: "GET" }, { method: "GET", query: "query={a}" }, { method: "GET", query: "query={a}", answerHeaders: { "content-type": "text/html" } }, { method: "DELETE" }].map((m) => takes("/graphql", undefined, m)), [false, true, false, false]);
+    assert.deepEqual(["/graphql", "/api/graphql/", "/", "/graphqlx", "/graphql/schema", "/query"].map((p) => takes(p)), [1, 1, 0, 0, 0, 0]);
+    assert.deepEqual(["/query", "/query/", "/graphql", "/query/x"].map((p) => takes(p, "/query")), [4, 4, 0, 0]);
+    assert.deepEqual([takes("/", "/"), takes("/a", "/"), takes("/", undefined, {}, true), takes("/", "/shop", {}, true)], [4, 0, 2, 2]);
+    assert.deepEqual([{ method: "GET" }, { method: "GET", query: "query={a}" }, { method: "GET", query: "query={a}", answerHeaders: { "content-type": "text/html" } }, { method: "DELETE" }].map((m) => takes("/graphql", undefined, m)), [0, 1, 0, 0]);
     assert.deepEqual(graphqlPack.traffic!(graph, "2025", { endpoint: "HTTPS://API.example.com:443/graphql" }).sites.map((s) => [s.bases, s.origins]), [[["/graphql"], ["https://api.example.com"]]]);
   });
 });
