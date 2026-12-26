@@ -92,6 +92,12 @@ describe("playground check (packages/web/src/run.ts)", () => {
     assert.ok(out.issues.some((i) => i.path === "specs/orders/v2/paths/orders.yaml"), "issues in referenced files");
   });
 
+  it("shows where a credential is, and not what it is", async () => {
+    const out = await check(folder(join(SAMPLES, "secrets")));
+    assert.deepEqual(out.issues.map((i) => `${i.path} ${i.ruleId}`), ["openapi.yaml secrets/url-credentials", "schemas/delivery.yaml shop/courier-token"]);
+    for (const part of ["q7Rk2ZpX", "k3v9x2m7"]) assert.ok(!JSON.stringify(out).includes(part));
+  });
+
   it("tells you about a pattern in a rule that can't work", async () => {
     const rule = (pattern: string) => `rules:\n  acme/a: { message: M, given: "$..properties[?search(key(@), '${pattern}')]", then: { function: truthy } }\n`;
     const typed = await check({ "p.yaml": pets }, { rules: rule("^am") });
