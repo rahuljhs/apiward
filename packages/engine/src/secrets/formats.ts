@@ -99,14 +99,16 @@ const PRIVATE_KEY = /-----BEGIN (?:[A-Z0-9]{1,20} ){0,3}PRIVATE KEY(?: BLOCK)?--
 const MOST_OF_A_KEY = 1000;
 /** RFC 7519, signed: the shortest signature, of HS256, has 43 characters. The other parts begin with `{"`, or with `{` and a space or line end. */
 const JWT = new RegExp(`${WORD}(e[wy][A-Za-z0-9_-]{11,})\\.(e[wy][A-Za-z0-9_-]{5,})\\.([A-Za-z0-9_-]{43,})`, "g");
+/** Base64 has `/`, `+` and `=`, which are encoded in a URL. */
+const ENCODED = "%(?:2[BF]|3D)";
 /** RFC 6750 and RFC 7617. In a URL, the space is `%20` or `+`. */
 const SPACE = "(?:[ \\t+]|%20){1,5}";
-const BEARER = new RegExp(`${ALNUM}Bearer${SPACE}([A-Za-z0-9._~+/-]{20,}={0,2})`, "gi");
-const BASIC = new RegExp(`${ALNUM}Basic${SPACE}([A-Za-z0-9+/]{8,}={0,2})`, "gi");
-/** RFC 3986, 3.2.1. The host can be a placeholder. The digest of a container image comes after its name and tag: `docker://node:20@sha256:…`. */
-const USER = /:\/\/([^\s/?#:@"'<>`\\]{0,200}):([^\s/?#@"'<>`\\]{1,200})@(?=[A-Za-z0-9[${<%])(?!sha(?:256|512):)/g;
+const BEARER = new RegExp(`${ALNUM}Bearer${SPACE}((?:[A-Za-z0-9._~+/-]|${ENCODED}){20,}={0,2})`, "gi");
+const BASIC = new RegExp(`${ALNUM}Basic${SPACE}((?:[A-Za-z0-9+/]|${ENCODED}){8,}={0,2})`, "gi");
+/** RFC 3986, 3.2.1. The host can be a placeholder, or be left out. The digest of a container image comes after its name and tag: `docker://node:20@sha256:…`. */
+const USER = /:\/\/([^\s/?#:@"'<>`\\]{0,200}):([^\s/?#@"'<>`\\]{1,200})@(?=[A-Za-z0-9[${<%/_(:])(?!sha(?:256|512):)/g;
 /** In HTML, `&` is `&amp;`. */
-const QUERY = /[?&](?:amp;|#38;)?(access_?token|auth_?token|api_?token|refresh_?token|private_?token|token|api[_-]?key|client_?secret|secret|password)=([A-Za-z0-9._~+/-]{20,})/gi;
+const QUERY = new RegExp(`[?&](?:amp;|#38;)?(access_?token|auth_?token|api_?token|refresh_?token|private_?token|token|api[_-]?key|client_?secret|secret|password)=((?:[A-Za-z0-9._~+/-]|${ENCODED}){20,})`, "gi");
 /** What these have can also be a hash. */
 const VAGUE = /^(?:token|secret|password)$/i;
 
@@ -128,13 +130,16 @@ export function findSecrets(text: string): readonly SecretHit[] {
     for (const m of text.matchAll(PRIVATE_KEY)) if (hasKeyMaterial(text, m.index + m[0].length)) add("private-key", "a private key", m.index, m.index + m[0].length);
     for (const m of text.matchAll(JWT)) if (isRealJwt(m[1] as string, m[2] as string, m[3] as string)) add("jwt", "a signed JSON Web Token (JWT)", m.index, m.index + m[0].length);
     for (const m of text.matchAll(BASIC)) {
-      const kind = kindOfBasic(m[1] as string);
+      const kind = kindOfBasic(unescaped(m[1] as string));
       if (kind !== undefined) add("authorization-header", kind, m.index, m.index + m[0].length);
     }
-    for (const m of text.matchAll(BEARER)) if (isRandom(m[1] as string)) add("authorization-header", "a bearer token", m.index, m.index + m[0].length);
+    for (const m of text.matchAll(BEARER)) if (isRandom(tokenOf(m[1] as string))) add("authorization-header", "a bearer token", m.index, m.index + m[0].length);
   }
-  for (const m of text.matchAll(USER)) if (isPassword(m[2] as string, m[1] as string)) add("url-credentials", "a password in a URL", m.index, m.index + m[0].length);
-  if (!isUrlOnly) for (const m of text.matchAll(QUERY)) if (isRandom(m[2] as string) || (!VAGUE.test(m[1] as string) && isHexKey(m[2] as string))) add("url-credentials", "a token in the query of a URL", m.index, m.index + m[0].length);
+  for (const m of text.matchAll(USER)) if (isPassword(unescaped(m[2] as string), unescaped(m[1] as string))) add("url-credentials", "a password in a URL", m.index, m.index + m[0].length);
+  if (!isUrlOnly) for (const m of text.matchAll(QUERY)) {
+    const value = tokenOf(m[2] as string);
+    if (isRandom(value) || (!VAGUE.test(m[1] as string) && isHexKey(value))) add("url-credentials", "a token in the query of a URL", m.index, m.index + m[0].length);
+  }
   if (hits.length < 2) return hits;
   // `Bearer ghp_…` is one credential: the first in the list above says more about it. Sorted, each only has to be compared with its neighbour
   const order = new Map(hits.map((h, i) => [h, i]));
@@ -146,6 +151,18 @@ export function findSecrets(text: string): readonly SecretHit[] {
   }
   return kept;
 }
+
+/** Without `%2F` and the like. `%DB_PASSWORD%` stays as it is. */
+function unescaped(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+/** A token, without the full stop of the sentence. With `...`, it was cut short. */
+const tokenOf = (text: string) => unescaped(text).replace(/(?<!\.)\.$/, "");
 
 /** A signed request or URL has the ID of a key to say whose signature it is. Without a signature, the secret key can be next to it. */
 const SIGNER = /(?:Credential|AccessKeyId)(?:=|%3D)$/i;
@@ -290,5 +307,7 @@ function hasKeyMaterial(text: string, start: number): boolean {
   const inside = first.replaceAll(/(?<!\\)\\+[nr]/g, "\n");
   // Without the headers that PGP and older files have. If the lines were joined, the key comes after them: its lines have 64 characters
   const body = inside.split("\n").map((line) => (line.includes(":") ? (/[A-Za-z0-9+/]{40}.*/.exec(line)?.[0] ?? "") : line)).join("").replace(/\s+/g, "");
-  return body.length >= 60 && /^[A-Za-z0-9+/=]+$/.test(body) && !/(.)\1{9}|example|placeholder|your/i.test(body) && entropy(body) >= 4;
+  // The parameters of a curve have many zeros
+  if (body.replace(/(.)\1{9,}/g, "").length < body.length / 2) return false;
+  return body.length >= 60 && /^[A-Za-z0-9+/=]+$/.test(body) && !/example|placeholder|your/i.test(body) && entropy(body) >= 4;
 }
