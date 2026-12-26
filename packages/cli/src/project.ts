@@ -103,7 +103,7 @@ export interface ProjectRun {
   /** Where each of `overrides` is set. */
   readonly overridesFrom: ReadonlyMap<string, RuleLayer>;
   /** Tier 3 rule modules (`id: { module: path, options }`, or a pack's rule files); run in the host sandbox. */
-  readonly modules: { readonly id?: string; readonly module: string; readonly options?: Record<string, unknown> }[];
+  readonly modules: { readonly id?: string; readonly module: string; readonly options?: Record<string, unknown>; /** The file whose `rules` name it, for one with an ID. */ readonly declaredIn?: string }[];
   /** Notes about severities that do nothing, if it takes the IDs of the packs' rules in TypeScript to know. */
   readonly unused?: (loaded: readonly string[]) => string[];
   /** Files of the rule packs in use. */
@@ -137,7 +137,7 @@ export async function prepareProject(
           errors.push(errorIn(layer.doc, layer.uri, [...layer.pointer, id, "module"], `${id}: module must be a path to a .ts or .js file`));
         } else {
           const options = value["options"];
-          modules.push({ id, module: resolveUri(layer.baseUri, value["module"]), ...(isRecord(options) ? { options } : {}) });
+          modules.push({ id, declaredIn: layer.uri, module: resolveUri(layer.baseUri, value["module"]), ...(isRecord(options) ? { options } : {}) });
         }
         continue;
       }

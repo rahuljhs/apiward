@@ -157,7 +157,7 @@ export const COMMANDS: Readonly<Record<string, CommandHelp>> = {
     options: [
       ["--api <id>", "What applies to this API from .apiward.yaml (repeatable);\nwith a rule ID, only what becomes of that rule"],
       ["--format <text|json>", "With --api: output format (default: text)"],
-      ["--output <file>", "With --api: write the result to a file instead of stdout"],
+      ["--output <file>", "With --api: write the result to a file instead of stdout,\nwith all rules as for --all"],
       ["--context <name>", "With --api: severity context (default: from config, else dev)"],
       ["--all", "With --api: also list the built-in rules that the project didn't change"],
       CONFIG,

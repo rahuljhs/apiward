@@ -181,6 +181,13 @@ describe("apiward explain --api", () => {
     assert.deepEqual([entry(orders, "traffic/*").checkedBy, entry(orders, "traffic/*").applies, entry(shop, "traffic/*").applies, entry(orders, "breaking-changes").checkedBy], ["verify", true, false, "diff"]);
     assert.ok(entry(orders, "traffic/*").rules.includes("traffic/body-valid"));
     assert.deepEqual(notes, []);
+    // A limit for tools and rules for traffic do nothing for a format that has neither, whatever is set
+    const none = project({ ...FILES, ".apiward.yaml": "rules: { apiward/tools-limit: warn, traffic/not-covered: warn }\napis: { shop: { files: [schema/a.graphql], tools: { maxCharacters: 100 } } }\n" });
+    const without = json(none, "--api", "shop").apis[0].notApplicable;
+    for (const [id, part] of [["apiward/tools-limit", "tools"], ["traffic/not-covered", "traffic"]] as const) {
+      const able = packs.filter((p) => p[part] !== undefined).map((p) => p.id);
+      if (!able.includes("graphql")) assert.deepEqual(without.find((r: Json) => r.id === id), { id, why: "format", needs: able });
+    }
     const kong = project({ ...FILES, ".apiward.yaml": "extends: [apiward:kong]\napis: { shop: { files: [schema/a.graphql] } }\n" });
     assert.deepEqual(json(kong, "--api", "shop").apis[0].packs, [{ name: "apiward:kong", kind: "built-in", rules: 0, severities: 0, applies: false }]);
     const { out } = run(kong, "explain", "--api", "shop");
@@ -259,6 +266,13 @@ describe("apiward explain --api", () => {
     assert.match(r.out, /a: acme\/code runs as \w+ with the context dev\n {2}Rule: +rules\/code\.ts\n/);
   });
 
+  it("a rule in TypeScript that a pack names in its rules is the pack's", { skip: sandboxUnsupported() }, () => {
+    const at = project({ ...FILES, "standards/code.ts": 'export default { id: "acme/code", why: "Because.", message: "x", given: { type: "Info" }, check: () => {} };\n', "standards/apiward-pack.yaml": "name: acme-rules\nversion: 1.0.0\nrules: { acme/code: { module: ./code.ts } }\n", ".apiward.yaml": "extends: [./standards]\napis: { a: { entry: specs/orders.yaml } }\n" });
+    const [api] = json(at, "--api", "a").apis;
+    assert.deepEqual(api.rules.find((r: Json) => r.id === "acme/code").from, { kind: "pack", name: "acme-rules", file: "standards/apiward-pack.yaml" });
+    assert.deepEqual(api.packs.map((p: Json) => [p.name, p.rules, p.applies]), [["acme-rules", 1, true]]);
+  });
+
   it("knows whether the baseline and the waivers are there, and writes nothing but --output", () => {
     const here = project({ ...FILES, ".apiward/waivers.yaml": "[]\n" });
     const [api] = json(here, "--api", "orders").apis;
@@ -274,6 +288,7 @@ describe("apiward explain --api", () => {
     const config = 'extends: [./standards]\nrules: { "acme/\\e[2J": warn, acme/title: { severity: { dev: warn, "c\\x9bi": error } } }\napis: { a: { entry: "gone\\e[2J.yaml" }, b: { entry: specs/orders.yaml } }\n';
     const evil = project({ ...FILES, ".apiward.yaml": config });
     const refused = project({ ".apiward.yaml": 'apis: { "a\\e[31m": { entry: a.yaml } }\n' });
+    const module = project({ ...FILES, ".apiward.yaml": 'rules: { acme/x: { module: "./\\e[2J.ts" } }\napis: { a: { entry: specs/orders.yaml } }\n' });
     const unsafe = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/;
     for (const [dir, says, ...args] of [
       [evil, /gone\\u001b\[2J\.yaml/, "--api", "a"],
@@ -282,6 +297,7 @@ describe("apiward explain --api", () => {
       [evil, /no API "a\\u001b/, "--api", "a\u001b[2J"],
       [evil, /b has no rule x\/\\u001b/, "x/\u001b[2J", "--api", "b"],
       [refused, /a\\u001b/, "--api", "a"],
+      [module, /apiward: /, "--api", "a"],
     ] as const) {
       const { out, err } = run(dir, "explain", ...args);
       assert.match(out + err, says);

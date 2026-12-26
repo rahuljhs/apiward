@@ -73,8 +73,12 @@ function idsFor(pack: FormatPack, version: string): BuiltInIds {
 
 /** For a rule that isn't among those of the API; undefined if it isn't a built-in one. */
 export function whyMissing(id: string, format: string, version: string): Missing | undefined {
-  if (id === TOOLS_LIMIT.id) return { why: "limit", needs: [NEEDS_LIMIT] };
-  if (Object.values(TRAFFIC_RULES).some((r) => r.id === id)) return { why: "verify", needs: ["apiward verify"] };
+  // Neither is in a pack's list of rules. Not every format has them
+  const special = id === TOOLS_LIMIT.id ? { part: "tools", missing: { why: "limit", needs: [NEEDS_LIMIT] } } as const : Object.values(TRAFFIC_RULES).some((r) => r.id === id) ? { part: "traffic", missing: { why: "verify", needs: ["apiward verify"] } } as const : undefined;
+  if (special !== undefined) {
+    const able = packs.filter((p) => p[special.part] !== undefined).map((p) => p.id);
+    return able.includes(format) ? special.missing : { why: "format", needs: able };
+  }
   const having = packs.flatMap((p) => {
     const versions = VERSIONS.filter((v) => p.supports(v) && idsFor(p, v).has(id));
     return versions.length === 0 ? [] : [{ pack: p, versions }];

@@ -163,7 +163,9 @@ function shownApi(view: View, spec: ApiSpec, plan: ApiPlan, path: (uri: string) 
     if (origin.kind === "specification") return { kind: "specification" };
     if (origin.kind === "built-in") return { kind: "built-in", name: `apiward:${origin.pack}` };
     if (origin.kind === "tools-limit") return { kind: "tools-limit", ...placeIn(config.doc, ["apis", api.id, "tools"], path) };
-    const uri = rule.source ?? config.uri;
+    // A pack can name a module in its rules: the rule is the pack's, wherever the code is
+    const declared = run.modules.find((m) => m.id === rule.meta.id && m.module === rule.source)?.declaredIn;
+    const uri = (declared !== config.uri ? declared : undefined) ?? rule.source ?? config.uri;
     const at = origin.kind === "api" ? ["apis", api.id] : viewPointer(config);
     const source = { ...sourceOf(uri), ...(uri === config.uri ? placeIn(config.doc, [...at, "rules", rule.meta.id], path) : {}) };
     return origin.kind === "api" ? { ...source, kind: "api" } : source;

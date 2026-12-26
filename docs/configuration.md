@@ -141,6 +141,7 @@ orders: OpenAPI 3.1.0
 
 - These are the rules that `check` runs. As with `check`, `--context ci` chooses the severities, and a mistake in the config stops it.
 - With a rule ID, it only says what becomes of that rule: `npx apiward explain acme/title --api orders`. Without `--api`, `explain` says what a rule checks and why.
+- `--all` also lists the built-in rules that the project didn't change. A file written with `--output` always has them.
 - If the description can't be read, it shows the rest and what is wrong, and the exit code is 3.
 
 `--format json` always has every rule. Fields can be added to it, but `version` stays 1 as long as the ones below keep their meaning:
