@@ -44,6 +44,13 @@ the fix probably goes.
 - **Impact:** low. The change is reported, but its kind and message can be wrong, and a change of the second `multipleOf` alone is missed. We know of no real description with two.
 - **Fix:** compare with the smallest number that is a multiple of all of them, in `packages/format-openapi/src/diff/schema.ts` (`scalar`).
 
+### A valid OpenAPI 3.1 schema with 200 levels has an error
+
+- **Found by:** the review of #253.
+- **Repro:** a schema with 200 nested `type: object` and `properties`, in an OpenAPI 3.1 file. `apiward check` reports `oas3.1/schema-valid` far inside, because "schema references are nested too deeply". With 100 levels, and in OpenAPI 3.0, it passes.
+- **Impact:** low. We know of no real description that is nested so deeply.
+- **Fix:** `MAX_DEPTH` in `packages/engine/src/schema/compile.ts` counts references, and the official schema for 3.1 needs several for each level. Being over it should be `unchecked`, as when the stack overflows, and not an error.
+
 ## Fixed
 
 | Fixed in | Issue | Found by |

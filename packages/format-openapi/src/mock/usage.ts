@@ -31,6 +31,10 @@ const MOST_VALUES = 10_000;
 
 /** Below these, nobody looks: whether they count depends on more than the value that is there. */
 const UNSEEN: ReadonlySet<PointerSegment> = new Set(["not", "if", "then", "else", "dependentSchemas", "patternProperties", "propertyNames", "contains", "unevaluatedProperties", "unevaluatedItems", "contentSchema", "callbacks", "servers", "links", "encoding", "itemSchema"]);
+/** Changes that don't hit each use of what they are about: only values with null, or of a type that is gone, or outside of a limit. */
+const SOME_USES = /-added$|^(?:additional-properties|nullable|constraint|pattern|format|number-format)-|^(?:type-narrowed|type-widened|enum-removed)$/;
+/** What has a part of its own once its owner is seen. */
+const OWN_PARTS: ReadonlySet<PointerSegment> = new Set(["properties", "additionalProperties", "items", "prefixItems", "allOf", "oneOf", "anyOf", "content", "headers", "schema"]);
 const LISTS = ["allOf", "oneOf", "anyOf"] as const;
 
 /** A part of the contract that is counted. */
@@ -241,7 +245,10 @@ export class Usage implements ApiUsage {
       else {
         part.touch(call, "input");
         const schema = old ? parameter.place : step(parameter.place, "schema");
-        if (schema === undefined) continue;
+        if (schema === undefined) {
+          if (step(parameter.place, "content") !== undefined) this.unread.input.set(operation, "a parameter isn't read");
+          continue;
+        }
         if (value === undefined) this.unread.input.set(operation, "a parameter isn't read");
         else this.walk(call, "input", schema, fromValue(value));
       }
@@ -257,9 +264,9 @@ export class Usage implements ApiUsage {
     if (body !== undefined) this.part(body).touch(call, "input");
     const type = mediaType(exchange.headers["content-type"]);
     const chosen = check.mediaFor(type);
-    if (chosen === undefined) return;
+    if (chosen === undefined) return void this.unread.input.set(operation, "request bodies have a media type that the contract doesn't have");
     this.part(chosen.place).touch(call, "input");
-    const schema = step(chosen.place, "schema");
+    const schema = this.schemaOf(call, "input", chosen.place);
     if (schema === undefined) return;
     const actual = type ?? mediaType(chosen.type) ?? "";
     const value = isJson(actual) ? this.json(exchange.body) : this.valueOf(check.bodyOf(request));
@@ -288,17 +295,23 @@ export class Usage implements ApiUsage {
     const type = mediaType(headerOf(headers, "content-type"));
     const likely = type === undefined ? all : fittingMedia(all, headers["content-type"] ?? "", type);
     const [media] = likely;
-    if (media === undefined) return;
+    if (media === undefined) return void this.unread.output.set(operation, "answers have a media type that the contract doesn't have");
     // All media types of Swagger 2.0 have one place
     if (likely.length > 1 && this.family !== "2.0") return void this.unread.output.set(operation, "answers don't say which of the media types they have");
     this.part(media.place).touch(call, "output");
-    const schema = step(media.place, "schema");
+    const schema = this.schemaOf(call, "output", media.place);
     if (schema === undefined) return;
     if (body === undefined) return this.miss(call, "output", schema, "the recording leaves out bodies");
     const actual = type ?? mediaType(media.type) ?? "";
     const value = isJson(actual) ? this.json(body) : actual === "text/plain" ? this.valueOf(scalar(this.places.schemas, schema, body).value) : undefined;
     if (value === undefined) this.miss(call, "output", schema, `answers in ${media.type} aren't read, or have mistakes`);
     else this.walk(call, "output", schema, value);
+  }
+
+  /** The items of a stream aren't looked into. */
+  private schemaOf({ operation }: Call, flow: "input" | "output", media: Place): Place | undefined {
+    if (step(media, "itemSchema") !== undefined) this.unread[flow].set(operation, "streams aren't looked into");
+    return step(media, "schema");
   }
 
   /** What is in a body isn't known. One that can only be a text, such as a file, has no parts that somebody could miss. */
@@ -419,8 +432,6 @@ export class Usage implements ApiUsage {
   /** Where the references of a definition lead. */
   private readonly leads = new Map<unknown, readonly unknown[]>();
   private readonly uris = new Map<unknown, string>();
-  private readonly reached = new Map<Called, ReadonlySet<unknown>>();
-
   private leadsFrom(value: unknown, uri: string): readonly unknown[] {
     const known = this.leads.get(value);
     if (known !== undefined) return known;
@@ -443,13 +454,14 @@ export class Usage implements ApiUsage {
     return found;
   }
 
-  /** The definitions that an operation leads to. */
-  private reach(operation: Called): ReadonlySet<unknown> {
-    let found = this.reached.get(operation) as Set<unknown> | undefined;
-    if (found !== undefined) return found;
-    this.reached.set(operation, (found = new Set()));
-    const { item, place } = operation;
-    const left = [place, step(item, "parameters")].flatMap((p) => (p === undefined ? [] : [...this.leadsFrom(p.value, p.uri)]));
+  /** The definitions that operations lead to with what they are sent, or with their answers. Not those of callbacks: others send these. */
+  private reach(operations: Iterable<Called>, flow: Flow): ReadonlySet<unknown> {
+    const found = new Set<unknown>();
+    const left: unknown[] = [];
+    for (const { item, place } of operations) {
+      const roots = [...(flow === "output" ? [] : [step(item, "parameters"), step(place, "parameters"), step(place, "requestBody")]), ...(flow === "input" ? [] : [step(place, "responses")])];
+      for (const p of roots) if (p !== undefined) for (const to of this.leadsFrom(p.value, p.uri)) left.push(to);
+    }
     for (let v = left.pop(); v !== undefined && !this.following.out; v = left.pop()) {
       this.following.spend(1);
       if (found.has(v)) continue;
@@ -459,29 +471,38 @@ export class Usage implements ApiUsage {
     return found;
   }
 
-  private users: { readonly calls: number; readonly of: ReadonlyMap<unknown, ReadonlySet<Called>> } | undefined;
+  /** By direction: the operations with traffic that lead to a definition, and what any operation leads to. */
+  private readonly users = new Map<Flow, { readonly calls: number; readonly of: ReadonlyMap<unknown, ReadonlySet<Called>>; readonly any: ReadonlySet<unknown> }>();
 
-  /** The operations with traffic that can use a shared definition. All of them if that can't be found out. */
-  private usersOf(uri: string, pointer: readonly PointerSegment[]): ReadonlySet<Called> {
-    if (this.users?.calls !== this.requests) {
-      const of = new Map<unknown, Set<Called>>();
-      for (const o of this.calls.keys()) {
-        for (const v of [o.place.value, ...this.reach(o)]) {
-          const mine = of.get(v) ?? new Set();
-          of.set(v, mine.add(o));
-        }
+  private usersIn(flow: Flow) {
+    const known = this.users.get(flow);
+    if (known?.calls === this.requests) return known;
+    const of = new Map<unknown, Set<Called>>();
+    for (const o of this.calls.keys()) {
+      for (const v of [o.place.value, ...this.reach([o], flow)]) {
+        const mine = of.get(v) ?? new Set();
+        of.set(v, mine.add(o));
       }
-      this.users = { calls: this.requests, of };
     }
+    const made = { calls: this.requests, of, any: known?.any ?? this.reach(this.operations.values(), flow) };
+    this.users.set(flow, made);
+    return made;
+  }
+
+  /** The operations with traffic that can use a shared definition: all of them if that can't be found out. Undefined if only others can, such as webhooks. */
+  private usersOf(uri: string, pointer: readonly PointerSegment[], flow: Flow): ReadonlySet<Called> | undefined {
+    const { of, any } = this.usersIn(flow);
     // Below an `$id`, references mean something else
     if (this.following.out || this.isUnclear || this.places.withIds) return new Set(this.calls.keys());
     const found = new Set<Called>();
+    let isUsed = false;
     let at = this.places.resolve(uri, "#");
     for (const segment of pointer) {
       at = at && step(at, segment);
-      for (const o of this.users.of.get(at?.value) ?? []) found.add(o);
+      isUsed ||= any.has(at?.value);
+      for (const o of of.get(at?.value) ?? []) found.add(o);
     }
-    return found;
+    return found.size > 0 || isUsed ? found : undefined;
   }
 
   observed({ kind, direction, before, details }: RawChange, names: readonly string[]): Observed | undefined {
@@ -494,7 +515,8 @@ export class Usage implements ApiUsage {
     const cannotTell = unknownUse("a recording doesn't show it", where);
     // Webhooks, callbacks and security schemes
     if ((!all && own.length === 0) || (names.length === 0 && direction === "none") || kind.startsWith("reference-") || (this.family === "2.0" && kind.startsWith("media-type-"))) return cannotTell;
-    const scope = all ? this.usersOf(before.doc.uri, before.pointer) : new Set(own);
+    const scope = all ? this.usersOf(before.doc.uri, before.pointer, flow) : new Set(own);
+    if (scope === undefined) return cannotTell;
     const covered = own.length > 1 && !all ? { operations: { covered: own.filter((o) => this.calls.has(o)).length, all: own.length } } : {};
     const calls = sumOf(this.calls, scope, flow);
     // Security can be written for the whole API
@@ -509,13 +531,18 @@ export class Usage implements ApiUsage {
     }
     const count = part?.sum(scope, flow) ?? 0;
     let of = 0;
-    for (const owner of part?.owners ?? []) of += owner.sum(scope, flow);
+    // Without a part of its own, all that is known is that what it is in wasn't there
+    const isInside = found?.rest.some((s, i, rest) => OWN_PARTS.has(s) && rest[i - 1] !== "properties") === true;
+    if (!isInside) for (const owner of part?.owners ?? []) of += owner.sum(scope, flow);
     if (count === 0 && calls > 0) {
       const flows = flow === "any" ? (["input", "output"] as const) : [flow];
       const unread = part?.inValue === false ? [] : [...flows.flatMap((f) => [...this.unread[f]]), ...(of > 0 ? [] : flows.flatMap((f) => [...this.conditional[f]]))];
       const reason = [...(part?.unsure ?? []), ...unread].find(([operation]) => scope.has(operation));
       if (reason !== undefined) return { ...unknownUse(reason[1], where), ...covered };
     }
-    return { status: count > 0 ? "seen" : calls > 0 ? "not-seen" : "unobserved", in: where, count, ...(of >= count && of > 0 ? { of } : {}), ...(kind.endsWith("-added") ? { around: true as const } : {}), ...covered };
+    // An operation that is called is still nothing about an answer, a body or an object that never was there
+    const status = count > 0 ? "seen" : of > 0 ? "not-seen" : "unobserved";
+    const isAround = count > 0 && (SOME_USES.test(kind) || (kind !== "enum-value-removed" && (found?.rest.length ?? 0) > 0));
+    return { status, in: where, count, ...(of >= count && of > 0 ? { of } : {}), ...(isAround ? { around: true as const } : {}), ...covered };
   }
 }

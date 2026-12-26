@@ -121,6 +121,8 @@ export interface ApiDiff {
 /** An API as it was, which recorded traffic is compared with. */
 export interface BaseApi {
   readonly id: string;
+  /** Where a GraphQL API is called. */
+  readonly endpoint?: string;
   readonly pack: FormatPack;
   readonly graph: ApiGraph;
 }
@@ -191,12 +193,18 @@ export async function diffProject(
     else work.push({ now: api, pack, headFiles, previous });
   }
 
-  // Which request is for which API can only be told with all of them. Without a recording, one after the other is loaded and forgotten
+  // Which request is for which API can only be told with all of them, also those that aren't compared. Without a recording, one after the other is loaded and forgotten
   const observed = new Map<string, BaseApi>();
-  for (const w of observe === undefined ? [] : work) {
-    if (!("now" in w) || observed.has(sourceKey(w))) continue;
-    const { source, files } = w.previous;
-    observed.set(sourceKey(w), { id: source.id, pack: w.pack, graph: await loadGraph(w.pack, base, source.entry, files) });
+  if (observe !== undefined) {
+    const add = async (source: ApiConfig, files: readonly string[] | undefined, pack: FormatPack | undefined) => {
+      if (pack === undefined || observed.has(sourceKey(source))) return;
+      observed.set(sourceKey(source), { id: source.id, pack, graph: await loadGraph(pack, base, source.entry, files), ...(source.endpoint !== undefined ? { endpoint: source.endpoint } : {}) });
+    };
+    for (const w of work) if ("now" in w) await add(w.previous.source, w.previous.files, w.pack);
+    for (const b of baseApis) {
+      const files = b.files === undefined ? undefined : base.listFiles(config.root, b.files);
+      await add(b, files, await pickPack(packs, base, b.format, b.entry ?? files?.[0]));
+    }
   }
   const usage = await observe?.([...observed.values()]);
 
@@ -206,7 +214,7 @@ export async function diffProject(
       continue;
     }
     const { now: api, pack, headFiles, previous: { source, files, lineage } } = w;
-    const known = observed.get(sourceKey(w));
+    const known = observed.get(sourceKey(source));
     const before = known?.graph ?? (await loadGraph(pack, base, source.entry, files));
     const after = await loadGraph(pack, head, api.entry, headFiles);
     const acks = acknowledgements.filter((a) => a.api === undefined || a.api === api.id);
@@ -215,7 +223,11 @@ export async function diffProject(
     out.push({ api: api.id, ...(lineage === "successor" ? { against: source.id } : {}), result, ...trafficOf(seen) });
   }
 
-  out.push(...removedApis(config, baseApis, base, selected, today, acknowledgements));
+  const usageOf = (api: ApiConfig) => {
+    const known = observed.get(sourceKey(api));
+    return known && usage?.get(known);
+  };
+  out.push(...removedApis(config, baseApis, base, selected, today, acknowledgements, usageOf));
   return out;
 }
 
@@ -228,9 +240,12 @@ interface Pair {
 }
 
 /** Two versions can be compared with the same one. */
-const sourceKey = ({ previous: { source } }: Pair) => JSON.stringify([source.id, source.entry, source.files]);
+const sourceKey = (source: ApiConfig) => JSON.stringify([source.id, source.entry, source.files]);
 
-const trafficOf = (usage: ApiUsage | undefined): Pick<ApiDiff, "traffic"> => (usage === undefined ? {} : { traffic: usage.summary() });
+const trafficOf = (usage: ApiUsage | undefined): Pick<ApiDiff, "traffic"> => {
+  const traffic = usage?.summary();
+  return traffic === undefined ? {} : { traffic };
+};
 
 /** Whether some API still describes the same files, possibly under another ID. */
 function claimed(apis: readonly ApiConfig[], b: ApiConfig, except?: ApiConfig): boolean {
@@ -265,6 +280,7 @@ export function removedApis(
   selected: (a: ApiConfig) => boolean,
   today: string,
   acknowledgements: readonly ChangeWaiver[],
+  usageOf: (api: ApiConfig) => ApiUsage | undefined = () => undefined,
 ): ApiDiff[] {
   const out: ApiDiff[] = [];
   for (const b of baseApis.filter(selected)) {
@@ -272,7 +288,8 @@ export function removedApis(
     const uri = b.entry ?? base.listFiles(config.root, b.files ?? [])[0];
     const relative = uri?.startsWith(config.root) ? uri.slice(config.root.length) : (uri ?? config.uri);
     const acks = acknowledgements.filter((a) => a.api === undefined || a.api === b.id);
-    out.push({ api: b.id, result: removedApi(b.id, relative, b.status === "retired", { today, acknowledgements: acks }) });
+    const usage = usageOf(b);
+    out.push({ api: b.id, result: removedApi(b.id, relative, b.status === "retired", { today, acknowledgements: acks, ...(usage !== undefined ? { usage } : {}) }), ...trafficOf(usage) });
   }
   return out;
 }
@@ -344,15 +361,17 @@ export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: b
     failing += r.summary.failing;
     lines.push(r.afterVersion === undefined ? title : `${title}  ${r.beforeVersion} → ${r.afterVersion}`);
     // The same change in several media types (JSON, XML, form…) reads identically: show it once.
-    const shown = new Map<string, { change: (typeof r.changes)[number]; count: number; observed: (Observed | undefined)[] }>();
+    const shown = new Map<string, { change: (typeof r.changes)[number]; count: number; observed: Map<string, Observed | undefined> }>();
     for (const c of r.changes) {
       if (c.class === "safe" && !options.showSafe) continue;
       const key = `${c.class}\u0000${c.kind}\u0000${c.message}\u0000${c.fails}`;
+      // Several can be about one place, such as an answer that two statuses share. Its requests count once
+      const place = `${c.before?.uri}#${c.before?.pointer}`;
       const seen = shown.get(key);
       if (seen) {
         seen.count++;
-        seen.observed.push(c.observed);
-      } else shown.set(key, { change: c, count: 1, observed: [c.observed] });
+        seen.observed.set(place, c.observed);
+      } else shown.set(key, { change: c, count: 1, observed: new Map([[place, c.observed]]) });
     }
     for (const { change: c, count, observed } of shown.values()) {
       const loc = c.after ?? c.before;
@@ -361,7 +380,7 @@ export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: b
       const tag = c.acknowledged ? ` (acknowledged: ${c.acknowledged.reason})` : c.class === "breaking" && !c.fails ? " (allowed)" : "";
       const times = (count > 1 ? ` (×${count} media types)` : "") + (c.usedBy ? ` (${describeUses(c.usedBy)})` : "");
       lines.push(`  ${MARK[c.class]} ${c.class.padEnd(8)} ${c.message}${times}${tag}  ${c.kind}${where}`);
-      const seen = observedText(observed);
+      const seen = observedText([...observed.values()]);
       if (seen !== undefined) lines.push(`      recorded:  ${seen}`);
       if (c.fails) {
         if (c.instead !== undefined && !explained.has(c.kind)) lines.push(`      instead:   ${c.instead}`);
