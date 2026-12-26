@@ -222,9 +222,8 @@ function isRealJwt(header: string, payload: string, signature: string): boolean 
 /** Not `…` or a few characters, as in most descriptions. */
 function hasKeyMaterial(text: string): boolean {
   const end = text.indexOf("-----");
-  const inside = (end === -1 ? text : text.slice(0, end)).replaceAll(/\\[nr]/g, "\n");
-  if (/\.{3}|…|\*{3}|<|\[/.test(inside)) return false;
-  // Without the headers that PGP and older files have
-  const body = inside.split("\n").filter((line) => !line.includes(":")).join("").replace(/\s+/g, "");
+  const inside = (end === -1 ? text : text.slice(0, end)).replaceAll(/(?<!\\)\\+[nr]/g, "\n");
+  // Without the headers that PGP and older files have. If the lines were joined, the key comes after them: its lines have 64 characters
+  const body = inside.split("\n").map((line) => (line.includes(":") ? (/[A-Za-z0-9+/]{40}.*/.exec(line)?.[0] ?? "") : line)).join("").replace(/\s+/g, "");
   return body.length >= 60 && /^[A-Za-z0-9+/=]+$/.test(body) && !/(.)\1{9}|example|placeholder|your/i.test(body) && entropy(body) >= 4;
 }

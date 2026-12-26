@@ -134,6 +134,20 @@ describe("credentials next to what looks harmless", () => {
   });
 });
 
+describe("what is easy to take for something else", () => {
+  const PRIVATE = ["private-key: a private key"];
+
+  it("private keys with headers, in one line or escaped twice", () => {
+    const body = [1, 2, 3, 4].map(() => random(64)).join("\n");
+    const encrypted = `Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,${random(32, DIGITS + "ABCDEF")}\n\n${body}`;
+    for (const [label, text] of [["PGP ", `Version: GnuPG v2.0.22 (GNU/Linux)\nComment: made by Anna <anna@a.com>\n\n${body}\n=${random(4)}`], ["RSA ", encrypted], ["", body]] as const) {
+      const whole = key(label, text).replace("KEY-----\n", label === "PGP " ? "KEY BLOCK-----\n" : "KEY-----\n");
+      for (const written of [whole, whole.replaceAll("\n", " "), whole.replaceAll("\n", "\\n"), whole.replaceAll("\n", "\\\\n"), whole.replaceAll("\n", "\\\\r\\\\n")]) assert.deepEqual(kinds(written), PRIVATE, `${label}${written.slice(30, 60)}`);
+    }
+    for (const text of ["Version: GnuPG v2 ... =abcd", "Proc-Type: 4,ENCRYPTED DEK-Info: AES-128-CBC,... MIIE...", `Comment: ${"the key goes here ".repeat(10)}`]) assert.deepEqual(kinds(key("RSA ", text)), [], text.slice(0, 20));
+  });
+});
+
 const TOKEN = KNOWN["a GitHub personal access token (ghp_…)"]!();
 const PASSWORD = "vK8mq2" + "ZrT4";
 const run = async (files: Record<string, string>, options: Partial<Parameters<typeof check>[1]> & { companions?: string[]; graphql?: boolean } = {}) => {
@@ -224,6 +238,27 @@ components: { schemas: { S: &s { const: ${TOKEN} }, T: *s } }
       // And one that is removed doesn't make the other one new
       assert.deepEqual((await messages(one, createBaseline("a", result.issues))).said, []);
     }
+  });
+
+  it("reports each of several private keys in a text, and a new one with a baseline", async () => {
+    const keys = [key(""), key("")] as const;
+    const result = async (text: string, baseline?: Baseline) => {
+      const api = { id: "a", entry: "mem:///a.json", ...(baseline === undefined ? {} : { baseline }) };
+      return check([api], { host: new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1", description: text }, paths: {} }) }), packs: [openapiPack], optional: ["secrets"], root: "mem:///" });
+    };
+    const said = (r: Awaited<ReturnType<typeof result>>) => r.issues.filter((i) => i.ruleId === "secrets/private-key" && i.suppressed === undefined).map((i) => i.message);
+    const [first, second] = ["This looks like a private key", "Another part of this looks like a private key (number 2)"];
+    const both = await result(keys.join("\n"));
+    assert.deepEqual(said(both), [first, second]);
+    // The same one twice is one, as for tokens
+    const three = [keys[0], keys[0], keys[1]].join("\n");
+    const again = await result(three);
+    assert.deepEqual(said(again), [first, second]);
+    const starts = again.issues.filter((i) => i.ruleId === "secrets/private-key").map((i) => i.location.range.start.column);
+    assert.equal((starts[1] as number) - (starts[0] as number), JSON.stringify(three).lastIndexOf("-----BEGIN") - JSON.stringify(three).indexOf("-----BEGIN"));
+    const baseline = createBaseline("a", (await result(keys[0])).issues);
+    assert.deepEqual(said(await result(keys.join("\n"), parseBaseline(baseline, "mem:///b.json").baseline as Baseline)), [second]);
+    for (const line of keys.flatMap((k) => k.split("\n").slice(1, -1))) for (const text of [JSON.stringify(both), formatText(both, { color: false } as never), formatSarif(both, { toolVersion: "1" }), createBaseline("a", both.issues)]) assert.ok(!text.includes(line.slice(0, 12)));
   });
 
   it("leaves operations with a credential in a name out of a trace, and counts them", async () => {
