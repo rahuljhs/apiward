@@ -60,11 +60,18 @@ A signed JSON Web Token. The one that jwt.io shows, and tokens whose content say
 
 ### `secrets/authorization-header`
 
-`Bearer` with a random token, or `Basic` with a user name and a password that could be real. Hashes and UUIDs after `Bearer` aren't reported, as they are nearly always made up.
+`Bearer` with a random token, or `Basic` with a user name and a password that could be real, or with a random user name and no password. Hashes and UUIDs after `Bearer` aren't reported, as they are nearly always made up.
 
 ### `secrets/url-credentials`
 
 A password in a URL (`postgres://anna:…@db`), or a random token in its query (`?access_token=…`). A token of only hexadecimal digits is reported after a name such as `api_key`, `client_secret` or `access_token`, but not after `token`, `secret` or `password`, where it can be a hash. Passwords such as `password`, `secret`, `changeme` or `postgres123` aren't reported.
+
+Here and after `Basic`, these passwords are left out too, as they can't be told from made-up ones:
+
+- those of only digits, such as a date or `12345678`
+- those of only letters, unless there are at least 10 and they look random: capitals and small ones in no order, and few vowels. Of random ones, about one in four isn't reported
+- those with a word such as `pass`, `test` or `root`, unless enough that is random is left without it
+- those with fewer than 8 characters, and the name of the user with or without a number
 
 ## Tokens of your own
 

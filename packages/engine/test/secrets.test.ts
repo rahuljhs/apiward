@@ -139,6 +139,7 @@ describe("what is easy to take for something else", () => {
   const PRIVATE = ["private-key: a private key"];
   const URL_PASSWORD = ["url-credentials: a password in a URL"];
   const QUERY_TOKEN = ["url-credentials: a token in the query of a URL"];
+  const BASIC = ["authorization-header: a user name and password for Basic authentication"];
   const AWS_ID = ["known-token: an AWS access key ID (AKIA…)"];
   const HEX = "abcdef" + DIGITS;
 
@@ -200,6 +201,32 @@ describe("what is easy to take for something else", () => {
         assert.deepEqual(kinds(text), PRIVATE, `${lines} lines, ${JSON.stringify(end)}, ${length}`);
       }
     }
+  });
+
+  it("passwords of only letters, and not names, words and placeholders", () => {
+    for (const password of ["vKqmZr" + "TwLpXs", "QzTbnW" + "kRfHgD"]) {
+      assert.deepEqual(kinds(`postgres://anna:${password}@db.internal/a`), URL_PASSWORD);
+      assert.deepEqual(kinds(`Basic ${base64(`anna:${password}`)}`), BASIC);
+    }
+    for (const password of ["MyCompanyDatabase", "PostgresDb", "AnnaSchmidt", "BlueElephantHouse", "correctHorseBatteryStaple", "MyAppDbPw", "DBPasswordHere", "SuperSecret", "ABCDEFGHIJKL", "aBcDeFgHiJkL", "AbCdAbCdAbCd", "verylongword", "12345678", "20261231", "YourPassWordHere"]) {
+      assert.deepEqual(kinds(`postgres://anna:${password}@db.internal/a`), [], password);
+      assert.deepEqual(kinds(`Basic ${base64(`anna:${password}`)}`), [], password);
+    }
+  });
+
+  it("passwords that have a weak word, if enough that is random is left without it", () => {
+    for (const password of ["compass-" + "7KqX2mVb", "Pass" + "7Kq2mVb9Tz", "test-" + "k3Vx9QmT2b", "Troot" + "5zK8qLw3Xv"]) assert.deepEqual(kinds(`postgres://anna:${password}@db.internal/a`), URL_PASSWORD, password.slice(0, 5));
+    for (const password of ["pass-for-db2", "MyTestUser2026!", "SuperSecretPassw0rd2026", "test1user2demo3", "P@ssw0rd-P@ssw0rd1", "demo-user-2026-acme1", "pass-1a2b3c4d", "pass1a2b3c4d5e6f", "changeme-now-2026", "xxxx-7KqX2mVb9T", "your-api-key-v2-2026", "postgres-db1-node2-x3"]) assert.deepEqual(kinds(`postgres://anna:${password}@db.internal/a`), [], password);
+  });
+
+  it("a password with a space in it", () => {
+    assert.deepEqual(kinds(`Basic ${base64("anna:" + "vK8 " + "mq2!")}`), BASIC);
+  });
+
+  it("a random user for Basic authentication only without a password", () => {
+    const key = "k7V" + random(24) + "2b9";
+    for (const password of ["", "x", "x-oauth-basic", "api_token"]) assert.deepEqual(kinds(`Basic ${base64(`${key}:${password}`)}`), BASIC, password);
+    for (const password of ["YOUR_SECRET", "password", "client_secret", "secret", "<secret>", "xxxxxxxx"]) assert.deepEqual(kinds(`Basic ${base64(`${key}:${password}`)}`), [], password);
   });
 
   it("signed JWTs that were written with spaces and line ends", () => {

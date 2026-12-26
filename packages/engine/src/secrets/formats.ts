@@ -207,7 +207,8 @@ function isHexKey(text: string): boolean {
 }
 
 const LEET: Readonly<Record<string, string>> = { "@": "a", "4": "a", "0": "o", "1": "i", "!": "i", "3": "e", $: "s", "5": "s", "7": "t" };
-const WEAK = /pass|pwd|root|postgres|secret|example|sample|change|admin|user|test|demo|your|token|apikey|api_key|placeholder|letmein|welcome|foobar|hunter|sesame|x{3}|\*{2}|\.{3}|(.)\1{3}/;
+const WEAK = /passwor[dt]|passwd|pass|pwd|root|postgres|secret|example|sample|changeme|change|admin|user|test|demo|your|token|apikey|api_key|placeholder|letmein|welcome|foobar|hunter|sesame/g;
+const FILLER = /x{3}|\*{2}|\.{3}|(.)\1{3}|12345|abcde|qwert/;
 
 /** Whether it can be the password of someone, and not a word that stands for one. */
 function isPassword(text: string, user: string): boolean {
@@ -216,8 +217,26 @@ function isPassword(text: string, user: string): boolean {
   // The name of the user, also with a number
   if (plain.startsWith(user.toLowerCase()) && /^[0-9]*$/.test(plain.slice(user.length))) return false;
   const read = plain.replace(/[@401!3$57]/g, (c) => LEET[c] as string);
-  if (WEAK.test(plain) || WEAK.test(read) || /12345|abcde|qwert/.test(plain)) return false;
-  return /[A-Za-z]/.test(text) && /[^A-Za-z]/.test(text) && entropy(text) >= 2.5;
+  if (FILLER.test(plain) || FILLER.test(read)) return false;
+  // A random one can have such a word in it, as in `compass`. Then enough must be left without the word
+  const [a, b] = [plain, read].map((t) => t.replace(WEAK, (word) => "\0".repeat(word.length))) as [string, string];
+  const rest = text.split("").filter((_, i) => a[i] !== "\0" && b[i] !== "\0").join("");
+  if (rest.length < text.length) return isRandomRest(rest);
+  return isMixedCase(text) || (/[A-Za-z]/.test(text) && /[^A-Za-z]/.test(text) && entropy(text) >= 2.5);
+}
+
+/** What is left of a password without its weak words. Not `-db1-node2`, where digits only end words, and not `1a2b3c4d`. */
+function isRandomRest(text: string): boolean {
+  if (text.length < 8 || entropy(text) < 2.8) return false;
+  if (/1234/.test(text.replace(/[^0-9]+/g, "")) || /abcd/i.test(text.replace(/[^A-Za-z]+/g, ""))) return false;
+  return isMixedCase(text) || (isMixed(text) && (text.match(/[0-9](?=[A-Za-z])/g) ?? []).length >= 2);
+}
+
+/** Only letters, and random: parts such as `My`, `Shop` and `Database` are short on average, or have few vowels. */
+function isMixedCase(text: string): boolean {
+  if (!/^[A-Za-z]{10,}$/.test(text) || !/[a-z]/.test(text) || entropy(text) < 3) return false;
+  const part = text.length / (text.match(/[A-Z]?[a-z]+|[A-Z]+/g) ?? []).length;
+  return part < 2.6 || (part < 3.5 && text.replace(/[^aeiou]+/gi, "").length <= text.length / 5);
 }
 
 const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -239,7 +258,10 @@ function decoded(base64: string): string | undefined {
   return /^[\x20-\xff\s]*$/.test(text) ? text : undefined;
 }
 
-/** `user:password`, a known token as either of the two, or a random one as the user. */
+/** What is sent as the password if the user is a key: nothing, or a word that says so. */
+const NO_PASSWORD = /^(?:x|-|_|none|unused|api_token|x-oauth-basic)?$/i;
+
+/** `user:password`, a known token as either of the two, or a random one as the user and no password. */
 function kindOfBasic(base64: string): string | undefined {
   const text = decoded(base64);
   const colon = text?.indexOf(":") ?? -1;
@@ -247,7 +269,7 @@ function kindOfBasic(base64: string): string | undefined {
   const [user, password] = [text.slice(0, colon), text.slice(colon + 1)];
   const known = KNOWN.find(({ pattern }) => [...text.matchAll(pattern)].some((m) => !isMadeUp(m[1] as string)));
   if (known !== undefined) return `${known.kind}, encoded for Basic authentication`;
-  return isPassword(password, user) || isRandom(user) ? "a user name and password for Basic authentication" : undefined;
+  return isPassword(password, user) || (NO_PASSWORD.test(password) && isRandom(user)) ? "a user name and password for Basic authentication" : undefined;
 }
 
 /** The token of jwt.io, those of the RFCs, and others whose content says that they are examples. */
