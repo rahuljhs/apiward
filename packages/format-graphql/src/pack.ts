@@ -1,4 +1,4 @@
-import { withoutQuery, type FormatPack } from "@apiward/engine";
+import { secretRules, withoutQuery, type FormatPack } from "@apiward/engine";
 import { assembleFiles } from "./assemble.ts";
 import { graphqlConcepts, graphqlResolveName } from "./concepts.ts";
 import { graphqlDiff } from "./diff/index.ts";
@@ -98,7 +98,7 @@ export const graphqlPack: FormatPack = {
   },
   compliance: () => complianceRules,
   recommended: () => recommendedRules,
-  optional: { agents: () => agentRules },
+  optional: { agents: () => agentRules, secrets: secretRules },
   diff: graphqlDiff,
   concepts: graphqlConcepts,
   resolveName: graphqlResolveName,

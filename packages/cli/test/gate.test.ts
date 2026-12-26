@@ -99,7 +99,7 @@ describe("gate: the service", () => {
     writeFileSync(join(missing, "openapi.yaml"), spec(""));
     assert.match(run(missing, "check").err, /"kong\/\*" isn't in use; add apiward:kong to extends/);
     writeFileSync(join(missing, ".apiward.yaml"), config("apiward:kongg"));
-    assert.match(run(missing, "check").err, /unknown built-in pack "apiward:kongg" \(available: apiward:recommended, apiward:kong, apiward:agents\)/);
+    assert.match(run(missing, "check").err, /unknown built-in pack "apiward:kongg" \(available: apiward:recommended, apiward:kong, apiward:agents, apiward:secrets\)/);
     assert.match(run(dir, "explain", "kong/server").out, /localhost/);
   });
 

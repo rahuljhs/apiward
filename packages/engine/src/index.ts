@@ -21,3 +21,4 @@ export * from "./schema/index.ts";
 export * from "./diff/index.ts";
 export * from "./project/index.ts";
 export * from "./custom/index.ts";
+export { secretRules } from "./secrets/index.ts";

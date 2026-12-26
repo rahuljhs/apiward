@@ -1,4 +1,4 @@
-import { get, getEntry, isString, type ApiGraph, type FormatPack, type Target } from "@apiward/engine";
+import { get, getEntry, isString, secretRules, type ApiGraph, type FormatPack, type Target } from "@apiward/engine";
 import { agentRules } from "./agents.ts";
 import { hasAnchors } from "./assemble.ts";
 import { openapiChangeCatalog } from "./diff/catalog.ts";
@@ -53,7 +53,7 @@ export const openapiPack: FormatPack = {
   },
   compliance: (version) => complianceRules(family(version)),
   recommended: (version) => recommendedRules(family(version)),
-  optional: { kong: (version) => kongRules(family(version)), agents: (version) => agentRules(family(version)) },
+  optional: { kong: (version) => kongRules(family(version)), agents: (version) => agentRules(family(version)), secrets: secretRules },
   diff: openapiChangeCatalog,
   tools: toolsOf,
   traffic: (graph, version) => trafficOpenApi(graph, family(version)),
