@@ -17,6 +17,23 @@ function check(schema: unknown, value: unknown, options: CompileOptions = OPTS):
 }
 
 describe("messages", () => {
+  it("tells problems in the order of the schema, however many properties an object has", () => {
+    const names = Array.from({ length: 40 }, (_, i) => `p${i}`);
+    const schema = { properties: Object.fromEntries(names.map((n) => [n, { type: "string" }])) };
+    for (const size of [3, 15, 16, 40]) {
+      const some = names.slice(0, size);
+      const value = Object.fromEntries(some.toReversed().map((n) => [n, 1]));
+      assert.deepEqual(check(schema, value), some.map((n) => `${n}: must be string (got integer)`), String(size));
+    }
+  });
+
+  it("looks at the first of two properties with the same name", () => {
+    const schema = compileSchema({ properties: { a: { type: "string" }, b: { type: "string" }, c: {}, d: {} } }, OPTS);
+    const errorsIn = (text: string) => messages(schema.validate(parseJson(text, "mem:///a.json").doc.root));
+    assert.deepEqual(errorsIn('{"b": 1, "a": 1, "b": "x", "a": "x"}'), ["a: must be string (got integer)", "b: must be string (got integer)"]);
+    assert.deepEqual(errorsIn('{"b": "x", "a": "x", "b": 1}'), []);
+  });
+
   it("explains type, required and unknown properties in plain language", () => {
     const schema = {
       type: "object",

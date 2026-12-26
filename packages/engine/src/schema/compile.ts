@@ -1,4 +1,4 @@
-import { getEntry, type Node, type PointerSegment } from "../model.ts";
+import { getEntry, type Entry, type Node, type ObjectNode, type PointerSegment } from "../model.ts";
 import { PortableURL } from "../portable.ts";
 import { canonicalNode, canonicalValue } from "./equal.ts";
 import { FORMATS } from "./formats.ts";
@@ -328,6 +328,31 @@ function mergeAnn(into: Ann, from: Ann, effort: Effort): void {
     if (into.contained === null) into.contained = new Set(from.contained);
     else for (const i of from.contained) into.contained.add(i);
   }
+}
+
+/** An object with fewer entries is gone through itself: a schema can have many more properties than most objects have. */
+const FEW = 16;
+
+/** What an object has of the properties of a schema, in the schema's order. Of a key that is there twice, the first counts. */
+function presentIn(inst: ObjectNode, names: readonly string[], order: ReadonlyMap<string, number>): Entry[] {
+  const found: Entry[] = [];
+  if (inst.entries.length >= FEW || names.length < inst.entries.length) {
+    for (const name of names) {
+      const entry = getEntry(inst, name);
+      if (entry !== undefined) found.push(entry);
+    }
+    return found;
+  }
+  for (const e of inst.entries) {
+    const place = order.get(e.key);
+    if (place === undefined) continue;
+    let i = found.length;
+    while (i > 0 && (order.get((found[i - 1] as Entry).key) as number) > place) i--;
+    if (i > 0 && (found[i - 1] as Entry).key === e.key) continue;
+    if (i === found.length) found.push(e);
+    else found.splice(i, 0, e);
+  }
+  return found;
 }
 
 function addProp(ann: Ann | null, key: string): void {
@@ -908,7 +933,8 @@ class Compiler {
     const props = has("properties") && isObj(s["properties"]) ? (s["properties"] as Obj) : undefined;
     const propNames = props ? Object.keys(props) : [];
     const propValidators = propNames.map((k) => this.sub(info, (props as Obj)[k], "properties", k));
-    const propSet = new Set(propNames);
+    /** Their order: problems are told in the order of the schema. */
+    const propAt = new Map(propNames.map((k, i) => [k, i]));
     const patterns =
       d !== "oas3.0" && has("patternProperties") && isObj(s["patternProperties"])
         ? Object.entries(s["patternProperties"] as Obj).map(([p, x]) => {
@@ -924,13 +950,13 @@ class Compiler {
         if (inst.kind !== "object") return true;
         st.effort.spend(propNames.length);
         let ok = true;
-        for (let i = 0; i < propNames.length; i++) {
-          const key = propNames[i] as string;
-          const entry = getEntry(inst, key);
-          if (entry === undefined) continue;
+        const present = presentIn(inst, propNames, propAt);
+        for (let n = 0; n < present.length; n++) {
+          const entry = present[n] as Entry;
+          const { key } = entry;
           addProp(ann, key);
           st.path.push(key);
-          const good = (propValidators[i] as Validator)(entry.value, st, null);
+          const good = (propValidators[propAt.get(key) as number] as Validator)(entry.value, st, null);
           st.path.pop();
           if (!good) {
             ok = false;
@@ -940,7 +966,7 @@ class Compiler {
         if (patterns.length > 0 || additional !== undefined) {
           for (const e of inst.entries) {
             st.effort.spend(1 + patterns.length * (1 + e.key.length / 32));
-            let matched = propSet.has(e.key);
+            let matched = propAt.has(e.key);
             for (const p of patterns) {
               if (st.effort.out) {
                 st.guesses.count++;
