@@ -21,7 +21,9 @@ test("check: keeps nothing of a description once it is done", () => {
   const { stdout, stderr } = spawnSync(process.execPath, ["--expose-gc", "--input-type=module", "-e", code], { encoding: "utf8" });
   assert.notEqual(stdout, "", stderr);
   const used = JSON.parse(stdout) as number[];
-  assert.ok((used[8] as number) - (used[2] as number) < 5, `MB after each check: ${used.map((n) => n.toFixed(0)).join(" ")}`);
+  // One check can still be in memory for a moment, so a single number says little. What is kept for good raises the lowest ones too
+  const lowest = (from: number, to: number) => Math.min(...used.slice(from, to));
+  assert.ok(lowest(5, 9) - lowest(0, 4) < 5, `MB after each check: ${used.map((n) => n.toFixed(0)).join(" ")}`);
 });
 
 test("check: an API and its issues that are kept, as the editor does, keep little else", () => {
