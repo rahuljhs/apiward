@@ -185,6 +185,8 @@ export function checkRequest(schema: Schema, budget: Budget, { document, operati
         const on = fragment?.on ?? (s.kind === "inline" ? s.on : undefined);
         const target = on === undefined ? type : schema.type(on);
         if (on !== undefined && (target === undefined || !["OBJECT", "INTERFACE", "UNION"].includes(target.kind))) wrong(`a fragment is for ${clipped(on)}, which ${target === undefined ? "the contract doesn't have" : "has no fields"}`, schema.home);
+        // But not every one has the same entities
+        if (type?.name === "_Entity" && on !== undefined && on !== type.name) target === undefined ? unknown++ : known++;
         work.push({ selections: fragment?.selections ?? (s.kind === "inline" ? s.selections : []), type: target, inside: fragment?.name ?? inside });
         continue;
       }
@@ -195,7 +197,8 @@ export function checkRequest(schema: Schema, budget: Budget, { document, operati
       }
       const field = schema.field(type, s.name);
       const label = `${type.name}.${clipped(s.name)}`;
-      if (type === root && !s.name.startsWith("__")) field === undefined ? unknown++ : known++;
+      // Every subgraph has what federation adds
+      if (type === root && !s.name.startsWith("__") && (field === undefined || !schema.isAdded(field))) field === undefined ? unknown++ : known++;
       if (field === undefined) {
         // An API can have an older or newer version of the types that every API has
         budget.spendOn(label);

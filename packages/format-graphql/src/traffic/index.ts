@@ -1,5 +1,5 @@
 /** Compares GraphQL requests over HTTP, and their answers, with a schema. */
-import type { ApiGraph, ApiTraffic, Compared, Exchange, TrafficOperation, TrafficOptions, TrafficSite, Unmatched } from "@apiward/engine";
+import type { ApiGraph, ApiTraffic, Compared, Deviation, Exchange, TrafficOperation, TrafficOptions, TrafficSite, Unmatched } from "@apiward/engine";
 import type { Field } from "../model.ts";
 import { DataCheck, readAnswer } from "./answer.ts";
 import { Budget, TooLong } from "./budget.ts";
@@ -61,8 +61,8 @@ function siteOf(schema: Schema, operations: ReadonlyMap<Field, TrafficOperation>
 }
 
 /** Without a deviation, only data of an operation shows that the API does what the schema says: a token that has expired gives an error for each request. */
-const emptyOf = (done: boolean, { operations, deviations }: Pick<Compared, "operations" | "deviations">): Pick<Compared, "empty"> =>
-  deviations.length > 0 || (done && operations.length > 0) ? {} : { empty: done ? "answers without an operation of the contract" : "answers that have errors and no data" };
+const emptyOf = (done: boolean, answered: number, deviations: readonly Deviation[]): Pick<Compared, "empty"> =>
+  deviations.length > 0 || (done && answered > 0) ? {} : { empty: done ? "answers without an operation of the contract" : "answers that have errors and no data" };
 
 function compare(schema: Schema, operations: ReadonlyMap<Field, TrafficOperation>, budget: Budget, exchange: Exchange): Compared | Unmatched {
   budget.start(exchange.query.length + (exchange.body?.length ?? 0) + (exchange.answerBody?.length ?? 0));
@@ -83,7 +83,7 @@ function compare(schema: Schema, operations: ReadonlyMap<Field, TrafficOperation
       if (unknown !== undefined) return { ...unknown, unsure: true };
       const wrong = { ...accepted(asked.wrong, schema.home), detail: `${asked.detail ?? ""}; it answered ${status}` };
       const deviations = [...(done ? [wrong] : []), ...answer.deviations];
-      return { ...result, unsure: true, refused: failed && !done, failed, deviations, ...emptyOf(done, { operations: [], deviations }) };
+      return { ...result, unsure: true, refused: failed && !done, failed, deviations, ...emptyOf(done, 0, deviations) };
     }
     const checked = checkRequest(schema, budget, asked);
     const unknown = open(checked.deviations.length > 0);
@@ -101,7 +101,7 @@ function compare(schema: Schema, operations: ReadonlyMap<Field, TrafficOperation
       unchecked: [...check.unchecked],
     };
     // Another API at the same path, as in the recording of a browser, or one with more than the schema
-    return checked.foreign ? { path: exchange.path, unknown: { ...compared, deviations: done ? compared.deviations : [] } } : { ...compared, ...emptyOf(done, compared) };
+    return checked.foreign ? { path: exchange.path, unknown: { ...compared, deviations: done ? compared.deviations : [] } } : { ...compared, ...emptyOf(done, check.answered.size, compared.deviations) };
   } catch (err) {
     if (!(err instanceof TooLong)) throw err;
     return { ...result, unchecked: ["requests that take too long to compare"], skipped: true, unsure: true };

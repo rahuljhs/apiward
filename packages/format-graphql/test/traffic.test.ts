@@ -58,10 +58,10 @@ const accepts = (what: string) => `wrong-request-refused: The API accepts a wron
 /** The messages about a query and its data, for another schema. */
 async function comparer(text: string) {
   const other = await graphqlPack.assemble("mem:///o.graphql", new MemoryHost({ "mem:///o.graphql": text }));
-  return (query: string, answer: object) => {
+  return (query: string, answer: object, variables?: object) => {
     const traffic = graphqlPack.traffic!(other, "2025", {});
     const check = new TrafficCheck(other, traffic);
-    check.add({ at: "line 1", method: "POST", path: "/graphql", query: "", status: 200, headers: {}, body: JSON.stringify({ query }), answerHeaders: {}, answerBody: JSON.stringify({ data: answer }) }, "/graphql", traffic.sites[0]!);
+    check.add({ at: "line 1", method: "POST", path: "/graphql", query: "", status: 200, headers: {}, body: JSON.stringify({ query, variables }), answerHeaders: {}, answerBody: JSON.stringify({ data: answer }) }, "/graphql", traffic.sites[0]!);
     return check.issues({ api: "a", format: "graphql", context: "dev" }).filter((i) => i.ruleId !== "traffic/not-covered").map((i) => i.message);
   };
 }
@@ -197,6 +197,60 @@ describe("GraphQL traffic: errors", () => {
     assert.deepEqual(messages(graphql, { errors: [error()] }), []);
     assert.deepEqual(messages(graphql, { message: "no" }), ['body-valid: An answer has neither "data" nor "errors"']);
     assert.deepEqual(messages({ ...graphql, status: 200 }, data({ me: { id: 1 } })), ["body-valid: User.id must be ID, and an answer has a whole number"]);
+  });
+});
+
+describe("GraphQL traffic: Apollo Federation", () => {
+  const LINK = 'extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])\n';
+  const TYPES = 'type Query { me: User }\ntype User @key(fields: "id") { id: ID!, name: String }\ntype Order @key(fields: "id") @key(fields: "nr") { id: ID!, nr: Int }\ntype Email @key(fields: "at", resolvable: false) { at: ID! }\ntype Plain { a: Int }\n';
+  const ENTITIES = "query($r: [_Any!]!) { _entities(representations: $r) { __typename ... on User { name } ... on Order { nr } } }";
+  const r = [{ __typename: "User", id: "1" }];
+  it("has the fields that a subgraph gets without writing them", async () => {
+    for (const text of [LINK + TYPES, TYPES]) {
+      const of = await comparer(text);
+      assert.deepEqual(of("{ _service { sdl } }", { _service: { sdl: "type Query" } }), []);
+      assert.deepEqual(of(ENTITIES, { _entities: [{ __typename: "User", name: "n" }, { __typename: "Order", nr: 1 }, null] }, { r }), []);
+      assert.deepEqual(of("{ _service { sdl } }", { _service: { sdl: 1 } }), ["_Service.sdl must be String, and an answer has a whole number (line 1)"]);
+      assert.deepEqual(of(ENTITIES, { _entities: [{ __typename: "Order", nr: "x" }] }, { r }), ["Order.nr must be Int, and an answer has a text (line 1)"]);
+      assert.deepEqual(of(ENTITIES, { _entities: [{ __typename: "Email" }] }, { r }), ["An item of Query._entities is _Entity, and the __typename in an answer isn't one of its types (line 1)"]);
+      assert.deepEqual(of("{ _entities { __typename } }", { _entities: [] }), ['The API accepts a wrong request: Query._entities needs the argument "representations", and it is missing; it answered 200 (line 1)']);
+    }
+  });
+  it("has the types that a subgraph only extends", async () => {
+    const both = `query($r: [_Any!]!) { me { id } ${ENTITIES.slice(ENTITIES.indexOf("_entities"))}`;
+    const answer = (id: unknown) => ({ me: { id }, _entities: [{ __typename: "User", name: "n" }] });
+    const of = await comparer('extend type Query { me: User }\nextend type User @key(fields: "id") { id: ID! @external, name: String }\ntype Order @key(fields: "nr") { nr: Int }');
+    assert.deepEqual([of(both, answer("1"), { r }), of(both, answer(1), { r })], [[], ["User.id must be ID, and an answer has a whole number (line 1)"]]);
+    // It gets a Query even without that
+    const none = await comparer('type User @key(fields: "id") { id: ID!, name: String }');
+    assert.deepEqual(none("query($r: [_Any!]!) { _entities(representations: $r) { ... on User { name } } }", { _entities: [{ name: 1 }] }, { r }), ["User.name must be String, and an answer has a whole number (line 1)"]);
+  });
+  it("knows its own names for @key", async () => {
+    for (const [link, key] of [['import: [{ name: "@key", as: "@id" }]', "@id"], ['as: "fed"', "@fed__key"], ["", "@federation__key"]]) {
+      const of = await comparer(`extend schema @link(url: "https://specs.apollo.dev/federation/v2.3" ${link})\ntype Query { a: Int }\ntype User ${key}(fields: "id") { id: ID!, name: String }`);
+      assert.deepEqual(of("query($r: [_Any!]!) { _entities(representations: $r) { ... on User { name } } }", { _entities: [{ name: 1 }] }, { r }), ["User.name must be String, and an answer has a whole number (line 1)"], key);
+    }
+  });
+  it("leaves them out of other schemas, and entities if there are none", async () => {
+    const plain = await comparer("type Query { a: Int }");
+    assert.deepEqual(plain("{ a _service { sdl } }", { a: 1, _service: { sdl: "" } }), ["The API has Query._service, and the contract doesn't; it answered 200 (line 1)"]);
+    const none = await comparer(`${LINK}type Query { a: Int }`);
+    assert.deepEqual(none("{ a _service { sdl } }", { a: 1, _service: { sdl: "" } }), []);
+    assert.deepEqual(none("{ a _entities(representations: []) { __typename } }", { a: 1, _entities: [] }), ["The API has Query._entities, and the contract doesn't; it answered 200 (line 1)"]);
+    // What the schema says itself counts
+    const own = await comparer(`${LINK}type Query { a: Int, _service: Mine }\ntype Mine { sdl: Int }`);
+    assert.deepEqual(own("{ _service { sdl } }", { _service: { sdl: 1 } }), []);
+  });
+  it("counts entities as compared, and takes only those of its own types for its own", async () => {
+    const other = await graphqlPack.assemble("mem:///f.graphql", new MemoryHost({ "mem:///f.graphql": TYPES }));
+    const add = (query: string, answer: object) => {
+      const traffic = graphqlPack.traffic!(other, "2025", {});
+      const check = new TrafficCheck(other, traffic);
+      return [check.add({ at: "", method: "POST", path: "/graphql", query: "", status: 200, headers: {}, body: JSON.stringify({ query, variables: { r } }), answerHeaders: {}, answerBody: JSON.stringify({ data: answer }) }, "/graphql", traffic.sites[0]!), check.matched, check.summary().operations.all];
+    };
+    assert.deepEqual(add(ENTITIES, { _entities: [{ __typename: "User", name: "n" }] }), ["sure", 1, 1]);
+    assert.deepEqual(add("{ _service { sdl } }", { _service: { sdl: "" } }), ["unsure", 0, 1]);
+    assert.deepEqual(add("query($r: [_Any!]!) { _entities(representations: $r) { ... on Other { a } } }", { _entities: [{ a: 1 }] })[0], false);
   });
 });
 

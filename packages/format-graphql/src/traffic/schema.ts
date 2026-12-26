@@ -1,7 +1,8 @@
 /** What the comparison asks the schema, each in the same time however large it is. */
 import { get, type ApiGraph, type TrafficPlace } from "@apiward/engine";
-import { schemaModel, type Field, type Loc, type SchemaModel, type TypeDef } from "../model.ts";
+import { modelWithExtended, schemaModel, type Field, type Loc, type SchemaModel, type TypeDef } from "../model.ts";
 import { parseGraphql } from "../syntax/parser.ts";
+import { federationOf, type Federation } from "./federation.ts";
 import { parseTypeRef, printTypeRef, type TypeRef } from "../typeref.ts";
 
 /** The types that every API has (spec §4 "Introspection"). */
@@ -37,35 +38,46 @@ export class Schema {
   /** Where to report what isn't about one field. */
   readonly home: TrafficPlace;
   private readonly graph: ApiGraph;
+  private readonly federation: Federation | undefined;
+  /** A subgraph can leave out `Query`, and still has it. */
+  private readonly query: TypeDef | undefined;
   private readonly refs = new Map<string, TypeRef>();
   private readonly printed = new Map<TypeRef, string>();
   private readonly oneOf = new Map<TypeDef, boolean>();
   /** The object types that a value of an interface or a union can have. */
-  private readonly possible = new Map<string, Set<string>>();
+  private readonly possible = new Map<string, ReadonlySet<string>>();
   private readonly interfaces = new Map<string, ReadonlySet<string>>();
   private readonly needed = new Map<Field["args"], readonly string[]>();
 
   constructor(graph: ApiGraph) {
     this.graph = graph;
-    this.model = schemaModel(graph);
+    const extended = modelWithExtended(graph);
+    this.federation = federationOf(extended);
+    this.model = this.federation !== undefined ? extended : schemaModel(graph);
+    const objects = new Map<string, Set<string>>();
     for (const t of this.model.types.values()) {
       if (t.kind === "UNION") this.possible.set(t.name, new Set(t.members.map((m) => m.name)));
       if (t.interfaces.length === 0) continue;
       this.interfaces.set(t.name, new Set(t.interfaces.map((i) => i.name)));
-      if (t.kind === "OBJECT") for (const { name } of t.interfaces) this.possible.set(name, (this.possible.get(name) ?? new Set()).add(t.name));
+      if (t.kind === "OBJECT") for (const { name } of t.interfaces) objects.set(name, (objects.get(name) ?? new Set()).add(t.name));
     }
+    for (const [name, types] of objects) this.possible.set(name, types);
+    if (this.federation !== undefined && !this.model.types.has("_Entity")) this.possible.set("_Entity", this.federation.entities);
+    const added = this.federation?.types.get("Query");
+    this.query = added !== undefined && !this.model.operations.has("query") ? { ...added, fields: new Map() } : undefined;
     this.home = { uri: graph.entry?.uri ?? "", pointer: [] };
     this.home = this.at(this.root("query")?.loc);
   }
 
   root(operation: string): TypeDef | undefined {
     const name = this.model.operations.get(operation)?.name;
-    const type = name === undefined ? undefined : this.type(name);
+    const type = name !== undefined ? this.type(name) : operation === "query" ? this.query : undefined;
     return type?.kind === "OBJECT" ? type : undefined;
   }
 
   type(name: string): TypeDef | undefined {
-    return (name.startsWith("__") ? introspection() : this.model).types.get(name);
+    if (name.startsWith("__")) return introspection().types.get(name);
+    return this.model.types.get(name) ?? (name.startsWith("_") ? this.federation?.types.get(name) : undefined);
   }
 
   ref(type: string): TypeRef {
@@ -95,7 +107,17 @@ export class Schema {
 
   field(type: TypeDef, name: string): Field | undefined {
     const field = type.fields.get(name);
-    return field ?? (name.startsWith("__") && type === this.root("query") ? introspection().types.get("__Root")?.fields.get(name) : undefined);
+    if (field !== undefined || !name.startsWith("_") || type !== this.root("query")) return field;
+    return name.startsWith("__") ? introspection().types.get("__Root")?.fields.get(name) : this.added(name);
+  }
+
+  /** A field of `Query` that federation adds: `_service`, and `_entities` if there are any. */
+  private added(name: string): Field | undefined {
+    return name === "_entities" && this.federation?.entities.size === 0 ? undefined : this.federation?.types.get("Query")?.fields.get(name);
+  }
+
+  isAdded(field: Field): boolean {
+    return this.federation !== undefined && this.added(field.name) === field;
   }
 
   possibleTypes(name: string): ReadonlySet<string> {

@@ -154,7 +154,10 @@ export class DataCheck {
     const group = new Group();
     group.add(selections, true);
     const work: Value[] = [];
-    for (const part of this.object(data, root, group, errors, work)) if (part.field !== undefined && root.fields.get(part.name) === part.field) this.answered.add(part.field);
+    for (const [key, { name, field }] of this.object(data, root, group, errors, work)) {
+      if (field === undefined) continue;
+      if (root.fields.get(name) === field || (name === "_entities" && this.schema.isAdded(field))) this.answered.add(field);
+    }
     for (let next = work.pop(); next !== undefined; next = work.pop()) this.value(next, work);
   }
 
@@ -195,14 +198,14 @@ export class DataCheck {
   }
 
   /** The parts that it has. What is in them is put on the list of work. */
-  private object(value: Record_, def: TypeDef, group: Group, errors: Paths | undefined, work: Value[], from?: Value): Part[] {
+  private object(value: Record_, def: TypeDef, group: Group, errors: Paths | undefined, work: Value[], from?: Value): [key: string, part: Part][] {
     const { schema } = this;
     const type = def.kind === "OBJECT" ? def : this.typeOf(value, def, group, from);
     if (type === undefined) return [];
     const parts = this.parts(group, type);
     const keys = Object.keys(value);
     this.budget.spend(parts.size + keys.length);
-    const there: Part[] = [];
+    const there: [string, Part][] = [];
     for (const [key, part] of parts) {
       const { field, name } = part;
       const below = errors?.get(key);
@@ -210,7 +213,7 @@ export class DataCheck {
         if (part.sure && !part.unclear && below === undefined && (field !== undefined || name === "__typename")) this.report({ rule: "body-valid", place: schema.at(field?.loc ?? type.loc), message: `An answer has no ${part.owner}.${name}, which the request asks for` });
         continue;
       }
-      there.push(part);
+      there.push([key, part]);
       if (part.unclear) continue;
       const own = value[key];
       if (name === "__typename") {
