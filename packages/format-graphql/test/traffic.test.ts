@@ -129,6 +129,15 @@ describe("GraphQL traffic: data", () => {
     assert.deepEqual(node("... on User { name }", { name: 5 }), ["body-valid: User.name must be String, and an answer has a whole number"]);
     assert.deepEqual(messages("{ only { one { id ... on Alone { name } } } }", data({ only: { one: { id: "1" } } })), ["body-valid: An answer has no Alone.name, which the request asks for"]);
   });
+  it("takes a fragment for certain if one of its places is", async () => {
+    const text = "type Query { res: Res }\ninterface Node { id: ID }\ninterface Res implements Node { id: ID, name: String }\ntype A implements Res & Node { id: ID, name: String }\ntype B implements Res & Node { id: ID, name: String }\n";
+    const of = await comparer(text);
+    for (const [first, second] of [["Res", "Node"], ["Node", "Res"]]) {
+      const query = `{ res { ... on ${first} { ...F } ... on ${second} { ...F } } } fragment F on Res { name }`;
+      assert.deepEqual([of(query, { res: {} }), of(query, { res: { name: "n" } })], [["An answer has no Res.name, which the request asks for (line 1)"], []], first);
+    }
+    assert.deepEqual(of("{ res { ... on Node { ...F } } } fragment F on Res { name }", { res: {} }), [], "nothing says that it is a Res");
+  });
   it("follows @skip and @include, with variables and their defaults", () => {
     const query = "query($a: Boolean!, $b: Boolean = true, $c: Boolean) { order(id: 1) { id @skip(if: $a) total @include(if: $b) ...F @include(if: false) status @skip(if: true) @include(if: true) } } fragment F on Order { count }";
     assert.deepEqual(messages({ query, variables: { a: true } }, data({ order: { total: 1 } })), []);

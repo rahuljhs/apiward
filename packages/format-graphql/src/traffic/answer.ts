@@ -275,18 +275,28 @@ export class DataCheck {
           continue;
         }
         const fragment = s.kind === "spread" ? this.fragments.get(s.name) : undefined;
-        if (s.kind === "spread") {
-          const before = visited.get(s.name);
-          if (fragment === undefined || before === true || (before === false && !sure)) continue;
-          visited.set(s.name, sure);
-        }
+        if (s.kind === "spread" && fragment === undefined) continue;
         const on = fragment?.on ?? (s.kind === "inline" ? s.on : undefined);
         const selections = fragment?.selections ?? (s.kind === "inline" ? s.selections : []);
-        if (on === undefined || on === next.on?.name) work.push({ selections, sure, on: next.on });
-        else if (known) {
+        const below = { selections, sure, on: next.on };
+        if (on !== undefined && on !== next.on?.name) {
           const target = schema.type(on);
-          if (target === undefined || schema.applies(on, type.name)) work.push({ selections, sure: sure && target !== undefined, on: type });
-        } else work.push({ selections, sure: sure && next.on !== undefined && schema.implements(next.on.name, on), on: schema.type(on) });
+          if (known) {
+            if (target !== undefined && !schema.applies(on, type.name)) continue;
+            below.sure &&= target !== undefined;
+            below.on = type;
+          } else {
+            below.sure &&= next.on !== undefined && schema.implements(next.on.name, on);
+            below.on = target;
+          }
+        }
+        if (s.kind === "spread") {
+          // Once more if it is only now for certain
+          const before = visited.get(s.name);
+          if (before === true || (before === false && !below.sure)) continue;
+          visited.set(s.name, below.sure);
+        }
+        work.push(below);
       }
     }
     return parts;
