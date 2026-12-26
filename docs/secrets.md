@@ -50,6 +50,8 @@ These are left out:
 
 The links to the documentation of each vendor are in [the code](../packages/engine/src/secrets/formats.ts).
 
+A name after such a prefix isn't one, as in `glagent-config-for-prod2` or `hvs.settings_for_the_cluster`. One in capitals and small letters without anything between the words, such as `glpat-configForCluster1Prod2`, can't be told from a token and is reported.
+
 ### `secrets/private-key`
 
 A private key in PEM, OpenSSH or PGP form. `-----BEGIN PRIVATE KEY-----` with `...` after it isn't one.
@@ -71,7 +73,16 @@ Here and after `Basic`, these passwords are left out too, as they can't be told 
 - those of only digits, such as a date or `12345678`
 - those of only letters, unless there are at least 10 and they look random: capitals and small ones in no order, and few vowels. Of random ones, about one in four isn't reported
 - those with a word such as `pass`, `test` or `root`, unless enough that is random is left without it
+- those of words and numbers with something between them, such as `CLIENT_KEY` or `correct-horse-2026`
 - those with fewer than 8 characters, and the name of the user with or without a number
+
+## What it doesn't read
+
+Credentials are found in a sentence, in Markdown, HTML and JSON in a text, also with escapes such as `\n`, and in URLs with `%2F` and the like. These are rare, and not looked for:
+
+- a whole URL in the query of another one (`?next=postgres%3A%2F%2F…`), and private keys with `%0A`
+- values in Base64, except after `Basic`
+- tokens with a line end in the middle
 
 ## Tokens of your own
 

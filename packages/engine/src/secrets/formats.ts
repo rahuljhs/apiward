@@ -185,17 +185,31 @@ function signedParts(text: string): (at: number) => boolean {
   };
 }
 
-const PLACEHOLDER = /example|sample|placeholder|your|dummy|fake|redacted|change_?me|secret|token|passw|insert|replace|testtest|not_?real|x{4}|\*{3}|\.{3}|(.)\1{4}|01234|12345|23456|34567|45678|56789|abcde|bcdef|98765|87654|76543|65432|54321|qwert/i;
+const PLACEHOLDER = /example|sample|placeholder|your|dummy|fake|redacted|change_?me|secret|token|passw|insert|replace|testtest|not_?real|x{4}|\*{3}|\.{3}|(.)\1{4}|qwert/i;
+const COUNTING = /01234|12345|23456|34567|45678|56789|abcde|bcdef|98765|87654|76543|65432|54321/i;
 
 const isPublished = (text: string) => PUBLISHED.some((p) => text.includes(p));
 
 /** Text that stands for a credential: `xxxx`, `YOUR_TOKEN`, `1234567890abcdef`, a word, or what a vendor's documentation has. */
 function isMadeUp(random: string): boolean {
-  if (PLACEHOLDER.test(random) || isPublished(random)) return true;
-  // Words. An AWS key has 16 characters of 32, and one in 30 has no digit
-  if (random.length >= 20 && !/[0-9]/.test(random) && (random === random.toLowerCase() || random === random.toUpperCase())) return true;
+  if (PLACEHOLDER.test(random) || isCounting(random) || isPublished(random)) return true;
+  // An AWS key has 16 characters of 32, and one in 30 has no digit
+  if (random.length >= 20 && (isReadable(random) || (!/[0-9]/.test(random) && (random === random.toLowerCase() || random === random.toUpperCase())))) return true;
   return entropy(random) < (random.length < 20 ? 2.7 : 3);
 }
+
+/** `12345`, and also `a1b2c3d4e5`, whose letters and digits each count up. */
+const isCounting = (text: string) =>
+  COUNTING.test(text) || (/^(?:[0-9][A-Za-z]|[A-Za-z][0-9]){4}/.test(text) && [/[^0-9]+/g, /[^A-Za-z]+/g].some((others) => COUNTING.test(text.replace(others, ""))));
+
+/** Words and numbers with something between them: `config-for-cluster1-prod2`, `AUTH_KEY`. A long random text that looks like that has fewer vowels. */
+function isReadable(text: string): boolean {
+  if (!/[\s_.,:~+-]/.test(text)) return false;
+  const letters = text.replace(/[^A-Za-z]+/g, "");
+  return text.split(/[\s_.,:~+-]+/).every((part) => /^(?:[0-9]*|[0-9]{0,2}[A-Za-z]+[0-9]{0,8})$/.test(part)) && !isMixedCase(letters) && (text.length < 20 || vowelsIn(letters) >= letters.length / 4);
+}
+
+const vowelsIn = (text: string) => text.replace(/[^aeiou]+/gi, "").length;
 
 /** Bits for each character, by how often each one is there. Random text of 20 letters and digits has about 4, words have 3 to 3.5. */
 function entropy(text: string): number {
@@ -217,15 +231,12 @@ function isRandom(text: string): boolean {
 /** Words with a number at the end change only once between letters and digits. */
 const isMixed = (text: string) => (text.match(/[0-9](?=[A-Za-z])|[A-Za-z](?=[0-9])/g) ?? []).length >= 3;
 
-/** Not a UUID, and not `a1b2c3…`, whose letters and digits each count up, or a few characters again and again. */
-function isHexKey(text: string): boolean {
-  if (!/^[0-9a-f]{32,}$/i.test(text) || /^(.{1,16})\1+$/.test(text)) return false;
-  return ![text, text.replace(/[0-9]+/g, ""), text.replace(/[a-f]+/gi, "")].some((t) => PLACEHOLDER.test(t)) && !isMadeUp(text);
-}
+/** Not a UUID, and not a few characters again and again. */
+const isHexKey = (text: string) => /^[0-9a-f]{32,}$/i.test(text) && !/^(.{1,16})\1+$/.test(text) && !isMadeUp(text);
 
 const LEET: Readonly<Record<string, string>> = { "@": "a", "4": "a", "0": "o", "1": "i", "!": "i", "3": "e", $: "s", "5": "s", "7": "t" };
 const WEAK = /passwor[dt]|passwd|pass|pwd|root|postgres|secret|example|sample|changeme|change|admin|user|test|demo|your|token|apikey|api_key|placeholder|letmein|welcome|foobar|hunter|sesame/g;
-const FILLER = /x{3}|\*{2}|\.{3}|(.)\1{3}|12345|abcde|qwert/;
+const FILLER = /x{3}|\*{2}|\.{3}|(.)\1{3}|qwert/;
 
 /** Whether it can be the password of someone, and not a word that stands for one. */
 function isPassword(text: string, user: string): boolean {
@@ -234,12 +245,14 @@ function isPassword(text: string, user: string): boolean {
   // The name of the user, also with a number
   if (plain.startsWith(user.toLowerCase()) && /^[0-9]*$/.test(plain.slice(user.length))) return false;
   const read = plain.replace(/[@401!3$57]/g, (c) => LEET[c] as string);
-  if (FILLER.test(plain) || FILLER.test(read)) return false;
+  if (FILLER.test(plain) || FILLER.test(read) || isCounting(text)) return false;
   // A random one can have such a word in it, as in `compass`. Then enough must be left without the word
   const [a, b] = [plain, read].map((t) => t.replace(WEAK, (word) => "\0".repeat(word.length))) as [string, string];
   const rest = text.split("").filter((_, i) => a[i] !== "\0" && b[i] !== "\0").join("");
   if (rest.length < text.length) return isRandomRest(rest);
-  return isMixedCase(text) || (/[A-Za-z]/.test(text) && /[^A-Za-z]/.test(text) && entropy(text) >= 2.5);
+  if (/^[A-Za-z]+$/.test(text)) return isMixedCase(text);
+  // `Summer2026` can be one, `some-value` and `AUTH_KEY_1` stand for one
+  return /[A-Za-z]/.test(text) && !isReadable(text) && entropy(text) >= 2.5;
 }
 
 /** What is left of a password without its weak words. Not `-db1-node2`, where digits only end words, and not `1a2b3c4d`. */
@@ -253,7 +266,7 @@ function isRandomRest(text: string): boolean {
 function isMixedCase(text: string): boolean {
   if (!/^[A-Za-z]{10,}$/.test(text) || !/[a-z]/.test(text) || entropy(text) < 3) return false;
   const part = text.length / (text.match(/[A-Z]?[a-z]+|[A-Z]+/g) ?? []).length;
-  return part < 2.6 || (part < 3.5 && text.replace(/[^aeiou]+/gi, "").length <= text.length / 5);
+  return part < 2.6 || (part < 3.5 && vowelsIn(text) <= text.length / 5);
 }
 
 const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

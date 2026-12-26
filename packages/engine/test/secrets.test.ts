@@ -248,6 +248,130 @@ describe("what is easy to take for something else", () => {
   });
 });
 
+/**
+ * Each kind of credential in each way in which it is written, and what isn't one in the same places. What is found or
+ * left out for a kind has to hold for all of them: a new case belongs in one of these lists.
+ */
+describe("every kind, however it is written", () => {
+  const HEX = "abcdef" + DIGITS;
+  const inJson = (text: string) => JSON.stringify(text).slice(1, -1);
+  /** Around a text that has a credential or none. */
+  const WRITTEN: Readonly<Record<string, (text: string) => string>> = {
+    "alone": (t) => t,
+    "at the start": (t) => `${t} is what we use`,
+    "at the end": (t) => `We use ${t}`,
+    "before a full stop": (t) => `We use ${t}. Then go on`,
+    "before a comma": (t) => `Use ${t}, or ask us`,
+    "in brackets": (t) => `The value (${t}) is ours`,
+    "in Markdown": (t) => `Use \`${t}\`: it works`,
+    "in quotes": (t) => `Use '${t}'; it works`,
+    "in several lines": (t) => `One\n${t}\nand more`,
+    "escaped once": (t) => inJson(`One\n${t}\nand more`),
+    "escaped twice": (t) => inJson(inJson(`One\n${t}\nand more`)),
+    "in JSON in a text": (t) => JSON.stringify({ a: 1, value: t, b: [t.length] }),
+    "in JSON in JSON": (t) => JSON.stringify({ body: JSON.stringify({ value: t }) }),
+    "folded by YAML": (t) => `One\n${t}\nand more`.replaceAll("\n", " "),
+    "in a curl command": (t) => `curl -X POST https://a.example.com/v1 \\\n  -H 'X-Value: ${t}' \\\n  -d '{}'`,
+    "in HTML": (t) => `<p>Use <code>${t.replaceAll("&", "&amp;")}</code></p>`,
+  };
+  /** Where a value is that has no prefix of its own. A value is encoded where URLs need it. */
+  const TOKEN_AT: Readonly<Record<string, (value: string) => string>> = {
+    "Bearer": (v) => `Bearer ${v}`,
+    "Bearer in a header": (v) => `Authorization: Bearer ${v}`,
+    "Bearer in a URL": (v) => `Bearer%20${encodeURIComponent(v)}`,
+    "query": (v) => `https://a.example.com/x?page=1&access_token=${encodeURIComponent(v)}`,
+    "query, not at the end": (v) => `https://a.example.com/x?api_key=${encodeURIComponent(v)}&page=1`,
+  };
+  const PASSWORD_AT: Readonly<Record<string, (value: string) => string>> = {
+    ...Object.fromEntries(["db.internal:5432/a", "localhost", "/a?host=/cloudsql/p", "_redis:6379", "(host)/a", "tcp(host:3306)/a", ":6379", "[::1]/a", "{host}/a", "${HOST}/a"].map((host) => [`URL with ${host}`, (v: string) => `postgres://anna:${encodeURIComponent(v)}@${host}`])),
+    "URL without a user": (v) => `redis://:${encodeURIComponent(v)}@cache:6379`,
+    "Basic": (v) => `Basic ${base64(`anna:${v}`)}`,
+    "Basic in a URL": (v) => `Basic%20${encodeURIComponent(base64(`anna:${v}`))}`,
+  };
+  const each = (places: Readonly<Record<string, (text: string) => string>>, value: string) => Object.entries(places).map(([place, at]) => [place, at(value)] as const);
+  /** All that is wrong at once, so that one run shows it: what, and in which ways. */
+  class Wrong {
+    readonly #ways = new Map<string, Set<string>>();
+    add(what: string, way: string): void {
+      this.#ways.set(what, (this.#ways.get(what) ?? new Set()).add(way));
+    }
+    none(): void {
+      const all = [...this.#ways].map(([what, ways]) => `${what}, ${ways.size === Object.keys(WRITTEN).length ? "in every way" : [...ways].join(", ")}`);
+      assert.deepEqual(all.slice(0, 200), [], `${all.length} in all`);
+    }
+  }
+
+  it("finds what is one", () => {
+    const wrong = new Wrong();
+    const expect = (what: string, rule: string, text: string) => {
+      for (const [way, t] of each(WRITTEN, text)) {
+        const found = findSecrets(t).map((h) => h.rule);
+        if (found.length !== 1 || found[0] !== rule) wrong.add(`${what}: ${found.join() || "nothing"}`, way);
+      }
+    };
+    for (let i = 0; i < 5; i++) {
+      for (const [name, make] of Object.entries(KNOWN)) {
+        expect(name, "known-token", make());
+        if (!name.includes("webhook") && !name.includes("Azure")) for (const [place, text] of each(TOKEN_AT, make())) expect(`${name} in ${place}`, "known-token", text);
+      }
+      for (const label of ["", "RSA ", "EC ", "OPENSSH ", "ENCRYPTED "]) expect(`${label}key`, "private-key", key(label));
+      // The parameters of a curve have a long run of zeros
+      expect("key with parameters", "private-key", key("EC ", [random(64), random(20) + "A".repeat(24) + random(20), "A".repeat(43) + random(21), random(64), random(30)].join("\n")));
+      expect("JWT", "jwt", jwt({ sub: "u-82" }));
+      for (const [place, text] of each(TOKEN_AT, jwt({ sub: "u-82", exp: 1 }))) expect(`JWT in ${place}`, "jwt", text);
+      const tokens = { "letters and digits": "k7" + random(30) + "4Zq9b", "Base64": "k7" + random(10) + "/3+x" + random(16) + "+9a/Z2k", "with separators": "k7" + random(12) + "-4x_" + random(12) + "-9aZ2k" };
+      for (const [what, value] of Object.entries(tokens)) for (const [place, text] of each(TOKEN_AT, value)) expect(`${what} in ${place}`, place.startsWith("query") ? "url-credentials" : "authorization-header", text);
+      const passwords = { "short": "vK8" + random(5) + "2q", "with symbols": "vK8#" + random(5, ALL) + "/2q", "with @ and :": "k3@" + random(5) + ":9Zq", "only letters": "vKqmZr" + "TwLpXs", "in groups": "vK8q-" + "m2Zr-" + "T4wL" };
+      for (const [what, value] of Object.entries(passwords)) for (const [place, text] of each(PASSWORD_AT, value)) expect(`${what} in ${place}`, place.startsWith("Basic") ? "authorization-header" : "url-credentials", text);
+    }
+    wrong.none();
+  });
+
+  it("leaves out what is none", () => {
+    const wrong = new Wrong();
+    const none = (what: string, text: string) => {
+      for (const [way, t] of each(WRITTEN, text)) for (const h of findSecrets(t)) wrong.add(`${what}: ${h.kind}`, way);
+    };
+    const cases = (...words: string[]) => ["_", "-", "."].flatMap((sep) => [words.join(sep), words.join(sep).toUpperCase(), words.map((w) => w.slice(0, 1).toUpperCase() + w.slice(1)).join(sep)]).concat(words.map((w, i) => (i === 0 ? w : w.slice(0, 1).toUpperCase() + w.slice(1))).join(""));
+    const placeholders = [["your", "access", "token", "goes", "here"], ["my", "client", "secret"], ["client", "key"], ["auth", "key"], ["key", "value"], ["some", "value"], ["api", "key", "of", "the", "account"], ["the", "value", "from", "your", "account"], ["insert", "it", "here"]].flatMap((words) => cases(...words));
+    const names = [["config", "for", "cluster1", "prod2", "eu3"], ["release", "notes", "2026", "v2"], ["settings", "for", "the", "cluster", "2"], ["2fa", "login", "for", "the", "app", "3d"], ["orders", "export", "2026", "01", "31"], ["node1", "rack2", "zone3", "region4"], ["values", "of", "the", "first", "quarter"]].flatMap((words) => cases(...words));
+    // Joined ones such as `configForCluster1` can't be told from a token, and `Summer2026` can be a password: docs/secrets.md
+    const joined = (value: string) => /^[A-Za-z0-9]+$/.test(value);
+    const written = [...placeholders, ...names.filter((n) => !joined(n)), "<token>", "{token}", "${TOKEN}", "$TOKEN", "{{token}}", "%TOKEN%", "***", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", "...", "abc...", "1234567890".repeat(4), "abcdefghijklmnopqrstuvwxyz0123456789", "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"];
+    const prefixes = ["AKIA", "ghp_", "gho_", "ghs_", "github_pat_", ...["glpat", "gldt", "glrt", "glcbt", "glft", "glagent", "gloas"].map((p) => `${p}-`), "xoxb-", "xapp-", "sk_" + "live_", "npm_", "pypi-", "AIza", "SG.", "dop_v1_", "shpat_", "hvs.", "hf_", "sk-", "sk-ant-api03-"];
+    for (const value of written) {
+      none(value, value);
+      for (const p of prefixes) none(p + value, p + value);
+      for (const [place, text] of [...each(TOKEN_AT, value), ...each(PASSWORD_AT, value)]) none(`${value} in ${place}`, text);
+      // Two of them, as in the documentation of many vendors
+      none(`${value} as user and password`, `https://${encodeURIComponent(value)}:${encodeURIComponent(value)}@a.example.com`);
+    }
+    for (const password of ["password", "p@ssw0rd", "P@ssw0rd1", "changeme", "secret123", "admin:admin", "12345678", "anna", "anna2026"]) for (const [place, text] of each(PASSWORD_AT, password)) none(`${password} in ${place}`, text);
+
+    const uuid = () => [8, 4, 4, 4, 12].map((n) => random(n, HEX)).join("-");
+    for (let i = 0; i < 5; i++) {
+      const hashes = [random(32, HEX), random(40, HEX), random(64, HEX), random(40, HEX).toUpperCase(), uuid(), uuid().toUpperCase()];
+      for (const h of hashes) {
+        none("hash", h);
+        none("digest", `sha256:${h}`);
+        none("hash after Bearer", `Bearer ${h}`);
+        none("hash as a token", `https://a.example.com/x?token=${h}`);
+      }
+      none("image", `docker://registry.example.com/a:1.2@sha256:${random(64, HEX)}`);
+      none("integrity", `sha384-${base64(random(48))}`);
+      none("SSH key", `ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQ${random(200)} anna@a.example.com`);
+      none("fingerprint", `SHA256:${random(43)}`);
+      const pem = (label: string) => `-----BEGIN ${label}-----\n${[1, 2, 3, 4].map(() => random(64)).join("\n")}\n-----END ${label}-----`;
+      for (const label of ["CERTIFICATE", "PUBLIC KEY", "RSA PUBLIC KEY", "PGP PUBLIC KEY BLOCK", "CERTIFICATE REQUEST"]) none(label, pem(label));
+      none("ETag and IDs", `W/"${random(27)}" req_${random(24)} cus_${random(14)} pk_live_${random(24)}`);
+    }
+    const published = ["AKIAIOSFODNN7" + "EXAMPLE", "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY", "AIza" + "SyDaGmWKa4JsXZ" + "-HjGw7ISLn_3namBGewQe", "hvs.CvmS4c0DPTvHv5" + "eJgXWMJg9r", "gh" + "o_16C7e42F292c69" + "12E7710c838347Ae178B4a", "AccountKey=Eby8vdM02xNOcq" + "FlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==",
+      "Bearer 2YotnFZFEjr1" + "zCsicMWpAA", "Bearer mF_9.B5f-4.1" + "JqM", "Basic czZCaGRSa3F0Mzpn" + "WDFmQmF0M2JW", "Basic " + base64("Aladdin:open sesame"), "?refresh_token=tGzv3JOkF0XG" + "5Qx2TlKWIA", jwt({ sub: "1234567890", name: "John Doe", iat: 1516239022 })];
+    for (const text of published) none(text.slice(0, 24), text);
+    wrong.none();
+  });
+});
+
 const TOKEN = KNOWN["a GitHub personal access token (ghp_…)"]!();
 const PASSWORD = "vK8mq2" + "ZrT4";
 const run = async (files: Record<string, string>, options: Partial<Parameters<typeof check>[1]> & { companions?: string[]; graphql?: boolean } = {}) => {
