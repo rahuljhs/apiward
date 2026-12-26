@@ -72,6 +72,65 @@ With a [`gate`](service.md#decide-what-is-mandatory), the JSON of `check` has `m
 
 `diff` has `--format junit` too. In these reports a failed test is a problem that makes the command fail. Warnings and accepted breaking changes are skipped tests, and an API without problems is one test that passed.
 
+## How a definition is reached
+
+A problem is reported where it is written, which can be a file that no operation names itself. With `--trace`, the JSON reports of `check` and `diff` also say which operations lead there, and through which references:
+
+```bash
+npx apiward check --format json --trace
+npx apiward diff --base origin/main --format json --trace
+```
+
+This is what a change in `Order` gets, a schema in `schemas/order.yaml`:
+
+```json
+{
+  "trace": {
+    "uses": [
+      {
+        "name": "GET /orders",
+        "uri": "openapi.yaml",
+        "pointer": "/paths/~1orders/get",
+        "hops": [
+          {
+            "uri": "openapi.yaml",
+            "pointer": "/paths/~1orders/get/responses/200/$ref",
+            "to": { "uri": "openapi.yaml", "pointer": "/components/responses/Orders" }
+          },
+          {
+            "uri": "openapi.yaml",
+            "pointer": "/components/responses/Orders/content/application~1json/schema/$ref",
+            "to": { "uri": "schemas/order.yaml", "pointer": "/Order" }
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+| Field | What it has |
+|---|---|
+| `uses` | The 3 closest operations, each with one of the shortest ways. For a problem in a path item itself, `name` is the path. If the path item is behind a `$ref`, `pointer` is that of the path |
+| `hops` | The references in order: where each is written, and the definition that it leads `to`. The problem is in the last definition. Empty if it is in the operation itself |
+| `more` | How many other operations lead there |
+| `atLeast` | `true` if the description is so large that not all of these were counted |
+| `cycle` | The definition refers to itself, directly or through others. This is a reference that leads back to it, or to a definition around it. The hops never go around in circles |
+
+A problem stays one problem, however many operations lead to it, and nothing else in the report changes. Addresses are written as in the rest of the report: `check` has the whole address of a file, and `diff` the path from the project's folder.
+
+In `diff`, a trace leads to `after`, or to `before` if there is no `after`. It has the operations that the change is about: for a change in what clients send, those that take the schema in a request.
+
+It is an option because it makes the report 2 to 3 times as large. The other formats don't have it, nor do the [service](service.md) and the [tools for AI agents](mcp.md).
+
+Some things have no trace, or an incomplete one:
+
+- What no operation leads to, such as `info`, or a component that isn't used. Security schemes too: operations name them without a reference.
+- What only an extension (`x-…`) refers to.
+- A `$dynamicRef` counts as a reference to the schema that it names. Other schemas that can take its place aren't listed for it. The `mapping` of a discriminator counts, but not schemas that only extend the one with the discriminator.
+- An operation that is more than 50 references away is only counted. When all traces for an API are longer than 20 million characters, the operations of the least severe problems are only counted too.
+- GraphQL has no `$ref`, so there are no traces.
+
 ## What a new version of Apiward changes
 
 A new version, another rule or another severity can change the results without a change to your API. To see how, keep the JSON report of the old one and compare:

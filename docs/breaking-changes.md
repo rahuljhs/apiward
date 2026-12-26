@@ -101,6 +101,8 @@ Other kinds have no `details`. These can be without them too, so be ready for th
 
 For Swagger 2.0, `collectionFormat` is given as the `style` and `explode` that mean the same (`tsv` as `tabDelimited`).
 
+To see how an operation gets to a changed schema that is behind several references, add [`--trace`](ci.md#how-a-definition-is-reached).
+
 ## Very large schemas
 
 A schema can have up to 2,000 parts: its `allOf` members and what they refer to, all together. When there are more, or when very many schemas share such parts or have to be compared each with each other, `diff` doesn't report changes for that API. It says which limit was reached and ends with exit code 3, so that a change is never missed without a word. If you get there, split the schema up, or replace long `allOf` lists with `properties`.

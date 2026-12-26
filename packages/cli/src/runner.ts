@@ -77,7 +77,7 @@ export const notesOf = (views: readonly View[]): string[] => [...new Set(views.f
 /** Check the APIs of each view with its rules. `before` can refuse the rules. */
 export async function checkViews(
   views: readonly View[],
-  options: { readonly host: Host; readonly context: string; readonly recommended?: boolean; readonly order: readonly string[] },
+  options: { readonly host: Host; readonly context: string; readonly recommended?: boolean; readonly trace?: boolean; readonly order: readonly string[] },
   before: (view: View, rules: readonly Rule[]) => void = () => {},
 ): Promise<CheckResult> {
   const results: CheckResult[] = [];
@@ -97,6 +97,7 @@ export async function checkViews(
           today: today(),
           recommended: run.recommended || options.recommended === true,
           optional: run.optional,
+          ...(options.trace === true ? { trace: true } : {}),
         });
       }),
     );

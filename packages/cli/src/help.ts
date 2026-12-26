@@ -20,6 +20,7 @@ const CONFIG: Option = ["--config <file|folder>", "Use this config instead of se
 const CONTEXT: Option = ["--context <name>", "Severity context, e.g. dev or ci (default: from config, else dev)"];
 const HOST: Option = ["--host <address>", "Default: 127.0.0.1, which only this computer can reach"];
 const TO_FILE: Option = ["--output <file>", "Write the result to a file instead of stdout"];
+const TRACE: Option = ["--trace", "With --format json: also which operations lead to each place, and through\nwhich references"];
 const RUNS = "0 stopped · 3 tool, input or config error";
 
 export const COMMANDS: Readonly<Record<string, CommandHelp>> = {
@@ -40,6 +41,7 @@ export const COMMANDS: Readonly<Record<string, CommandHelp>> = {
       ["--output <file>", "Write the report to a file instead of stdout"],
       ["--base <git-ref>", "Only the APIs that changed since this revision (e.g. origin/main)"],
       ["--compare <file>", 'Show what changed since an earlier "check --format json", such as with\nan older version of Apiward (text or json; the exit code is 0 for any result)'],
+      TRACE,
       CONTEXT,
       CONFIG,
       ["--strict-config", "Fail if something in the config does nothing, such as a misspelled rule"],
@@ -94,6 +96,7 @@ export const COMMANDS: Readonly<Record<string, CommandHelp>> = {
       ["--format <text|json|markdown|junit>", "Output format (markdown: a changelog)"],
       TO_FILE,
       ["--descriptions", "Also list changed summaries and descriptions of an OpenAPI file, and its\nsize as tools, for AI agents (always, if the project extends apiward:agents)"],
+      TRACE,
       ["--show-safe", "Also list safe changes in text output"],
       CONFIG,
     ],
