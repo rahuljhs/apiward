@@ -17,6 +17,27 @@ function check(schema: unknown, value: unknown, options: CompileOptions = OPTS):
 }
 
 describe("schemaCompiler", () => {
+  it("doesn't let the order of the schemas decide which dialect a shared file has", () => {
+    const docs: Record<string, unknown> = {
+      "mem:///a": { $schema: "http://json-schema.org/draft-04/schema#", properties: { b: { $ref: "b" } } },
+      "mem:///b": { const: "x" },
+    };
+    const options: CompileOptions = { dialect: "2020-12", baseUri: "apiward:values", retrieve: (uri) => docs[uri] };
+    const [a, b] = [{ $ref: "mem:///a" }, { $ref: "mem:///b" }];
+    const values = new Map([[a, fromValue({ b: "y" })], [b, fromValue("y")]]);
+    for (const order of [[a, b], [b, a], [a, b, a]]) {
+      const compile = schemaCompiler(options);
+      const all = order.map((schema) => [schema, compile(schema)] as const); // compiled before any is used, too
+      for (const [schema, compiled] of all) {
+        const value = values.get(schema)!;
+        const alone = compileSchema(schema, options);
+        assert.deepEqual(messages(compiled.validate(value)), messages(alone.validate(value)));
+        assert.equal(compiled.isValid(value), alone.isValid(value));
+      }
+    }
+    assert.equal(compileSchema(b, options).isValid(fromValue("y")), false);
+  });
+
   it("gives the same as a compiler for each schema, also for recursive ones and those with an $id", () => {
     const doc = { a: { type: "object", properties: { next: { $ref: "#/a" }, n: { type: "integer" }, t: { $ref: "t" } } }, b: { $id: "https://x.example/s", $defs: { t: { $anchor: "t", type: "string" } }, properties: { t: { $ref: "#t" } } }, t: { $id: "mem:///t", type: "boolean" } };
     const options: CompileOptions = { dialect: "2020-12", baseUri: "apiward:values", retrieve: (uri) => (uri === "mem:///doc" ? doc : undefined) };

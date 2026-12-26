@@ -368,8 +368,20 @@ export function compileSchema(schema: unknown, options: CompileOptions): Compile
 
 /** For many schemas that refer to the same ones, such as those of all examples of a description: what they share is compiled once. */
 export function schemaCompiler(options: CompileOptions): (schema: unknown) => CompiledSchema {
-  const compiler = new Compiler(options);
-  return (schema) => compiledBy(compiler, schema);
+  const shared = new Compiler(options);
+  return (schema) => {
+    const together = compiledBy(shared, schema);
+    let alone: CompiledSchema | undefined;
+    const run = <T>(use: (compiled: CompiledSchema) => T): T => {
+      if (!shared.isMixed) {
+        const result = use(together);
+        // It can come to light only now, as schemas are compiled when they are needed
+        if (!shared.isMixed) return result;
+      }
+      return use((alone ??= compileSchema(schema, options)));
+    };
+    return { validate: (instance, opts) => run((c) => c.validate(instance, opts)), isValid: (instance, opts) => run((c) => c.isValid(instance, opts)) };
+  };
 }
 
 function compiledBy(compiler: Compiler, schema: unknown): CompiledSchema {
@@ -411,6 +423,11 @@ class Compiler {
   private readonly compiled = new Map<unknown, Validator>();
   private readonly retrieved = new Map<string, unknown>();
   private rootUri = "";
+  /**
+   * A schema has an `$id`, or a dialect of its own. What a reference to another file means can then depend on the way
+   * that leads there, so schemas that start elsewhere need a compiler of their own.
+   */
+  isMixed = false;
 
   constructor(options: CompileOptions) {
     this.options = options;
@@ -450,6 +467,7 @@ class Compiler {
         if (r !== undefined) uri = r[0];
       }
     }
+    if (embedded || uri !== retrievalUri || dialect !== this.options.dialect || vocab !== null) this.isMixed = true;
     const res: Resource = { uri, dialect, vocab, root: schema, anchors: new Map(), dynamicAnchors: new Map(), place: inside ?? { uri: retrievalUri, pointer: "" } };
     this.resources.set(uri, res);
     if (!embedded) this.documents.set(retrievalUri, res);
