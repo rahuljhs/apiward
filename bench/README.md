@@ -36,6 +36,21 @@ After the budgets, `npm run bench` shows the time of each stage of `check` and `
 - Stages have no budgets. They vary too much between computers and with what else is running, so compare two versions on the same one. The budgets above come from a run of their own, without these measurements.
 - The measuring is all in [`stages.ts`](stages.ts), which passes its own host, format pack and rule to the engine. Apiward itself has no code for it.
 
+## Which code it is
+
+`npm run bench:profile -- check bench/specs/github.json` shows where the processor time of any command goes: by layer, such as the schema validator or garbage collection, by rule, and by function. It reads the profile that Node takes itself, so Apiward has no code for it. `--runs 9` before the command takes more runs than 5.
+
+## The service, the mock server, the editor and `verify`
+
+`npm run bench:layers` runs each of them in a process of its own, as people do, and measures time, processor time and memory from the outside: at the start, at rest, and after thousands of requests or edits. It takes about four minutes for one version.
+
+```bash
+npm run bench:layers -- --only mock,verify
+npm run bench:layers -- 0.53.0=/some/folder/node_modules/apiward now=build/apiward   # compare versions
+```
+
+There are no budgets, for the same reasons as above. It needs `ps`, so it doesn't work on Windows.
+
 ## Your own rules
 
 `npm run bench:rules` measures what 20 custom rules add to a check of `github`. They come from public Spectral rulesets. The budget is 300 ms on a recent Mac, and 1,200 ms in CI, where the machines are slower and vary more.

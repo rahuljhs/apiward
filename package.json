@@ -15,6 +15,8 @@
     "bench:fetch": "node bench/fetch-specs.ts",
     "bench": "node bench/run.ts",
     "bench:rules": "node bench/rules.ts",
+    "bench:layers": "node bench/layers.ts",
+    "bench:profile": "node bench/profile.ts",
     "bench:ui": "node bench/ui.ts",
     "release": "node scripts/release.ts",
     "ci": "npm run typecheck && npm run check:deps && npm test && npm run check:docs",
