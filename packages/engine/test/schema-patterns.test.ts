@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { compileSchema, fromValue, patternProblem } from "../src/index.ts";
+import { compileSchema, fromValue, patternProblem, validateValue } from "../src/index.ts";
 
 describe("patterns that aren't regular expressions", () => {
   it("have a reason", () => {
@@ -84,6 +84,17 @@ describe("a value that a schema meets again and again", () => {
     const chain = (name: string, n: number, end: object) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${name}${i}`, i === n - 1 ? end : { $ref: `#/$defs/${name}${i + 1}` }]));
     const $defs = { ...chain("D", 480, { $ref: "#/$defs/O" }), O: { anyOf: [{ $ref: "#/$defs/I0" }, { $ref: "#/$defs/I0" }] }, ...chain("I", 40, { type: "string" }) };
     assert.deepEqual(all({ anyOf: [...repeat(40, { $ref: "#/$defs/D0" }), { $ref: "#/$defs/O" }] }, "x", $defs), []);
+  });
+
+  it("doesn't overflow the stack, whatever is nested", () => {
+    const next = { $ref: "#" };
+    const shapes: object[] = [{ properties: { a: next } }, { allOf: [{ properties: { a: next } }] }, { anyOf: [{ allOf: [{ oneOf: [{ properties: { a: next } }] }] }] }, { unevaluatedProperties: false, anyOf: [{ properties: { a: next } }] }, { if: { required: ["a"] }, then: { additionalProperties: next } }, { patternProperties: { a: { not: { not: next } } } }, { $dynamicAnchor: "n", allOf: [{ properties: { a: { $dynamicRef: "#n" } } }] }];
+    let value: object = {};
+    for (let i = 0; i < 990; i++) value = { a: value };
+    for (const schema of shapes) {
+      const errors = validateValue(schema, value, { dialect: "2020-12", baseUri: "mem:///a.json" });
+      assert.deepEqual(errors.map((e) => [e.unchecked, e.message]), [[true, "can't be checked completely, because it is nested too deeply"]], JSON.stringify(schema));
+    }
   });
 
   it("can be in a large file", () => {

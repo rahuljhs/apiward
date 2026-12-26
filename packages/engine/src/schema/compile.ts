@@ -122,6 +122,7 @@ interface Ann {
 class Guesses {
   private now = 0;
   private first: { readonly pattern: string; readonly count: number } | undefined;
+  private deepest: number | undefined;
 
   get count(): number {
     return this.now;
@@ -129,10 +130,18 @@ class Guesses {
   set count(n: number) {
     this.now = n;
     if (this.first !== undefined && n < this.first.count) this.first = undefined;
+    if (this.deepest !== undefined && n < this.deepest) this.deepest = undefined;
   }
   /** The first pattern that takes too long. */
   get slow(): string | undefined {
     return this.first?.pattern;
+  }
+  /** Something was nested too deeply to check it. */
+  get isDeep(): boolean {
+    return this.deepest !== undefined;
+  }
+  tooDeep(): void {
+    this.deepest ??= this.now;
   }
   tooSlow(pattern: string): void {
     this.first ??= { pattern, count: this.now };
@@ -145,6 +154,8 @@ interface State {
   readonly dyn: Resource[];
   readonly direction: "input" | "output" | undefined;
   depth: number;
+  /** Schemas that are being evaluated, one inside the other. */
+  level: number;
   /**
    * How many times a pattern that can't be read, or what there were no steps left for, was taken as met. If this grows, "valid" means "can't tell"; what is
    * invalid is so without them. What turns valid into invalid, such as `not`, has to look at it.
@@ -203,6 +214,8 @@ const MAP: Readonly<Record<Dialect, readonly string[]>> = {
 };
 
 const MAX_DEPTH = 512;
+/** Schemas inside each other, however they are nested. What is deeper isn't checked, as the stack would overflow from about 1,200 on. */
+const MAX_LEVEL = 600;
 
 function isObj(v: unknown): v is Obj {
   return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -392,8 +405,8 @@ function compiledBy(compiler: Compiler, schema: unknown): CompiledSchema {
       const st = compiler.state(errs, opts);
       root(instance, st, null);
       const out = dedupe(errs);
-      const { slow } = st.guesses;
-      if (st.effort.out || slow !== undefined) out.push({ instancePointer: [], schemaPointer: "#", keyword: "", message: `can't be checked completely, because the ${slow === undefined || st.effort.out ? "schema takes too many steps" : `pattern ${show(slow)} takes too long`}`, instance, unchecked: true });
+      const { slow, isDeep } = st.guesses;
+      if (st.effort.out || slow !== undefined || isDeep) out.push({ instancePointer: [], schemaPointer: "#", keyword: "", message: `can't be checked completely, because ${st.effort.out ? "the schema takes too many steps" : slow !== undefined ? `the pattern ${show(slow)} takes too long` : "it is nested too deeply"}`, instance, unchecked: true });
       return out;
     },
     isValid(instance, opts) {
@@ -435,7 +448,7 @@ class Compiler {
   }
 
   state(errs: SchemaError[] | null, opts: ValidateOptions | undefined): State {
-    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0, guesses: new Guesses(), effort: opts?.effort ?? new Effort(Infinity) };
+    return { errs, path: [], dyn: [], direction: opts?.direction, depth: 0, level: 0, guesses: new Guesses(), effort: opts?.effort ?? new Effort(Infinity) };
   }
 
   addRoot(schema: unknown): Validator {
@@ -663,16 +676,21 @@ class Compiler {
       const own = unevaluated !== null ? newAnn() : ann;
       let ok = true;
       st.effort.spend(cost);
+      const isDeep = st.level >= MAX_LEVEL;
+      st.level++;
       for (const c of checks) {
-        if (st.effort.out) break;
+        if (isDeep || st.effort.out) break;
         if (!c(inst, st, own)) {
           ok = false;
-          if (st.errs === null) return false;
+          if (st.errs === null) break;
         }
       }
-      if (st.effort.out) {
+      st.level--;
+      if (!ok && st.errs === null) return false;
+      if (isDeep || st.effort.out) {
         // Can't tell, also not which properties and items the rest would have looked at
         st.guesses.count++;
+        if (isDeep) st.guesses.tooDeep();
         if (own !== null) own.allProps = own.allItems = true;
       }
       if (unevaluated !== null && own !== null) {
@@ -1396,7 +1414,7 @@ function fail(st: State, inst: Node, loc: string, keyword: string, message: stri
 }
 
 function quietState(st: State): State {
-  return st.errs === null ? st : { errs: null, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, effort: st.effort, whole: st.whole };
+  return st.errs === null ? st : { errs: null, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, level: st.level, guesses: st.guesses, effort: st.effort, whole: st.whole };
 }
 
 /**
@@ -1409,7 +1427,7 @@ function reportBest(st: State, inst: Node, subs: readonly Validator[], loc: stri
   const depth = st.path.length;
   const branches = subs.map((v) => {
     const errs: SchemaError[] = [];
-    v(inst, { errs, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, guesses: st.guesses, effort: st.effort, whole: st.whole }, null);
+    v(inst, { errs, path: st.path, dyn: st.dyn, direction: st.direction, depth: st.depth, level: st.level, guesses: st.guesses, effort: st.effort, whole: st.whole }, null);
     st.effort.spend(errs.length);
     const shallow = errs.length > 0 && errs.every((e) => e.instancePointer.length === depth);
     const shallowType = shallow && errs.every((e) => e.keyword === "type" || e.keyword === "false");
