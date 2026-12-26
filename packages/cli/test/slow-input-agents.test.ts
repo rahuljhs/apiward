@@ -255,6 +255,7 @@ describe("text made to be slow: apiward:agents and the size as tools", () => {
     const all = await check([{ id: "a", files: ["mem:///a.graphql"] }], { host, packs: [graphqlPack], recommended: true, optional: ["agents"] });
     const more = cpuTime() - between - (between - start);
     assert.deepEqual([plain.issues.length, all.issues.some((i) => i.message.includes("crashed"))], [0, false]);
-    assert.ok(more < 2000, `${Math.round(more)} ms more than without the packs`);
+    // About 500 ms on a fast computer, and up to five times that on those of GitHub
+    assert.ok(more < 4000, `${Math.round(more)} ms more than without the packs`);
   });
 });
