@@ -15,7 +15,7 @@
 - A bug you find and don't fix in the same change goes in `docs/known-issues.md`, so it isn't lost in a chat or a commit message.
 - Every kind of description we support needs a sample in the playground (`packages/web/samples`), because that is where people try it first.
 - Fix the code behind a code scanning alert instead of dismissing the alert. If no reasonable rewrite exists, ask first.
-- Descriptions are untrusted input: `apiward serve`, the editor and the playground all parse them. Patterns and scans must take linear time; add hostile input to `packages/cli/test/slow-input.test.ts`.
+- Descriptions are untrusted input: `apiward serve`, the editor and the playground all parse them. Patterns and scans must take linear time; add hostile input to the `packages/cli/test/slow-input-*.test.ts` of its topic. They are several files so that they run at the same time: make a new one before one takes much longer than the others.
 - Windows is supported and its tests block merging. Build file URLs with `pathToFileURL`, and print paths with `/`.
 - Don't post to the third-party projects that the corpus and history tests use.
 

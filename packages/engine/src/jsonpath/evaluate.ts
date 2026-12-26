@@ -160,12 +160,12 @@ function run(query: JsonPathQuery, env: Env, current: Item): Item[] {
           }
           const t = target(d, env);
           const skipRef = t !== undefined;
-          applySelectors(segment.selectors, d, undefined, env, out, true, skipRef);
+          applySelectors(segment.selectors, d, env, out, true, skipRef);
           if (t !== undefined) stack.push(t); // after what is written here
           pushDescendants(stack, d, skipRef);
         }
       } else {
-        applySelectors(segment.selectors, item, undefined, env, out);
+        applySelectors(segment.selectors, item, env, out);
       }
     }
     items = out;
@@ -173,13 +173,13 @@ function run(query: JsonPathQuery, env: Env, current: Item): Item[] {
   return items;
 }
 
-/** `kids`: the children to select from; by default all of them, seen through references. */
-function applySelectors(selectors: readonly Selector[], item: Item, kids: readonly Item[] | undefined, env: Env, out: Item[], localOnly = false, skipRef = false): void {
+/** From all children, seen through references. `localOnly`: from what is written here, and `skipRef`: without the reference that `..` follows by itself. */
+function applySelectors(selectors: readonly Selector[], item: Item, env: Env, out: Item[], localOnly = false, skipRef = false): void {
   for (const sel of selectors) {
     if (sel.kind === "name") {
       const e = getEntry(item.node, sel.name);
       if (e !== undefined) out.push(child(item, e.value, e.key));
-      else if (kids === undefined && !localOnly) {
+      else if (!localOnly) {
         const t = target(item, env);
         const te = t && getEntry(t.node, sel.name);
         if (t !== undefined && te !== undefined) out.push(child(t, te.value, te.key));
@@ -187,19 +187,17 @@ function applySelectors(selectors: readonly Selector[], item: Item, kids: readon
       continue;
     }
     if (sel.kind === "wildcard") {
-      if (kids !== undefined) for (const c of kids) out.push(c);
-      else if (localOnly) forEachWritten(item, skipRef, (c) => out.push(c));
+      if (localOnly) forEachWritten(item, skipRef, (c) => out.push(c));
       else for (const c of children(item, env)) out.push(c);
       continue;
     }
     if (sel.kind === "filter") {
       const add = (c: Item) => { if (test(sel.expr, env, c)) out.push(c); };
-      if (kids !== undefined) for (const c of kids) add(c);
-      else if (localOnly) forEachWritten(item, skipRef, add);
+      if (localOnly) forEachWritten(item, skipRef, add);
       else for (const c of children(item, env)) add(c);
       continue;
     }
-    const arr = kids === undefined && !localOnly ? (target(item, env) ?? item) : item;
+    const arr = !localOnly ? (target(item, env) ?? item) : item;
     const n = arr.node;
     if (n.kind !== "array") continue;
     const len = n.items.length;

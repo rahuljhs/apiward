@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MemoryHost, type ApiDocs } from "@apiward/engine";
 import { openapiPack } from "../src/index.ts";
+import { cpuTime } from "../../engine/test/cpu-time.ts";
 
 async function docs(spec: object, more: Record<string, object> = {}): Promise<ApiDocs> {
   const uri = "file:///api.json";
@@ -142,9 +143,9 @@ describe("documentation of an API", () => {
       const next = { $ref: `#/components/schemas/S${(i + 1) % 300}` };
       return [`S${i}`, { allOf: [next, next], oneOf: [next, next], anyOf: [next], items: next, additionalProperties: next, properties: Object.fromEntries(Array.from({ length: 50 }, (_, k) => [`p${i}-${k}`, next])) }];
     }));
-    const start = performance.now();
+    const start = cpuTime();
     const s = await shown({ $ref: "#/components/schemas/S0" }, schemas);
-    assert.ok(performance.now() - start < 5000, `${performance.now() - start} ms`);
+    assert.ok(cpuTime() - start < 5000, `${cpuTime() - start} ms`);
     assert.ok(JSON.stringify(s).length < 5_000_000, String(JSON.stringify(s).length));
     let deep: object = { type: "string" };
     for (let i = 0; i < 900; i++) deep = { type: "array", items: deep };

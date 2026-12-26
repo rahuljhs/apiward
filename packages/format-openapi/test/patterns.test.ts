@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { check, MemoryHost } from "@apiward/engine";
 import { openapiPack } from "../src/index.ts";
 import { unportable } from "../src/rules/patterns.ts";
+import { cpuTime } from "../../engine/test/cpu-time.ts";
 
 const BAD = "^([0-9]+$";
 /** What rules say about an API, as "rule pointer: message". */
@@ -73,9 +74,9 @@ describe("patterns that not every language has", () => {
   });
 
   it("are read in linear time", () => {
-    const start = performance.now();
+    const start = cpuTime();
     for (const part of ["(", "[", "\\", "(?", "(?<", "\\k", "[]"]) unportable(part.repeat(500_000));
-    assert.ok(performance.now() - start < 1000);
+    assert.ok(cpuTime() - start < 1000);
   });
 });
 
