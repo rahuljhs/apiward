@@ -92,7 +92,7 @@ Without endpoints, nobody knows which requests are for which of several GraphQL 
 
 With `--spec`, use `--server http://localhost:3000/query`. This also works with `--api`, for one API that was called somewhere else. A request that asks only for fields that the schema doesn't have is taken for one to another API, unless others at the same host ask for something that the schema has, or the endpoint or `--server` names the host. The same goes for a problem with a request that any API could get, such as `{ __typename }` or a query that can't be read.
 
-The report counts what can't be compared: batches of several queries, persisted queries without their text, subscriptions, uploads, answers in several parts (`@defer`), redirects, and errors that don't come from GraphQL, such as a 502 of a gateway. If nothing else is there, the exit code is 3. That is also so if no answer has data of a field of `Query` or `Mutation` and nothing is wrong, as when a token has expired and each answer only has errors: then nothing was verified. `--proxy` can't compare GraphQL yet.
+The report counts what can't be compared: batches of several queries, persisted queries without their text, subscriptions, uploads, answers in several parts (`@defer`), redirects, and errors that don't come from GraphQL, such as a 502 of a gateway. If nothing else is there, the exit code is 3. That is also so if no answer has data of a field of `Query` or `Mutation` and nothing is wrong, as when a token has expired and each answer only has errors: then nothing was verified. `--proxy` can't compare GraphQL yet. It leaves such APIs out with a message, but doesn't start if one of them has rules for traffic in its gate; name the others with `--api`.
 
 ## Recordings
 

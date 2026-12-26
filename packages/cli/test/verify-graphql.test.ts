@@ -10,7 +10,7 @@ const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "apiward-verify-graphql-"));
 after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 const cli = (...args: string[]) => {
-  const r = spawnSync(process.execPath, [MAIN, ...args], { cwd: dir, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+  const r = spawnSync(process.execPath, [MAIN, ...args], { cwd: dir, encoding: "utf8", timeout: 60_000, env: { ...process.env, NO_COLOR: "1" } });
   return { status: r.status, out: r.stdout, err: r.stderr };
 };
 const run = (...args: string[]) => cli("verify", ...args);
@@ -244,13 +244,34 @@ describe("apiward verify: recorded GraphQL traffic", () => {
     }
     rmSync(join(dir, ".apiward.yaml"));
   });
+  it("doesn't pass if a gate asks for rules for something that can't be compared", () => {
+    put("notes.txt", "Some text");
+    har(other("https://api.example.com/health", "{}"));
+    for (const [gate, exit, text] of [["", 0, /notes is neither an OpenAPI description nor a GraphQL schema[^\n]*, so it is left out/], [", gate: { mandatory: [traffic/*] }", 3, /it is neither an OpenAPI description nor a GraphQL schema[^\n]*, so its rules for traffic weren't checked/]] as const) {
+      put(".apiward.yaml", `extends: []\napis:\n  rest: { entry: rest.json }\n  notes: { entry: notes.txt${gate} }\n`);
+      const { status, out, err } = run("t.har");
+      assert.deepEqual([status, text.test(out + err)], [exit, true], out + err);
+    }
+    rmSync(join(dir, ".apiward.yaml"));
+  });
+  it("doesn't pass with --proxy if a gate asks for rules that it can't check", () => {
+    const config = (shop: string) => put(".apiward.yaml", `extends: []\napis:\n  rest: { entry: rest.json }\n  shop: { ${shop} }\n`);
+    for (const shop of ["files: [schema/*.graphql]", "entry: later.graphql"]) for (const rule of ["traffic/*", "traffic/not-covered"]) {
+      config(`${shop}, gate: { mandatory: [${rule}] }`);
+      const { status, err } = run("--proxy", "http://localhost:4000", "--port", "0");
+      assert.deepEqual([status, /shop: it is a GraphQL schema, and --proxy can't compare those yet[^\n]*, so its rules for traffic weren't checked; name the other APIs with --api/.test(err)], [3, true], err);
+    }
+    rmSync(join(dir, ".apiward.yaml"));
+  });
   it("says that a proxy can't compare GraphQL yet, and that a schema can't be read", () => {
     const proxy = run("--proxy", "http://localhost:4000", "--spec", "one.graphql");
     assert.deepEqual([proxy.status, /one\.graphql is a GraphQL schema, and --proxy can't compare those yet; record the requests instead/.test(proxy.err)], [3, true]);
     // Also before its files are there, as when they are generated
-    put(".apiward.yaml", "extends: []\napis: { shop: { files: [later/*.graphql] } }\n");
-    const later = run("--proxy", "http://localhost:4000");
-    assert.deepEqual([later.status, /shop is a GraphQL schema, and --proxy can't compare those yet[^\n]*, so it is left out/.test(later.err)], [3, true], later.err);
+    for (const shop of ["files: [later/*.graphql]", "entry: later.graphql", "entry: later.txt, format: graphql"]) {
+      put(".apiward.yaml", `extends: []\napis: { shop: { ${shop} } }\n`);
+      const later = run("--proxy", "http://localhost:4000");
+      assert.deepEqual([later.status, /shop is a GraphQL schema, and --proxy can't compare those yet[^\n]*, so it is left out/.test(later.err)], [3, true], later.err);
+    }
     rmSync(join(dir, ".apiward.yaml"));
     har(entry(GOOD));
     put("wrong.graphql", "type Query { a Int }");

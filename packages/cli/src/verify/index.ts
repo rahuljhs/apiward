@@ -52,11 +52,12 @@ export async function loadApis(command: VerifyCommand, live = false): Promise<{ 
   const notes: string[] = [];
   const apis: Judged[] = [];
   const load = async (spec: TrafficSource, named: boolean, rest: Omit<Judged, "api">) => {
-    const api = await loadTrafficApi(spec, host, live);
+    let api = await loadTrafficApi(spec, host, live);
     if ("other" in api) {
-      if (named) throw new VerifyProblem(api.other);
-      notes.push(`${api.other}, so it is left out`);
-      return;
+      if (named) throw new VerifyProblem(`${spec.id} ${api.other}`);
+      if (rest.mandatory !== true && rest.complete !== true) return void notes.push(`${spec.id} ${api.other}, so it is left out`);
+      // Its gate asks for what nobody can look at
+      api = { failed: `it ${api.other}, so its rules for traffic weren't checked${live ? "; name the other APIs with --api" : ""}` };
     }
     if ("check" in api) {
       const { problems } = api.check.traffic;

@@ -15,10 +15,10 @@ export interface TrafficSource extends Pick<ApiSpec, "id" | "entry" | "files" | 
   readonly endpoint?: string;
 }
 
-/** Or why its traffic can't be compared: `other` for an API that can never be, or not that way. */
+/** Or why its traffic can't be compared: `other` for an API that can never be, or not that way. It goes on after its name. */
 export async function loadTrafficApi({ id, entry: main, files, format, endpoint }: TrafficSource, host: Host, live = false): Promise<TrafficApi | { readonly failed: string } | { readonly other: string }> {
-  const other = { other: `${id} is neither an OpenAPI description nor a GraphQL schema, and only those can be compared with traffic` };
-  const later = { other: `${id} is a GraphQL schema, and --proxy can't compare those yet; record the requests instead, and run "apiward verify traffic.har"` };
+  const other = { other: "is neither an OpenAPI description nor a GraphQL schema, and only those can be compared with traffic" };
+  const later = { other: 'is a GraphQL schema, and --proxy can\'t compare those yet; record the requests instead, and run "apiward verify traffic.har"' };
   // Only GraphQL has files, and they don't have to be there yet
   if (live && files !== undefined) return later;
   const entry = main ?? files?.[0];
@@ -27,6 +27,7 @@ export async function loadTrafficApi({ id, entry: main, files, format, endpoint 
   try {
     content = await host.readText(entry);
   } catch (err) {
+    if (live && packOf(entry, "", format)?.id === "graphql") return later;
     return { failed: err instanceof HostError && err.code === "not-found" ? "file not found" : "the file can't be read" };
   }
   const pack = packOf(entry, content, format);
@@ -53,11 +54,8 @@ export async function loadRival({ id, entry, files, format, endpoint }: TrafficS
   // Only GraphQL has files
   let pack = files !== undefined ? packs.find((p) => p.id === "graphql") : packs.find((p) => p.id === format);
   if (pack === undefined && entry !== undefined) {
-    try {
-      pack = packOf(entry, await host.readText(entry), format);
-    } catch {
-      return undefined;
-    }
+    // One that can't be read has its name
+    pack = packOf(entry, await host.readText(entry).catch(() => ""), format);
   }
   if (pack?.id !== "graphql" || pack.traffic === undefined) return undefined;
   const nothing = { documents: new Map(), diagnostics: [], resolve: () => undefined };
