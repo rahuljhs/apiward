@@ -17,6 +17,7 @@ import {
   parseWaivers,
   resolveUri,
   viewsOf,
+  visible,
   runRuleTests,
   PACK_FILE,
   CONFIG_FILES,
@@ -83,6 +84,7 @@ async function main(argv: string[]): Promise<number> {
         host: { type: "string" },
         timeout: { type: "string" },
         "max-body": { type: "string" },
+        "max-batch": { type: "string" },
         workers: { type: "string" },
         seed: { type: "string" },
         "invalid-status": { type: "string" },
@@ -144,6 +146,7 @@ async function main(argv: string[]): Promise<number> {
       return runRulesTest(values);
     case "explain":
       if (rest.length > 1) throw new UsageError("explain takes one rule ID, or none to list all rules");
+      if (values.api !== undefined) return runExplainApi(rest[0], values.api, values);
       return explainRule(rest[0], configPath(values));
     case "serve":
       if (rest.length > 0) throw new UsageError("serve takes no files; they come with each request");
@@ -198,6 +201,7 @@ interface CheckFlags {
   host?: string;
   timeout?: string;
   "max-body"?: string;
+  "max-batch"?: string;
   workers?: string;
   seed?: string;
   "invalid-status"?: string;
@@ -227,7 +231,7 @@ async function loadProject(opts: CheckFlags): Promise<ProjectConfig | undefined>
   return path === undefined ? undefined : readConfig(path);
 }
 
-const numbers = (opts: CheckFlags) => (name: "port" | "timeout" | "max-body" | "workers" | "seed" | "invalid-status" | "keep" | "max-characters", fallback: number, min: number, max: number) => {
+const numbers = (opts: CheckFlags) => (name: "port" | "timeout" | "max-body" | "max-batch" | "workers" | "seed" | "invalid-status" | "keep" | "max-characters", fallback: number, min: number, max: number) => {
   const value = opts[name] === undefined ? fallback : Number(opts[name]);
   if (!Number.isInteger(value) || value < min || value > max) throw new UsageError(`--${name} must be a whole number from ${min} to ${max}`);
   return value;
@@ -290,11 +294,13 @@ async function runServe(opts: CheckFlags): Promise<number> {
   const config = configPath(opts);
   const token = secretFrom("APIWARD_TOKEN");
   const { serve, ServeProblem } = await import("./serve/index.ts");
+  const { MOST_ITEMS } = await import("./serve/description.ts");
   return serve({
     port: number("port", 8080, 0, 65535),
     host: opts.host ?? "127.0.0.1",
     timeoutMs: number("timeout", 30, 1, 3600) * 1000,
     maxBody: number("max-body", 32, 1, 1024) * 1024 * 1024,
+    maxBatch: number("max-batch", MOST_ITEMS, 1, 1000),
     workers: number("workers", Math.max(1, Math.min(4, availableParallelism() - 1)), 1, 64),
     ...(config !== undefined ? { config } : {}),
     ...(opts.context !== undefined ? { context: opts.context } : {}),
@@ -595,8 +601,8 @@ async function runWatch(files: string[], opts: CheckFlags): Promise<never> {
 function configErrors(problem: ConfigProblem): string {
   return problem.errors
     .map((e) => {
-      const path = displayPath(e.uri, process.cwd());
-      return `apiward: ${e.start ? `${path}:${e.start.line}:${e.start.column}` : path}: ${e.message}\n`;
+      const path = visible(displayPath(e.uri, process.cwd()));
+      return `apiward: ${e.start ? `${path}:${e.start.line}:${e.start.column}` : path}: ${e.message.split("\n").map(visible).join("\n")}\n`;
     })
     .join("");
 }
@@ -636,6 +642,25 @@ async function runFix(files: string[], opts: CheckFlags): Promise<{ result: Chec
   const count = `${shown.length} problem${shown.length === 1 ? "" : "s"} in ${written.size} file${written.size === 1 ? "" : "s"}`;
   say(shown.length === 0 ? "Nothing to fix automatically\n" : opts["dry-run"] ? `Would fix ${count}; nothing was written\n` : `✔ Fixed ${count}\n`);
   return { result: (opts["dry-run"] ? (first as NonNullable<typeof first>) : (last as NonNullable<typeof last>)).result, root, notes, warnings, failed, ...(last?.config !== undefined ? { config: last.config } : {}) };
+}
+
+/** What applies to APIs of the project, or only what becomes of one rule for them. */
+async function runExplainApi(rule: string | undefined, names: readonly string[], opts: CheckFlags): Promise<number> {
+  const format = opts.format ?? "text";
+  if (format !== "text" && format !== "json") throw new UsageError(`unknown format for explain: ${format}`);
+  const config = await loadProject(opts);
+  if (config === undefined) throw new UsageError('no .apiward.yaml found here or in a parent folder; explain --api needs one, and "apiward init" writes it');
+  for (const name of names) {
+    if (config.apis.some((a) => a.id === name)) continue;
+    const near = closest(name, config.apis.map((a) => a.id));
+    throw new UsageError(visible(`no API "${name}" in ${displayPath(config.uri, process.cwd())}${near.length > 0 ? `; did you mean ${near.join(" or ")}?` : ""}`));
+  }
+  const { explainApis } = await import("./explain-api.ts");
+  const { report, errors, code } = await explainApis(config, { names, format, context: opts.context ?? config.context, all: opts.all === true || opts.output !== undefined, ...(rule !== undefined ? { rule } : {}) });
+  process.stderr.write(errors);
+  if (opts.output !== undefined) await writeFile(resolve(process.cwd(), opts.output), report);
+  else process.stdout.write(report);
+  return code;
 }
 
 /** How large each API is as tools of an AI agent. */

@@ -93,12 +93,77 @@ apis:
 - `onlyFor: ["*-gateway"]` limits which APIs a request to the [service](service.md#rule-sets) can name it for.
 - `check`, `baseline`, the editor and the [service](service.md#rule-sets) all follow it. A request to the service can also name a rule set, so the API doesn't have to be listed.
 - Waivers are for the whole project.
+- `npx apiward explain --api orders-gateway` [shows what applies](#what-applies-to-an-api) to one API.
 
 ## Severities
 
 `error` fails the check. `warn`, `info` and `hint` are shown but don't fail it. `off` turns a rule off. Locked specification rules can't be turned off; see the [reference](reference.md).
 
 A severity for a rule that doesn't exist, or whose pack isn't in `extends`, does nothing, and neither does a built-in pack without rules for the format of any API that uses it, such as `apiward:kong` for a GraphQL schema. `apiward check` says so and suggests the right name, but doesn't fail, unless you add [`--strict-config`](ci.md#mistakes-in-the-config).
+
+## What applies to an API
+
+With packs, rule sets, contexts and settings for single APIs, it isn't always obvious what an API is checked with. `npx apiward explain --api orders` shows it:
+
+```
+orders: OpenAPI 3.1.0
+  Description: specs/orders.yaml
+  Rule set:    none: the rules of the project
+  Extends:     apiward:recommended    28 rules
+               @acme/standards 1.2.0  2 rules (standards/apiward-pack.yaml)
+  Baseline:    .apiward/baselines/orders.json (no such file)
+  Waivers:     .apiward/waivers.yaml
+
+  58 rules run with the context ci: 20 error, 27 warn, 11 info
+     28  specification                                  18 error, 8 warn, 2 info
+     28  apiward:recommended                            1 error, 18 warn, 9 info
+      2  @acme/standards (standards/apiward-pack.yaml)  1 error, 1 warn
+
+  Rules of the project, and those with a severity that it sets:
+    error  acme/title                     @acme/standards (standards/apiward-pack.yaml)
+    error  apiward/operation-description  apiward:recommended; severity from .apiward.yaml:4 (dev: warn, ci: error)
+    warn   acme/version                   @acme/standards (standards/apiward-pack.yaml); severity from .apiward.yaml:12
+
+  Turned off:
+    apiward/property-description  apiward:recommended; off unless the project sets a severity
+
+  Not for this API:
+    acme/type-name  only for GraphQL
+
+  The other 55 are built-in rules as they are; --all lists them
+
+  Gate: only these fail (.apiward.yaml:6)
+    specification     18 rules with the severity error
+    acme/*            2 rules
+    traffic/*         not known here: needs recorded traffic (apiward verify)
+    breaking-changes  not known here: needs an earlier version (apiward diff --base <git-ref>)
+```
+
+- These are the rules that `check` runs. As with `check`, `--context ci` chooses the severities, and a mistake in the config stops it.
+- With a rule ID, it only says what becomes of that rule: `npx apiward explain acme/title --api orders`. Without `--api`, `explain` says what a rule checks and why.
+- `--all` also lists the built-in rules that the project didn't change. A file written with `--output` always has them.
+- If the description can't be read, it shows the rest and what is wrong, and the exit code is 3.
+
+`--format json` always has every rule. Fields can be added to it, but `version` stays 1 as long as the ones below keep their meaning:
+
+| Field | What it has |
+|---|---|
+| `root`, `config`, `context` | The address of the project's folder, the config file, and the severity context. All other files are relative to `root`, with `/` |
+| `rule` | The rule ID, if one was given. `rules`, `off` and `notApplicable` then have only that rule |
+| `notes` | What in the config does nothing or can't be used |
+| `apis` | One entry for each `--api`, with the fields below |
+| `api`, `format`, `version` | The name, `openapi` or `graphql`, and the version. `null` if that isn't known |
+| `entry` or `files`, `kong` | The files of the API |
+| `problems` | Why no rule can run: `message`, and `file` and `line` if they are known. Otherwise empty |
+| `ruleset` | The name of its [rule set](#rule-sets), or `null` |
+| `packs` | `name`, `kind` (`built-in`, `local`, `npm` or `spectral`), how many `rules` run and how many `severities` it decides. `applies` is `false` if it has nothing for this format and version |
+| `rules`, `off` | The rules that run, and those that are turned off: `id`, `category`, `severity`, `from`, `severityFrom`, `locked`, and with a gate `mandatory`. `byContext` has the severities for each context, if they differ. `keptOn` is there if the config turns off a locked rule, which has no effect |
+| `from`, `severityFrom` | `kind`: `specification`, `built-in`, `tools-limit`, `pack`, `spectral`, `config` or `api` (set for this API alone), with `name`, `file` and `line` if there are any. A `severityFrom` of the kind `rule` means that nothing changes the rule's own severity |
+| `notApplicable` | Rules of the project, and rules with a severity in the config, that don't run for this API. `why`: `format`, `version`, `pack` (not in `extends`), `limit` (no `tools.maxCharacters`) or `verify` (only `apiward verify` looks at it), and what it `needs` |
+| `gate` | `null`, or its `file` and `line`, `acceptBreaking`, `requireBase`, and the `mandatory` entries: `entry`, the `rules` that it stands for, and `checkedBy` (`check`, `diff` or `verify`). `applies` is `false` if there is nothing in it for this API |
+| `baseline`, `waivers` | `file`, and whether it `exists` |
+
+What takes a readable description, such as `rules`, is `null` if there are `problems`.
 
 ## Waivers
 

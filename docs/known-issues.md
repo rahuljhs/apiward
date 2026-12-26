@@ -30,6 +30,13 @@ the fix probably goes.
 - **Impact:** a file that is made for this keeps `check` busy, and `serve` until its time limit. Real descriptions don't have such names.
 - **Fix:** each finding has the whole pointer, which is written and read again for its fingerprint (`Reporter` in `packages/engine/src/engine.ts`). A limit on the length of all pointers together would stop it, or a fingerprint that goes on from the one of the parent.
 
+### `diff` compares only the first `multipleOf` of several in an `allOf`
+
+- **Found by:** the review of #216.
+- **Repro:** `{ type: integer, allOf: [{ multipleOf: 2 }, { multipleOf: 3 }] }` that becomes `{ type: integer, multipleOf: 4 }` is a `constraint-tightened` "from 2 to 4". The old schema took multiples of 6, so 4 is new and 6 is gone.
+- **Impact:** low. The change is reported, but its kind and message can be wrong, and a change of the second `multipleOf` alone is missed. We know of no real description with two.
+- **Fix:** compare with the smallest number that is a multiple of all of them, in `packages/format-openapi/src/diff/schema.ts` (`scalar`).
+
 ## Fixed
 
 | Fixed in | Issue | Found by |

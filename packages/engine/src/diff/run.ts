@@ -1,6 +1,7 @@
 import type { ToolsChange } from "../tools.ts";
 import type { ApiGraph, Diagnostic, FormatPack } from "../format.ts";
 import { encodePointer, positionAt, type Position } from "../model.ts";
+import { MOST_DETAILS, sizeOfDetails, type ChangeDetails } from "./details.ts";
 import { markOf } from "./place.ts";
 import { classify, type ChangeClass, type ChangeDirection, type ChangedText, type ChangeKind, type ChangeSide, type RawChange } from "./types.ts";
 
@@ -59,6 +60,8 @@ export interface Change {
   readonly usedBy?: readonly string[];
   /** The whole texts, when a text changed. The message has a part of them. */
   readonly text?: ChangedText;
+  /** The old and the new value, for programs. Only some kinds have them, and only for values that aren't too large. */
+  readonly details?: ChangeDetails;
   /** True when this change fails the run: breaking, same-version lineage, not acknowledged. */
   readonly fails: boolean;
 }
@@ -136,11 +139,11 @@ export function diffApis(before: ApiGraph, after: ApiGraph, pack: FormatPack, op
     if (!(err instanceof DiffProblem)) throw err;
     return { ...base, beforeVersion, afterVersion, changes: [], summary: empty, toolErrors: [err.message] };
   }
-  const changes = mergeShared(raw, options).map(({ usedBy, ...r }) => ({
+  const found = mergeShared(raw, options).map(({ usedBy, ...r }) => ({
     ...toChange(r, kinds.get(r.kind) ?? UNKNOWN_KIND, lineage, options),
     ...(usedBy !== undefined ? { usedBy } : {}),
   }));
-  changes.sort(compareChanges);
+  const changes = limitDetails(found.sort(compareChanges));
   const sizeOf = (graph: ApiGraph, version: string) => {
     const s = pack.tools?.(graph, version);
     return s && { operations: s.tools.length, characters: s.characters };
@@ -182,9 +185,24 @@ function mergeShared(raw: readonly RawChange[], options: DiffOptions): (RawChang
     const direct = new Set(places.flatMap((p) => (p.subject !== shared.subject && p.group !== undefined ? [p.group] : [])));
     const nested = places.some((p) => p.subject === shared.subject);
     const usedBy = [...[...direct].sort(cmp), ...(nested ? ["other schemas"] : [])];
-    return { ...first, ...shared, ...(direct.size > 0 ? { usedBy } : {}) };
+    const { details, ...rest } = first;
+    // The values of one place must not stand for others
+    const same = details !== undefined && places.every((p) => p.details === details || JSON.stringify(p.details) === JSON.stringify(details));
+    return { ...rest, ...shared, ...(same ? { details } : {}), ...(direct.size > 0 ? { usedBy } : {}) };
   });
   return [...out, ...merged];
+}
+
+/** Leaves out the details of the last changes, which matter least, when all together are too large. */
+function limitDetails(changes: readonly Change[]): Change[] {
+  let size = 0;
+  return changes.map((c) => {
+    if (c.details === undefined) return c;
+    size += sizeOfDetails(c.details);
+    if (size <= MOST_DETAILS) return c;
+    const { details: _, ...rest } = c;
+    return rest;
+  });
 }
 
 /** "used by GET /a, POST /b and 3 more", for reports. */
@@ -254,6 +272,7 @@ function toChange(r: RawChange, kind: ChangeKind, lineage: Lineage, options: Dif
     ...(r.before ? { before: locate(r.before, options.root) } : {}),
     ...(r.after ? { after: locate(r.after, options.root) } : {}),
     ...(r.text ? { text: r.text } : {}),
+    ...(r.details && kind.details?.includes(r.details.field) === true ? { details: r.details } : {}),
     ...(ack ? { acknowledged: acknowledged(ack) } : {}),
     fails: cls === "breaking" && lineage === "same-version" && ack === undefined,
   };

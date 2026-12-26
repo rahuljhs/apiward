@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
@@ -8,8 +8,10 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { check, compileSchema, MemoryHost, parseJson } from "@apiward/engine";
 import { openapiPack } from "@apiward/format-openapi";
+import { mostText, precheckBatch, type BatchItem } from "../src/serve/batch.ts";
 import { describeService } from "../src/serve/description.ts";
 import { OPERATIONS } from "../src/serve/operations.ts";
+import { serviceOf } from "../src/serve/rules.ts";
 import { sandboxUnsupported } from "../src/sandbox/index.ts";
 import { contractOf } from "./contract.ts";
 
@@ -134,6 +136,7 @@ describe("apiward serve: without a config", () => {
   it("compares and upgrades", async () => {
     const d = await s.call("/v1/diff", { spec: spec("", 5), base: spec("", 10) });
     assert.deepEqual([d.body.pass, d.body.summary.failing, d.body.changes[0].kind], [false, 1, "constraint-tightened"]);
+    assert.equal(d.body.changes[0].details.field, "maximum");
     follows("DiffResult", d.body);
     const u = await s.call("/v1/upgrade", { spec: readFileSync(join(SAMPLES, "parcels-2.0.yaml"), "utf8"), to: "3.1" });
     assert.deepEqual([u.body.from, u.body.to, Object.keys(u.body.files), u.body.changesForClients], ["2.0", "3.1.0", ["openapi.yaml"], []]);
@@ -387,6 +390,146 @@ describe("apiward serve: the report of a precheck", () => {
     assert.deepEqual([r.body.pass, r.body.notChecked], [true, ["traffic"]]);
     assert.match(r.body.report, /traffic\/\* can only be checked with recorded requests: see apiward verify/);
     assert.deepEqual((await s.call("/v1/check", { spec: spec() })).body.notChecked, ["traffic"]);
+  });
+});
+
+describe("apiward serve: a batch of prechecks", () => {
+  /** Everything for each part, again and again, for a description that asks for it. Each level takes many times longer. */
+  const slowRule = (levels: number) => {
+    const all = Array.from({ length: levels }).reduce<string>((inner) => `count($..*[?${inner}]) > 0`, "count($..*) > 0");
+    return `extends: []\nrules:\n  acme/slow: { given: "$.info[?$.info['x-slow'] == true && ${all}]", then: { function: truthy }, message: "Slow" }\n`;
+  };
+  const slow = spec().replace("info: {", "info: { x-slow: true,");
+  const outcomes = (body: Json) => body.results.map((r: Json) => r.problem?.code ?? r.pass);
+  /** For a request that isn't in the contract, and must not be. The answer is. */
+  const callWrongly = async (url: string, body: unknown) => {
+    const res = await fetch(`${url}/v1/precheck/batch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const text = await res.text();
+    contract.check({ method: "POST", target: "/v1/precheck/batch", status: res.status, type: res.headers.get("content-type"), body: text });
+    return { status: res.status, body: JSON.parse(text) as Json };
+  };
+
+  it("answers each item as a precheck of its own does, in order, with one revision", async () => {
+    const s = await start({ ".apiward.yaml": `${RULE}gate: { mandatory: [breaking-changes], acceptBreaking: true }\nrulesets: { strict: { extends: [], gate: { mandatory: [specification] } } }\n` });
+    const items = [
+      { api: "orders", spec: spec("", 5), base: spec("", 10) },
+      { api: "refunds", spec: spec("", 5), base: spec("", 10), acceptBreaking: "Nobody uses it" },
+      { spec: { files: { "a.yaml": spec() } }, ruleset: "strict" },
+    ];
+    const r = await s.call("/v1/precheck/batch", { items });
+    assert.deepEqual([r.status, r.body.pass, r.body.summary], [200, false, { apis: 3, passed: 2, failed: 1, unchecked: 0 }]);
+    assert.deepEqual(r.body.results.map((x: Json) => x.api), ["orders", "refunds", null]);
+    assert.equal(r.body.revision, (await s.call("/health")).body.rules.revision);
+    for (const [i, item] of items.entries()) assert.deepEqual(r.body.results[i].result, (await s.call("/v1/precheck", item)).body);
+    assert.match(r.body.report, /^✖ 1 of 3 APIs did not pass\n\n✖ orders did not pass\n[^]*\n\n✔ refunds passed\n[^]*\n\nitems\[2\]: ✔ The API passed/);
+    await s.until(/POST \/v1\/precheck\/batch 200 fail \d+ ms/);
+
+    const good = await s.call("/v1/precheck/batch", { items: items.slice(1) });
+    assert.deepEqual([good.status, good.body.pass, good.body.report.split("\n")[0]], [200, true, "✔ 2 of 2 APIs passed"]);
+  });
+
+  it("keeps the other results when an item can't be checked", async () => {
+    const s = await start();
+    const deep = `{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{},"x-a":${"[".repeat(200_000)}${"]".repeat(200_000)}}`;
+    const bad = [{ api: "text", spec: "Not a description" }, { api: "typo", spec: spec(), bas: spec() }, { api: 5, spec: spec() }, { api: "none" }, "text", null, { spec: spec(), ruleset: "nope" }];
+    const { status, body } = await callWrongly(s.url, { items: [{ api: "first", spec: spec() }, ...bad, { spec: deep }, { api: "last", spec: spec() }] });
+    assert.deepEqual([status, body.pass], [200, false]);
+    assert.deepEqual(outcomes(body).toSpliced(8, 1), [true, "DESCRIPTION_UNREADABLE", "UNKNOWN_FIELD", "INVALID_FIELD", "MISSING_FIELD", "INVALID_REQUEST", "INVALID_REQUEST", "UNKNOWN_RULESET", true]);
+    assert.deepEqual(body.results.map((r: Json) => r.api), ["first", "text", "typo", null, "none", null, null, null, null, "last"]);
+    // The same problem as for a request of its own
+    assert.deepEqual(body.results[1].problem, (await s.call("/v1/precheck", bad[0])).body);
+    assert.match(body.report, /\n✖ text was not checked\n\nthe text in "spec" is not/);
+    assert.match(body.report, /\n✖ items\[3\] was not checked\n\n"api" must be a text\n/);
+  });
+
+  it("refuses what isn't a batch, and one with too many items before it looks at them", async () => {
+    const s = await start({ ".apiward.yaml": slowRule(9) }, ["--max-batch", "2", "--max-body", "1", "--timeout", "10"]);
+    const code = async (body: unknown) => {
+      const r = await callWrongly(s.url, body);
+      return [r.status, r.body.code];
+    };
+    assert.deepEqual(await code([]), [400, "INVALID_REQUEST"]);
+    assert.deepEqual(await code({}), [400, "MISSING_FIELD"]);
+    for (const items of [[], {}, "text"]) assert.deepEqual(await code({ items }), [400, "INVALID_FIELD"]);
+    assert.deepEqual(await code({ items: [{ spec: spec() }], api: "orders" }), [400, "UNKNOWN_FIELD"]);
+    const many = await callWrongly(s.url, { items: [{ spec: slow }, { spec: slow }, { spec: slow }] });
+    assert.deepEqual([many.status, many.body.code], [413, "TOO_LARGE"], "and not a timeout");
+    assert.match(many.body.detail, /a batch can have 2 items, and this one has 3/);
+    const large = await callWrongly(s.url, { items: [{ spec: "x".repeat(1024 * 1024) }] }).then((r) => r.status, () => 413);
+    assert.equal(large, 413);
+    assert.equal((await s.call("/openapi.json")).body.paths["/v1/precheck/batch"].post.requestBody.content["application/json"].schema.properties.items.maxItems, 2);
+    assert.equal((await s.call("/v1/precheck/batch", { items: [{ spec: spec() }, { spec: spec() }] })).status, 200);
+    await assert.rejects(start({}, ["--max-batch", "0"]), /--max-batch must be a whole number from 1 to 1000/);
+  });
+
+  it("has the time and the one worker of a single request, and keeps what was done", async () => {
+    const s = await start({ ".apiward.yaml": slowRule(9) }, ["--timeout", "3", "--workers", "2"]);
+    const from = performance.now();
+    const batch = s.call("/v1/precheck/batch", { items: [{ api: "a", spec: spec() }, { api: "b", spec: slow }, { api: "c", spec: slow }, { api: "d", spec: spec() }] });
+    await new Promise((r) => setTimeout(r, 300));
+    // The other worker is free for others
+    assert.equal((await s.call("/v1/precheck", { spec: spec() })).status, 200);
+    assert.ok(performance.now() - from < 2900, "it didn't wait for the batch");
+    const { status, body } = await batch;
+    assert.ok(performance.now() - from < 5900, "not the time limit for each item");
+    assert.deepEqual([status, body.pass, body.summary], [200, false, { apis: 4, passed: 1, failed: 0, unchecked: 3 }]);
+    assert.deepEqual(outcomes(body), [true, "TIMEOUT", "NOT_REACHED", "NOT_REACHED"]);
+    assert.match(body.results[2].problem.detail, /stopped at items\[1\]/);
+    assert.equal((await s.call("/v1/precheck/batch", { items: [{ spec: spec() }] })).body.pass, true);
+  });
+
+  it("leaves no process of a rule in TypeScript behind that never ends", { skip: sandboxUnsupported() || process.platform === "win32" }, async () => {
+    const endless = 'export default { id: "acme/endless", category: "naming", severity: "error", why: "w", docs: "https://acme.test", given: "$.info", check(value: { title: string }) { while (value.title === "Endless") {} } };\n';
+    const s = await start({ ".apiward.yaml": "extends: []\nrules:\n  acme/endless: { module: ./endless.ts }\n", "endless.ts": endless }, ["--timeout", "4"]);
+    const never = spec().replace("title: Orders", "title: Endless");
+    const { body } = await s.call("/v1/precheck/batch", { items: [{ spec: spec() }, { spec: never }, { spec: never }] });
+    // The first one has the time of a single precheck for its rule, and the second one is stopped with the batch
+    assert.deepEqual([body.pass, outcomes(body)], [false, [true, false, "TIMEOUT"]]);
+    const children = () => spawnSync("ps", ["-A", "-o", "ppid=,command="], { encoding: "utf8" }).stdout.split("\n").filter((l) => l.trim().startsWith(`${s.proc.pid} `));
+    for (let i = 0; i < 100 && children().length > 0; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(children(), []);
+  });
+
+  it("has a limit for the results together, which gets smaller with more workers", async () => {
+    assert.deepEqual([1, 4, 8, 64].map((workers) => mostText(workers) / 1024 / 1024), [16, 16, 8, 1]);
+    const run = { apis: [], waivers: [], acceptedChanges: [], notes: [], recommended: true, optional: [], rules: [], overrides: new Map(), modules: [], packFiles: [] };
+    const service = await serviceOf([{ run }], undefined, { context: "ci", revision: "r", timeoutMs: 60_000 });
+    const batch = async (most: number) => {
+      const items: BatchItem[] = [];
+      await precheckBatch({ items: [{ spec: spec() }, { spec: spec() }] }, service, { revision: "r", mostItems: 9, mostText: most }, (m) => "item" in m && items.push(m.item));
+      return items;
+    };
+    const [first] = await batch(1e9);
+    const items = await batch((first!.json.length + first!.report.length) * 1.5);
+    assert.deepEqual(items.map((i) => JSON.parse(i.json).problem?.code), [undefined, "TOO_LARGE"]);
+    // Problems repeat names from the request
+    const long = "n".repeat(100_000);
+    const { body } = await callWrongly((await start()).url, { items: [{ spec: spec(), [long]: 1 }, { api: long, spec: "Not a description" }] });
+    assert.deepEqual(outcomes(body), ["UNKNOWN_FIELD", "DESCRIPTION_UNREADABLE"]);
+    assert.ok(JSON.stringify(body).length < 12_000);
+  });
+
+  it("uses the same rules to the end when they change in the meantime", async () => {
+    const s = await start({ ".apiward.yaml": slowRule(4) }, ["--timeout", "120"]);
+    const { revision } = (await s.call("/health")).body.rules;
+    let done = false;
+    const batch = s.call("/v1/precheck/batch", { items: Array.from({ length: 15 }, () => ({ spec: slow })) }).finally(() => (done = true));
+    await new Promise((r) => setTimeout(r, 300));
+    s.write(".apiward.yaml", `${slowRule(4)}  acme/summary: { severity: error, message: "Operations need a summary", given: "$.paths[*].get", then: { field: summary, function: truthy } }\n`);
+    await s.until(/Rules loaded again/);
+    const after = await s.call("/v1/precheck/batch", { items: [{ spec: spec() }] });
+    assert.equal(done, false, "the batch is still running");
+    assert.notEqual(after.body.revision, revision);
+    assert.equal(after.body.pass, false);
+    const { body } = await batch;
+    assert.deepEqual([body.revision, body.pass], [revision, true]);
+    assert.deepEqual([...new Set(body.results.map((r: Json) => r.result.rules.revision))], [revision]);
+  });
+
+  it("needs the token too", async () => {
+    const s = await start({}, [], { APIWARD_TOKEN: "secret-1" });
+    assert.equal((await s.call("/v1/precheck/batch", { items: [{ spec: spec() }] })).status, 401);
+    assert.equal((await s.call("/v1/precheck/batch", { items: [{ spec: spec() }] }, { authorization: "Bearer secret-1" })).status, 200);
   });
 });
 

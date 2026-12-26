@@ -3,7 +3,7 @@ import { type MockCode } from "./codes.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 export { MOCK_CODES, type MockCode } from "./codes.ts";
 export { createProxy, withoutSlash, type ProxyOptions } from "./proxy.ts";
-import type { ApiMock, MockAnswer, MockIssue, MockRequest } from "@apiward/engine";
+import { visible, type ApiMock, type MockAnswer, type MockIssue, type MockRequest } from "@apiward/engine";
 
 export interface MockApi {
   readonly id: string;
@@ -148,8 +148,7 @@ export function problem(status: number, code: MockCode, title: string, detail: s
 
 const line = (issue: MockIssue) => `${issue.severity === "warn" ? "⚠" : "✖"} ${visible(issue.message)}  ${issue.ruleId}`;
 
-/** Text from a request or a description can't move the cursor or make lines of its own. */
-export const visible = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+export { visible };
 
 export interface ReadLimits {
   readonly most: number;
