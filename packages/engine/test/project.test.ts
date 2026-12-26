@@ -173,6 +173,63 @@ describe("waivers", () => {
     assert.deepEqual(r.expired.map((w) => w.rule), ["r/b"]);
   });
 
+  it("says which field of a waiver is misspelled, and doesn't apply it", () => {
+    const parse = (entry: string) => parseWaivers(`- { ${entry} }\n`, "file:///w.yaml");
+    const rule = "rule: r/a, pointer: /info, reason: temporary";
+    const change = "change: operation-removed, subject: GET /a, reason: temporary";
+    for (const [entry, message] of [
+      [`${rule}, expire: 2026-12-31`, 'unknown field "expire"; did you mean "expires"?'],
+      [`${change}, expire: 2026-12-31`, 'unknown field "expire"; did you mean "expires"?'],
+      [`${rule}, subject: GET /a`, 'unknown field "subject"; it takes rule, api, pointer, file, reason, owner, expires'],
+      [`${change}, pointer: /info`, 'unknown field "pointer"; it takes change, api, subject, reason, owner, expires'],
+      [`${rule}, __proto__: x`, 'unknown field "__proto__"; it takes rule, api, pointer, file, reason, owner, expires'],
+      // It would be for every API
+      [`${change}, api: `, "api is empty; leave it out if this is for every API"],
+      [`${change}, api: [a, b]`, "api must be the name of one API"],
+      [`${rule}, api: [a, b]`, "api must be the name of one API"],
+      [`${rule}, owner: [a]`, "owner must be text"],
+    ] as const) {
+      assert.deepEqual(parse(entry), { waivers: [], changes: [], problems: [{ source: "file:///w.yaml [0]", message }] }, entry);
+    }
+    for (const entry of [rule, change]) {
+      const { waivers, changes, problems } = parse(`${entry}, api: 2024, owner: `);
+      assert.deepEqual([[...waivers, ...changes].map((w) => [w.api, w.owner]), problems], [[["2024", undefined]], []], "a number is a name, and an empty owner is none");
+    }
+    assert.deepEqual(parse(`${change}, api: 2024.10`).changes.map((c) => c.api), ["2024.10"], "as written");
+    assert.deepEqual(parse(`${rule}, api: 1.0`).waivers.map((w) => w.api), ["1.0"], "as written");
+    for (const empty of ["-\n", "- null\n", "- text\n", "- []\n"]) assert.deepEqual(parseWaivers(empty, "file:///w.yaml").problems, [{ source: "file:///w.yaml [0]", message: "a waiver needs a rule" }], empty);
+    // The others still count
+    const both = parseWaivers(`- { ${rule}, expire: 2026-12-31 }\n- { ${rule}, api: a, file: b.yaml, owner: c, expires: 2026-12-31 }\n`, "file:///w.yaml");
+    assert.deepEqual([both.waivers.map((w) => w.source), both.problems.length], [["file:///w.yaml [1]"], 1]);
+  });
+
+  it("takes only days that exist as an expiry date", () => {
+    for (const entry of ["rule: r/a, pointer: /info, reason: x", "change: operation-removed, subject: GET /a, reason: x"]) {
+      const ok = (date: string) => {
+        const { waivers, changes, problems } = parseWaivers(JSON.stringify([{ ...Object.fromEntries(entry.split(", ").map((f) => f.split(": "))), expires: date }]), "file:///w.json");
+        assert.equal(waivers.length + changes.length + problems.length, 1, date);
+        if (problems.length > 0) assert.match(problems[0]?.message ?? "", /expires must be a date that exists/);
+        return problems.length === 0;
+      };
+      for (const date of ["2026-01-01", "2026-12-31", "2026-04-30", "2026-02-28", "2028-02-29", "2000-02-29"]) assert.ok(ok(date), date);
+      for (const date of ["2026-99-99", "2026-00-10", "2026-13-01", "2026-01-00", "2026-01-32", "2026-04-31", "2026-02-29", "2100-02-29", "2026-1-1", "2026-01-01T00:00:00Z", ""]) assert.ok(!ok(date), date);
+    }
+  });
+
+  it("checks the fields of a waiver in a description too", () => {
+    const problems = (fields: object) => {
+      const { doc } = parseJson(JSON.stringify({ info: { "x-apiward-waive": [{ rule: "r/a", reason: "x", ...fields }] } }), "file:///a.json");
+      const r = inlineWaivers([doc as NonNullable<typeof doc>], "a");
+      assert.equal(r.waivers.length + r.problems.length, 1);
+      return r.problems.map((p) => p.message);
+    };
+    assert.deepEqual(problems({ owner: "me", expires: "2028-02-29" }), []);
+    assert.deepEqual(problems({ expire: "2026-12-31" }), ['unknown field "expire"; did you mean "expires"?']);
+    assert.deepEqual(problems({ "z\n::error::x\u001b[2J": 1 }), ['unknown field "z\\u000a::error::x\\u001b[2J"; it takes rule, reason, owner, expires']);
+    assert.match(problems({ expires: "2026-02-30" })[0] ?? "", /a date that exists/);
+    assert.deepEqual(problems({ pointer: "/paths" }), ['"pointer" is only for the waivers file: a waiver in a description is for the place that it is in']);
+  });
+
   it("reads inline x-apiward-waive with the node's pointer", () => {
     const { doc } = parseJson(
       JSON.stringify({ paths: { "/a": { get: { "x-apiward-waive": [{ rule: "r/a", reason: "because" }] } } } }),
