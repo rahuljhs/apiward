@@ -177,14 +177,9 @@ function run(query: JsonPathQuery, env: Env, current: Item): Item[] {
 function applySelectors(selectors: readonly Selector[], item: Item, kids: readonly Item[] | undefined, env: Env, out: Item[], localOnly = false, skipRef = false): void {
   for (const sel of selectors) {
     if (sel.kind === "name") {
-      if (localOnly) {
-        if (!(skipRef && sel.name === "$ref") && item.node.kind === "object")
-          for (const e of item.node.entries) if (e.key === sel.name) out.push(child(item, e.value, e.key));
-        continue;
-      }
       const e = getEntry(item.node, sel.name);
       if (e !== undefined) out.push(child(item, e.value, e.key));
-      else if (kids === undefined) {
+      else if (kids === undefined && !localOnly) {
         const t = target(item, env);
         const te = t && getEntry(t.node, sel.name);
         if (t !== undefined && te !== undefined) out.push(child(t, te.value, te.key));

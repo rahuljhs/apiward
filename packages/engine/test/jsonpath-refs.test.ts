@@ -9,7 +9,7 @@ async function run(files: Record<string, unknown>, rule: Record<string, unknown>
     async readText(uri) {
       const f = files[uri.replace("mem:///", "")];
       if (f === undefined) throw new HostError("not-found", uri);
-      return JSON.stringify(f);
+      return typeof f === "string" ? f : JSON.stringify(f);
     },
   };
   const { rules, errors } = compileRules({ "t/r": { message: "{{error}}", ...rule } }, { baseUri: "mem:///", formats: ["openapi"] });
@@ -38,6 +38,15 @@ describe("custom rules see through $ref", () => {
   it("not with resolved: false", async () => {
     assert.deepEqual(await run(split, { resolved: false, given: "$.paths[*].get", then: { field: "summary", function: "truthy" } }), ["api.json#/paths/~1b/get"]);
     assert.equal((await run(split, { resolved: false, given: "$..['$ref']", then: { function: "undefined" } })).length, 4);
+  });
+  it("and still finds the references themselves by name", async () => {
+    // The same with and without following them: a rule can be about where they lead
+    for (const given of ["$..['$ref']", "$..['$ref','nothing']"]) assert.equal((await run(split, { given, then: { function: "undefined" } })).length, 4, given);
+    assert.deepEqual(await run(split, { given: "$.paths[?@..['$ref']]", then: { function: "undefined" } }), await run(split, { given: "$.paths[?@['$ref'] || @.*.*.*['$ref']]", then: { function: "undefined" } }));
+  });
+  it("taking the first of a name that is there twice", async () => {
+    const twice = { "api.json": '{"openapi":"3.0.3","info":{"title":"a","version":"1","x":{"n":1,"n":2}},"paths":{}}' };
+    for (const given of ["$..n", "$.info.x.n"]) assert.equal((await run(twice, { given, then: { function: "undefined" } })).length, 1, given);
   });
   it("and end on recursive schemas", async () => {
     assert.deepEqual(await run(split, { given: "$..[?@.type == 'string']", then: { function: "undefined" } }), ["api.json#/components/schemas/Node/properties/v"]);
