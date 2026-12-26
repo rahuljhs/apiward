@@ -1,7 +1,7 @@
 import { fromValue } from "../model.ts";
 import { compileSchema, type CompileOptions, type SchemaError, type ValidateOptions } from "./compile.ts";
 
-export { compileSchema, Effort, patternProblem } from "./compile.ts";
+export { compileSchema, Effort, patternProblem, schemaCompiler } from "./compile.ts";
 export type { CompileOptions, CompiledSchema, Dialect, SchemaError, ValidateOptions } from "./compile.ts";
 export { isUnchecked, Schemas, type Generated, type GenerateOptions, type Like, type SchemaAt, type SchemaSource, type Shape } from "./generate.ts";
 export { FORMATS } from "./formats.ts";

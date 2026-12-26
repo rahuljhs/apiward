@@ -1024,4 +1024,15 @@ describe("text made to be slow", () => {
     assert.deepEqual([plain.issues.length, all.issues.some((i) => i.message.includes("crashed"))], [0, false]);
     assert.ok(more < 2000, `${Math.round(more)} ms more than without the packs`);
   });
+
+  it("thousands of references to one that has a very large object beside it", async () => {
+    const wide = { $ref: "#/components/schemas/T", ...Object.fromEntries(Array.from({ length: 100_000 }, (_, i) => [`x-${i}`, 0])) };
+    const properties = Object.fromEntries(Array.from({ length: 10_000 }, (_, i) => [`p${i}`, { $ref: "#/components/schemas/N" }]));
+    const text = JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: { "/a": { get: { responses: { 200: { description: "", content: { "application/json": { schema: { properties } } } } } } } }, components: { schemas: { N: wide, T: { type: "string" } } } });
+    const start = performance.now();
+    const { issues } = await check([{ id: "a", entry: "mem:///a.json" }], { host: new MemoryHost({ "mem:///a.json": text }), packs: [openapiPack], recommended: true });
+    const ms = performance.now() - start;
+    assert.ok(!issues.some((i) => i.message.includes("crashed")));
+    assert.ok(ms < 3000, `${ms.toFixed(0)} ms`);
+  });
 });

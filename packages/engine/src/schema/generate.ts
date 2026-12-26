@@ -4,7 +4,7 @@
  * validated by the same validator as everything else.
  */
 import { encodePointer, fromValue, type Node, type PointerSegment } from "../model.ts";
-import { compileSchema, Effort, type CompiledSchema, type Dialect, type SchemaError } from "./compile.ts";
+import { schemaCompiler, Effort, type CompiledSchema, type Dialect, type SchemaError } from "./compile.ts";
 import { textFor } from "./pattern.ts";
 
 /** A schema, as the plain value at a place in a document. */
@@ -104,6 +104,8 @@ export class Schemas {
   private readonly source: SchemaSource;
   private readonly shapes = new WeakMap<object, Shape>();
   private readonly compiled = new Map<string, CompiledSchema>();
+  /** With `format`, and without. */
+  private readonly compilers = new Map<boolean, (schema: unknown) => CompiledSchema>();
   private effort: Effort | undefined;
   private readonly everything = new WeakMap<object, Every>();
   private readonly fixed = new WeakMap<object, ReadonlyMap<string, readonly unknown[] | undefined>>();
@@ -141,13 +143,22 @@ export class Schemas {
     return this.validator(schema).validate(value, this.options(direction));
   }
 
+  private compiler(assertFormats: boolean): (schema: unknown) => CompiledSchema {
+    let compile = this.compilers.get(assertFormats);
+    if (compile === undefined) {
+      const { dialect, retrieve, refer } = this.source;
+      compile = schemaCompiler({ dialect, baseUri: "apiward:values", retrieve, ...(refer !== undefined ? { refer } : {}), assertFormats, skipBadPatterns: true, anchor: (uri, name) => this.source.resolve(uri, `#${name}`)?.pointer });
+      this.compilers.set(assertFormats, compile);
+    }
+    return compile;
+  }
+
   private validator(schema: SchemaAt, assertFormats = true): CompiledSchema {
     const $ref = `${schema.uri}#${encodePointer(schema.pointer).replaceAll("%", "%25")}`;
     const key = `${assertFormats} ${$ref}`;
     let v = this.compiled.get(key);
     if (v === undefined) {
-      const { dialect, retrieve, refer } = this.source;
-      this.compiled.set(key, (v = compileSchema({ $ref }, { dialect, baseUri: "apiward:values", retrieve, ...(refer !== undefined ? { refer } : {}), assertFormats, skipBadPatterns: true, anchor: (uri, name) => this.source.resolve(uri, `#${name}`)?.pointer })));
+      this.compiled.set(key, (v = this.compiler(assertFormats)({ $ref })));
     }
     return v;
   }

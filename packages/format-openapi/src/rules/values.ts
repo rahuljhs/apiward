@@ -1,10 +1,11 @@
 /** Checks values that a description gives, such as examples and defaults, against their schemas. */
 import {
-  compileSchema,
+  schemaCompiler,
   Effort,
   encodePointer,
   get,
   toValue,
+  type ApiGraph,
   type CompiledSchema,
   type Document,
   type Node,
@@ -32,24 +33,38 @@ interface SchemaAt {
 }
 
 interface ValueChecker {
+  /** For the end of the rule. */
+  readonly end: () => void;
   /** Where the schema of a MediaType/Parameter/Header lives (following a $ref). */
   schemaLocation(visit: Visit, owner: Node, key: "schema" | "itemSchema"): SchemaAt | undefined;
   /** Reports what doesn't match, `most` problems of it, without those that `ignored` accepts. `label` says what the value is, such as "Example". */
   check(schemaAt: SchemaAt, doc: Document, pointer: readonly PointerSegment[], value: Node, use: Use, label: string, most?: number, ignored?: (error: SchemaError) => boolean): void;
 }
 
-export function valueChecker(ctx: RuleContext, family: Family): ValueChecker {
+type ValidatorAt = (doc: Document, pointer: readonly PointerSegment[]) => CompiledSchema;
+
+/** The whole description as values takes time and memory, so the rules for examples and defaults share it. All rules are made before the first of them ends. */
+const shared = new WeakMap<ApiGraph, ValidatorAt>();
+
+function validatorsOf(graph: ApiGraph, family: Family): ValidatorAt {
+  const known = shared.get(graph);
+  if (known !== undefined) return known;
+  const made = makeValidators(graph, family);
+  shared.set(graph, made);
+  return made;
+}
+
+function makeValidators(graph: ApiGraph, family: Family): ValidatorAt {
   const dialect = family === "2.0" || family === "3.0" ? "oas3.0" : "2020-12"; // 2.0 differs only in what `asThree` changes
   const docValues = new Map<string, unknown>();
   const validators = new Map<string, CompiledSchema>();
-  const steps = new Effort(ALL_STEPS);
 
-  const documentAt = (uri: string) => ctx.graph.documents.get(uri) ?? (isOpenApiGraph(ctx.graph) ? ctx.graph.bySelf.get(uri) : undefined);
+  const documentAt = (uri: string) => graph.documents.get(uri) ?? (isOpenApiGraph(graph) ? graph.bySelf.get(uri) : undefined);
   const anchor = (uri: string, name: string) => {
     const doc = documentAt(uri);
-    return doc && ctx.graph.resolve(doc, `#${name}`)?.pointer;
+    return doc && graph.resolve(doc, `#${name}`)?.pointer;
   };
-  const refer = referById(ctx.graph);
+  const refer = referById(graph);
   const retrieve = (uri: string): unknown => {
     if (!docValues.has(uri)) {
       const doc = documentAt(uri);
@@ -58,16 +73,23 @@ export function valueChecker(ctx: RuleContext, family: Family): ValueChecker {
     return docValues.get(uri);
   };
 
+  const compile = schemaCompiler({ dialect, baseUri: "apiward:examples", retrieve, anchor, skipBadPatterns: true, ...(refer !== undefined ? { refer } : {}) });
+
   /** Validator for the schema at (doc, pointer), with $refs resolved in document context. */
-  const validatorAt = (doc: Document, pointer: readonly PointerSegment[]): CompiledSchema => {
+  return (doc, pointer) => {
     const key = `${doc.uri}#${encodePointer(pointer)}`;
     let v = validators.get(key);
     if (v === undefined) {
-      v = compileSchema({ $ref: key }, { dialect, baseUri: "apiward:examples", retrieve, anchor, skipBadPatterns: true, ...(refer !== undefined ? { refer } : {}) });
+      v = compile({ $ref: key });
       validators.set(key, v);
     }
     return v;
   };
+}
+
+export function valueChecker(ctx: RuleContext, family: Family): ValueChecker {
+  const steps = new Effort(ALL_STEPS);
+  const validatorAt = validatorsOf(ctx.graph, family);
 
   const schemaLocation: ValueChecker["schemaLocation"] = (visit, owner, key) => {
     const schema = get(owner, key);
@@ -96,7 +118,8 @@ export function valueChecker(ctx: RuleContext, family: Family): ValueChecker {
     }
   };
 
-  return { schemaLocation, check };
+  // The editor and the service keep an API for longer than a check takes
+  return { schemaLocation, check, end: () => void shared.delete(ctx.graph) };
 }
 
 /** Request side (parameters, request bodies) vs response side (responses, headers). */

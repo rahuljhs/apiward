@@ -37,14 +37,23 @@ const KEPT_CHARACTERS = 5000;
 
 /** Undefined if it isn't known: it would take too long, and has something that only the engine of JavaScript knows. The effort can run out too. */
 export function matches(native: RegExp, text: string, effort: Effort): boolean | undefined {
-  const key = `${native.flags}/${native.source}`;
-  let known = patterns.get(key);
+  let known = byExpression.get(native);
   if (known === undefined) {
-    if (patterns.size >= KEPT_PATTERNS) patterns.clear();
-    patterns.set(key, (known = new Pattern(native)));
+    const key = `${native.flags}/${native.source}`;
+    known = patterns.get(key);
+    if (known === undefined) {
+      if (patterns.size >= KEPT_PATTERNS) {
+        patterns.clear();
+        byExpression = new WeakMap(); // the expressions can be kept elsewhere
+      }
+      patterns.set(key, (known = new Pattern(native)));
+    }
+    byExpression.set(native, known);
   }
   return known.test(native, text, effort);
 }
+/** The text of an expression is made again each time that somebody asks for it. */
+let byExpression = new WeakMap<RegExp, Pattern>();
 const patterns = new Map<string, Pattern>();
 
 /** For all that one rule selects, and for one text of it. */

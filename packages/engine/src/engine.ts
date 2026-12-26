@@ -393,22 +393,7 @@ function walk(
   const tree = pack.types(version);
   const active: ActiveRule[] = [];
   for (const { rule, severity } of rules) {
-    const ctx: RuleContext = {
-      api,
-      context,
-      graph,
-      report: (visit, r) => {
-        const node = r.node ?? visit.node;
-        const pointer = r.path ? [...visit.pointer, ...r.path] : visit.pointer;
-        reporter.rule(rule, severity, visit.doc, pointer, node, r.message, r.onKey, r.fixes);
-      },
-      reportAt: (doc, pointer, node, message, keyOf, fixes, detail) => reporter.rule(rule, severity, doc, pointer, node, message, keyOf, fixes, detail),
-      resolve: (doc, node) => {
-        const ref = pack.refOf(node);
-        return ref === undefined ? undefined : graph.resolve(doc, ref, node);
-      },
-      resolveName: (name) => pack.resolveName?.(graph, name),
-    };
+    const ctx = contextFor(rule, severity, { api, context, graph, pack, reporter });
     active.push({ rule, severity, visitors: guardVisitors(rule, ctx, entry, reporter) });
   }
 
@@ -595,6 +580,29 @@ function walk(
   for (const a of active) a.visitors.end?.();
   const asyncEnds = active.flatMap((a) => (a.visitors.endAsync ? [a.visitors.endAsync] : []));
   return { count, asyncEnds };
+}
+
+/**
+ * What a rule can use. In a function of its own, as the fixes of an issue keep it: from within the walk, it would keep
+ * all rules and everything that they and the walk remember, for as long as somebody has the issue.
+ */
+function contextFor(rule: Rule, severity: Severity, { api, context, graph, pack, reporter }: Pick<RuleContext, "api" | "context" | "graph"> & { readonly pack: FormatPack; readonly reporter: Reporter }): RuleContext {
+  return {
+    api,
+    context,
+    graph,
+    report: (visit, r) => {
+      const node = r.node ?? visit.node;
+      const pointer = r.path ? [...visit.pointer, ...r.path] : visit.pointer;
+      reporter.rule(rule, severity, visit.doc, pointer, node, r.message, r.onKey, r.fixes);
+    },
+    reportAt: (doc, pointer, node, message, keyOf, fixes, detail) => reporter.rule(rule, severity, doc, pointer, node, message, keyOf, fixes, detail),
+    resolve: (doc, node) => {
+      const ref = pack.refOf(node);
+      return ref === undefined ? undefined : graph.resolve(doc, ref, node);
+    },
+    resolveName: (name) => pack.resolveName?.(graph, name),
+  };
 }
 
 /** A crashing rule becomes an issue instead of aborting the run. */
