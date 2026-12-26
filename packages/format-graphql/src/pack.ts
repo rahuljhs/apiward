@@ -5,6 +5,7 @@ import { graphqlDiff } from "./diff/index.ts";
 import { complianceRules } from "./rules/index.ts";
 import { agentRules, recommendedRules } from "./rules/sets.ts";
 import { parseGraphql } from "./syntax/parser.ts";
+import { trafficGraphql } from "./traffic/index.ts";
 import { graphqlTypes } from "./types.ts";
 
 /** The spec edition Apiward validates against; SDL files carry no version. */
@@ -100,6 +101,7 @@ export const graphqlPack: FormatPack = {
   recommended: () => recommendedRules,
   optional: { agents: () => agentRules },
   diff: graphqlDiff,
+  traffic: (graph, _version, options) => trafficGraphql(graph, options),
   concepts: graphqlConcepts,
   resolveName: graphqlResolveName,
 };

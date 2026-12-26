@@ -1,0 +1,86 @@
+/** Compares GraphQL requests over HTTP, and their answers, with a schema. */
+import type { ApiGraph, ApiTraffic, Compared, Exchange, TrafficOperation, TrafficOptions, TrafficSite, Unmatched } from "@apiward/engine";
+import type { Field } from "../model.ts";
+import { DataCheck, readAnswer } from "./answer.ts";
+import { Budget, TooLong } from "./budget.ts";
+import { accepted, checkRequest, parameters, readRequest } from "./request.ts";
+import { Schema } from "./schema.ts";
+
+/** Also below another path, as in `/api/graphql`. */
+const USUAL = "/graphql";
+
+export function trafficGraphql(graph: ApiGraph, { endpoint }: TrafficOptions = {}): ApiTraffic {
+  const schema = new Schema(graph);
+  const operations = new Map<Field, TrafficOperation>();
+  for (const kind of ["query", "mutation"]) {
+    const root = schema.root(kind);
+    for (const f of root?.fields.values() ?? []) operations.set(f, { label: `${root?.name}.${f.name}`, place: schema.at(f.loc), answers: [] });
+  }
+  return {
+    operations: [...operations.values()],
+    sites: [siteOf(schema, operations, endpoint)],
+    paths: schema.home,
+    problems: schema.root("query") === undefined && graph.entry !== undefined ? [{ uri: graph.entry.uri, message: "the schema has no type for queries, so they can't be compared; are all of its files there?" }] : [],
+    ...(endpoint === undefined ? { guessed: USUAL } : {}),
+  };
+}
+
+function siteOf(schema: Schema, operations: ReadonlyMap<Field, TrafficOperation>, endpoint: string | undefined): TrafficSite {
+  const budget = new Budget();
+  const [, origin, path = ""] = endpoint === undefined ? [] : (/^(https?:\/\/[^/]+)?(.*)$/i.exec(endpoint) ?? []);
+  const bare = path.replace(/\/$/, "");
+  const same = (a: string, b: string) => a === b || a === `${b}/`;
+  return {
+    bases: [bare],
+    origins: origin === undefined ? [] : [origin.toLowerCase().replace(/^(https:.*):443$|^(http:.*):80$/, "$1$2")],
+    takes(exchange, below, named) {
+      const { method, query, answerHeaders } = exchange;
+      // A page to try queries is often at the same address, and WebSockets are opened there
+      if (method === "GET") {
+        const asked = parameters(query);
+        if (!(asked.has("query") || asked.has("extensions")) || /^text\/html/i.test(answerHeaders["content-type"] ?? "")) return false;
+      } else if (method !== "POST") return false;
+      if (named && below === "/") return true;
+      return endpoint === undefined ? below.endsWith(USUAL) || below.endsWith(`${USUAL}/`) : same(exchange.path, bare) || same(below, bare);
+    },
+    compare: (exchange) => compare(schema, operations, budget, exchange),
+  };
+}
+
+function compare(schema: Schema, operations: ReadonlyMap<Field, TrafficOperation>, budget: Budget, exchange: Exchange): Compared | Unmatched {
+  budget.start(exchange.query.length + (exchange.body?.length ?? 0) + (exchange.answerBody?.length ?? 0));
+  const { status } = exchange;
+  const result = { operations: [], refused: false, deviations: [], unchecked: [] };
+  try {
+    const asked = readRequest(exchange, budget);
+    if ("skipped" in asked) return { ...result, unchecked: [asked.skipped], skipped: true };
+    const answer = readAnswer(exchange, budget, schema.home);
+    // Nobody knows whether the API did what was asked
+    if (answer.unchecked !== undefined) return { ...result, unchecked: [answer.unchecked], skipped: true };
+    const { data } = answer;
+    // Without data, nothing was done. A server can also answer with null for each of them
+    const done = data !== undefined && !(answer.failed && Object.values(data).every((v) => v === null));
+    const { failed } = answer;
+    if ("wrong" in asked) {
+      const wrong = { ...accepted(asked.wrong, schema.home), detail: `${asked.detail ?? ""}; it answered ${status}` };
+      return { ...result, refused: failed && !done, failed, deviations: [...(done ? [wrong] : []), ...answer.deviations] };
+    }
+    const checked = checkRequest(schema, budget, asked);
+    const wrong = done ? checked.deviations.map((d) => ({ ...d, detail: `; it answered ${status}` })) : [];
+    const root = schema.root(asked.operation.type);
+    const check = new DataCheck(schema, budget, asked);
+    if (data !== undefined && root !== undefined) check.run(data, root, asked.operation.selections, answer.errors);
+    const compared: Compared = {
+      operations: [...check.answered].flatMap((f) => operations.get(f) ?? []),
+      refused: checked.deviations.length > 0 && failed && !done,
+      failed,
+      deviations: [...wrong, ...answer.deviations, ...check.deviations],
+      unchecked: [...check.unchecked],
+    };
+    // Another API at the same path, as in the recording of a browser, or one with more than the schema
+    return checked.foreign ? { path: exchange.path, unknown: { ...compared, deviations: done ? compared.deviations : [] } } : compared;
+  } catch (err) {
+    if (!(err instanceof TooLong)) throw err;
+    return { ...result, unchecked: ["requests that take too long to compare"], skipped: true };
+  }
+}
