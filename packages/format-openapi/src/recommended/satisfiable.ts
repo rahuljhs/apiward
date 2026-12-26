@@ -1,5 +1,6 @@
 import { get, isArray, isString, type ArrayNode, type Document, type Node, type Rule, type Visit, type VisitFn } from "@apiward/engine";
 import type { Family } from "../types.ts";
+import { hasAny } from "./keys.ts";
 import { recommendedMeta } from "./meta.ts";
 
 const LIMITS = [
@@ -8,6 +9,9 @@ const LIMITS = [
   { low: "minItems", high: "maxItems", types: ["array"], what: "list" },
   { low: "minProperties", high: "maxProperties", types: ["object"], what: "object" },
 ] as const;
+
+/** Without one of these, a schema can't contradict itself. */
+const LIMITING = new Set([...LIMITS.flatMap((l) => [l.low, l.high]), "exclusiveMinimum", "exclusiveMaximum", "enum", "const"]);
 
 /** The types that a schema names; undefined if it allows all, or names one that isn't JSON Schema's, such as `file`. */
 function typesOf(schema: Node): readonly string[] | undefined {
@@ -82,6 +86,7 @@ export const schemaSatisfiable = (family: Family): Rule => ({
   meta: recommendedMeta("schema-satisfiable", "design", "warn", "No value fits a schema that contradicts itself, so every request with this field is refused, and generated clients and mocks can't make one."),
   create: (ctx) => ({
     visit: visitor(family, (schema: Node, visit: Visit) => {
+      if (!hasAny(schema, LIMITING)) return;
       const types = typesOf(schema);
       for (const { low, high, types: about, what } of LIMITS) {
         // About other types they say nothing

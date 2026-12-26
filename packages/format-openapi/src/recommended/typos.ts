@@ -83,6 +83,8 @@ export function requiredTypos(schema: Node, budget: Comparisons): { readonly fou
   const list = get(schema, "required");
   const properties = get(schema, "properties");
   if (!isArray(list) || !isObject(properties)) return { found: [], isShort: false };
+  // Mostly there is nothing to compare
+  if (list.items.every((n) => !isString(n) || get(properties, n.value) !== undefined)) return { found: [], isShort: false };
   const defined = new Set(properties.entries.map((e) => e.key));
   const listed = new Set(list.items.map((n) => (isString(n) ? n.value : "")));
   const free = [...defined].filter((k) => !listed.has(k));
