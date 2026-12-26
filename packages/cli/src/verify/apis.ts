@@ -135,9 +135,10 @@ function claimOf(e: Exchange, places: readonly Place[], server: Server | undefin
  *    a recording of a browser has other sites, too: another request there was for the API, `server` or the endpoint names the host of a
  *    GraphQL API, or all requests are for the APIs (`sure`). Otherwise it is for none.
  *
- * `either` is told about each API that rule 4 could as well have given a request to: they have the same address, and the operation.
+ * `tell.either`: about each API that rule 4 could as well have given a request to, as they have the same address and the operation.
+ * `tell.rival`: about a request that a rival claims.
  */
-export function sortTraffic(exchanges: readonly Exchange[], apis: readonly TrafficApi[], server: Server | undefined, sure = false, rivals: readonly Rival[] = [], either?: (e: Exchange, api: TrafficApi) => void): number {
+export function sortTraffic(exchanges: readonly Exchange[], apis: readonly TrafficApi[], server: Server | undefined, sure = false, rivals: readonly Rival[] = [], tell: { readonly either?: (e: Exchange, api: TrafficApi) => void; readonly rival?: () => void } = {}): number {
   const seen = new Set(exchanges.map((e) => e.origin));
   const places = [
     ...apis.flatMap((api) => placesOf(api, api.check.traffic.sites, seen, server)).sort((a, b) => b.base.length - a.base.length),
@@ -157,6 +158,7 @@ export function sortTraffic(exchanges: readonly Exchange[], apis: readonly Traff
     }
     const near = places.filter((p) => reaches(e, p));
     const claim = claimOf(e, near, server);
+    if (claim.length > 0 && !claim.some(isCompared)) tell.rival?.();
     const others = near.filter(isCompared).filter((p) => p.site.takes === undefined && (claim.length === 0 || p.site.names?.(e, below(e, p)) === true));
     const candidates = [...claim.filter(isCompared), ...others.filter((p) => hasHost(e, p)), ...others.filter((p) => !hasHost(e, p))];
     const tried: { readonly place: Place<TrafficApi>; readonly result: Compared | Unmatched }[] = [];
@@ -164,9 +166,9 @@ export function sortTraffic(exchanges: readonly Exchange[], apis: readonly Traff
       const result = place.site.compare(e, below(e, place));
       tried.push({ place, result });
       if (!("deviations" in result) || result.unsure === true) continue;
-      if (either !== undefined && place.site.takes === undefined) {
+      if (tell.either !== undefined && place.site.takes === undefined) {
         const same = candidates.filter((p) => p.api !== place.api && p.site.takes === undefined && p.base === place.base && hasHost(e, p) === hasHost(e, place) && "deviations" in p.site.compare(e, below(e, p)));
-        if (same.length > 0) for (const api of new Set([place, ...same].map((p) => p.api))) either(e, api);
+        if (same.length > 0) for (const api of new Set([place, ...same].map((p) => p.api))) tell.either(e, api);
       }
       place.api.check.add(result, e);
       at.set(place.api, (at.get(place.api) ?? new Set()).add(e.origin));

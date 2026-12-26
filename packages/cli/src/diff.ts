@@ -123,6 +123,7 @@ export interface BaseApi {
   readonly id: string;
   /** Where a GraphQL API is called. */
   readonly endpoint?: string;
+  readonly retired?: true;
   readonly pack: FormatPack;
   readonly graph: ApiGraph;
 }
@@ -198,7 +199,7 @@ export async function diffProject(
   if (observe !== undefined) {
     const add = async (source: ApiConfig, files: readonly string[] | undefined, pack: FormatPack | undefined) => {
       if (pack === undefined || observed.has(sourceKey(source))) return;
-      observed.set(sourceKey(source), { id: source.id, pack, graph: await loadGraph(pack, base, source.entry, files), ...(source.endpoint !== undefined ? { endpoint: source.endpoint } : {}) });
+      observed.set(sourceKey(source), { id: source.id, pack, graph: await loadGraph(pack, base, source.entry, files), ...(source.endpoint !== undefined ? { endpoint: source.endpoint } : {}), ...(source.status === "retired" ? { retired: true as const } : {}) });
     };
     for (const w of work) if ("now" in w) await add(w.previous.source, w.previous.files, w.pack);
     for (const b of baseApis) {

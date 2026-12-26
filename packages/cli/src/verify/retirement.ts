@@ -143,7 +143,7 @@ export async function retirementReport(config: ProjectConfig, recordings: readon
 
   let left: number;
   try {
-    left = sortTraffic(exchanges, apis, undefined, false, rivals, (e, api) => counters.get(api.id)?.either(e));
+    left = sortTraffic(exchanges, apis, undefined, false, rivals, { either: (e, api) => counters.get(api.id)?.either(e) });
   } catch (err) {
     if (!(err instanceof UnclearTraffic)) throw err;
     throw new VerifyProblem(`nothing says which GraphQL requests are for which of ${err.ids.join(", ")}; give each an "endpoint" of its own in .apiward.yaml, such as /shop/graphql`);
