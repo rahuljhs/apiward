@@ -73,6 +73,7 @@ npx apiward diff --base origin/main       # breaking changes since main (exit 2)
 npx apiward tools openapi.yaml            # how much text the API is as tools for an AI agent
 npx apiward upgrade openapi.yaml          # Swagger 2.0 → OpenAPI 3.0 → 3.1 → 3.2, with your comments
 npx apiward explain oas3.1/path-params-declared   # why a rule exists
+npx apiward explain --api orders          # which rules an API gets, and from where
 npx apiward rules test                    # run your custom rules' tests
 npx apiward import spectral               # coming from Spectral? convert your .spectral.yaml
 ```
@@ -95,7 +96,7 @@ Exit codes: `0` clean, `1` rule violations, `2` breaking changes, `3` tool or co
 
 ## What works today
 
-**Status: 0.52.** Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2 compliance, `apiward:recommended`, custom rules, rule packs, baselines, waivers and breaking-change detection work today, for OpenAPI and GraphQL SDL. Mocks and documentation are for Swagger 2.0 and OpenAPI. Node 24 or later; TypeScript custom rules need Node 26. See [ROADMAP.md](ROADMAP.md).
+**Status: 0.53.** Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2 compliance, `apiward:recommended`, custom rules, rule packs, baselines, waivers and breaking-change detection work today, for OpenAPI and GraphQL SDL. Mocks and documentation are for Swagger 2.0 and OpenAPI. Node 24 or later; TypeScript custom rules need Node 26. See [ROADMAP.md](ROADMAP.md).
 
 ## Documentation
 

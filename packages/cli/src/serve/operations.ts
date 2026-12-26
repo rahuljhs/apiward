@@ -37,11 +37,12 @@ export interface Source {
   readonly missing?: readonly string[];
 }
 
-export type Operation = "check" | "diff" | "precheck" | "compare" | "upgrade" | "rules/test";
+export type Operation = "check" | "diff" | "precheck" | "precheck/batch" | "compare" | "upgrade" | "rules/test";
 export const OPERATIONS: Readonly<Record<Operation, readonly string[]>> = {
   check: ["spec", "api", "ruleset", "kong"],
   diff: ["spec", "base", "api", "ruleset"],
   precheck: ["spec", "base", "api", "ruleset", "kong", "acceptBreaking"],
+  "precheck/batch": ["items"],
   compare: ["backend", "gateway", "gatewayPrefix", "backendPrefix"],
   upgrade: ["spec", "to"],
   "rules/test": ["rules", "specs"],
@@ -56,7 +57,7 @@ export const bad = (code: Code, detail: string) => new RequestProblem(400, code,
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** `request` is the parsed JSON body. */
-export async function perform(operation: Exclude<Operation, "rules/test">, request: unknown, service: Service, options: { readonly sarif?: boolean } = {}): Promise<{ readonly body: unknown; readonly pass?: boolean }> {
+export async function perform(operation: Exclude<Operation, "rules/test" | "precheck/batch">, request: unknown, service: Service, options: { readonly sarif?: boolean } = {}): Promise<{ readonly body: unknown; readonly pass?: boolean }> {
   if (!isRecord(request)) throw bad("INVALID_REQUEST", 'send a JSON object, such as { "spec": "…" }');
   const known = OPERATIONS[operation];
   // A typo in "base" must not skip the comparison
@@ -377,6 +378,7 @@ function diffReport(result: DiffResult, found: DiffResult = result) {
       ...(c.before !== undefined ? { before: at(c.before) } : {}),
       ...(c.after !== undefined ? { after: at(c.after) } : {}),
       ...(c.text !== undefined ? { text: c.text } : {}),
+      ...(c.details !== undefined ? { details: c.details } : {}),
       ...(c.acknowledged !== undefined ? { accepted: { by: found.changes[i]?.acknowledged === undefined ? "request" : "waiver", reason: c.acknowledged.reason } } : {}),
     })),
   };

@@ -13,7 +13,7 @@ export const CODES = {
   LOCAL_ONLY: "Without a token, the service only answers to localhost",
   NOT_FOUND: "There is nothing at this path",
   METHOD_NOT_ALLOWED: "The path takes another method, which is in `Allow`",
-  TOO_LARGE: "The request is larger than the service takes, or needs more memory than it has",
+  TOO_LARGE: "The request is larger than the service takes, has too many items, or needs more memory than there is",
   UNSUPPORTED_CONTENT_TYPE: "Another `Content-Type` is needed",
   UNSUPPORTED_ENCODING: "The request is compressed",
   DESCRIPTION_UNREADABLE: "The text isn't an API description, or is nested too deeply",
@@ -25,6 +25,7 @@ export const CODES = {
   BUSY: "There are too many requests. Wait as long as `Retry-After` says",
   IDENTITY_PROVIDER_UNREACHABLE: "The token can't be checked at the moment. Wait as long as `Retry-After` says",
   TIMEOUT: "It took longer than the service allows",
+  NOT_REACHED: "Only for an item of a batch: the batch was stopped before it. Send it again",
 } as const;
 export type Code = keyof typeof CODES;
 
@@ -55,6 +56,22 @@ const TITLES: Readonly<Record<number, string>> = {
   504: "It took too long",
 };
 
+export interface Problem {
+  readonly status: number;
+  readonly code: Code;
+  readonly detail: string;
+}
+
+export const problemFields = ({ status, code, detail }: Problem) => ({ title: TITLES[status] ?? "Problem", status, code, detail });
+
 export function problemBody(status: number, code: Code, detail: string): string {
-  return `${JSON.stringify({ title: TITLES[status] ?? "Problem", status, code, detail }, null, 2)}\n`;
+  return `${JSON.stringify(problemFields({ status, code, detail }), null, 2)}\n`;
+}
+
+/** What a client is told about an error while it was checked. The log has the ones that shouldn't happen. */
+export function problemOf(err: unknown): Problem {
+  if (err instanceof RequestProblem) return { status: err.status, code: err.code, detail: err.message };
+  process.stderr.write(`apiward: internal error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
+  if (err instanceof RangeError) return { status: 422, code: "DESCRIPTION_UNREADABLE", detail: "the description is nested too deeply" };
+  return { status: 500, code: "INTERNAL_ERROR", detail: "internal error; the log of the service has the details" };
 }

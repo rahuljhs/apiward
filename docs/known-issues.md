@@ -23,6 +23,13 @@ the fix probably goes.
 - **Impact:** a file of several megabytes that is made for this keeps `diff` or `serve` busy for seconds. Real descriptions don't have such chains.
 - **Fix:** not looked into yet. It is in the normal comparison (`packages/format-openapi/src/diff/schema.ts`), as it is the same without `--descriptions`.
 
+### `diff` compares only the first `multipleOf` of several in an `allOf`
+
+- **Found by:** the review of #216.
+- **Repro:** `{ type: integer, allOf: [{ multipleOf: 2 }, { multipleOf: 3 }] }` that becomes `{ type: integer, multipleOf: 4 }` is a `constraint-tightened` "from 2 to 4". The old schema took multiples of 6, so 4 is new and 6 is gone.
+- **Impact:** low. The change is reported, but its kind and message can be wrong, and a change of the second `multipleOf` alone is missed. We know of no real description with two.
+- **Fix:** compare with the smallest number that is a multiple of all of them, in `packages/format-openapi/src/diff/schema.ts` (`scalar`).
+
 ## Fixed
 
 | Fixed in | Issue | Found by |

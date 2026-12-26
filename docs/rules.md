@@ -193,4 +193,4 @@ extends:
 
 npm packs are pinned in `apiward.lock`, which you commit. When you update a pack, `check` stops until you review the change and run `npx apiward lock`.
 
-Later entries win: packs in order, then your project's `rules:`, then the `rules:` of a single API.
+Later entries win: packs in order, then your project's `rules:`, then the `rules:` of a single API. `npx apiward explain --api <name>` [shows the result](configuration.md#what-applies-to-an-api), and where each severity comes from.
