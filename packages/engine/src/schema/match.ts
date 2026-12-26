@@ -42,7 +42,10 @@ export function matches(native: RegExp, text: string, effort: Effort): boolean |
     const key = `${native.flags}/${native.source}`;
     known = patterns.get(key);
     if (known === undefined) {
-      if (patterns.size >= KEPT_PATTERNS) patterns.clear();
+      if (patterns.size >= KEPT_PATTERNS) {
+        patterns.clear();
+        byExpression = new WeakMap(); // the expressions can be kept elsewhere
+      }
       patterns.set(key, (known = new Pattern(native)));
     }
     byExpression.set(native, known);
@@ -50,7 +53,7 @@ export function matches(native: RegExp, text: string, effort: Effort): boolean |
   return known.test(native, text, effort);
 }
 /** The text of an expression is made again each time that somebody asks for it. */
-const byExpression = new WeakMap<RegExp, Pattern>();
+let byExpression = new WeakMap<RegExp, Pattern>();
 const patterns = new Map<string, Pattern>();
 
 /** For all that one rule selects, and for one text of it. */
