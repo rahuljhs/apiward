@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { fromValue, positionAt } from "../src/model.ts";
-import { compileSchema, validateValue, type CompileOptions, type SchemaError } from "../src/schema/index.ts";
+import { fromValue, positionAt, type Document } from "../src/model.ts";
+import { compileSchema, schemaCompiler, validateValue, type CompileOptions, type SchemaError } from "../src/schema/index.ts";
 import { parseJson } from "../src/syntax/json.ts";
 
 const OPTS: CompileOptions = { dialect: "2020-12", baseUri: "mem:///schema.json" };
@@ -16,7 +16,59 @@ function check(schema: unknown, value: unknown, options: CompileOptions = OPTS):
   return messages(validateValue(schema, value, options));
 }
 
+describe("schemaCompiler", () => {
+  it("doesn't let the order of the schemas decide which dialect a shared file has", () => {
+    const docs: Record<string, unknown> = {
+      "mem:///a": { $schema: "http://json-schema.org/draft-04/schema#", properties: { b: { $ref: "b" } } },
+      "mem:///b": { const: "x" },
+    };
+    const options: CompileOptions = { dialect: "2020-12", baseUri: "apiward:values", retrieve: (uri) => docs[uri] };
+    const [a, b] = [{ $ref: "mem:///a" }, { $ref: "mem:///b" }];
+    const values = new Map([[a, fromValue({ b: "y" })], [b, fromValue("y")]]);
+    for (const order of [[a, b], [b, a], [a, b, a]]) {
+      const compile = schemaCompiler(options);
+      const all = order.map((schema) => [schema, compile(schema)] as const); // compiled before any is used, too
+      for (const [schema, compiled] of all) {
+        const value = values.get(schema)!;
+        const alone = compileSchema(schema, options);
+        assert.deepEqual(messages(compiled.validate(value)), messages(alone.validate(value)));
+        assert.equal(compiled.isValid(value), alone.isValid(value));
+      }
+    }
+    assert.equal(compileSchema(b, options).isValid(fromValue("y")), false);
+  });
+
+  it("gives the same as a compiler for each schema, also for recursive ones and those with an $id", () => {
+    const doc = { a: { type: "object", properties: { next: { $ref: "#/a" }, n: { type: "integer" }, t: { $ref: "t" } } }, b: { $id: "https://x.example/s", $defs: { t: { $anchor: "t", type: "string" } }, properties: { t: { $ref: "#t" } } }, t: { $id: "mem:///t", type: "boolean" } };
+    const options: CompileOptions = { dialect: "2020-12", baseUri: "apiward:values", retrieve: (uri) => (uri === "mem:///doc" ? doc : undefined) };
+    const compile = schemaCompiler(options);
+    const value = fromValue({ next: { next: { n: "x" } }, n: 1.5, t: 1 });
+    for (const place of ["a", "b", "a/properties/next", "b", "a", "gone"]) {
+      const schema = { $ref: `mem:///doc#/${place}` };
+      assert.deepEqual(messages(compile(schema).validate(value)), messages(compileSchema(schema, options).validate(value)), place);
+    }
+    assert.equal(compile({ $ref: "mem:///doc#/a" }).validate(value).length, 3);
+  });
+});
+
 describe("messages", () => {
+  it("tells problems in the order of the schema, however many properties an object has", () => {
+    const names = Array.from({ length: 40 }, (_, i) => `p${i}`);
+    const schema = { properties: Object.fromEntries(names.map((n) => [n, { type: "string" }])) };
+    for (const size of [3, 15, 16, 40]) {
+      const some = names.slice(0, size);
+      const value = Object.fromEntries(some.toReversed().map((n) => [n, 1]));
+      assert.deepEqual(check(schema, value), some.map((n) => `${n}: must be string (got integer)`), String(size));
+    }
+  });
+
+  it("looks at the first of two properties with the same name", () => {
+    const schema = compileSchema({ properties: { a: { type: "string" }, b: { type: "string" }, c: {}, d: {} } }, OPTS);
+    const errorsIn = (text: string) => messages(schema.validate((parseJson(text, "mem:///a.json").doc as Document).root));
+    assert.deepEqual(errorsIn('{"b": 1, "a": 1, "b": "x", "a": "x"}'), ["a: must be string (got integer)", "b: must be string (got integer)"]);
+    assert.deepEqual(errorsIn('{"b": "x", "a": "x", "b": 1}'), []);
+  });
+
   it("explains type, required and unknown properties in plain language", () => {
     const schema = {
       type: "object",

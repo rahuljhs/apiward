@@ -1,6 +1,7 @@
 import { get, isArray, isObject, isString, type ApiGraph, type Node, type Rule, type RuleContext } from "@apiward/engine";
 import { follow, type Place } from "../kong/api.ts";
 import { operationsOf, type Family } from "../types.ts";
+import { hasAny } from "./keys.ts";
 import { recommendedMeta } from "./meta.ts";
 import { comparisons, reportsTypos, requiredTypos } from "./typos.ts";
 
@@ -21,7 +22,10 @@ interface Undescribed extends Place {
 const STRUCTURE = ["$ref", "$dynamicRef", "properties", "required", "allOf", "patternProperties", "additionalProperties", "unevaluatedProperties", "if", "then", "else", "dependentSchemas"];
 
 /** What a schema can say next to a `$ref`, from 3.1 on, that matters here. */
-const BESIDE = [...STRUCTURE.slice(1), "oneOf", "anyOf", "items", "prefixItems", "contains", "unevaluatedItems"];
+const BESIDE = new Set([...STRUCTURE.slice(1), "oneOf", "anyOf", "items", "prefixItems", "contains", "unevaluatedItems"]);
+const STRUCTURES = new Set(STRUCTURE);
+/** A schema without any of these requires nothing, and has no schemas inside. */
+const LOOKED_AT = new Set(["$ref", ...BESIDE]);
 
 function sub(p: Place, ...keys: (string | number)[]): Place[] {
   let node: Node | undefined = p.node;
@@ -33,6 +37,10 @@ function subs(p: Place, key: string): Place[] {
   if (isArray(node)) return node.items.map((item, i) => ({ doc: p.doc, pointer: [...p.pointer, key, i], node: item }));
   return isObject(node) ? node.entries.map((e) => ({ doc: p.doc, pointer: [...p.pointer, key, e.key], node: e.value })) : [];
 }
+
+/** Where a schema has those of the values inside. */
+const MAPS = ["properties", "patternProperties", "prefixItems"];
+const SINGLE = ["items", "additionalProperties", "unevaluatedProperties", "unevaluatedItems", "contains"];
 
 /** Goes through the schemas of requests and responses, and finds the names in `required` that nothing describes. */
 class Search {
@@ -72,7 +80,7 @@ class Search {
     const [first] = group;
     if (first === undefined || (group.length > 1 && (this.left -= group.length) < 0) || !this.isNew(group)) return;
     const choices = ["oneOf", "anyOf"].filter((k) => get(first.node, k) !== undefined);
-    if (group.length === 1 && choices.length < 2 && !STRUCTURE.some((k) => get(first.node, k) !== undefined)) {
+    if (group.length === 1 && choices.length < 2 && !hasAny(first.node, STRUCTURES)) {
       // A choice between schemas: each has to describe what it requires
       for (const key of choices) for (const variant of subs(first, key)) open.push([variant]);
       this.children([first], open);
@@ -94,7 +102,7 @@ class Search {
   /** Where a schema is that is only a reference: the first one on the way that says something itself. */
   private target(p: Place): Place {
     const passed = new Set<Node>();
-    while (get(p.node, "$ref") !== undefined && !passed.has(p.node) && (this.alone || BESIDE.every((k) => get(p.node, k) === undefined))) {
+    while (get(p.node, "$ref") !== undefined && !passed.has(p.node) && (this.alone || !hasAny(p.node, BESIDE))) {
       const known = this.targets.get(p.node);
       const next = known ?? this.ctx.resolve(p.doc, p.node);
       if (next === undefined) break;
@@ -174,11 +182,21 @@ class Search {
 
   /** The schemas of the values inside. */
   private children(parts: readonly Place[], open: Place[][]): void {
+    const [only] = parts;
+    if (only !== undefined && parts.length === 1) {
+      // Mostly there is one, and most properties have nothing to look at: their addresses aren't needed
+      for (const key of MAPS) {
+        const node = get(only.node, key);
+        if (isArray(node)) node.items.forEach((item, i) => hasAny(item, LOOKED_AT) && open.push([{ doc: only.doc, pointer: [...only.pointer, key, i], node: item }]));
+        else if (isObject(node)) for (const e of node.entries) if (hasAny(e.value, LOOKED_AT)) open.push([{ doc: only.doc, pointer: [...only.pointer, key, e.key], node: e.value }]);
+      }
+      for (const key of SINGLE) for (const place of sub(only, key)) open.push([place]);
+      return;
+    }
     const names = new Map<string, Place[]>();
     for (const p of parts) {
-      for (const key of ["properties", "patternProperties", "prefixItems"]) {
-        // A schema that is alone is only looked at once
-        if (parts.length > 1 && !this.canAfford(get(p.node, key))) return;
+      for (const key of MAPS) {
+        if (!this.canAfford(get(p.node, key))) return;
         for (const place of subs(p, key)) {
           const name = `${key}/${String(place.pointer.at(-1))}`;
           const known = names.get(name);
@@ -186,7 +204,7 @@ class Search {
           else known.push(place);
         }
       }
-      for (const key of ["items", "additionalProperties", "unevaluatedProperties", "unevaluatedItems", "contains"]) for (const place of sub(p, key)) {
+      for (const key of SINGLE) for (const place of sub(p, key)) {
         const known = names.get(key);
         if (known === undefined) names.set(key, [place]);
         else known.push(place);
@@ -258,7 +276,7 @@ function rootsOf(ctx: RuleContext, family: Family): Record<Side, Place[]> {
 const all = (p: Place): Place[] => (isObject(p.node) ? p.node.entries.flatMap((e) => (e.key.startsWith("x-") ? [] : [{ doc: p.doc, pointer: [...p.pointer, e.key], node: e.value }])) : []);
 
 /** Both rules ask for the same. */
-const known = new WeakMap<ApiGraph, Search>();
+const known = new WeakMap<ApiGraph, Pick<Search, "found" | "isShort">>();
 
 function rule(name: string, side: Side, severity: "warn" | "info", why: string): (family: Family) => Rule {
   return (family) => ({
@@ -271,7 +289,7 @@ function rule(name: string, side: Side, severity: "warn" | "info", why: string):
           if (found === undefined) {
             const search = new Search(ctx, family);
             search.run(rootsOf(ctx, family));
-            known.set(ctx.graph, (found = search));
+            known.set(ctx.graph, (found = { found: search.found, isShort: search.isShort }));
           }
           for (const { doc, pointer, node, name, similar, within } of found.found[side]) {
             // With a fix, if that rule isn't off
