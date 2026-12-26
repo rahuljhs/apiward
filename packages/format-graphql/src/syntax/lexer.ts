@@ -242,7 +242,6 @@ export function blockStringValue(raw: string): string {
     for (let n = 1; n < lines.length; n++) lines[n] = (lines[n] as string).slice(common);
   }
   const blank = (l: string) => /^[ \t]*$/.test(l);
-  while (lines.length > 0 && blank(lines[0] as string)) lines.shift();
-  while (lines.length > 0 && blank(lines[lines.length - 1] as string)) lines.pop();
-  return lines.join("\n");
+  const first = lines.findIndex((l) => !blank(l));
+  return first === -1 ? "" : lines.slice(first, lines.findLastIndex((l) => !blank(l)) + 1).join("\n");
 }

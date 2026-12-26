@@ -107,6 +107,7 @@ describe("graphql parser: lexical grammar", () => {
 
   it("dedents block strings per BlockStringValue", () => {
     assert.equal(blockStringValue("\n    Hello,\n      World!\n\n    Yours,\n      GraphQL.\n  "), "Hello,\n  World!\n\nYours,\n  GraphQL.");
+    assert.deepEqual(["", "\n \n\t\n", "\n\n a\n\n\n  b\n \n", "a"].map(blockStringValue), ["", "", "a\n\n\n b", "a"]);
     const v = value('"""\n  Escaped \\""" triple\n  quote\n"""\ntype T { a: Int }');
     assert.equal(v.types.T.description, 'Escaped """ triple\nquote');
   });
