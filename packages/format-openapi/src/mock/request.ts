@@ -35,6 +35,14 @@ export const closest = <M extends { readonly type: string }>(media: readonly M[]
   return all.find((m) => !m.type.startsWith("*")) ?? all[0];
 };
 
+/** Those with the same parameters, such as `v=2`, or else all of the same type, or else a range such as `text/*`. */
+export function fittingMedia<M extends { readonly type: string }>(media: readonly M[], header: string, type: string): readonly M[] {
+  const written = (t: string) => t.toLowerCase().split(";").map((p) => p.trim()).filter((p) => p !== "" && !p.startsWith("charset=")).join(";");
+  const same = media.filter((m) => mediaType(m.type) === type);
+  const exact = same.filter((m) => written(m.type) === written(header));
+  return exact.length > 0 ? exact : same.length > 0 ? same : [closest(media, type)].filter((m) => m !== undefined);
+}
+
 /** Programs take the last of two equal names, so that is no mistake in the syntax. */
 export const isWrongJson = (d: Diagnostic): boolean => (d.severity ?? "error") === "error" && d.ruleId !== "json/duplicate-key";
 
@@ -218,6 +226,17 @@ export class RequestCheck {
       if (out.length >= MOST_ISSUES) break;
     }
     return { issues: out.slice(0, MOST_ISSUES), unchecked };
+  }
+
+  /** The parameters that a request has. `sure` is false if nobody can tell, and there is no `value` if it isn't read. */
+  sent(request: MockRequest, path: ReadonlyMap<string, string>): { readonly parameter: Parameter; readonly sure: boolean; readonly value?: unknown }[] {
+    const reader = this.reader(request, path);
+    return this.parameters.flatMap((parameter): ReturnType<RequestCheck["sent"]> => {
+      const read = reader(parameter);
+      if (read === "missing" || (read === undefined && parameter.in === "body")) return [];
+      if (read === undefined || read === "unchecked") return [{ parameter, sure: false }];
+      return [{ parameter, sure: true, ...(read.value === undefined ? {} : { value: read.value }) }];
+    });
   }
 
   /** Whether nobody can tell what the value of a parameter is: OpenAPI doesn't define each way to write one. */

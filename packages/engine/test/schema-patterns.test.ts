@@ -86,6 +86,28 @@ describe("a value that a schema meets again and again", () => {
     assert.deepEqual(all({ anyOf: [...repeat(40, { $ref: "#/$defs/D0" }), { $ref: "#/$defs/O" }] }, "x", $defs), []);
   });
 
+  it("doesn't overflow the stack, whatever is nested", () => {
+    const next = { $ref: "#" };
+    const shapes: object[] = [{ properties: { a: next } }, { allOf: [{ properties: { a: next } }] }, { anyOf: [{ allOf: [{ oneOf: [{ properties: { a: next } }] }] }] }, { unevaluatedProperties: false, anyOf: [{ properties: { a: next } }] }, { if: { required: ["a"] }, then: { additionalProperties: next } }, { patternProperties: { a: { not: { not: next } } } }, { $dynamicAnchor: "n", allOf: [{ properties: { a: { $dynamicRef: "#n" } } }] }];
+    let value: object = {};
+    for (let i = 0; i < 990; i++) value = { a: value };
+    for (const schema of shapes) {
+      const compiled = compileSchema(schema, { dialect: "2020-12", baseUri: "mem:///a.json" });
+      // Not all of it can be checked, and it says so
+      assert.ok(compiled.validate(fromValue(value)).length > 0, JSON.stringify(schema));
+      compiled.isValid(fromValue(value));
+      // It still works for others
+      assert.deepEqual(compiled.validate(fromValue({ a: {} })), []);
+    }
+  });
+
+  it("is still checked where it is nested deeply", () => {
+    const T = { properties: { a: { $ref: "#/$defs/T" }, n: { type: "integer" } } };
+    let value: object = { n: "bad" };
+    for (let i = 0; i < 350; i++) value = { a: value };
+    assert.equal(all({ $ref: "#/$defs/T" }, value, { T })[0]?.endsWith("must be integer (got string)"), true);
+  });
+
   it("can be in a large file", () => {
     const Id = { anyOf: [{ type: "string", minLength: 2 }, { type: "integer" }] };
     const Item = { allOf: [{ $ref: "#/$defs/Named" }, { $ref: "#/$defs/Named" }], properties: { more: { type: "array", items: { $ref: "#/$defs/Item" } } }, unevaluatedProperties: false };

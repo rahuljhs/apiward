@@ -3,6 +3,7 @@ import type { ApiGraph, Diagnostic, FormatPack } from "../format.ts";
 import { encodePointer, positionAt, type Document, type Position } from "../model.ts";
 import { Tracer, type Trace } from "../trace.ts";
 import { MOST_DETAILS, sizeOfDetails, type ChangeDetails } from "./details.ts";
+import { unknownUse, type ApiUsage, type Observed } from "./observed.ts";
 import { markOf } from "./place.ts";
 import { classify, type ChangeClass, type ChangeDirection, type ChangedText, type ChangeKind, type ChangeSide, type RawChange } from "./types.ts";
 
@@ -37,6 +38,8 @@ export interface DiffOptions {
   readonly descriptions?: boolean;
   /** Also say how each change is reached: from which operations, and through which references. */
   readonly trace?: boolean;
+  /** What recorded traffic uses of the base revision. Each change then says whether it was seen. */
+  readonly usage?: ApiUsage;
 }
 
 export interface ChangeLocation {
@@ -67,6 +70,8 @@ export interface Change {
   readonly details?: ChangeDetails;
   /** Which operations lead to `after`, or to `before` if that is missing, and through which references. Only if it was asked for. */
   readonly trace?: Trace;
+  /** Whether recorded traffic uses what changed. It never changes `class` or `fails`. Only if there was a recording. */
+  readonly observed?: Observed;
   /** True when this change fails the run: breaking, same-version lineage, not acknowledged. */
   readonly fails: boolean;
 }
@@ -151,6 +156,14 @@ export function diffApis(before: ApiGraph, after: ApiGraph, pack: FormatPack, op
     return change;
   });
   found.sort(compareChanges);
+  if (options.usage !== undefined) {
+    for (const [i, change] of found.entries()) {
+      const observed = options.usage.observed(rawOf.get(change) as RawChange, change.usedBy ?? (change.group !== undefined ? [change.group] : []));
+      if (observed === undefined) continue;
+      found[i] = { ...change, observed };
+      rawOf.set(found[i], rawOf.get(change) as RawChange);
+    }
+  }
   if (options.trace === true && found.length > 0) {
     const uriOf = (doc: Document) => relativeUri(doc, options.root);
     const tracers = { before: Tracer.for(before, pack, beforeVersion, uriOf), after: Tracer.for(after, pack, afterVersion, uriOf) };
@@ -260,6 +273,9 @@ export const API_REMOVED: ChangeKind = {
  */
 export function removedApi(api: string, uri: string, retired: boolean, options: DiffOptions = {}): DiffResult {
   const ack = findAck({ kind: API_REMOVED.id, subject: api }, options);
+  const summary = options.usage?.summary();
+  const requests = summary?.requests ?? 0;
+  const observed: Observed | undefined = options.usage === undefined ? undefined : summary === undefined ? unknownUse("nobody can tell which requests were for it") : { status: requests > 0 ? "seen" : "unobserved", in: "requests", count: requests };
   const change: Change = {
     kind: API_REMOVED.id,
     class: "breaking",
@@ -269,6 +285,7 @@ export function removedApi(api: string, uri: string, retired: boolean, options: 
     why: API_REMOVED.why,
     ...(retired ? {} : { instead: API_REMOVED.instead as string }),
     before: { uri, pointer: "", start: { line: 1, column: 1 } },
+    ...(observed !== undefined ? { observed } : {}),
     ...(ack ? { acknowledged: acknowledged(ack) } : {}),
     fails: !retired && ack === undefined,
   };

@@ -390,16 +390,29 @@ function compiledBy(compiler: Compiler, schema: unknown): CompiledSchema {
     validate(instance, opts) {
       const errs: SchemaError[] = [];
       const st = compiler.state(errs, opts);
-      root(instance, st, null);
+      const isDeep = overflows(() => root(instance, st, null));
       const out = dedupe(errs);
       const { slow } = st.guesses;
-      if (st.effort.out || slow !== undefined) out.push({ instancePointer: [], schemaPointer: "#", keyword: "", message: `can't be checked completely, because the ${slow === undefined || st.effort.out ? "schema takes too many steps" : `pattern ${show(slow)} takes too long`}`, instance, unchecked: true });
+      if (st.effort.out || slow !== undefined || isDeep) out.push({ instancePointer: [], schemaPointer: "#", keyword: "", message: `can't be checked completely, because ${st.effort.out ? "the schema takes too many steps" : slow !== undefined ? `the pattern ${show(slow)} takes too long` : "it is nested too deeply"}`, instance, unchecked: true });
       return out;
     },
     isValid(instance, opts) {
-      return root(instance, compiler.state(null, opts), null);
+      let valid = true; // as for all that nobody can tell
+      overflows(() => (valid = root(instance, compiler.state(null, opts), null)));
+      return valid;
     },
   };
+}
+
+/** Whether a value and its schema are nested too deeply for the stack. How deep that is depends on the schema and on who calls, so there is no number for it. */
+function overflows(run: () => void): boolean {
+  try {
+    run();
+    return false;
+  } catch (err) {
+    if (err instanceof RangeError) return true;
+    throw err;
+  }
 }
 
 function dedupe(errs: SchemaError[]): SchemaError[] {
@@ -727,8 +740,8 @@ class Compiler {
     let looked = false;
     return (inst, st, ann) => {
       if (!looked) {
-        looked = true;
         initial = this.lookup(ref, from);
+        looked = true; // not before: the stack can overflow on the way
       }
       if (initial === undefined) return fail(st, inst, loc, "$dynamicRef", `cannot resolve reference ${quote(ref)}`);
       st.effort.spend(st.dyn.length);

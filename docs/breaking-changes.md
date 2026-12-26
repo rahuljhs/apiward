@@ -64,6 +64,38 @@ The texts of operations, parameters, request bodies, responses, headers and all 
 
 Two things aren't looked at: what only a `$dynamicRef` leads to, and the parameters that all requests of a callback share. If more than 25,000 texts changed, `diff` says so in one line and lists none of them.
 
+## What recorded traffic uses
+
+A change can be breaking, and still hit something that nobody calls. If you have a recording of real requests, `diff` can say what they used of the old version:
+
+```bash
+npx apiward diff --base origin/main --traffic traffic.har
+```
+
+```
+  ✖ breaking Response property "title" of GET /books/{bookId} was removed  required-property-removed  openapi.yaml:21:5
+      recorded:  seen in 42 of 50 answers
+```
+
+The [same recordings](verify.md#recordings) work as for `apiward verify`: HAR files, or one request with its answer per line. `--traffic` can be repeated, and `--server` says where the API was called, if the contract doesn't.
+
+| Recorded | Meaning |
+|---|---|
+| `seen in 42 of 50 answers` | 42 have the property, parameter, value or whatever changed. 50 could have it: here, those with the object that the property is in |
+| `what it belongs to was seen in 50 requests` | The change is about a part of what was counted: something new, such as a required parameter, or a limit, a type or null that is no longer accepted. How many requests it hits isn't known |
+| `missing in 8 of 50 requests` | Something became required, and 8 don't have it. Those are the ones that break |
+| `not seen in 50 answers that could have it` | There was traffic for it, and none used it |
+| `no traffic for it, so nothing is known` | No recorded request or answer had the place where it could be, such as the operation, the status or the object around it |
+| `unknown: …` | The recording can't tell, for example because it leaves out bodies or cookies |
+
+**This never makes a change safe.** The level of a change is the same with and without a recording, and so is the exit code of a comparison. Only a recording that can't be read, or that has no request for any of the APIs, ends with exit code 3 and without a report: otherwise a recording from the wrong place would look like an API that nobody uses. A client that wasn't recorded, such as one that runs once a month, can still use what wasn't seen.
+
+Requests are counted, and not objects: a list with 100 orders is one answer. A shared schema is counted in all operations that use it, and requests and answers are counted apart. The output has numbers and names from the contract, and nothing that was sent.
+
+With `--format json`, each change has it as `observed`, with `status` (`seen`, `not-seen`, `unobserved` or `unknown`), `in` (`requests` or `answers`), `count` and `of`. If several operations use what changed, `operations` says how many of them have traffic. `around: true` means that the count is for what the change is in, and `missing: true` that it is of those without something that became required. Each API has `traffic`, with the number of requests, the operations that they were for, and when the first and last one were sent if the recording says it. An API that can't be counted, such as GraphQL, has none. Things that were added to the API as a whole, such as an operation, have no `observed`.
+
+What can't be told, and is `unknown`: GraphQL, streams (`itemSchema`), bodies in a media type that the contract doesn't have, webhooks and callbacks, servers and security schemes, media types of Swagger 2.0, and parts of a schema that depend on a condition (`if`, `not`, `patternProperties`, `dependentSchemas` and similar).
+
 ## Old and new values for scripts
 
 With `--format json`, many changes have their values under `details`, so that a script doesn't have to read the `message`, whose wording can change:

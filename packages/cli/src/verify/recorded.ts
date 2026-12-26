@@ -60,7 +60,7 @@ export function splitUrl(url: string): Pick<Exchange, "origin" | "path" | "query
   }
 }
 
-function common(entry: Record<string, unknown>, at: string): { readonly request: Record<string, unknown>; readonly response: Record<string, unknown>; readonly base: Pick<Exchange, "at" | "method" | "origin" | "path" | "query" | "status"> } | "unanswered" | string[] {
+function common(entry: Record<string, unknown>, at: string): { readonly request: Record<string, unknown>; readonly response: Record<string, unknown>; readonly base: Pick<Exchange, "at" | "time" | "method" | "origin" | "path" | "query" | "status"> } | "unanswered" | string[] {
   const { request, response } = entry;
   if (!isRecord(request)) return ['it has no "request"'];
   const { method, url } = request;
@@ -71,7 +71,9 @@ function common(entry: Record<string, unknown>, at: string): { readonly request:
   if (response === undefined || response === null || (isRecord(response) && response["status"] === 0)) return "unanswered";
   const status = isRecord(response) ? response["status"] : undefined;
   if (!isRecord(response) || !Number.isInteger(status) || (status as number) < 100 || (status as number) > 599) return ['the response needs a "status" such as 200'];
-  return { request, response, base: { at, method: method.toUpperCase(), ...address, status: status as number } };
+  // HAR has this name, and lines can have it too
+  const time = typeof entry["startedDateTime"] === "string" ? Date.parse(entry["startedDateTime"]) : NaN;
+  return { request, response, base: { at, ...(Number.isNaN(time) ? {} : { time: new Date(time).toISOString() }), method: method.toUpperCase(), ...address, status: status as number } };
 }
 
 function fromHar(entry: Record<string, unknown>, at: string): Exchange | "unanswered" | string[] {

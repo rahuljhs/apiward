@@ -8,17 +8,22 @@ import {
   HostError,
   junitXml,
   loadConfig,
+  observedText,
   removedApi,
   renderChangelog,
   toolsChangeText,
+  usageText,
   type ApiConfig,
   type ApiGraph,
+  type ApiUsage,
   type ChangeWaiver,
   type DiffResult,
   type FormatPack,
   type Host,
   type Lineage,
+  type Observed,
   type ProjectConfig,
+  type UsageSummary,
 } from "@apiward/engine";
 import { GitFiles } from "./git-files.ts";
 import { ConfigProblem, expandGlobs, skipsFor } from "./project.ts";
@@ -109,6 +114,27 @@ export interface ApiDiff {
   readonly note?: string;
   /** Set when the API couldn't be read: exit code 3, with the reason in `note`. */
   readonly failed?: true;
+  /** With a recording: how much of it was for the API as it was. */
+  readonly traffic?: UsageSummary;
+}
+
+/** An API as it was, which recorded traffic is compared with. */
+export interface BaseApi {
+  readonly id: string;
+  /** Where a GraphQL API is called. */
+  readonly endpoint?: string;
+  readonly retired?: true;
+  readonly pack: FormatPack;
+  readonly graph: ApiGraph;
+}
+
+/** What the traffic uses of each of these APIs. */
+export type Observe = (apis: readonly BaseApi[]) => Promise<ReadonlyMap<BaseApi, ApiUsage>>;
+
+export interface DiffChoices {
+  readonly today: string;
+  readonly trace?: boolean;
+  readonly observe?: Observe | undefined;
 }
 
 export async function loadGraph(pack: FormatPack, host: Host, entry: string | undefined, files: readonly string[] | undefined): Promise<ApiGraph> {
@@ -140,10 +166,9 @@ export async function diffProject(
   head: Host,
   base: GitRevisionHost,
   only: readonly string[],
-  today: string,
-  acknowledgements: readonly ChangeWaiver[] = [],
-  descriptions: (api: string) => boolean = () => false,
-  trace = false,
+  acknowledgements: readonly ChangeWaiver[],
+  descriptions: (api: string) => boolean,
+  { today, trace = false, observe }: DiffChoices,
 ): Promise<ApiDiff[]> {
   const out: ApiDiff[] = [];
   const selected = (a: ApiConfig) => only.length === 0 || only.includes(a.id);
@@ -152,35 +177,76 @@ export async function diffProject(
   const unknown = only.filter((id) => ![...config.apis, ...baseApis].some((a) => a.id === id));
   if (unknown.length > 0) throw new ConfigProblem(unknown.map((id) => ({ uri: config.uri, pointer: "/apis", message: `no API named "${id}" in ${config.uri}` })));
 
+  const work: (ApiDiff | Pair)[] = [];
   for (const api of config.apis.filter(selected)) {
     const headFiles = api.files !== undefined ? await expandGlobs(config.root, api.files) : undefined;
     const pack = await pickPack(packs, head, api.format, api.entry ?? headFiles?.[0]);
     if (pack === undefined) {
-      out.push({ api: api.id, note: await unreadable(head, api), failed: true });
+      work.push({ api: api.id, note: await unreadable(head, api), failed: true });
       continue;
     }
 
     const previous = await findPrevious(config, baseApis, api, base);
     if (previous === undefined && headFiles !== undefined && baseApis.some((b) => b.id === api.id) && base.ignoresAny(headFiles)) {
       // Not new: "no breaking changes" would be wrong
-      out.push({ api: api.id, note: `git ignores its files, so ${base.rev} has no version to compare with; commit them, or compare two files with apiward diff <old> <new>`, failed: true });
-      continue;
-    }
-    if (previous === undefined) {
-      out.push({ api: api.id, note: `new API (not in ${base.rev})` });
-      continue;
-    }
-    const { source, files: baseFiles, lineage } = previous;
-    const before = await loadGraph(pack, base, source.entry, baseFiles);
-    const after = await loadGraph(pack, head, api.entry, headFiles);
-    const acks = acknowledgements.filter((a) => a.api === undefined || a.api === api.id);
-    const result = diffApis(before, after, pack, { lineage, today, root: config.root, acknowledgements: acks, descriptions: descriptions(api.id), trace });
-    out.push({ api: api.id, ...(lineage === "successor" ? { against: source.id } : {}), result });
+      work.push({ api: api.id, note: `git ignores its files, so ${base.rev} has no version to compare with; commit them, or compare two files with apiward diff <old> <new>`, failed: true });
+    } else if (previous === undefined) work.push({ api: api.id, note: `new API (not in ${base.rev})` });
+    else work.push({ now: api, pack, headFiles, previous });
   }
 
-  out.push(...removedApis(config, baseApis, base, selected, today, acknowledgements));
+  // Which request is for which API can only be told with all of them, also those that aren't compared. Without a recording, one after the other is loaded and forgotten
+  const observed = new Map<string, BaseApi>();
+  if (observe !== undefined) {
+    const add = async (source: ApiConfig, files: readonly string[] | undefined, pack: FormatPack | undefined) => {
+      if (pack === undefined || observed.has(sourceKey(source))) return;
+      observed.set(sourceKey(source), { id: source.id, pack, graph: await loadGraph(pack, base, source.entry, files), ...(source.endpoint !== undefined ? { endpoint: source.endpoint } : {}), ...(source.status === "retired" ? { retired: true as const } : {}) });
+    };
+    for (const w of work) if ("now" in w) await add(w.previous.source, w.previous.files, w.pack);
+    for (const b of baseApis) {
+      const files = b.files === undefined ? undefined : base.listFiles(config.root, b.files);
+      await add(b, files, await pickPack(packs, base, b.format, b.entry ?? files?.[0]));
+    }
+  }
+  const usage = await observe?.([...observed.values()]);
+
+  for (const w of work) {
+    if (!("now" in w)) {
+      out.push(w);
+      continue;
+    }
+    const { now: api, pack, headFiles, previous: { source, files, lineage } } = w;
+    const known = observed.get(sourceKey(source));
+    const before = known?.graph ?? (await loadGraph(pack, base, source.entry, files));
+    const after = await loadGraph(pack, head, api.entry, headFiles);
+    const acks = acknowledgements.filter((a) => a.api === undefined || a.api === api.id);
+    const seen = known && usage?.get(known);
+    const result = diffApis(before, after, pack, { lineage, today, root: config.root, acknowledgements: acks, descriptions: descriptions(api.id), trace, ...(seen !== undefined ? { usage: seen } : {}) });
+    out.push({ api: api.id, ...(lineage === "successor" ? { against: source.id } : {}), result, ...trafficOf(seen) });
+  }
+
+  const usageOf = (api: ApiConfig) => {
+    const known = observed.get(sourceKey(api));
+    return known && usage?.get(known);
+  };
+  out.push(...removedApis(config, baseApis, base, selected, today, acknowledgements, usageOf));
   return out;
 }
+
+/** An API with what it is compared with. */
+interface Pair {
+  readonly now: ApiConfig;
+  readonly pack: FormatPack;
+  readonly headFiles: readonly string[] | undefined;
+  readonly previous: NonNullable<Awaited<ReturnType<typeof findPrevious>>>;
+}
+
+/** Two versions can be compared with the same one. */
+const sourceKey = (source: ApiConfig) => JSON.stringify([source.id, source.entry, source.files]);
+
+const trafficOf = (usage: ApiUsage | undefined): Pick<ApiDiff, "traffic"> => {
+  const traffic = usage?.summary();
+  return traffic === undefined ? {} : { traffic };
+};
 
 /** Whether some API still describes the same files, possibly under another ID. */
 function claimed(apis: readonly ApiConfig[], b: ApiConfig, except?: ApiConfig): boolean {
@@ -215,6 +281,7 @@ export function removedApis(
   selected: (a: ApiConfig) => boolean,
   today: string,
   acknowledgements: readonly ChangeWaiver[],
+  usageOf: (api: ApiConfig) => ApiUsage | undefined = () => undefined,
 ): ApiDiff[] {
   const out: ApiDiff[] = [];
   for (const b of baseApis.filter(selected)) {
@@ -222,7 +289,8 @@ export function removedApis(
     const uri = b.entry ?? base.listFiles(config.root, b.files ?? [])[0];
     const relative = uri?.startsWith(config.root) ? uri.slice(config.root.length) : (uri ?? config.uri);
     const acks = acknowledgements.filter((a) => a.api === undefined || a.api === b.id);
-    out.push({ api: b.id, result: removedApi(b.id, relative, b.status === "retired", { today, acknowledgements: acks }) });
+    const usage = usageOf(b);
+    out.push({ api: b.id, result: removedApi(b.id, relative, b.status === "retired", { today, acknowledgements: acks, ...(usage !== undefined ? { usage } : {}) }), ...trafficOf(usage) });
   }
   return out;
 }
@@ -246,11 +314,14 @@ async function unreadable(host: Host, api: ApiConfig): Promise<string> {
   return (await exists(host, api.entry)) ? "not a recognized API description" : "its entry file can't be read; if the API is gone, remove it from the config";
 }
 
-export async function diffFiles(packs: readonly FormatPack[], host: Host, a: string, b: string, lineage: Lineage, today: string, root: string, descriptions = false, trace = false): Promise<ApiDiff> {
+export async function diffFiles(packs: readonly FormatPack[], host: Host, a: string, b: string, lineage: Lineage, root: string, descriptions: boolean, { today, trace = false, observe }: DiffChoices): Promise<ApiDiff> {
   const pack = await pickPack(packs, host, undefined, b);
   if (pack === undefined) return { api: b, note: "not a recognized API description", failed: true };
-  const result = diffApis(await pack.assemble(a, host), await pack.assemble(b, host), pack, { lineage, today, root, descriptions, trace });
-  return { api: relative(fileURLToPath(root), fileURLToPath(b)).split(sep).join("/") || b, result };
+  const name = (uri: string) => relative(fileURLToPath(root), fileURLToPath(uri)).split(sep).join("/") || uri;
+  const base: BaseApi = { id: name(a), pack, graph: await pack.assemble(a, host) };
+  const usage = (await observe?.([base]))?.get(base);
+  const result = diffApis(base.graph, await pack.assemble(b, host), pack, { lineage, today, root, descriptions, trace, ...(usage !== undefined ? { usage } : {}) });
+  return { api: name(b), result, ...trafficOf(usage) };
 }
 
 export async function pickPack(packs: readonly FormatPack[], host: Host, format: string | undefined, uri: string | undefined): Promise<FormatPack | undefined> {
@@ -291,21 +362,27 @@ export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: b
     failing += r.summary.failing;
     lines.push(r.afterVersion === undefined ? title : `${title}  ${r.beforeVersion} → ${r.afterVersion}`);
     // The same change in several media types (JSON, XML, form…) reads identically: show it once.
-    const shown = new Map<string, { change: (typeof r.changes)[number]; count: number }>();
+    const shown = new Map<string, { change: (typeof r.changes)[number]; count: number; observed: Map<string, Observed | undefined> }>();
     for (const c of r.changes) {
       if (c.class === "safe" && !options.showSafe) continue;
       const key = `${c.class}\u0000${c.kind}\u0000${c.message}\u0000${c.fails}`;
+      // Several can be about one place, such as an answer that two statuses share. Its requests count once
+      const place = `${c.before?.uri}#${c.before?.pointer}`;
       const seen = shown.get(key);
-      if (seen) seen.count++;
-      else shown.set(key, { change: c, count: 1 });
+      if (seen) {
+        seen.count++;
+        seen.observed.set(place, c.observed);
+      } else shown.set(key, { change: c, count: 1, observed: new Map([[place, c.observed]]) });
     }
-    for (const { change: c, count } of shown.values()) {
+    for (const { change: c, count, observed } of shown.values()) {
       const loc = c.after ?? c.before;
       const atBase = c.after === undefined && options.baseRev !== undefined ? ` (in ${options.baseRev})` : "";
       const where = loc ? `  ${loc.uri}:${loc.start.line}:${loc.start.column}${atBase}` : "";
       const tag = c.acknowledged ? ` (acknowledged: ${c.acknowledged.reason})` : c.class === "breaking" && !c.fails ? " (allowed)" : "";
       const times = (count > 1 ? ` (×${count} media types)` : "") + (c.usedBy ? ` (${describeUses(c.usedBy)})` : "");
       lines.push(`  ${MARK[c.class]} ${c.class.padEnd(8)} ${c.message}${times}${tag}  ${c.kind}${where}`);
+      const seen = observedText([...observed.values()]);
+      if (seen !== undefined) lines.push(`      recorded:  ${seen}`);
       if (c.fails) {
         if (c.instead !== undefined && !explained.has(c.kind)) lines.push(`      instead:   ${c.instead}`);
         explained.add(c.kind);
@@ -317,7 +394,9 @@ export function formatDiffText(diffs: readonly ApiDiff[], options: { showSafe: b
     const tools = r.tools && toolsChangeText(r.tools);
     if (tools !== undefined) lines.push(`  as tools for an AI agent: ${tools}`);
     const s = r.summary;
-    lines.push(`  ${s.breaking} breaking, ${s.risky} risky, ${s.safe} safe${options.showSafe || s.safe === 0 ? "" : " (--show-safe to list)"}`, "");
+    lines.push(`  ${s.breaking} breaking, ${s.risky} risky, ${s.safe} safe${options.showSafe || s.safe === 0 ? "" : " (--show-safe to list)"}`);
+    if (d.traffic !== undefined) lines.push(`  ${usageText(d.traffic)}`);
+    lines.push("");
   }
   if (failing > 0) lines.push(`✖ ${failing} breaking change${failing === 1 ? " fails" : "s fail"} this check`);
   else if (unread === 0) lines.push("✔ No breaking changes that fail this check");
@@ -346,7 +425,7 @@ export function formatDiffJunit(diffs: readonly ApiDiff[]): string {
                 outcome: c.fails ? ("failure" as const) : ("skipped" as const),
                 type: c.kind,
                 message: c.fails ? c.message : `${c.message} (${why})`,
-                details: [at ? `${at.uri}:${at.start.line}:${at.start.column}${c.after === undefined ? " (before the change)" : ""}` : "", c.instead !== undefined ? `Instead: ${c.instead}` : ""].filter(Boolean).join("\n"),
+                details: [at ? `${at.uri}:${at.start.line}:${at.start.column}${c.after === undefined ? " (before the change)" : ""}` : "", c.instead !== undefined ? `Instead: ${c.instead}` : "", c.observed !== undefined ? `Recorded: ${observedText([c.observed])}` : ""].filter(Boolean).join("\n"),
                 ...(at ? { file: at.uri, line: at.start.line } : {}),
               };
             }),
@@ -358,6 +437,6 @@ export function formatDiffJunit(diffs: readonly ApiDiff[]): string {
 
 export function formatDiffMarkdown(diffs: readonly ApiDiff[]): string {
   return diffs
-    .map((d) => (d.result ? renderChangelog(d.result, { title: d.against ? `${d.api} (from ${d.against})` : d.api }) : `# ${d.api}\n\n${d.note ?? ""}\n`))
+    .map((d) => (d.result ? `${renderChangelog(d.result, { title: d.against ? `${d.api} (from ${d.against})` : d.api })}${d.traffic ? `\n${usageText(d.traffic)}\n` : ""}` : `# ${d.api}\n\n${d.note ?? ""}\n`))
     .join("\n");
 }
