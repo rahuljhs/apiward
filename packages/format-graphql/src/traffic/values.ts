@@ -55,6 +55,8 @@ const SCALARS: Readonly<Record<string, (given: Given) => boolean>> = {
 
 /** A list of work and not a function that calls itself: `variables` can be nested as deeply as someone likes. */
 export function checkInput(schema: Schema, budget: Budget, type: TypeRef, value: Given | Json, where: Where, variables: ReadonlyMap<string, Variable>, wrong: Wrong): void {
+  /** Its names are what somebody sent, and can be about a person. Those in a query are written by its author. */
+  const isSent = value.kind === "json";
   const work: { readonly type: TypeRef; readonly value: Given | Json; readonly where: Where; readonly item: boolean }[] = [{ type, value, where, item: false }];
   for (let next = work.pop(); next !== undefined; next = work.pop()) {
     budget.spend(1);
@@ -102,7 +104,7 @@ export function checkInput(schema: Schema, budget: Budget, type: TypeRef, value:
       for (const name of required) if (!names.has(name)) wrong(`${t.name}.${name} is required, and it is missing`, schema.at(def.inputFields.get(name)?.loc));
       for (const [name, v] of given.fields) {
         const field = def.inputFields.get(name);
-        if (field === undefined) wrong(`${t.name} has no field "${clipped(name)}"`, place);
+        if (field === undefined) wrong(isSent ? `${t.name} got a field that the contract doesn't have` : `${t.name} has no field "${clipped(name)}"`, place);
         else work.push({ type: schema.ref(field.type), value: v, where: inputWhere(schema, `${t.name}.${name}`, field), item: false });
       }
       if (schema.isOneOf(def)) {
