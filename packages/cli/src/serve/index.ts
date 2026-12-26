@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { ConfigProblem, displayPath } from "../project.ts";
 import { VERSION } from "../runner.ts";
 import { Inputs, nextChange } from "../watch.ts";
+import { mostText } from "./batch.ts";
 import { describeService, MOST_RULES } from "./description.ts";
 import { OPERATIONS, type Operation } from "./operations.ts";
 import { DocsPage } from "../docs-page.ts";
@@ -23,6 +24,8 @@ export interface ServeOptions {
   readonly host: string;
   readonly timeoutMs: number;
   readonly maxBody: number;
+  /** Items that a batch can have. */
+  readonly maxBatch: number;
   readonly workers: number;
   /** Path of the config file. Without one, the built-in rules apply. */
   readonly config?: string;
@@ -136,7 +139,7 @@ export async function serve(options: ServeOptions): Promise<number> {
     if (path === "/openapi.json") {
       allow("GET");
       const scopes = current.snapshot.config?.service.oauth2?.scopes ?? [];
-      return json(200, describeService(VERSION, auth !== undefined ? { scopes, ...(auth.tokenUrl !== undefined ? { tokenUrl: auth.tokenUrl } : {}) } : secret !== undefined));
+      return json(200, describeService(VERSION, auth !== undefined ? { scopes, ...(auth.tokenUrl !== undefined ? { tokenUrl: auth.tokenUrl } : {}) } : secret !== undefined, options.maxBatch));
     }
     if (page !== undefined && DocsPage.has(path)) {
       allow("GET");
@@ -165,7 +168,7 @@ export async function serve(options: ServeOptions): Promise<number> {
       const shown = limit === null ? rest : rest.slice(0, Number(limit));
       return json(200, { version: 1, engine: VERSION, revision: snapshot.revision, loadedAt: snapshot.loadedAt, context: snapshot.context, mistakes, apis: ready.apis, notes: ready.notes, rulesets: names, ruleset, gate, rules: shown, next: shown.length < rest.length ? shown.at(-1)?.id : null });
     }
-    const operation = /^\/v1\/([a-z]+(?:\/test)?)$/.exec(path)?.[1];
+    const operation = /^\/v1\/([a-z]+(?:\/[a-z]+)?)$/.exec(path)?.[1];
     if (operation === undefined || !Object.hasOwn(OPERATIONS, operation)) throw new RequestProblem(404, "NOT_FOUND", `there is nothing at ${path}; /openapi.json describes this service`);
     allow("POST");
     const type = (req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
@@ -177,7 +180,7 @@ export async function serve(options: ServeOptions): Promise<number> {
     waiting++;
     try {
       const body = await readBody(req, (n) => ((held += n), (mine += n)));
-      return await pool.run({ operation: operation as Operation, body, raw, fields: Object.fromEntries(url.searchParams), sarif: operation === "check" && (req.headers.accept ?? "").includes("application/sarif+json") }, signal);
+      return await pool.run({ operation: operation as Operation, body, raw, fields: Object.fromEntries(url.searchParams), sarif: operation === "check" && (req.headers.accept ?? "").includes("application/sarif+json"), mostItems: options.maxBatch, mostText: mostText(options.workers) }, signal);
     } finally {
       waiting--;
       held -= mine;

@@ -35,6 +35,13 @@ export function sandboxUnsupported(): string | undefined {
   return undefined;
 }
 
+let listener: (pid: number, runs: boolean) => void = () => {};
+
+/** Tells about each process that starts or ends. In a worker thread, another one has to end them if the worker is stopped. */
+export function onProcess(tell: (pid: number, runs: boolean) => void): void {
+  listener = tell;
+}
+
 export function createSandbox(options: SandboxOptions): Tier3Runner {
   const unsupported = sandboxUnsupported();
   if (unsupported !== undefined) throw new Error(`TypeScript/JavaScript rules can't run safely: ${unsupported}`);
@@ -57,6 +64,11 @@ export function createSandbox(options: SandboxOptions): Tier3Runner {
     ];
     const proc = fork(CHILD, [], { execArgv, stdio: ["ignore", "inherit", "inherit", "ipc"], serialization: "advanced" });
     child = proc;
+    const { pid } = proc;
+    if (pid !== undefined) {
+      listener(pid, true);
+      proc.on("exit", () => listener(pid, false));
+    }
     ready = new Promise<void>((resolve, reject) => {
       const onExit = (code: number | null, signal: string | null) => {
         const err = new Error(`the rule sandbox stopped (${signal ?? `exit code ${code}`})`);

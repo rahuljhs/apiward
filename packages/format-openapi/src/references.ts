@@ -65,7 +65,9 @@ export function referencesOf(graph: ApiGraph, family: Family, version: string): 
         }
         for (let i = node.entries.length - 1; i >= 0; i--) {
           const e = node.entries[i] as (typeof node.entries)[number];
-          const child = def.properties?.[e.key] ?? (def.keyPattern === undefined || def.keyPattern.test(e.key) ? def.additionalProperties : undefined);
+          // The rules don't look into it, but `diff` compares it
+          const content = type === "Schema" && e.key === "contentSchema" && hasAnchors(version) ? type : undefined;
+          const child = content ?? def.properties?.[e.key] ?? (def.keyPattern === undefined || def.keyPattern.test(e.key) ? def.additionalProperties : undefined);
           if (child !== undefined) stack.push({ step: { node: e.value, key: e.key, up: step }, type: child });
         }
       } else if (isArray(node) && def.items !== undefined) {

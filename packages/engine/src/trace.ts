@@ -189,8 +189,9 @@ export class Tracer {
     let reached = this.reachedBy(q.flow);
     if (q.flow !== undefined && reached.count(d) === 0) reached = this.reachedBy(undefined);
     const count = reached.count(d);
-    const named = this.namedWays(d, q);
-    const all = named.length > 0 ? named : (reached.closest.get(d) ?? []);
+    const closest = reached.closest.get(d) ?? [];
+    const named = this.namedWays(d, q, closest);
+    const all = named.length > 0 ? named : closest;
     if (count === 0 && all.length === 0) return undefined;
     const uses: TraceUse[] = [];
     for (const way of all) {
@@ -313,21 +314,23 @@ export class Tracer {
     return { counts, complete: blocks <= affordable };
   }
 
-  /** The ways from the operations that a change is about. */
-  private namedWays(d: Definition, { names = [], flow }: TraceQuestion): Way[] {
+  /** The closest ways from the operations that a change is about. */
+  private namedWays(d: Definition, { names = [], flow }: TraceQuestion, closest: readonly Way[]): Way[] {
+    if (names.length === 0) return [];
     if (this.byName === undefined) {
       this.byName = new Map();
       for (const u of this.uses) if (!this.byName.has(u.name)) this.byName.set(u.name, u);
     }
-    const out: Way[] = [];
-    for (const name of names) {
-      if (out.length === MOST_USES) break;
-      const use = this.byName.get(name);
-      if (use === undefined) continue;
+    const named = new Set(names.flatMap((name) => this.byName?.get(name) ?? []));
+    // Mostly the closest ones of all operations are among them, and then nothing is closer
+    const out = closest.filter((w) => named.has(w.use));
+    if (out.length === MOST_USES || out.length === named.size) return out;
+    for (const { use } of out) named.delete(use);
+    for (const use of named) {
       const way = this.waysFrom(use, flow).get(d) ?? (flow === undefined ? undefined : this.waysFrom(use, undefined).get(d));
       if (way !== undefined) out.push(way);
     }
-    return out;
+    return out.sort((a, b) => a.hops - b.hops).slice(0, MOST_USES);
   }
 
   private waysFrom(use: ApiUse, flow: Flow | undefined): ReadonlyMap<Definition, Way> {

@@ -6,6 +6,9 @@ import { body, boolean, HEALTH, integer, list, object, problemResponses, problem
 const SPEC = "openapi: 3.1.0\ninfo: { title: Orders, version: 1.0.0 }\npaths: {}\n";
 const place = { file: string("The file, by its name in the request"), line: integer("Line, from 1"), column: integer("Column, from 1"), pointer: string("JSON pointer to the place") };
 
+/** Items in a batch, if `--max-batch` doesn't say otherwise. */
+export const MOST_ITEMS = 50;
+
 /** In one answer, if a request says how many it wants. */
 export const MOST_RULES = 1000;
 
@@ -122,6 +125,30 @@ const schemas: Json = {
     },
     [],
     "Both results, and what they mean together",
+  ),
+  PrecheckBatchResult: object(
+    {
+      version: { const: 1, description: "Version of this format" },
+      pass: boolean("Whether all APIs can be deployed: every item was checked and passed"),
+      report: string("The reports of all items as one text to print"),
+      summary: object({ apis: integer("Items"), passed: integer("Items that passed"), failed: integer("Items that were checked and did not pass"), unchecked: integer("Items with a `problem`") }, [], "How many there are"),
+      revision: string("The rules that every item was checked with; see GET /v1/rules"),
+      results: list(
+        object(
+          {
+            api: { type: ["string", "null"], description: "Name of the API in the request. Null if it has none" },
+            pass: boolean("Whether this API can be deployed. False if there is a `problem`"),
+            result: { description: "What POST /v1/precheck answers for this item. Null if there is a `problem`", oneOf: [ref("PrecheckResult"), { type: "null" }] },
+            problem: { description: "Why this item could not be checked. Null if there is a `result`", oneOf: [ref("Problem"), { type: "null" }] },
+          },
+          [],
+          "One item: its result or its problem",
+        ),
+        "One for each item, in the order of the request",
+      ),
+    },
+    [],
+    "Several prechecks with the same rules",
   ),
   Verdict: object({ pass: boolean("Whether the description passes"), reasons: list({ type: "string" }, "Why it doesn't, in short") }, [], "The result of one description with one version of the rules"),
   RulesTestResult: object(
@@ -276,7 +303,7 @@ function operation(open: Json, id: string, summary: string, description: string,
         description: "JSON, or the description as it is if nothing else is needed",
         content: {
           "application/json": { schema: { type: "object", required, additionalProperties: false, properties: request }, example },
-          ...(required.length === 1 ? { "application/yaml": { schema: { type: "string" }, example: SPEC } } : {}),
+          ...(required.length === 1 && request["spec"] !== undefined ? { "application/yaml": { schema: { type: "string" }, example: SPEC } } : {}),
         },
       },
       responses: { "200": { description: `${summary}: the result. It is also 200 when the description did not pass`, content: { ...body(result), ...extra.content } }, ...problems(...Object.keys(PROBLEMS).filter((s) => s !== "404")) },
@@ -290,7 +317,7 @@ export interface OAuthInfo {
   readonly tokenUrl?: string;
 }
 
-export function describeService(version: string, auth: boolean | OAuthInfo): Json {
+export function describeService(version: string, auth: boolean | OAuthInfo, mostItems = MOST_ITEMS): Json {
   const needsToken = auth !== false;
   const oauth2 = typeof auth === "object" ? auth : undefined;
   const scheme: Json =
@@ -302,6 +329,7 @@ export function describeService(version: string, auth: boolean | OAuthInfo): Jso
   const base = { base: { ...ref("Source"), description: "An earlier version of the same description, such as the last release. Not the one of a gateway: POST /v1/compare is for that" } };
   const api = { api: ref("ApiName"), ruleset: ref("RulesetName") };
   const kong = { kong: ref("PluginFiles") };
+  const precheck = { ...spec, ...base, ...api, ...kong, acceptBreaking: string("The reason for intended breaking changes. They then don't fail the check, if the config has `acceptBreaking: true` in its gate", { minLength: 1 }) };
   const query = (name: string, schema: Json, description: string): Json => ({ name, in: "query", required: false, description, schema });
   const apiQuery = query("api", ref("ApiName"), "Name of the API, when the body is the description itself");
   const rulesetQuery = query("ruleset", ref("RulesetName"), "Name of a rule set");
@@ -318,7 +346,25 @@ export function describeService(version: string, auth: boolean | OAuthInfo): Jso
     ...(needsToken ? { security: [{ token: oauth2?.tokenUrl !== undefined ? [...oauth2.scopes] : [] }] } : {}),
     tags: [{ name: "API descriptions", description: "Work with the files in the request" }, { name: "Service", description: "About the service itself" }],
     paths: {
-      "/v1/precheck": operation(open, "precheck", "Check before a deployment", "Runs the rules, and looks for breaking changes if there is a `base`. `pass` says whether to go on.", { ...spec, ...base, ...api, ...kong, acceptBreaking: string("The reason for intended breaking changes. They then don't fail the check, if the config has `acceptBreaking: true` in its gate", { minLength: 1 }) }, ["spec"], "PrecheckResult", { api: "orders", spec: SPEC, base: SPEC }, { parameters: [apiQuery, rulesetQuery] }),
+      "/v1/precheck": operation(open, "precheck", "Check before a deployment", "Runs the rules, and looks for breaking changes if there is a `base`. `pass` says whether to go on.", precheck, ["spec"], "PrecheckResult", { api: "orders", spec: SPEC, base: SPEC }, { parameters: [apiQuery, rulesetQuery] }),
+      "/v1/precheck/batch": operation(
+        open,
+        "precheckBatch",
+        "Check several APIs before a deployment",
+        "Does a precheck of each item, all with the same rules, also when the rules change in the meantime. An item that can't be checked has a `problem`, and the others keep their results. The size and the time are limited as for one request.",
+        {
+          items: {
+            type: "array",
+            minItems: 1,
+            maxItems: mostItems,
+            description: "The APIs to check. Each takes the same fields as POST /v1/precheck",
+            items: { type: "object", required: ["spec"], additionalProperties: false, properties: precheck },
+          },
+        },
+        ["items"],
+        "PrecheckBatchResult",
+        { items: [{ api: "orders", spec: SPEC, base: SPEC }, { api: "payments", spec: SPEC }] },
+      ),
       "/v1/check": operation(open, "check", "Check the rules", "Finds the places where a description breaks a rule. With `Accept: application/sarif+json` the result is SARIF.", { ...spec, ...api, ...kong }, ["spec"], "CheckResult", { api: "orders", spec: SPEC }, {
         parameters: [apiQuery, rulesetQuery],
         content: { "application/sarif+json": { schema: { type: "object", description: "A SARIF 2.1.0 log" } } },

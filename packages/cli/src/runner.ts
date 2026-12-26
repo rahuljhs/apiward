@@ -1,7 +1,7 @@
 /** Running a project's rules, shared by the commands and the language server. */
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { builtInIds, check, mergeResults, NEEDS_LIMIT, satisfies, severityOverrides, TOOLS_LIMIT, TRAFFIC_RULES, tier3Rules, tier3Warnings, unusedRules, unusedSets, viewsOf, type BuiltInIds, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
+import { builtInIds, check, mergeResults, NEEDS_LIMIT, planApi, satisfies, severityOverrides, TOOLS_LIMIT, TRAFFIC_RULES, tier3Rules, tier3Warnings, unusedRules, unusedSets, viewsOf, type ApiPlan, type BuiltInIds, type CheckOptions, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
@@ -25,6 +25,8 @@ export interface View {
   readonly config: ProjectConfig;
   readonly run: ProjectRun;
   readonly packs: readonly ResolvedPack[];
+  /** Spectral rulesets that are used as they are. */
+  readonly rulesets: readonly string[];
 }
 
 /** Packs (extends), the lock file, the engine pin, then rules, baselines and waivers. `readOnly` never writes a lock file, and `recommended` is for `--recommended`. `all` is the whole config, if this is a part of it. */
@@ -41,13 +43,53 @@ export async function prepare(config: ProjectConfig, only: readonly string[], op
     // Rules in TypeScript that packs have get their IDs when they are loaded
     const later = run.modules.some((m) => m.id === undefined);
     if (!later) run.notes.push(...unused([]));
-    views.push({ config: view, run: later ? { ...run, unused } : run, packs: packSet.packs });
+    views.push({ config: view, run: later ? { ...run, unused } : run, packs: packSet.packs, rulesets: rulesetsIn(packSet) });
   }
   return views;
 }
 
+/** What isn't in a folder with a manifest is a ruleset. */
+function rulesetsIn(packSet: PackSet): string[] {
+  const inPacks = new Set(packSet.packs.flatMap((p) => p.hashed.map((path) => pathToFileURL(path).href)));
+  return packSet.layers.map((l) => l.uri).filter((uri) => !inPacks.has(uri));
+}
+
 const VERSIONS = ["2.0", "3.0.0", "3.1.0", "3.2.0", GRAPHQL_EDITION];
 let ids: BuiltInIds | undefined;
+
+/** Why a built-in rule doesn't run for an API, and what it would need. */
+export interface Missing {
+  readonly why: "format" | "version" | "pack" | "limit" | "verify";
+  readonly needs: readonly string[];
+}
+
+const known = new Map<string, BuiltInIds>();
+function idsFor(pack: FormatPack, version: string): BuiltInIds {
+  const key = `${pack.id} ${version}`;
+  const found = known.get(key) ?? builtInIds([pack], [version]);
+  known.set(key, found);
+  return found;
+}
+
+/** For a rule that isn't among those of the API; undefined if it isn't a built-in one. */
+export function whyMissing(id: string, format: string, version: string): Missing | undefined {
+  // Neither is in a pack's list of rules. Not every format has them
+  const special = id === TOOLS_LIMIT.id ? { part: "tools", missing: { why: "limit", needs: [NEEDS_LIMIT] } } as const : Object.values(TRAFFIC_RULES).some((r) => r.id === id) ? { part: "traffic", missing: { why: "verify", needs: ["apiward verify"] } } as const : undefined;
+  if (special !== undefined) {
+    const able = packs.filter((p) => p[special.part] !== undefined).map((p) => p.id);
+    return able.includes(format) ? special.missing : { why: "format", needs: able };
+  }
+  const having = packs.flatMap((p) => {
+    const versions = VERSIONS.filter((v) => p.supports(v) && idsFor(p, v).has(id));
+    return versions.length === 0 ? [] : [{ pack: p, versions }];
+  });
+  if (having.length === 0) return undefined;
+  const mine = having.find((h) => h.pack.id === format);
+  if (mine === undefined) return { why: "format", needs: having.map((h) => h.pack.id) };
+  const here = idsFor(mine.pack, version);
+  if (!here.has(id)) return { why: "version", needs: mine.versions.map((v) => v.split(".").slice(0, 2).join(".")) };
+  return { why: "pack", needs: [here.get(id) ?? "apiward:recommended"] };
+}
 
 /** Severities that do nothing, in the config and in packs from a folder. Those from npm aren't the project's to change. */
 function unusedIn(view: ProjectConfig, apis: ProjectConfig["apis"], run: ProjectRun, packSet: PackSet, recommended: boolean, loaded: readonly string[]): string[] {
@@ -77,31 +119,50 @@ export const unusableWaivers = (result: CheckResult): string[] => result.apis.fl
 /** The notes of all views: what is about the project as a whole comes once. */
 export const notesOf = (views: readonly View[]): string[] => [...new Set(views.flatMap((v) => v.run.notes))];
 
+export interface ViewOptions {
+  readonly host: Host;
+  readonly context: string;
+  readonly recommended?: boolean;
+  readonly trace?: boolean;
+}
+
+/** What each API of a view is checked with. */
+const optionsOf = ({ config, run }: View, rules: readonly Rule[], options: ViewOptions): CheckOptions => ({
+  host: options.host,
+  packs,
+  context: options.context,
+  root: config.root,
+  rules,
+  overrides: run.overrides,
+  waivers: run.waivers,
+  today: today(),
+  recommended: run.recommended || options.recommended === true,
+  optional: run.optional,
+  ...(options.trace === true ? { trace: true } : {}),
+});
+
+/** Which rules `checkViews` runs for each API of a view, without running them. `before` can refuse the rules. */
+export async function planView(view: View, options: ViewOptions, before: (view: View, rules: readonly Rule[]) => void = () => {}): Promise<ApiPlan[]> {
+  return withProjectRules(view.run, async (rules) => {
+    before(view, rules);
+    const plans: ApiPlan[] = [];
+    for (const api of view.run.apis) plans.push(await planApi(api, optionsOf(view, rules, options)));
+    return plans;
+  });
+}
+
 /** Check the APIs of each view with its rules. `before` can refuse the rules. */
 export async function checkViews(
   views: readonly View[],
-  options: { readonly host: Host; readonly context: string; readonly recommended?: boolean; readonly trace?: boolean; readonly order: readonly string[] },
+  options: ViewOptions & { readonly order: readonly string[] },
   before: (view: View, rules: readonly Rule[]) => void = () => {},
 ): Promise<CheckResult> {
   const results: CheckResult[] = [];
   for (const view of views) {
-    const { config, run } = view;
     results.push(
-      await withProjectRules(run, (rules) => {
+      await withProjectRules(view.run, (rules) => {
         before(view, rules);
-        return check(run.apis, {
-          host: options.host,
-          packs,
-          context: options.context,
-          root: config.root,
-          rules,
-          overrides: run.overrides,
-          waivers: run.waivers,
-          today: today(),
-          recommended: run.recommended || options.recommended === true,
-          optional: run.optional,
-          ...(options.trace === true ? { trace: true } : {}),
-        });
+        return check(view.run.apis, optionsOf(view, rules, options));
       }),
     );
   }

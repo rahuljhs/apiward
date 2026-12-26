@@ -302,6 +302,25 @@ describe("traces of changes", () => {
     for (const c of changes) assert.deepEqual(brief(c.trace), c.after === undefined ? [["GET /gone"]] : [["GET /a", `api.json#/paths/~1a/get${IN_ANSWER}/$ref → new.json#`]]);
   });
 
+  it("are the closest ones, not the first by name", async () => {
+    const far = { responses: { 200: { $ref: "#/components/responses/R" } } };
+    const paths = (other: Json) => ({ "/a": { get: far }, "/b": { get: far }, "/c": { get: far }, "/y": { post: send(ref("S")) }, "/z": { get: ok(ref("S")) }, ...other });
+    const files = (maxLength: number, other: Json = {}) => ({ "api.json": api(paths(other), { components: { responses: { R: ok(ref("S")).responses[200] }, schemas: { S: { type: "string", maxLength } } } }) });
+    const [received] = (await compare(files(9), files(5))).filter((c) => c.direction === "output");
+    assert.deepEqual(received?.trace?.uses.map((u) => [u.name, u.hops.length]), [["GET /z", 1], ["GET /a", 2], ["GET /b", 2]]);
+    // Operations that are closer, but that the change isn't about
+    const added = Object.fromEntries(["/n1", "/n2", "/n3"].map((p) => [p, { get: ok(ref("S")) }]));
+    const [old] = (await compare(files(9), files(5, added))).filter((c) => c.direction === "output");
+    assert.deepEqual(old?.trace?.uses.map((u) => u.name), ["GET /z", "GET /a", "GET /b"]);
+  });
+
+  it("follow the schema of what a text contains", async () => {
+    const text = { type: "string", contentMediaType: "application/json", contentSchema: ref("S") };
+    const files = (maxLength: number) => ({ "api.json": api({ "/a": { get: ok(text) } }, { components: { schemas: { S: { type: "string", maxLength } } } }) });
+    const [change] = await compare(files(9), files(5));
+    assert.deepEqual(brief(change?.trace), [["GET /a", `api.json#/paths/~1a/get${IN_ANSWER}/contentSchema/$ref → api.json#/components/schemas/S`]]);
+  });
+
   it("find the operation of a callback", async () => {
     const files = (maxLength: number) => ({ "api.json": api({ "/x": { get: ok(ref("S")) }, "/a": { post: { responses: {}, callbacks: { paid: { "{$request.body#/url}": { post: send(ref("S")) } } } } } }, { components: { schemas: { S: { type: "string", maxLength } } } }) });
     const [change] = await compare(files(5), files(9), { acknowledgements: [{ kind: "*", subject: "GET /x*", reason: "x" }] });

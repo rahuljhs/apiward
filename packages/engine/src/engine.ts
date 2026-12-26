@@ -95,35 +95,45 @@ export function mergeResults(results: readonly CheckResult[], order: readonly st
   return { apis, issues: apis.flatMap((a) => a.issues).sort(compareIssues) };
 }
 
-export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<ApiResult> {
-  const context = options.context ?? "dev";
+/** A description that was read, so that its rules can run. */
+interface Opened {
+  readonly pack: FormatPack;
+  readonly version: string;
+  readonly graph: ApiGraph;
+  readonly entry: Document;
+  readonly reporter: Reporter;
+}
+
+/** What `check` does before any rule runs. If none can run, the result says why. */
+async function openApi(api: ApiSpec, options: CheckOptions): Promise<Opened | { readonly stopped: ApiResult }> {
+  const stop = (stopped: ApiResult) => ({ stopped });
   const empty = { documents: 0, nodesVisited: 0 };
 
   const first = api.files !== undefined ? api.files[0] : api.entry;
   if (first === undefined) {
-    return { api: api.id, issues: [], toolErrors: [api.files ? "no files matched" : "no entry file given"], stats: empty };
+    return stop({ api: api.id, issues: [], toolErrors: [api.files ? "no files matched" : "no entry file given"], stats: empty });
   }
   let text: string;
   try {
     text = await options.host.readText(first);
   } catch (err) {
     const reason = err instanceof HostError && err.code === "not-found" ? `file not found: ${first}` : String(err);
-    return { api: api.id, issues: [], toolErrors: [api.files || !reason.includes(": ") ? reason : reason.slice(0, reason.indexOf(": "))], stats: empty };
+    return stop({ api: api.id, issues: [], toolErrors: [api.files || !reason.includes(": ") ? reason : reason.slice(0, reason.indexOf(": "))], stats: empty });
   }
 
   const pack = pickPack(api, first, text, options.packs);
   if (pack === undefined) {
     const known = options.packs.map((p) => p.id).join(", ");
-    return {
+    return stop({
       api: api.id,
       issues: [],
       toolErrors: [`not a recognized API description (supported formats: ${known})`],
       stats: empty,
-    };
+    });
   }
 
   if (api.files !== undefined && pack.assembleFiles === undefined) {
-    return { api: api.id, issues: [], toolErrors: [`${pack.id} APIs need an entry file, not a file list`], stats: empty };
+    return stop({ api: api.id, issues: [], toolErrors: [`${pack.id} APIs need an entry file, not a file list`], stats: empty });
   }
   const assembled =
     api.files !== undefined && pack.assembleFiles !== undefined
@@ -137,7 +147,7 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
     try {
       text = await options.host.readText(uri);
     } catch (err) {
-      return { api: api.id, format: pack.id, issues: [], toolErrors: [err instanceof HostError && err.code === "not-found" ? `file not found: ${uri}` : `${uri} can't be read`], stats: empty };
+      return stop({ api: api.id, format: pack.id, issues: [], toolErrors: [err instanceof HostError && err.code === "not-found" ? `file not found: ${uri}` : `${uri} can't be read`], stats: empty });
     }
     const { doc, diagnostics } = pack.parse(text, uri);
     for (const d of diagnostics) reporter.diagnostic(d, doc, text);
@@ -155,7 +165,7 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
   // File-set formats have no meaningful entry; the first file anchors whole-API reports (ADR 0009).
   const entry = graph.entry ?? graph.roots?.[0];
   if (entry === undefined) {
-    return { ...base, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } };
+    return stop({ ...base, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } });
   }
   const version = pack.version(graph);
   if (version === undefined) {
@@ -169,26 +179,94 @@ export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<Api
         entry,
       );
     }
-    return { ...base, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } };
+    return stop({ ...base, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } });
   }
   if (!pack.supports(version)) {
     const ruleId = "apiward/unsupported-version";
     const wrong = pack.misspelledVersion?.(graph, version);
     if (wrong !== undefined) reporter.version(ruleId, wrong, entry);
     else reporter.diagnostic({ ruleId, uri: entry.uri, message: `${pack.id} ${version} is not supported yet` }, entry);
-    return { ...base, version, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } };
+    return stop({ ...base, version, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } });
   }
 
   // Without what is in the file, the rules that need it would report what isn't wrong
-  if (unreadable) return { ...base, version, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } };
+  if (unreadable) return stop({ ...base, version, issues: reporter.issues(), stats: { documents: graph.documents.size, nodesVisited: 0 } });
 
-  const recommended = options.recommended === true ? (pack.recommended?.(version) ?? []) : [];
-  const optional = [...new Set(options.optional ?? [])].flatMap((name) => pack.optional?.[name]?.(version) ?? []);
-  const rules = [...pack.compliance(version), ...recommended, ...optional, ...(api.maxToolCharacters !== undefined && pack.tools !== undefined ? [toolsLimit(api.maxToolCharacters, pack.tools)] : []), ...(options.rules ?? []), ...(api.rules ?? [])].filter(
-    (r) => (r.meta.formats === undefined || r.meta.formats.includes(pack.id)) && (r.meta.versions === undefined || r.meta.versions.some((v) => version === v || version.startsWith(`${v}.`))),
-  );
-  const overrides = mergeOverrides(options.overrides, api.overrides);
-  const walked = walk(graph, entry, pack, version, rules, context, reporter, { id: api.id, format: pack.id, version }, overrides);
+  return { pack, version, graph, entry, reporter };
+}
+
+/** Where a rule comes from: the specification, a built-in pack such as "recommended", `tools.maxCharacters`, or rules of the project or of this API. */
+export type RuleOrigin = { readonly kind: "specification" | "tools-limit" | "project" | "api" } | { readonly kind: "built-in"; readonly pack: string };
+
+/** What becomes of a rule for one API. */
+export interface PlannedRule {
+  readonly rule: Rule;
+  readonly origin: RuleOrigin;
+  /** Set if it is for another format, or another version of it: then it doesn't run. */
+  readonly notFor?: "format" | "version";
+  /** In the context of the run. "off": it doesn't run. */
+  readonly severity: Severity | "off";
+  /** What `severity` is taken from. */
+  readonly setting: SeveritySetting;
+  /** Whose setting it is: the rule's own, that of the project (`CheckOptions.overrides`), or that of the API. */
+  readonly setBy: "rule" | "project" | "api";
+  /** It was turned off, and can't be. */
+  readonly keptOn?: true;
+}
+
+/** Every rule that is in use for an API, in the order in which they run. `checkApi` runs exactly what this says. */
+function planRules(pack: FormatPack, version: string, api: ApiSpec, options: CheckOptions): PlannedRule[] {
+  const context = options.context ?? "dev";
+  const from = (origin: RuleOrigin, rules: readonly Rule[] | undefined) => (rules ?? []).map((rule) => ({ origin, rule }));
+  return [
+    ...from({ kind: "specification" }, pack.compliance(version)),
+    ...(options.recommended === true ? from({ kind: "built-in", pack: "recommended" }, pack.recommended?.(version)) : []),
+    ...[...new Set(options.optional ?? [])].flatMap((name) => from({ kind: "built-in", pack: name }, pack.optional?.[name]?.(version))),
+    ...(api.maxToolCharacters !== undefined && pack.tools !== undefined ? from({ kind: "tools-limit" }, [toolsLimit(api.maxToolCharacters, pack.tools)]) : []),
+    ...from({ kind: "project" }, options.rules),
+    ...from({ kind: "api" }, api.rules),
+  ].map(({ rule, origin }): PlannedRule => {
+    const { id, formats, versions, locked } = rule.meta;
+    const notFor = formats !== undefined && !formats.includes(pack.id) ? "format" : versions !== undefined && !versions.some((v) => version === v || version.startsWith(`${v}.`)) ? "version" : undefined;
+    // The last one that sets it wins
+    const own = api.overrides?.get(id);
+    const project = options.overrides?.get(id);
+    const setBy = own !== undefined ? "api" : project !== undefined ? "project" : "rule";
+    const setting = own ?? project ?? rule.meta.severity;
+    const wanted = severityFor(setting, context);
+    const keptOn = wanted === "off" && locked === true; // locked rules can't be turned off (FR-SC-5)
+    return { rule, origin, setBy, setting, severity: keptOn ? "error" : wanted, ...(keptOn ? { keptOn } : {}), ...(notFor !== undefined ? { notFor } : {}) };
+  });
+}
+
+export interface ApiPlan {
+  readonly api: string;
+  readonly format?: string;
+  readonly version?: string;
+  /** Undefined if no rule can run, and `stopped` says why. */
+  readonly rules?: readonly PlannedRule[];
+  /** What `check` reports instead of running rules. */
+  readonly stopped?: ApiResult;
+}
+
+/** Which rules `checkApi` runs with the same arguments, and how severe each is, without running them. */
+export async function planApi(api: ApiSpec, options: CheckOptions): Promise<ApiPlan> {
+  const opened = await openApi(api, options);
+  if ("stopped" in opened) {
+    const { format, version } = opened.stopped;
+    return { api: api.id, ...(format !== undefined ? { format } : {}), ...(version !== undefined ? { version } : {}), stopped: opened.stopped };
+  }
+  const { pack, version } = opened;
+  return { api: api.id, format: pack.id, version, rules: planRules(pack, version, api, options) };
+}
+
+export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<ApiResult> {
+  const opened = await openApi(api, options);
+  if ("stopped" in opened) return opened.stopped;
+  const { pack, version, graph, entry, reporter } = opened;
+  const base = { api: api.id, format: pack.id, toolErrors: [] as string[] };
+  const rules = planRules(pack, version, api, options).flatMap(({ rule, severity, notFor }) => (notFor !== undefined || severity === "off" ? [] : [{ rule, severity }]));
+  const walked = walk(graph, entry, pack, version, rules, options.context ?? "dev", reporter, { id: api.id, format: pack.id, version });
   await Promise.all(walked.asyncEnds.map((f) => f()));
   const nodesVisited = walked.count;
 
@@ -233,14 +311,6 @@ function withTraces(issues: readonly Issue[], graph: ApiGraph, pack: FormatPack,
     if (trace !== undefined) traced.set(issue, { ...issue, trace });
   }
   return issues.map((i) => traced.get(i) ?? i);
-}
-
-function mergeOverrides(
-  a: ReadonlyMap<string, SeveritySetting> | undefined,
-  b: ReadonlyMap<string, SeveritySetting> | undefined,
-): ReadonlyMap<string, SeveritySetting> | undefined {
-  if (a === undefined || b === undefined) return a ?? b;
-  return new Map([...a, ...b]);
 }
 
 function pickPack(api: ApiSpec, uri: string, text: string, packs: readonly FormatPack[]): FormatPack | undefined {
@@ -315,20 +385,14 @@ function walk(
   entry: Document,
   pack: FormatPack,
   version: string,
-  rules: readonly Rule[],
+  rules: readonly { readonly rule: Rule; readonly severity: Severity }[],
   context: string,
   reporter: Reporter,
   api: RuleContext["api"],
-  overrides: ReadonlyMap<string, SeveritySetting> | undefined,
 ): { count: number; asyncEnds: (() => Promise<void>)[] } {
   const tree = pack.types(version);
   const active: ActiveRule[] = [];
-  for (const rule of rules) {
-    let severity = severityFor(overrides?.get(rule.meta.id) ?? rule.meta.severity, context);
-    if (severity === "off") {
-      if (!rule.meta.locked) continue;
-      severity = "error"; // locked rules can't be turned off (FR-SC-5)
-    }
+  for (const { rule, severity } of rules) {
     const ctx: RuleContext = {
       api,
       context,

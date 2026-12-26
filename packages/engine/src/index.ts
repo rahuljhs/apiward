@@ -13,6 +13,7 @@ export * from "./names.ts";
 export * from "./tools.ts";
 export * from "./trace.ts";
 export * from "./traffic.ts";
+export { visible } from "./visible.ts";
 export { TOOLS_LIMIT } from "./tools-limit.ts";
 export { parseJson } from "./syntax/json.ts";
 export { parseYaml } from "./syntax/yaml/index.ts";
