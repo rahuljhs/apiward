@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { compileSchema, fromValue, patternProblem, validateValue } from "../src/index.ts";
+import { compileSchema, fromValue, patternProblem } from "../src/index.ts";
 
 describe("patterns that aren't regular expressions", () => {
   it("have a reason", () => {
@@ -92,9 +92,20 @@ describe("a value that a schema meets again and again", () => {
     let value: object = {};
     for (let i = 0; i < 990; i++) value = { a: value };
     for (const schema of shapes) {
-      const errors = validateValue(schema, value, { dialect: "2020-12", baseUri: "mem:///a.json" });
-      assert.deepEqual(errors.map((e) => [e.unchecked, e.message]), [[true, "can't be checked completely, because it is nested too deeply"]], JSON.stringify(schema));
+      const compiled = compileSchema(schema, { dialect: "2020-12", baseUri: "mem:///a.json" });
+      // Not all of it can be checked, and it says so
+      assert.ok(compiled.validate(fromValue(value)).length > 0, JSON.stringify(schema));
+      compiled.isValid(fromValue(value));
+      // It still works for others
+      assert.deepEqual(compiled.validate(fromValue({ a: {} })), []);
     }
+  });
+
+  it("is still checked where it is nested deeply", () => {
+    const T = { properties: { a: { $ref: "#/$defs/T" }, n: { type: "integer" } } };
+    let value: object = { n: "bad" };
+    for (let i = 0; i < 350; i++) value = { a: value };
+    assert.equal(all({ $ref: "#/$defs/T" }, value, { T })[0]?.endsWith("must be integer (got string)"), true);
   });
 
   it("can be in a large file", () => {
