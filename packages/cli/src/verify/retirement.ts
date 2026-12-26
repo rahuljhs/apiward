@@ -3,7 +3,7 @@ import { visible, type ApiConfig, type ApiStatus, type Exchange, type ProjectCon
 import { displayPath, expandGlobs } from "../project.ts";
 import { host, today } from "../runner.ts";
 import { loadTrafficApi, type TrafficSource } from "./apis.ts";
-import { findCallers, originsOf, type Callable } from "./callers.ts";
+import { findCallers, isPreflight, originsOf, type Callable } from "./callers.ts";
 import { readRecordings, VerifyProblem } from "./index.ts";
 
 export interface OperationCalls {
@@ -63,6 +63,8 @@ const daysBetween = (from: string, to: string) => Math.round((Date.parse(to.slic
 /** Counts the requests of one API. */
 class Counter {
   readonly api: Callable;
+  /** Where the requests went; undefined for those with only a path. */
+  readonly origins = new Set<string | undefined>();
   private readonly calls = new Map<string, { requests: number; answers: Record<string, number>; last: string | undefined }>();
   private unclear = 0;
   private requests = 0;
@@ -79,6 +81,7 @@ class Counter {
 
   add(operations: readonly string[], e: Exchange): void {
     this.requests++;
+    this.origins.add(e.origin);
     this.last = later(this.last, e.time);
     if (operations.length === 0) this.other++;
     const answer = e.status === 0 ? "no answer" : String(e.status);
@@ -117,7 +120,7 @@ export async function retirementReport(config: ProjectConfig, recordings: readon
 
   const { exchanges: answered, lost } = await readRecordings(recordings);
   // Somebody called, also if there was no answer
-  const exchanges = [...answered, ...lost];
+  const exchanges = [...answered, ...lost].filter((e) => !isPreflight(e));
   if (exchanges.length === 0) throw new VerifyProblem("there are no requests in the recording");
   const notes: string[] = [];
   const failed = new Map<string, string>();
@@ -129,7 +132,7 @@ export async function retirementReport(config: ProjectConfig, recordings: readon
     if ("check" in api) {
       const { traffic } = api.check;
       counters.set(own.id, new Counter({ id: own.id, traffic }));
-      if (traffic.problems.length > 0 && asked.includes(own)) notes.push(`${own.id} has ${some(traffic.problems.length, "part")} that can't be read, such as in ${displayPath(traffic.problems[0]?.uri ?? "", process.cwd())}: ${traffic.problems[0]?.message}`);
+      if (traffic.problems.length > 0) notes.push(`${own.id} has ${some(traffic.problems.length, "part")} that can't be read, such as in ${displayPath(traffic.problems[0]?.uri ?? "", process.cwd())}: ${traffic.problems[0]?.message}${asked.includes(own) ? "" : "; requests for it can be counted for another API"}`);
       continue;
     }
     failed.set(own.id, "failed" in api ? api.failed : `it ${api.other}`);
@@ -171,19 +174,19 @@ function retirementOf(api: ApiConfig, config: ProjectConfig, counters: ReadonlyM
   const { id, status, sunset } = api;
   const daysLeft = sunset === undefined ? NaN : daysBetween(now, sunset);
   const head = { api: id, status, ...(sunset !== undefined ? { sunset } : {}), ...(Number.isNaN(daysLeft) ? {} : { daysLeft }) };
-  const replacements = config.apis.filter((a) => a.supersedes === id).map((a) => ({ api: a.id, ...(counters.get(a.id)?.result() ?? { failed: failed.get(a.id) ?? "it can't be read" }) }));
+  const replacements = config.apis.filter((a) => a.supersedes === id && (a.status !== "retired" || counters.has(a.id))).map((a) => ({ api: a.id, ...(counters.get(a.id)?.result() ?? { failed: failed.get(a.id) ?? "it can't be read" }) }));
   const counter = counters.get(id);
   if (counter === undefined) return { ...head, evidence: "unknown", replacements, next: [], failed: failed.get(id) ?? "it can't be read" };
   const calls = counter.result();
-  // Otherwise nothing shows that the recording was made where its clients call: at its host, or where those of the replacement do
+  // Otherwise nothing shows that the recording was made where its clients call: at its host. With paths only, or if no host is known, it is where those of the replacement call
   const own = originsOf(counter.api);
   const isCovered =
     [...own].some((o) => origins.has(o)) ||
     replacements.some((r) => {
       const other = counters.get(r.api);
-      if (other === undefined || !("requests" in r) || r.requests === 0) return false;
+      if (other === undefined || other.origins.size === 0) return false;
       const theirs = originsOf(other.api);
-      return own.size === 0 || theirs.size === 0 || [...own].some((o) => theirs.has(o));
+      return own.size === 0 ? theirs.size === 0 : other.origins.has(undefined) && [...own].some((o) => theirs.has(o));
     });
   const evidence = calls.requests > 0 ? "used" : calls.unclear === 0 && isCovered ? "not-seen" : "unknown";
   const names = replacements.map((r) => r.api).join(" or ");
@@ -199,7 +202,7 @@ function retirementOf(api: ApiConfig, config: ProjectConfig, counters: ReadonlyM
       ...(evidence === "unknown" && calls.unclear === 0 ? ["Record where its clients call it, such as at the gateway"] : []),
       ...(calls.unclear > 0 ? ["Record with full addresses, and list all addresses of each API in its `servers`, so that its requests can be told apart"] : []),
       ...(sunset === undefined && status === "deprecated" ? ["Set a `sunset` date in .apiward.yaml, so that clients know how long it works"] : []),
-      ...(replacements.length === 0 ? [`If another API replaces it, give that one \`supersedes: ${id}\``] : []),
+      ...(!config.apis.some((a) => a.supersedes === id) ? [`If another API replaces it, give that one \`supersedes: ${id}\``] : []),
     ],
   };
 }

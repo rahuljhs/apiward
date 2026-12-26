@@ -32,7 +32,7 @@ function parsed(text: string): unknown {
 
 function collect(entries: readonly (readonly [string, unknown])[], file: string, read: (entry: Record<string, unknown>, at: string) => Exchange | "unanswered" | string[]) {
   const exchanges: Exchange[] = [];
-  /** Those of `unanswered` that went to an address, with the status 0. */
+  /** Those of `unanswered` that went to an address. The status is 0 if there was none. */
   const lost: Exchange[] = [];
   let unanswered = 0;
   for (const [place, entry] of entries) {
@@ -40,15 +40,24 @@ function collect(entries: readonly (readonly [string, unknown])[], file: string,
     const result = isRecord(entry) ? read(entry, at) : ['it isn\'t a JSON object; a line looks like {"request": {"method": "GET", "url": "/orders"}, "response": {"status": 200, "body": []}}'];
     if (result === "unanswered") {
       unanswered++;
-      const sent = isRecord(entry) && isRecord(entry["request"]) ? entry["request"] : {};
-      const address = splitUrl(String(sent["url"]));
-      const time = timeOf(entry as Record<string, unknown>);
-      if (address !== undefined) lost.push({ at, ...(time !== undefined ? { time } : {}), method: String(sent["method"]).toUpperCase(), ...address, headers: headersOf(sent["headers"]) ?? {}, status: 0, answerHeaders: {} });
+      const sent = isRecord(entry) ? unansweredBy(entry, at, read) : undefined;
+      if (sent !== undefined) lost.push(sent);
     }
     else if (Array.isArray(result)) throw new RecordingProblem(`${at} can't be read: ${result[0]}`);
     else exchanges.push(result);
   }
   return { exchanges, unanswered, lost };
+}
+
+/** What was sent, to `ws:` addresses too. */
+function unansweredBy(entry: Record<string, unknown>, at: string, read: (entry: Record<string, unknown>, at: string) => Exchange | "unanswered" | string[]): Exchange | undefined {
+  const request = isRecord(entry["request"]) ? entry["request"] : {};
+  const response = isRecord(entry["response"]) ? entry["response"] : {};
+  const isAnswered = typeof response["status"] === "number" && response["status"] !== 0;
+  const found = read({ ...entry, request: { ...request, url: String(request["url"]).replace(/^ws(s?:)/i, "http$1") }, response: isAnswered ? response : { status: 200 } }, at);
+  if (found === "unanswered" || Array.isArray(found)) return undefined;
+  const { answerBody: _none, ...sent } = found;
+  return isAnswered ? sent : { ...sent, status: 0, answerHeaders: {} };
 }
 
 /** Undefined for what isn't an address. */

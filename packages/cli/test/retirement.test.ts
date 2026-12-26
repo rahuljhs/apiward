@@ -212,4 +212,71 @@ describe("apiward retirement", () => {
     const files = ["2026-11-01", "2026-12-20"].map((day) => put(`${day}.jsonl`, line("GET", "/v2/orders", day)));
     assert.match(run(...files).out, /The recording has requests on 2 days/);
   });
+
+  const graphql = (url: string, body: object | undefined, more: object = { status: 200, headers: { "content-type": "application/json" }, body: { data: {} } }) => JSON.stringify({ request: { method: body === undefined ? "GET" : "POST", url, headers: {}, ...(body !== undefined ? { body } : {}) }, response: more });
+  const PERSISTED = { extensions: { persistedQuery: { version: 1, sha256Hash: "a" } } };
+
+  it("doesn't count requests to other sites, or local tests, as evidence", () => {
+    put("old.graphql", "type Query { a: Int }\n");
+    put(".apiward.yaml", "apis:\n  old: { entry: old.graphql, status: deprecated }\n");
+    assert.deepEqual(evidence(report([graphql("https://api.elsewhere.example/graphql", { query: "{ viewer { login } }" })])), ["unknown", 0, 0, 1]);
+    put("v1.json", api("/v1", "GET /orders"));
+    put(".apiward.yaml", "apis:\n  a: { entry: v1.json, status: deprecated }\n");
+    assert.deepEqual(evidence(report([line("POST", "https://elsewhere.example/v1/track")])), ["unknown", 0, 0, 1]);
+    project();
+    assert.deepEqual(evidence(report([line("GET", "http://localhost:3000/v2/orders")])), ["unknown", 0, 0, 0]);
+    assert.deepEqual(evidence(report([line("GET", "/v2/orders")])), ["not-seen", 0, 0, 0]);
+  });
+
+  it("counts all that is sent to the endpoint of a GraphQL API", () => {
+    put("old.graphql", "type Query { a: Int }\n");
+    put("new.graphql", "type Query { a: Int }\n");
+    put(".apiward.yaml", `apis:\n  old: { entry: old.graphql, endpoint: "${HOST}/old/graphql", status: deprecated, sunset: 2027-01-01 }\n  new: { entry: new.graphql, endpoint: "${HOST}/new/graphql", supersedes: old }\n`);
+    const other = graphql(`${HOST}/new/graphql`, { query: "{ a }" }, { status: 200, headers: { "content-type": "application/json" }, body: { data: { a: 1 } } });
+    assert.equal(evidence(report([other]))[0], "not-seen");
+    for (const [what, sent] of [
+      ["a persisted query", graphql(`${HOST}/old/graphql`, PERSISTED)],
+      ["a WebSocket", graphql(`${HOST}/old/graphql`, undefined, { status: 101 })],
+      ["a WebSocket with its own scheme", graphql("wss://api.example.com/old/graphql", undefined, { status: 101 })],
+      ["one without an answer", JSON.stringify({ request: { method: "POST", url: `${HOST}/old/graphql`, body: { query: "{ a }" } } })],
+    ] as const) assert.deepEqual(evidence(report([other, sent])), ["used", 1, 1, 0], what);
+    assert.equal(evidence(report([other, graphql(`${HOST}/old/graphql`, undefined, { status: 200, headers: { "content-type": "text/html" } })]))[0], "not-seen");
+  });
+
+  it("tells operations apart by the body, and paths from a health check", () => {
+    const kind = (name: string) => ({ post: { requestBody: { content: { "application/json": { schema: { type: "object", required: [name], properties: { [name]: { type: "string" } }, additionalProperties: false } } } }, responses: { 200: { description: "" } } } });
+    put("v1.json", { ...api(HOST), paths: { "/messages#create": kind("text"), "/messages#cancel": kind("id") } });
+    put(".apiward.yaml", "apis:\n  a: { entry: v1.json, status: deprecated }\n");
+    const sent = JSON.stringify({ request: { method: "POST", url: `${HOST}/messages`, body: { id: "1" } }, response: { status: 200 } });
+    assert.deepEqual(report([sent]).apis[0]?.notSeen, ["POST /messages#create"]);
+    assert.deepEqual(evidence(report([line("DELETE", `${HOST}/messages`, undefined, 405)])), ["used", 1, 1, 0]);
+    assert.deepEqual(evidence(report([line("GET", `${HOST}/health`)])), ["unknown", 0, 0, 1]);
+  });
+
+  it("knows whose host it is if the other version has none", () => {
+    project();
+    put("v1.json", api("https://old.example.com", "GET /orders"));
+    const { servers: _none, ...v2 } = api("", "GET /orders");
+    put("v2.json", v2);
+    assert.deepEqual(evidence(report([line("GET", "https://old.example.com/orders")])), ["used", 1, 0, 0]);
+  });
+
+  it("leaves out replacements that are retired, and says which parts of others can't be read", () => {
+    put("v1.json", api(`${HOST}/v1`, "GET /orders"));
+    const v2 = api(`${HOST}/v2`, "GET /things") as { paths: Record<string, unknown> };
+    v2.paths["/orders"] = { $ref: "./missing.json" };
+    put("v2.json", v2);
+    put(".apiward.yaml", "apis:\n  v1: { entry: v1.json, status: deprecated }\n  v2: { entry: v2.json, status: retired, supersedes: v1 }\n  v3: { entry: v2.json, supersedes: v2 }\n");
+    const r = report([line("GET", "/v1/orders")]);
+    assert.deepEqual(r.apis[0]?.replacements, []);
+    assert.ok(r.notes.some((n) => /^v3 has 1 part that can't be read.*requests for it can be counted for another API$/.test(n)), r.notes.join("\n"));
+  });
+
+  it("doesn't take the question of a browser for a request", () => {
+    project();
+    const asks = JSON.stringify({ request: { method: "OPTIONS", url: `${HOST}/v1/orders`, headers: { "access-control-request-method": "GET" } }, response: { status: 204 } });
+    const r = run(put("t.jsonl", [asks, line("GET", "https://elsewhere.example/x")].join("\n")));
+    assert.equal(r.status, 3);
+    assert.match(r.err, /none of the 1 request fits an API/);
+  });
 });

@@ -36,14 +36,14 @@ The [recordings](verify.md#recordings) are the same as for `apiward verify`, and
 | Result | Meaning |
 |---|---|
 | **Still used** | There are requests for it. An error such as a 404 counts too, and so does a request without an answer: somebody called |
-| **No request in this recording** | There are none, and the recording was made where they would be: it has requests to the API's host, or some for the API that replaces it at the same host |
+| **No request in this recording** | There are none, and the recording was made where they would be: it has requests to a host in the API's `servers`. If it only has paths, or no description has a host, requests for the API that replaces it count instead |
 | **Unknown** | Nothing shows that the recording was made where its clients call. Or there are requests that can be for it or for something else |
 
 **It never says that an API can go.** A recording only has the clients that called while it was made. The report says when it has requests on fewer than 30 days, when it ended more than 14 days ago, and when it doesn't say when requests were sent. Whether to retire the API is up to its owner; the command changes no file.
 
 When two versions have the same paths, only the address tells them apart. If a request could be for either, it is counted for none, and the report says how many there were. That happens when tests call both at an address that no description has, or when both have the same `servers`. A request at a host that isn't in `servers` is unclear too, once others in the recording are at theirs: list all addresses that the API has.
 
-Requests below the server's path that the contract doesn't have are counted without an operation. For GraphQL, that includes queries that only got errors. While there are such requests, the list of operations that weren't called has another title, as some can be for these. APIs that are already `retired` are left out unless you name them.
+Requests below the server's path that the contract doesn't have are counted without an operation. For GraphQL, that includes queries that only got errors, persisted queries without their text, and WebSockets, if the API has its `endpoint` in `.apiward.yaml`. While there are such requests, the list of operations that weren't called has another title, as some can be for these. APIs that are already `retired` are left out unless you name them.
 
 The output has numbers and names from the contract. It has no addresses, values or anything else about who called.
 
