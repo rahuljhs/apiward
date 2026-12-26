@@ -951,10 +951,22 @@ describe("text made to be slow", () => {
   });
 
   it("long texts that are nearly credentials, for apiward:secrets and a rule with secret", async () => {
-    const starts = ["ghp_", "ghs_1_eyJ", "ghs_a_eyJa.", "github_pat_", "glpat-", "glpat-a.", "xoxb-", "xoxb-123456789-", "xoxe.xoxp-1-", "xapp-1-A1234567-", "sk_live_", "npm_", "pypi-", "AIza", "SG.", "SG.aaaaaaaaaaaaaaaaaaaa.", "dop_v1_", "shpat_", "hvs.", "hf_", "hf_oauth_", "sk-", "sk-ant-api03-", "T3Blbk" + "FJ", "sk-aaaaaaaaaaaaaaaaT3Blbk" + "FJ", "AccountKey=", "hooks.slack.com/services/T1234567/", "hooks.slack.com/workflows/T1234567/A1234567/1", "AccessKeyId=AKIA", "&amp;", "&amp;token=", "://a:b1@$", "://a:b1@sha256:", "eyJ", "eyJhbGciOiJ9.", "eyJhbGciOiJ9.eyJhbGciOiJ9.", "Bearer ", "bearer a", "Basic ", "Basic QWxhZGRpbjpv", "://", "://a:", "://a:b", "a:b@", "?token=", "&api_key=a1", "-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA ", "-----BEGIN A B C ", "\\n", "%3D", "=", "A", "a1", ".", "-", "_"];
+    const starts = ["ghp_", "ghs_1_eyJ", "ghs_a_eyJa.", "github_pat_", "glpat-", "glpat-a.", "xoxb-", "xoxb-123456789-", "xoxe.xoxp-1-", "xapp-1-A1234567-", "sk_live_", "npm_", "pypi-", "AIza", "SG.", "SG.aaaaaaaaaaaaaaaaaaaa.", "dop_v1_", "shpat_", "hvs.", "hf_", "hf_oauth_", "sk-", "sk-ant-api03-", "T3Blbk" + "FJ", "sk-aaaaaaaaaaaaaaaaT3Blbk" + "FJ", "AccountKey=", "hooks.slack.com/services/T1234567/", "hooks.slack.com/workflows/T1234567/A1234567/1", "AccessKeyId=AKIA", "&amp;", "&amp;token=", "://a:b1@$", "://a:b1@sha256:", "eyJ", "eyJhbGciOiJ9.", "eyJhbGciOiJ9.eyJhbGciOiJ9.", "Bearer ", "bearer a", "Basic ", "Basic QWxhZGRpbjpv", "://", "://a:", "://a:b", "a:b@", "?token=", "&api_key=a1", "-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA ", "-----BEGIN A B C ", "\\n", "%3D", "=", "A", "a1", ".", "-", "_",
+      "glpat-aaaaaaaaaaaaaaaaaaaa...", "Bearer%20", "Bearer+", "Basic%20", "Basic+", "%20", "+", "\\nBearer ", "?api_key=0a", `?api_key=${"7c9e66f9".repeat(4)}`];
+    const id = "AKIA" + "Q3V7XK2M" + "T5RZ4LWB";
+    const base64 = (text: string) => Buffer.from(text).toString("base64");
+    // What is long after a start, and what is read only if the start is right
+    const long: [string, string][] = [
+      ...["glpat-k7", "gloas-k7"].map((start): [string, string] => [`${start}…`, start + ".".repeat(MB)]),
+      ...[" ", "\\n", " &", "&Signature", "'", ",\n"].map((after): [string, string] => [`AccessKeyId=${JSON.stringify(after)}`, `AccessKeyId=${id}${after.repeat(500)}&`.repeat(MB / 1000)]),
+      ["a signed part of 1 MB", `AccessKeyId=${id}${" ".repeat(MB)}&`],
+      ...["\\", "\\\\n", "a:", ":\n", "A".repeat(39) + ":", "A".repeat(40) + " "].map((after): [string, string] => [`a key and ${JSON.stringify(after.slice(0, 5))}`, `-----BEGIN PRIVATE KEY-----${after.repeat(Math.ceil(1000 / after.length))}`.repeat(MB / 1000)]),
+      ["a hexadecimal key", `?api_key=${"7c9e66f98a".repeat(MB / 10)}g`],
+      ["a password of digits", `Basic ${base64(`anna:anna${"1".repeat(MB / 2)}a`)}`],
+      ["a long user", `Basic ${base64(`${"a7".repeat(MB / 4)}:${"a7".repeat(MB / 4)}1`)}`],
+    ];
     const { rules } = compileRules({ "acme/a": { secret: "acme_[a-z0-9]{32}" }, "acme/b": { secret: "^(a+)+$" } }, { baseUri: "mem:///c.yaml" });
-    for (const start of starts) {
-      const text = start.repeat(Math.ceil(MB / start.length));
+    for (const [start, text] of [...starts.map((s) => [s, s.repeat(Math.ceil(MB / s.length))] as const), ...long]) {
       const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1", description: text }, paths: {}, [`x-${text}`]: { a: 1 } }) });
       const began = performance.now();
       const result = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, optional: ["secrets"], rules });

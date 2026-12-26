@@ -43,10 +43,10 @@ const KNOWN: readonly Format[] = [
   format("a GitHub App refresh token (ghr_…)", ALNUM, "ghr_([A-Za-z0-9]{36,})"),
   // Also ghs_<app>_<JWT>: https://github.blog/changelog/2026-10-02-stateless-github-app-installation-tokens-rolled-out/
   format("a GitHub App installation token (ghs_…)", WORD, "ghs_(?:[A-Za-z0-9]+_eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.)?([A-Za-z0-9_-]{36,})"),
-  // https://docs.gitlab.com/security/tokens/#token-prefixes
+  // https://docs.gitlab.com/security/tokens/#token-prefixes. Without the dots of a sentence at the end
   ...Object.entries({ glpat: "access", gldt: "deploy", glrt: "runner", glrtr: "runner", gljsrt: "runner", glcbt: "job", glptt: "trigger", glft: "feed", glimt: "incoming mail", glagent: "agent", glwt: "workspace", glsoat: "SCIM", glffct: "feature flags", glhcat: "health check" }).map(([prefix, name]) =>
-    format(`a GitLab ${name} token (${prefix}-…)`, DOTTED, `${prefix}-([A-Za-z0-9_.-]{20,})`)),
-  format("a GitLab OAuth application secret (gloas-…)", DOTTED, "gloas-([A-Za-z0-9_.-]{20,})"),
+    format(`a GitLab ${name} token (${prefix}-…)`, DOTTED, `${prefix}-([A-Za-z0-9_.-]{19,}[A-Za-z0-9_-])`)),
+  format("a GitLab OAuth application secret (gloas-…)", DOTTED, "gloas-([A-Za-z0-9_.-]{19,}[A-Za-z0-9_-])"),
   // https://docs.slack.dev/authentication/tokens/
   ...Object.entries({ xoxb: "bot", xoxp: "user", xwfp: "workflow" }).map(([prefix, name]) => format(`a Slack ${name} token (${prefix}-…)`, WORD, `${prefix}-(?:[0-9]{9,}-){1,3}([A-Za-z0-9]{20,})`)),
   format("a Slack app-level token (xapp-…)", WORD, "xapp-[0-9]-[A-Z0-9]{8,}-[0-9]{9,}-([A-Za-z0-9]{32,})"),
@@ -98,13 +98,16 @@ const PRIVATE_KEY = /-----BEGIN (?:[A-Z0-9]{1,20} ){0,3}PRIVATE KEY(?: BLOCK)?--
 const MOST_OF_A_KEY = 1000;
 /** RFC 7519, signed: the shortest signature, of HS256, has 43 characters. */
 const JWT = new RegExp(`${WORD}(eyJ[A-Za-z0-9_-]{10,})\\.(eyJ[A-Za-z0-9_-]{4,})\\.([A-Za-z0-9_-]{43,})`, "g");
-/** RFC 6750 and RFC 7617. */
-const BEARER = /(?<![A-Za-z0-9])Bearer[ \t]{1,5}([A-Za-z0-9._~+/-]{20,}={0,2})/gi;
-const BASIC = /(?<![A-Za-z0-9])Basic[ \t]{1,5}([A-Za-z0-9+/]{8,}={0,2})/gi;
+/** RFC 6750 and RFC 7617. In a URL, the space is `%20` or `+`. */
+const SPACE = "(?:[ \\t+]|%20){1,5}";
+const BEARER = new RegExp(`${ALNUM}Bearer${SPACE}([A-Za-z0-9._~+/-]{20,}={0,2})`, "gi");
+const BASIC = new RegExp(`${ALNUM}Basic${SPACE}([A-Za-z0-9+/]{8,}={0,2})`, "gi");
 /** RFC 3986, 3.2.1. The host can be a placeholder. The digest of a container image comes after its name and tag: `docker://node:20@sha256:…`. */
 const USER = /:\/\/([^\s/?#:@"'<>`\\]{0,200}):([^\s/?#@"'<>`\\]{1,200})@(?=[A-Za-z0-9[${<%])(?!sha(?:256|512):)/g;
 /** In HTML, `&` is `&amp;`. */
-const QUERY = /[?&](?:amp;|#38;)?(?:access_?token|auth_?token|api_?token|refresh_?token|private_?token|token|api[_-]?key|client_?secret|secret|password)=([A-Za-z0-9._~+/-]{20,})/gi;
+const QUERY = /[?&](?:amp;|#38;)?(access_?token|auth_?token|api_?token|refresh_?token|private_?token|token|api[_-]?key|client_?secret|secret|password)=([A-Za-z0-9._~+/-]{20,})/gi;
+/** What these have can also be a hash. */
+const VAGUE = /^(?:token|secret|password)$/i;
 
 /** Most values have none of these, and nothing else is looked for in them. */
 const ANY = /AKIA|gh[pousr]_|github_pat_|gl[a-z]{2,6}-|xox|xapp-|xwfp-|hooks\.slack|_live_|npm_|pypi-|AIza|SG\.|_v1_|shp|hv[sbr]\.|hf_|sk-|AccountKey=|PRIVATE KEY|eyJ|bearer|basic|:\/\/|[?&](?:amp;|#38;)?[a-z_-]{5,13}=/i;
@@ -116,10 +119,8 @@ export function findSecrets(text: string): readonly SecretHit[] {
   const add = (rule: SecretRule, kind: string, start: number, end: number): void => {
     hits.push({ rule, kind, start, end });
   };
-  // Asked for once: a text can have thousands of IDs
-  let signed: boolean | undefined;
-  const isSigned = () => (signed ??= SIGNATURE.test(text));
-  for (const { kind, pattern } of KNOWN) for (const m of text.matchAll(pattern)) if (!isMadeUp(m[1] as string) && !(kind === AWS && SIGNER.test(text.slice(Math.max(0, m.index - 16), m.index)) && isSigned())) add("known-token", kind, m.index, m.index + m[0].length);
+  const isSigned = signedParts(text);
+  for (const { kind, pattern } of KNOWN) for (const m of text.matchAll(pattern)) if (!isMadeUp(m[1] as string) && !(kind === AWS && SIGNER.test(text.slice(Math.max(0, m.index - 16), m.index)) && isSigned(m.index))) add("known-token", kind, m.index, m.index + m[0].length);
   for (const m of text.matchAll(PRIVATE_KEY)) if (hasKeyMaterial(text.slice(m.index + m[0].length, m.index + m[0].length + MOST_OF_A_KEY))) add("private-key", "a private key", m.index, m.index + m[0].length);
   for (const m of text.matchAll(JWT)) if (isRealJwt(m[1] as string, m[2] as string, m[3] as string)) add("jwt", "a signed JSON Web Token (JWT)", m.index, m.index + m[0].length);
   for (const m of text.matchAll(BASIC)) {
@@ -128,7 +129,7 @@ export function findSecrets(text: string): readonly SecretHit[] {
   }
   for (const m of text.matchAll(BEARER)) if (isRandom(m[1] as string)) add("authorization-header", "a bearer token", m.index, m.index + m[0].length);
   for (const m of text.matchAll(USER)) if (isPassword(m[2] as string, m[1] as string)) add("url-credentials", "a password in a URL", m.index, m.index + m[0].length);
-  for (const m of text.matchAll(QUERY)) if (isRandom(m[1] as string)) add("url-credentials", "a token in the query of a URL", m.index, m.index + m[0].length);
+  for (const m of text.matchAll(QUERY)) if (isRandom(m[2] as string) || (!VAGUE.test(m[1] as string) && isHexKey(m[2] as string))) add("url-credentials", "a token in the query of a URL", m.index, m.index + m[0].length);
   if (hits.length < 2) return hits;
   // `Bearer ghp_…` is one credential: the first in the list above says more about it. Sorted, each only has to be compared with its neighbour
   const order = new Map(hits.map((h, i) => [h, i]));
@@ -144,6 +145,23 @@ export function findSecrets(text: string): readonly SecretHit[] {
 /** A signed request or URL has the ID of a key to say whose signature it is. Without a signature, the secret key can be next to it. */
 const SIGNER = /(?:Credential|AccessKeyId)(?:=|%3D)$/i;
 const SIGNATURE = /Signature(?:=|%3D)/i;
+/** Where a URL or header ends: at a quote, or at a space that isn't next to what separates its parameters. */
+const BREAK = /["'`<>]|(?<![\s,&?]|\\[nrt])(?:\s|\\[nrt])+(?![\s&]|\\[nrt])/g;
+
+/** Whether the URL or header at a place has a signature. Asked in the order of the text, so that it is read once: it can have thousands of IDs. */
+function signedParts(text: string): (at: number) => boolean {
+  let end = 0;
+  let isSigned = false;
+  return (at) => {
+    while (end <= at) {
+      const start = end;
+      BREAK.lastIndex = start;
+      end = BREAK.exec(text) === null ? text.length : BREAK.lastIndex;
+      isSigned = SIGNATURE.test(text.slice(start, end));
+    }
+    return isSigned;
+  };
+}
 
 const PLACEHOLDER = /example|sample|placeholder|your|dummy|fake|redacted|change_?me|secret|token|passw|insert|replace|testtest|not_?real|x{4}|\*{3}|\.{3}|(.)\1{4}|01234|12345|23456|34567|45678|56789|abcde|bcdef|98765|87654|76543|65432|54321|qwert/i;
 
@@ -173,6 +191,12 @@ function isRandom(text: string): boolean {
   if (text.startsWith("eyJ") || HEX.test(text) || isMadeUp(text) || entropy(text) < 3.5) return false;
   // Words with a number at the end change only once
   return (text.match(/[0-9](?=[A-Za-z])|[A-Za-z](?=[0-9])/g) ?? []).length >= 3;
+}
+
+/** Not a UUID, and not `a1b2c3…`, whose letters and digits each count up, or a few characters again and again. */
+function isHexKey(text: string): boolean {
+  if (!/^[0-9a-f]{32,}$/i.test(text) || /^(.{1,16})\1+$/.test(text)) return false;
+  return ![text, text.replace(/[0-9]+/g, ""), text.replace(/[a-f]+/gi, "")].some((t) => PLACEHOLDER.test(t)) && !isMadeUp(text);
 }
 
 const LEET: Readonly<Record<string, string>> = { "@": "a", "4": "a", "0": "o", "1": "i", "!": "i", "3": "e", $: "s", "5": "s", "7": "t" };

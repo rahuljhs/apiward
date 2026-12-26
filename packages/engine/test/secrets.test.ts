@@ -137,6 +137,9 @@ describe("credentials next to what looks harmless", () => {
 describe("what is easy to take for something else", () => {
   const PRIVATE = ["private-key: a private key"];
   const URL_PASSWORD = ["url-credentials: a password in a URL"];
+  const QUERY_TOKEN = ["url-credentials: a token in the query of a URL"];
+  const AWS_ID = ["known-token: an AWS access key ID (AKIA…)"];
+  const HEX = "abcdef" + DIGITS;
 
   it("passwords in the URLs of examples: common words, and the name of the user with a number", () => {
     for (const [user, password] of [["app", "pass1234"], ["app", "P@ss1234"], ["postgres", "postgres123"], ["app", "postgres123"], ["root", "root1234"], ["app", "root1234"], ["shopware", "shopware2026"], ["Shopware", "shopware1"]])
@@ -150,6 +153,33 @@ describe("what is easy to take for something else", () => {
     for (const text of [`Bearer ${access}`, `?access_token=${access}`, `Bearer ${refresh}`, `?refresh_token=${refresh}`, `?client_secret=${other}`, `https://s6BhdRkqt3:${secret}@a.com`, ...[secret, other].map((s) => `Basic ${base64(`s6BhdRkqt3:${s}`)}`)]) assert.deepEqual(kinds(text), [], text.slice(0, 20));
   });
 
+  it("the ID of an AWS key, with a signature somewhere else in the text", () => {
+    const [id, signature] = ["AKIA" + random(16, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"), "Signature=" + random(64, HEX)];
+    const leaked = `AccessKeyId=${id}`;
+    for (const text of [`${leaked}\nSecretAccessKey=abc\n\nhttps://a.com/?${signature}`, `See https://a.com/?${signature} and ${leaked}`, `${leaked}\\nhttps://a.com/?${signature}`, `{"a":"${leaked}","b":"${signature}"}`, `Credential=${id} is ours. ${signature}`]) assert.deepEqual(kinds(text), AWS_ID, text.replaceAll(id, "ID"));
+    // One request, also when it is written on several lines
+    for (const text of [`https://a.com/?${signature}&${leaked}`, `https://a.com/?${leaked}&amp;${signature}`, `https://a.com/?Action=A\n  &${leaked}\n  &${signature}`, `https://a.com/?Action=A&\n${leaked}&\n${signature}`, ...[" ", "\n", "\\n  "].map((space) => `AWS4-HMAC-SHA256 Credential=${id}/20260101/eu-west-1/s3/aws4_request,${space}SignedHeaders=host;x-amz-date,${space}${signature}`)]) assert.deepEqual(kinds(text), [], text.replaceAll(id, "ID"));
+  });
+
+  it("hexadecimal keys in a query, if the name says that it is a key", () => {
+    for (let i = 0; i < 20; i++) {
+      // Not only one: a few random ones do have what a made-up one has
+      const keys = [32, 40, 64].map((length) => "7c9" + random(length - 3, HEX));
+      for (const name of ["api_key", "apikey", "client_secret", "access_token"]) assert.ok(keys.filter((k) => kinds(`https://a.com/x?${name}=${k}`).join() === QUERY_TOKEN.join()).length >= 2, `${name} ${i}`);
+      for (const name of ["token", "secret", "password"]) for (const k of keys) assert.deepEqual(kinds(`https://a.com/x?${name}=${k}`), [], name);
+    }
+    for (const value of ["a".repeat(32), "0".repeat(40), "0123456789abcdef".repeat(2), "fedcba9876543210".repeat(2), "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6", "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d", "deadbeef".repeat(4), "3f2a9c1b".repeat(4), "7c9e6679-7425-40de-944b-e07fc1f90ae7", "7c9e6679742540de944b"]) assert.deepEqual(kinds(`https://a.com/x?api_key=${value}`), [], value);
+  });
+
+  it("Authorization values after an escape, and with an encoded space", () => {
+    const [bearer, basic] = ["k7" + random(30), base64("anna:" + "vK8#" + "mq2Zr")];
+    for (const before of ["", "a\\n", "a\\t", "Authorization%3A%20", "Authorization%3D", "Authorization="]) for (const space of [" ", "%20", "+"]) {
+      assert.deepEqual(kinds(`${before}Bearer${space}${bearer}`), ["authorization-header: a bearer token"], before + space);
+      assert.deepEqual(kinds(`${before}Basic${space}${basic}`), ["authorization-header: a user name and password for Basic authentication"], before + space);
+    }
+    assert.deepEqual(kinds(`forbearer ${bearer}`), []);
+  });
+
   it("private keys with headers, in one line or escaped twice", () => {
     const body = [1, 2, 3, 4].map(() => random(64)).join("\n");
     const encrypted = `Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,${random(32, DIGITS + "ABCDEF")}\n\n${body}`;
@@ -158,6 +188,14 @@ describe("what is easy to take for something else", () => {
       for (const written of [whole, whole.replaceAll("\n", " "), whole.replaceAll("\n", "\\n"), whole.replaceAll("\n", "\\\\n"), whole.replaceAll("\n", "\\\\r\\\\n")]) assert.deepEqual(kinds(written), PRIVATE, `${label}${written.slice(30, 60)}`);
     }
     for (const text of ["Version: GnuPG v2 ... =abcd", "Proc-Type: 4,ENCRYPTED DEK-Info: AES-128-CBC,... MIIE...", `Comment: ${"the key goes here ".repeat(10)}`]) assert.deepEqual(kinds(key("RSA ", text)), [], text.slice(0, 20));
+  });
+
+  it("GitLab tokens before an ellipsis", () => {
+    for (const prefix of ["glpat-", "gloas-"]) {
+      const token = prefix + "k7" + random(20);
+      for (const dots of [".", "...", "....."]) assert.deepEqual(findSecrets(`Use ${token}${dots} Then`).map((h) => [h.start, h.end]), [[4, 4 + token.length]], prefix + dots);
+      for (const text of [`${prefix}abc...`, `${prefix}k7Vb...`, `${prefix}${".".repeat(30)}`, `${prefix}k7Vb2${".".repeat(30)}`]) assert.deepEqual(kinds(text), [], text);
+    }
   });
 });
 
