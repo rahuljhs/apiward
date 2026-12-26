@@ -132,9 +132,9 @@ export function checkRequest(schema: Schema, budget: Budget, { document, operati
   const spreads = new Map<string, Set<string>>();
   let [known, unknown] = [0, 0];
   const work: { readonly selections: Selections; readonly type: TypeDef | undefined; readonly inside: string }[] = [{ selections: operation.selections, type: root, inside: "" }];
-  const args = (label: string, has: Parameters<Schema["required"]>[1], named: readonly (readonly [string, Parameters<typeof checkInput>[3]])[], place: TrafficPlace) => {
+  const args = (label: string, has: Parameters<Schema["required"]>[0], named: readonly (readonly [string, Parameters<typeof checkInput>[3]])[], place: TrafficPlace) => {
     const names = new Set(named.map(([n]) => n));
-    const required = schema.required(label, has);
+    const required = schema.required(has);
     budget.spend(named.length + required.length);
     if (names.size < named.length) wrong(`an argument of ${label} is there twice`, place);
     for (const name of required) if (!names.has(name)) wrong(`${label} needs the argument "${name}", and it is missing`, schema.at(has.get(name)?.loc));

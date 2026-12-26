@@ -43,7 +43,7 @@ export class Schema {
   /** The object types that a value of an interface or a union can have. */
   private readonly possible = new Map<string, Set<string>>();
   private readonly interfaces = new Map<string, ReadonlySet<string>>();
-  private readonly needed = new Map<string, readonly string[]>();
+  private readonly needed = new Map<Field["args"], readonly string[]>();
 
   constructor(graph: ApiGraph) {
     this.graph = graph;
@@ -112,9 +112,9 @@ export class Schema {
   }
 
   /** Names of what must be given: an argument or input field that can't be null and has no default. */
-  required(key: string, values: Field["args"]): readonly string[] {
-    let names = this.needed.get(key);
-    if (names === undefined) this.needed.set(key, (names = [...values.values()].filter((v) => v.type.endsWith("!") && v.default === undefined).map((v) => v.name)));
+  required(values: Field["args"]): readonly string[] {
+    let names = this.needed.get(values);
+    if (names === undefined) this.needed.set(values, (names = [...values.values()].filter((v) => v.type.endsWith("!") && v.default === undefined).map((v) => v.name)));
     return names;
   }
 

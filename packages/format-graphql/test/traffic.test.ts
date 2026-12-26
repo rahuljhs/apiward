@@ -55,6 +55,17 @@ const messages = (sent: string | Sent, answer: unknown) => run(sent, answer).mes
 const data = (d: unknown) => ({ data: d });
 const accepts = (what: string) => `wrong-request-refused: The API accepts a wrong request: ${what}; it answered 200`;
 
+/** The messages about a query and its data, for another schema. */
+async function comparer(text: string) {
+  const other = await graphqlPack.assemble("mem:///o.graphql", new MemoryHost({ "mem:///o.graphql": text }));
+  return (query: string, answer: object) => {
+    const traffic = graphqlPack.traffic!(other, "2025", {});
+    const check = new TrafficCheck(other, traffic);
+    check.add({ at: "line 1", method: "POST", path: "/graphql", query: "", status: 200, headers: {}, body: JSON.stringify({ query }), answerHeaders: {}, answerBody: JSON.stringify({ data: answer }) }, "/graphql", traffic.sites[0]!);
+    return check.issues({ api: "a", format: "graphql", context: "dev" }).filter((i) => i.ruleId !== "traffic/not-covered").map((i) => i.message);
+  };
+}
+
 describe("GraphQL traffic: data", () => {
   it("follows aliases, fragments and selections that are merged", () => {
     const query = `query($id: ID!) { a: order(id: $id) { ...Line user { id } } b: order(id: 2) { ... on Order { nr: id } ... on Node { id } ... { count } } a: order(id: $id) { user { name } } }
@@ -211,6 +222,11 @@ describe("GraphQL traffic: requests", () => {
     assert.deepEqual(messages('{ me(token: "secret") { id } order { note } }', data({ me: { id: "1" }, order: null })), [accepts('Order.note needs the argument "long", and it is missing'), accepts('Query.me has no argument "token"'), accepts('Query.order needs the argument "id", and it is missing')]);
     assert.deepEqual(messages("{ me orders { id { a } } }", data({ me: {}, orders: [] })), [accepts("Order.id is ID!, which has no fields to ask for"), accepts("Query.me is User!, and the request doesn't say which fields it wants")]);
     assert.deepEqual(messages("{ me { id ...A ...No ... on Ghost { x } } } fragment A on User { ...B } fragment B on User { ...A }", me), [accepts("a fragment contains itself"), accepts("a fragment is for Ghost, which the contract doesn't have"), accepts('the fragment "No" isn\'t in its query')]);
+  });
+  it("knows the arguments of fields whose long names start alike", async () => {
+    const long = "a".repeat(90);
+    const of = await comparer(`type Query { ${long}1: Int, ${long}2(id: ID!): Int }`);
+    assert.deepEqual(of(`{ ${long}1 ${long}2 }`, { [`${long}1`]: 1, [`${long}2`]: 1 }).map((m) => m.replace(/a{70,}…/, "a…")), ['The API accepts a wrong request: Query.a… needs the argument "id", and it is missing; it answered 200 (line 1)']);
   });
   it("checks values in the query", () => {
     const of = (args: string) => messages(`{ orders(${args}) { id } }`, data({ orders: [] })).map((m) => m.replace(accepts("").slice(0, -"; it answered 200".length), "").replace("; it answered 200", ""));

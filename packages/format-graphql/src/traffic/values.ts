@@ -96,7 +96,7 @@ export function checkInput(schema: Schema, budget: Budget, type: TypeRef, value:
       }
       const place = schema.at(def.loc);
       const names = new Set(given.fields.map(([name]) => name));
-      const required = schema.required(t.name, def.inputFields);
+      const required = schema.required(def.inputFields);
       budget.spend(given.fields.length + required.length);
       if (names.size < given.fields.length) wrong(`a field of ${t.name} is there twice`, place);
       for (const name of required) if (!names.has(name)) wrong(`${t.name}.${name} is required, and it is missing`, schema.at(def.inputFields.get(name)?.loc));
