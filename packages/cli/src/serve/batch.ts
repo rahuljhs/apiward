@@ -15,6 +15,11 @@ import type { Answer } from "./worker.ts";
  */
 export const mostText = (workers: number) => Math.min(16, Math.floor(64 / workers)) * 1024 * 1024;
 
+/** A problem repeats names from the request, and an item with one has no result that could be left out. */
+const LONGEST_NAME = 200;
+const LONGEST_PROBLEM = 2000;
+const short = (text: string, most: number) => (text.length > most ? `${text.slice(0, most)}…` : text);
+
 /** What a worker says before the first item. */
 export interface BatchStart {
   readonly revision: string;
@@ -32,8 +37,7 @@ export interface BatchItem {
   readonly json: string;
 }
 
-export async function precheckBatch(request: unknown, service: Service, use: { readonly revision: string; readonly mostItems: number; readonly mostText: number; /** For the whole batch. */ readonly timeoutMs: number }, tell: (message: { readonly batch: BatchStart } | { readonly item: BatchItem }) => void): Promise<void> {
-  const end = performance.now() + use.timeoutMs;
+export async function precheckBatch(request: unknown, service: Service, use: { readonly revision: string; readonly mostItems: number; readonly mostText: number }, tell: (message: { readonly batch: BatchStart } | { readonly item: BatchItem }) => void): Promise<void> {
   const shape = '"items" must be a list of prechecks: [{ "api": "orders", "spec": "…" }]';
   if (!isRecord(request)) throw bad("INVALID_REQUEST", 'send a JSON object, such as { "items": [{ "api": "orders", "spec": "…" }] }');
   const known = OPERATIONS["precheck/batch"];
@@ -43,14 +47,14 @@ export async function precheckBatch(request: unknown, service: Service, use: { r
   if (!Array.isArray(items) || items.length === 0) throw bad("INVALID_FIELD", shape);
   if (items.length > use.mostItems) throw new RequestProblem(413, "TOO_LARGE", `a batch can have ${use.mostItems} items, and this one has ${items.length}; send several requests. "apiward serve --max-batch" sets the limit`);
 
-  const apis = items.map((item: unknown) => (isRecord(item) && typeof item["api"] === "string" && item["api"] !== "" ? item["api"] : null));
+  const apis = items.map((item: unknown) => (isRecord(item) && typeof item["api"] === "string" && item["api"] !== "" ? short(item["api"], LONGEST_NAME) : null));
   tell({ batch: { revision: use.revision, apis } });
   let length = 0;
   for (const [i, item] of items.entries()) {
     const api = apis[i] ?? null;
     let done: BatchItem;
     try {
-      const { body, pass } = await perform("precheck", item, within(service, end - performance.now()));
+      const { body, pass } = await perform("precheck", item, service);
       done = { pass: pass === true, checked: true, report: titled(i, api, (body as { report: string }).report), json: entry({ api, pass: pass === true, result: body, problem: null }) };
       if (length + done.json.length + done.report.length > use.mostText) throw new RequestProblem(413, "TOO_LARGE", "the results of this batch are too large together; send this item in another request");
     } catch (err) {
@@ -59,15 +63,6 @@ export async function precheckBatch(request: unknown, service: Service, use: { r
     length += done.json.length + done.report.length;
     tell({ item: done });
   }
-}
-
-/**
- * The rules for an item that starts with `ms` left. A rule in TypeScript that never ends has to be stopped before the
- * worker is: only the worker can stop the process of the rule, which would go on for good.
- */
-function within(service: Service, ms: number): Service {
-  const most = Math.max(1, Math.ceil(ms / 2));
-  return { ...service, sets: new Map([...service.sets].map(([name, rules]) => [name, { ...rules, ruleTimeoutMs: Math.min(rules.ruleTimeoutMs, most) }])) };
 }
 
 /** The items that are done, in the main thread. They are kept when the worker has to be stopped. */
@@ -125,6 +120,7 @@ const entry = (value: { readonly api: string | null; readonly pass: boolean; rea
 /** An API without a name is only known by its place. */
 const titled = (i: number, api: string | null, report: string) => (api === null ? `items[${i}]: ${report}` : report);
 
-function failed(i: number, api: string | null, problem: Problem): BatchItem {
+function failed(i: number, api: string | null, of: Problem): BatchItem {
+  const problem = { ...of, detail: short(of.detail, LONGEST_PROBLEM) };
   return { pass: false, checked: false, report: `✖ ${api ?? `items[${i}]`} was not checked\n\n${problem.detail}\n`, json: entry({ api, pass: false, result: null, problem: problemFields(problem) }) };
 }

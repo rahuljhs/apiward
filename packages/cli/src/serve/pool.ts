@@ -7,6 +7,8 @@ import type { Answer, FromWorker, Job } from "./worker.ts";
 
 const WORKER = new URL(import.meta.url.endsWith(".ts") ? "./worker.ts" : "./worker.js", import.meta.url);
 const MEMORY_MB = 2048;
+/** For a worker to see that its processes ended. */
+const LAST_MS = 500;
 
 export type Ready = Extract<FromWorker, { ready: unknown }>["ready"];
 
@@ -19,10 +21,30 @@ interface Task {
 interface Member {
   readonly worker: Worker;
   readonly snapshot: Snapshot;
+  /** Those of rules in TypeScript that are running. */
+  readonly processes: Set<number>;
+  dropped?: true;
   task?: Task;
   /** What there is of a batch so far. */
   batch?: BatchAnswer;
   timer?: NodeJS.Timeout;
+}
+
+/** Nothing catches an error in the main thread, and one request must not end the service. */
+function answered(task: Task, answer: () => Answer): void {
+  try {
+    task.resolve(answer());
+  } catch (err) {
+    task.reject(err as Error);
+  }
+}
+
+function end(pid: number): void {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // It ended by itself
+  }
 }
 
 /** Worker threads that all have the same rules. */
@@ -74,9 +96,12 @@ export class Pool {
     this.starting++;
     return new Promise((resolve, reject) => {
       const worker = new Worker(WORKER, { workerData: snapshot, resourceLimits: { maxOldGenerationSizeMb: MEMORY_MB } });
-      const member: Member = { worker, snapshot };
+      const processes = new Set<number>();
+      const member: Member = { worker, snapshot, processes };
       this.workers.add(worker);
       worker.on("exit", () => {
+        // A rule that never ends doesn't notice that its worker is gone, and the worker can't end it any more
+        for (const pid of processes) end(pid);
         this.workers.delete(worker);
         if (!started) reject(new Error("the worker stopped while it was starting"));
       });
@@ -86,7 +111,12 @@ export class Pool {
         started = true;
       };
       worker.on("message", (message: FromWorker) => {
-        if ("ready" in message) {
+        if ("process" in message) {
+          if (message.runs) processes.add(message.process);
+          else processes.delete(message.process);
+          if (member.dropped && message.runs) end(message.process);
+          if (member.dropped && processes.size === 0) void worker.terminate();
+        } else if ("ready" in message) {
           begun();
           this.members.add(member);
           resolve({ member, ready: message.ready });
@@ -99,7 +129,7 @@ export class Pool {
         } else if ("item" in message) {
           const { batch } = member;
           batch?.add(message.item);
-          if (batch?.complete) this.finish(member, (task) => task.resolve(batch.answer()));
+          if (batch?.complete) this.finish(member, (task) => answered(task, () => batch.answer()));
         } else this.finish(member, (task) => task.resolve(message.answer));
       });
       worker.on("error", (err: NodeJS.ErrnoException) => {
@@ -117,13 +147,18 @@ export class Pool {
 
   private drop(member: Member): void {
     this.members.delete(member);
-    void member.worker.terminate();
+    member.dropped = true;
+    const { worker, processes } = member;
+    if (processes.size === 0) return void worker.terminate();
+    // The worker has to see its processes end: otherwise the system keeps an entry for each until the service ends
+    for (const pid of processes) end(pid);
+    setTimeout(() => void worker.terminate(), LAST_MS).unref();
   }
 
   /** The worker is gone. The items of a batch that were done keep their results. */
   private fail(member: Member, problem: RequestProblem): void {
     const { batch } = member;
-    this.finish(member, (task) => (batch === undefined ? task.reject(problem) : task.resolve(batch.stop(problem))));
+    this.finish(member, (task) => (batch === undefined ? task.reject(problem) : answered(task, () => batch.stop(problem))));
   }
 
   private finish(member: Member, tell: (task: Task) => void): void {

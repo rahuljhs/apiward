@@ -3,6 +3,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { MemoryHost, type ConfigError } from "@apiward/engine";
 import { ConfigProblem, prepareProject } from "../project.ts";
 import { packs } from "../runner.ts";
+import { onProcess } from "../sandbox/index.ts";
 import { precheckBatch, type BatchItem, type BatchStart } from "./batch.ts";
 import { perform, type Operation } from "./operations.ts";
 import { problemBody, problemOf, RequestProblem } from "./problem.ts";
@@ -38,7 +39,9 @@ export type FromWorker =
   /** A batch has these instead of an answer: first what is in it, then each item when it is done. */
   | { readonly batch: BatchStart }
   | { readonly item: BatchItem }
-  | { readonly answer: Answer };
+  | { readonly answer: Answer }
+  /** A process for rules in TypeScript started, or ended. */
+  | { readonly process: number; readonly runs: boolean };
 
 const snapshot = workerData as Snapshot;
 const port = parentPort as NonNullable<typeof parentPort>;
@@ -76,7 +79,7 @@ async function answer(job: Job, service: Service): Promise<Answer | undefined> {
       }
     }
     if (job.operation === "precheck/batch") {
-      await precheckBatch(request, service, { revision: snapshot.revision, mostItems: job.mostItems, mostText: job.mostText, timeoutMs: snapshot.timeoutMs }, send);
+      await precheckBatch(request, service, { revision: snapshot.revision, mostItems: job.mostItems, mostText: job.mostText }, send);
       return undefined;
     }
     const { body, pass } = job.operation === "rules/test" ? await testRules(request, service, snapshot) : await perform(job.operation, request, service, { sarif: job.sarif });
@@ -87,6 +90,7 @@ async function answer(job: Job, service: Service): Promise<Answer | undefined> {
   }
 }
 
+onProcess((pid, runs) => send({ process: pid, runs }));
 try {
   const views = await load();
   const service = await serviceOf(views, snapshot.config, snapshot);

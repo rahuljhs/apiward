@@ -482,7 +482,8 @@ describe("apiward serve: a batch of prechecks", () => {
     const s = await start({ ".apiward.yaml": "extends: []\nrules:\n  acme/endless: { module: ./endless.ts }\n", "endless.ts": endless }, ["--timeout", "4"]);
     const never = spec().replace("title: Orders", "title: Endless");
     const { body } = await s.call("/v1/precheck/batch", { items: [{ spec: spec() }, { spec: never }, { spec: never }] });
-    assert.deepEqual([body.pass, body.results[0].pass, body.results[1].pass, body.results[2].pass], [false, true, false, false]);
+    // The first one has the time of a single precheck for its rule, and the second one is stopped with the batch
+    assert.deepEqual([body.pass, outcomes(body)], [false, [true, false, "TIMEOUT"]]);
     const children = () => spawnSync("ps", ["-A", "-o", "ppid=,command="], { encoding: "utf8" }).stdout.split("\n").filter((l) => l.trim().startsWith(`${s.proc.pid} `));
     for (let i = 0; i < 100 && children().length > 0; i++) await new Promise((r) => setTimeout(r, 50));
     assert.deepEqual(children(), []);
@@ -494,12 +495,17 @@ describe("apiward serve: a batch of prechecks", () => {
     const service = await serviceOf([{ run }], undefined, { context: "ci", revision: "r", timeoutMs: 60_000 });
     const batch = async (most: number) => {
       const items: BatchItem[] = [];
-      await precheckBatch({ items: [{ spec: spec() }, { spec: spec() }] }, service, { revision: "r", mostItems: 9, mostText: most, timeoutMs: 60_000 }, (m) => "item" in m && items.push(m.item));
+      await precheckBatch({ items: [{ spec: spec() }, { spec: spec() }] }, service, { revision: "r", mostItems: 9, mostText: most }, (m) => "item" in m && items.push(m.item));
       return items;
     };
     const [first] = await batch(1e9);
     const items = await batch((first!.json.length + first!.report.length) * 1.5);
     assert.deepEqual(items.map((i) => JSON.parse(i.json).problem?.code), [undefined, "TOO_LARGE"]);
+    // Problems repeat names from the request
+    const long = "n".repeat(100_000);
+    const { body } = await callWrongly((await start()).url, { items: [{ spec: spec(), [long]: 1 }, { api: long, spec: "Not a description" }] });
+    assert.deepEqual(outcomes(body), ["UNKNOWN_FIELD", "DESCRIPTION_UNREADABLE"]);
+    assert.ok(JSON.stringify(body).length < 12_000);
   });
 
   it("uses the same rules to the end when they change in the meantime", async () => {
