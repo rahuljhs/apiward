@@ -86,7 +86,10 @@ describe("what a credential is", () => {
     const none = [
       "AKIAIOSFODNN7" + "EXAMPLE", "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "ghp_" + "1234567890".repeat(4), "ghp_" + "yourtokenhere".repeat(3), "sk_" + "live_...", "sk_" + "live_" + "a".repeat(24),
       "sk_" + "test_" + random(24), "pk_" + "test_" + random(24), "pk_" + "live_" + random(24), "ASIA" + random(16, "ABCDEFGH234567"), "npm_config_registry_of_the_whole_company_x",
-      "X-Amz-Credential=" + "AKIA" + random(16, "ABCDEFGH234567") + "%2F20260101", "hvs.CvmS4c0DPTvHv5" + "eJgXWMJg9r", "^ghp_[A-Za-z0-9]{36}$",
+      "X-Amz-Credential=" + "AKIA" + random(16, "ABCDEFGH234567") + "%2F20260101&X-Amz-Signature=" + random(64, "abcdef" + DIGITS), "https://b.s3.amazonaws.com/a?AWSAccessKeyId=" + "AKIA" + random(16, "ABCDEFGH234567") + "&Signature=a%3D",
+      "docker://node:20-alpine3.19" + "@sha256:" + random(64, "abcdef" + DIGITS), "docker://node:20-alpine3.19" + "@sha512:" + random(128, "abcdef" + DIGITS), "https://{user}:{password}@{host}", "https://$USER:$PASSWORD@$HOST",
+      ...["foo", "dummy", "example", "placeholder", "a foo.", "foo@bar.com", "https://foo.com/a"].map((sub) => jwt({ sub })), jwt({ foo: "bar" }),
+      "https://a.com?a=1&amp;token=YOUR_ACCESS_TOKEN_GOES_HERE", "hvs.CvmS4c0DPTvHv5" + "eJgXWMJg9r", "^ghp_[A-Za-z0-9]{36}$",
       "Bearer <token>", "Bearer YOUR_API_KEY", "Bearer ${TOKEN}", "Bearer ***", "Bearer authentication-with-a-token", "Bearer 7c9e6679-7425-40de-944b-e07fc1f90ae7", "Bearer 9e107d9d372bb6826bd81d3542a419d6",
       "Bearer " + "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592", "basic authentication is required", "Basic " + base64("Aladdin:open sesame"), "Basic " + base64("user:password"), "Basic " + base64("demo:p@55w0rd"), "Basic information",
       jwt({ sub: "1234567890", name: "John Doe", iat: 1516239022 }), jwt({ iss: "joe" }), jwt({ iss: "https://id.example.com" }), jwt({ sub: "u" }, { alg: "none" }), "eyJhbGciOi...",
@@ -96,6 +99,38 @@ describe("what a credential is", () => {
       "sha256-" + base64(random(32)), "sha512-" + base64(random(64)),
     ];
     for (const text of none) assert.deepEqual(kinds(text), [], text.slice(0, 40));
+  });
+});
+
+describe("credentials next to what looks harmless", () => {
+  const password = "vK8mq2" + "Zr";
+  const isPassword = ["url-credentials: a password in a URL"];
+
+  it("a JWT whose claims have a word such as foo as a part of another one", () => {
+    for (const scope of ["food:read", "seafood", "dummyload:read", "counterexamples", "placeholders2"]) assert.deepEqual(kinds(jwt({ sub: "u-82", scope })), ["jwt: a signed JSON Web Token (JWT)"], scope);
+  });
+
+  it("a password in a URL whose host is a placeholder", () => {
+    for (const host of ["${DB_HOST}", "{host}", "<host>", "%DB_HOST%", "$HOST", "[::1]", "sha256.example.com"]) assert.deepEqual(kinds(`postgres://anna:${password}@${host}/a`), isPassword, host);
+  });
+
+  it("the ID of an AWS key after its name, unless there is a signature", () => {
+    const id = "AKIA" + random(16, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567");
+    for (const before of ["AccessKeyId=", "AWSAccessKeyId=", "Credential="]) {
+      assert.deepEqual(kinds(`${before}${id}&SecretAccessKey=abc`), ["known-token: an AWS access key ID (AKIA…)"], before);
+      assert.deepEqual(kinds(`${before}${id}/20260101/a, Signature=abc`), [], before);
+    }
+    assert.deepEqual(kinds(`Signature=abc, key ${id}`), ["known-token: an AWS access key ID (AKIA…)"]);
+  });
+
+  it("webhooks of Slack's workflows and triggers, which have a number before the secret", () => {
+    const [team, id] = ["T" + random(8, "ABCDEFGH" + DIGITS), "A" + random(8, "ABCDEFGH" + DIGITS)];
+    for (const path of [`workflows/${team}/${id}/${random(18, DIGITS)}/${random(24)}`, `workflows/${team}/${id}/${random(24)}`, `triggers/${team}/${random(13, DIGITS)}/${random(32, "abcdef" + DIGITS)}`, `triggers/E${team.slice(1)}/${random(13, DIGITS)}/${random(32, "abcdef" + DIGITS)}`])
+      assert.deepEqual(kinds("https://hooks.slack" + `.com/${path}`), ["known-token: a Slack webhook URL"], path.split("/")[0]);
+  });
+
+  it("a token in a query that is written as HTML", () => {
+    for (const and of ["&amp;", "&#38;"]) assert.deepEqual(kinds(`see a.com/x?a=1${and}access_token=${"a1B2" + random(24)}`), ["url-credentials: a token in the query of a URL"], and);
   });
 });
 

@@ -45,7 +45,7 @@ Tokens that begin with a prefix of their vendor:
 These are left out:
 
 - **Stripe's `sk_test_` and `pk_` keys.** Test keys can't move money, and descriptions are where they belong. Stripe makes `pk_` keys to be public.
-- **Temporary AWS keys (`ASIA`), and the key ID in a signed URL.** They are useless without the rest, and expire.
+- **Temporary AWS keys (`ASIA`), and the key ID in a signed URL or request.** They are useless without the rest, and expire.
 - **AWS secret access keys.** They have no prefix, so they look like any other random text. The key ID next to it is found.
 
 The links to the documentation of each vendor are in [the code](../packages/engine/src/secrets/formats.ts).

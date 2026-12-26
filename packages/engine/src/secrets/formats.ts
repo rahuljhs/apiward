@@ -30,10 +30,11 @@ const WORD = after("A-Za-z0-9_-");
 const DOTTED = after("A-Za-z0-9_.-");
 const format = (kind: string, start: string, rest: string): Format => ({ kind, pattern: new RegExp(start + rest, "g") });
 
+const AWS = "an AWS access key ID (AKIA…)";
 const KNOWN: readonly Format[] = [
   // https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_identifiers.html#identifiers-prefixes
-  // Without ASIA: those are temporary, and useless without a session token. And not in a signed request or URL, which has the ID to say whose signature it is
-  format("an AWS access key ID (AKIA…)", `${ALNUM}(?<!Credential=|AccessKeyId=)`, "AKIA([A-Z0-9]{16})(?![A-Za-z0-9])"),
+  // Without ASIA: those are temporary, and useless without a session token
+  format(AWS, ALNUM, "AKIA([A-Z0-9]{16})(?![A-Za-z0-9])"),
   // https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-authentication-to-github
   format("a GitHub personal access token (ghp_…)", ALNUM, "ghp_([A-Za-z0-9]{36,})"),
   format("a GitHub personal access token (github_pat_…)", WORD, "github_pat_([A-Za-z0-9_]{60,})"),
@@ -51,7 +52,7 @@ const KNOWN: readonly Format[] = [
   format("a Slack app-level token (xapp-…)", WORD, "xapp-[0-9]-[A-Z0-9]{8,}-[0-9]{9,}-([A-Za-z0-9]{32,})"),
   format("a Slack rotating token (xoxe…)", WORD, "xoxe(?:\\.xox[bp]|\\.xapp)?-[0-9]-([A-Za-z0-9]{60,})"),
   // "Your webhook URL contains a secret": https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/
-  format("a Slack webhook URL", "", "hooks\\.slack\\.com/(?:services|workflows|triggers)/T[A-Z0-9]{6,}/[A-Z0-9]{6,}/([A-Za-z0-9]{20,})"),
+  format("a Slack webhook URL", "", "hooks\\.slack\\.com/(?:services|workflows|triggers)/[TE][A-Z0-9]{6,}/[A-Z0-9]{6,}/(?:[0-9]+/)?([A-Za-z0-9]{20,})"),
   // https://docs.stripe.com/keys. Not sk_test_, for a sandbox without money, and not pk_, which is made to be public
   format("a Stripe live secret key (sk_live_…)", ALNUM, "sk_(?:org_)?live_([A-Za-z0-9]{24,})"),
   format("a Stripe live restricted key (rk_live_…)", ALNUM, "rk_live_([A-Za-z0-9]{24,})"),
@@ -95,12 +96,13 @@ const JWT = new RegExp(`${WORD}(eyJ[A-Za-z0-9_-]{10,})\\.(eyJ[A-Za-z0-9_-]{4,})\
 /** RFC 6750 and RFC 7617. */
 const BEARER = /(?<![A-Za-z0-9])Bearer[ \t]{1,5}([A-Za-z0-9._~+/-]{20,}={0,2})/gi;
 const BASIC = /(?<![A-Za-z0-9])Basic[ \t]{1,5}([A-Za-z0-9+/]{8,}={0,2})/gi;
-/** RFC 3986, 3.2.1. */
-const USER = /:\/\/([^\s/?#:@"'<>`\\]{0,200}):([^\s/?#@"'<>`\\]{1,200})@(?=[A-Za-z0-9[])/g;
-const QUERY = /[?&](?:access_?token|auth_?token|api_?token|refresh_?token|private_?token|token|api[_-]?key|client_?secret|secret|password)=([A-Za-z0-9._~+/-]{20,})/gi;
+/** RFC 3986, 3.2.1. The host can be a placeholder. The digest of a container image comes after its name and tag: `docker://node:20@sha256:…`. */
+const USER = /:\/\/([^\s/?#:@"'<>`\\]{0,200}):([^\s/?#@"'<>`\\]{1,200})@(?=[A-Za-z0-9[${<%])(?!sha(?:256|512):)/g;
+/** In HTML, `&` is `&amp;`. */
+const QUERY = /[?&](?:amp;|#38;)?(?:access_?token|auth_?token|api_?token|refresh_?token|private_?token|token|api[_-]?key|client_?secret|secret|password)=([A-Za-z0-9._~+/-]{20,})/gi;
 
 /** Most values have none of these, and nothing else is looked for in them. */
-const ANY = /AKIA|gh[pousr]_|github_pat_|gl[a-z]{2,6}-|xox|xapp-|xwfp-|hooks\.slack|_live_|npm_|pypi-|AIza|SG\.|_v1_|shp|hv[sbr]\.|hf_|sk-|AccountKey=|PRIVATE KEY|eyJ|bearer|basic|:\/\/|[?&][a-z_-]{5,13}=/i;
+const ANY = /AKIA|gh[pousr]_|github_pat_|gl[a-z]{2,6}-|xox|xapp-|xwfp-|hooks\.slack|_live_|npm_|pypi-|AIza|SG\.|_v1_|shp|hv[sbr]\.|hf_|sk-|AccountKey=|PRIVATE KEY|eyJ|bearer|basic|:\/\/|[?&](?:amp;|#38;)?[a-z_-]{5,13}=/i;
 
 /** The credentials in a text, each place once: what is known best comes first. */
 export function findSecrets(text: string): readonly SecretHit[] {
@@ -109,7 +111,10 @@ export function findSecrets(text: string): readonly SecretHit[] {
   const add = (rule: SecretRule, kind: string, start: number, end: number): void => {
     hits.push({ rule, kind, start, end });
   };
-  for (const { kind, pattern } of KNOWN) for (const m of text.matchAll(pattern)) if (!isMadeUp(m[1] as string)) add("known-token", kind, m.index, m.index + m[0].length);
+  // Asked for once: a text can have thousands of IDs
+  let signed: boolean | undefined;
+  const isSigned = () => (signed ??= SIGNATURE.test(text));
+  for (const { kind, pattern } of KNOWN) for (const m of text.matchAll(pattern)) if (!isMadeUp(m[1] as string) && !(kind === AWS && SIGNER.test(text.slice(Math.max(0, m.index - 16), m.index)) && isSigned())) add("known-token", kind, m.index, m.index + m[0].length);
   for (const m of text.matchAll(PRIVATE_KEY)) if (hasKeyMaterial(text.slice(m.index + m[0].length, m.index + m[0].length + MOST_OF_A_KEY))) add("private-key", "a private key", m.index, m.index + m[0].length);
   for (const m of text.matchAll(JWT)) if (isRealJwt(m[1] as string, m[2] as string, m[3] as string)) add("jwt", "a signed JSON Web Token (JWT)", m.index, m.index + m[0].length);
   for (const m of text.matchAll(BASIC)) {
@@ -130,6 +135,10 @@ export function findSecrets(text: string): readonly SecretHit[] {
   }
   return kept;
 }
+
+/** A signed request or URL has the ID of a key to say whose signature it is. Without a signature, the secret key can be next to it. */
+const SIGNER = /(?:Credential|AccessKeyId)(?:=|%3D)$/i;
+const SIGNATURE = /Signature(?:=|%3D)/i;
 
 const PLACEHOLDER = /example|sample|placeholder|your|dummy|fake|redacted|change_?me|secret|token|passw|insert|replace|testtest|not_?real|x{4}|\*{3}|\.{3}|(.)\1{4}|01234|12345|23456|34567|45678|56789|abcde|bcdef|98765|87654|76543|65432|54321|qwert/i;
 
@@ -202,7 +211,7 @@ function kindOfBasic(base64: string): string | undefined {
 }
 
 /** The token of jwt.io, those of the RFCs, and others whose content says that they are examples. */
-const MADE_JWT = /1234567890|John ?Doe|Jane ?Doe|"joe"|example|placeholder|foo|dummy/i;
+const MADE_JWT = /1234567890|John ?Doe|Jane ?Doe|"joe"|(?<![a-z0-9])(?:example|placeholder|foo|dummy)(?![a-z0-9])/i;
 
 function isRealJwt(header: string, payload: string, signature: string): boolean {
   if (!/"alg"\s*:\s*"(?!none)/i.test(decoded(header) ?? "")) return false;
