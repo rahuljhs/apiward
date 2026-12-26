@@ -150,8 +150,9 @@ export function serverFrom(text: string): Server {
   return { origin: url.origin, base: withoutSlash(url.pathname) };
 }
 
-export async function readRecordings(files: readonly string[]): Promise<{ readonly exchanges: Exchange[]; readonly unanswered: number }> {
+export async function readRecordings(files: readonly string[]): Promise<ReturnType<typeof readRecording>> {
   const exchanges: Exchange[] = [];
+  const lost: Exchange[] = [];
   let unanswered = 0;
   for (const file of files) {
     let bytes: Uint8Array;
@@ -163,12 +164,13 @@ export async function readRecordings(files: readonly string[]): Promise<{ readon
     try {
       const read = readRecording(bytes, file);
       for (const e of read.exchanges) exchanges.push(e);
+      for (const e of read.lost) lost.push(e);
       unanswered += read.unanswered;
     } catch (err) {
       throw err instanceof RecordingProblem ? new VerifyProblem(err.message) : err;
     }
   }
-  return { exchanges, unanswered };
+  return { exchanges, unanswered, lost };
 }
 
 export interface VerifyRun extends Verified {

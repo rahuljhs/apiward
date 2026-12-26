@@ -131,6 +131,21 @@ export const COMMANDS: Readonly<Record<string, CommandHelp>> = {
     exit: "0 no errors · 1 the API breaks its contract · 3 tool, input or config error",
     guide: "verify.md",
   },
+  retirement: {
+    takes: "<recording...>",
+    short: "Who still calls a deprecated API, by recorded traffic",
+    about: "Shows what recorded requests say about each API with status: deprecated in .apiward.yaml: calls by operation\nand answer, when the last one was, what was not called, and the same for the API that supersedes it. A recording\nonly has the clients that called while it was made, so this never says that an API can go. It changes nothing.",
+    options: [
+      ["--api <id>", "This API, whatever its status is (repeatable; default: all that are deprecated)"],
+      ["--format <text|json>", "Output format (default: text)"],
+      TO_FILE,
+      ["--all", "List every operation in text output (normally the first 10 of each list)"],
+      CONFIG,
+    ],
+    examples: [["apiward retirement traffic.har", "All deprecated APIs"], ["apiward retirement monday.jsonl tuesday.jsonl --api orders-v1", "One API, and several recordings"]],
+    exit: "0 there is a report, whatever it says · 3 tool, input or config error",
+    guide: "retirement.md",
+  },
   cases: {
     takes: "[files...]",
     short: "Requests to test an API with, made from its contract",

@@ -79,7 +79,7 @@ More: [Getting started](getting-started.md#3-already-have-a-long-list-of-problem
 For a new version:
 
 1. Add it with `supersedes: orders-v1`, and set the old one to `status: deprecated`. `diff` lists what differs between them, and doesn't fail for it.
-2. When nobody uses the old one, set it to `status: retired` and merge that.
+2. See who still calls the old one, with [`apiward retirement traffic.har`](retirement.md). When nobody uses it, set it to `status: retired` and merge that.
 3. Then remove it.
 
 Meanwhile, [the documentation in your pages](embed.md#versions-or-several-apis) can show both, for readers to choose.

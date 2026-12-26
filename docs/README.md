@@ -14,6 +14,7 @@
 - [CI](ci.md): GitHub, GitLab and others
 - [Mocks](mock.md): a server that answers as your OpenAPI description says
 - [Does the API do what its contract says?](verify.md): recorded traffic, or a proxy for your tests
+- [Can a deprecated API go?](retirement.md): who still calls it, by recorded traffic
 - [Test cases from a contract](cases.md): requests at its limits, to test an API with
 - [Documentation in your own pages](embed.md): your API in three panels, with a mock to try it
 - [Service](service.md): the checks over HTTP, for other systems such as a gateway pipeline

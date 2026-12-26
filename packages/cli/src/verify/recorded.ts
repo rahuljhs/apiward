@@ -7,7 +7,7 @@ export class RecordingProblem extends Error {}
 type Body = { readonly body?: string };
 
 /** `file` is only for messages. Nothing that couldn't be read is left out silently. */
-export function readRecording(bytes: Uint8Array, file: string): { readonly exchanges: Exchange[]; readonly unanswered: number } {
+export function readRecording(bytes: Uint8Array, file: string): { readonly exchanges: Exchange[]; readonly unanswered: number; readonly lost: Exchange[] } {
   let text: string;
   try {
     // `>` in Windows PowerShell writes UTF-16. A decoder leaves out the mark at the start
@@ -32,15 +32,32 @@ function parsed(text: string): unknown {
 
 function collect(entries: readonly (readonly [string, unknown])[], file: string, read: (entry: Record<string, unknown>, at: string) => Exchange | "unanswered" | string[]) {
   const exchanges: Exchange[] = [];
+  /** Those of `unanswered` that went to an address. The status is 0 if there was none. */
+  const lost: Exchange[] = [];
   let unanswered = 0;
   for (const [place, entry] of entries) {
     const at = `${place} of ${file}`;
     const result = isRecord(entry) ? read(entry, at) : ['it isn\'t a JSON object; a line looks like {"request": {"method": "GET", "url": "/orders"}, "response": {"status": 200, "body": []}}'];
-    if (result === "unanswered") unanswered++;
+    if (result === "unanswered") {
+      unanswered++;
+      const sent = isRecord(entry) ? unansweredBy(entry, at, read) : undefined;
+      if (sent !== undefined) lost.push(sent);
+    }
     else if (Array.isArray(result)) throw new RecordingProblem(`${at} can't be read: ${result[0]}`);
     else exchanges.push(result);
   }
-  return { exchanges, unanswered };
+  return { exchanges, unanswered, lost };
+}
+
+/** What was sent, to `ws:` addresses too. */
+function unansweredBy(entry: Record<string, unknown>, at: string, read: (entry: Record<string, unknown>, at: string) => Exchange | "unanswered" | string[]): Exchange | undefined {
+  const request = isRecord(entry["request"]) ? entry["request"] : {};
+  const response = isRecord(entry["response"]) ? entry["response"] : {};
+  const isAnswered = typeof response["status"] === "number" && response["status"] !== 0;
+  const found = read({ ...entry, request: { ...request, url: String(request["url"]).replace(/^ws(s?:)/i, "http$1") }, response: isAnswered ? response : { status: 200 } }, at);
+  if (found === "unanswered" || Array.isArray(found)) return undefined;
+  const { answerBody: _none, ...sent } = found;
+  return isAnswered ? sent : { ...sent, status: 0, answerHeaders: {} };
 }
 
 /** Undefined for what isn't an address. */
@@ -60,6 +77,12 @@ export function splitUrl(url: string): Pick<Exchange, "origin" | "path" | "query
   }
 }
 
+/** HAR has this name, and lines can have it too. */
+function timeOf(entry: Record<string, unknown>): string | undefined {
+  const time = typeof entry["startedDateTime"] === "string" ? Date.parse(entry["startedDateTime"]) : NaN;
+  return Number.isNaN(time) ? undefined : new Date(time).toISOString();
+}
+
 function common(entry: Record<string, unknown>, at: string): { readonly request: Record<string, unknown>; readonly response: Record<string, unknown>; readonly base: Pick<Exchange, "at" | "time" | "method" | "origin" | "path" | "query" | "status"> } | "unanswered" | string[] {
   const { request, response } = entry;
   if (!isRecord(request)) return ['it has no "request"'];
@@ -71,9 +94,8 @@ function common(entry: Record<string, unknown>, at: string): { readonly request:
   if (response === undefined || response === null || (isRecord(response) && response["status"] === 0)) return "unanswered";
   const status = isRecord(response) ? response["status"] : undefined;
   if (!isRecord(response) || !Number.isInteger(status) || (status as number) < 100 || (status as number) > 599) return ['the response needs a "status" such as 200'];
-  // HAR has this name, and lines can have it too
-  const time = typeof entry["startedDateTime"] === "string" ? Date.parse(entry["startedDateTime"]) : NaN;
-  return { request, response, base: { at, ...(Number.isNaN(time) ? {} : { time: new Date(time).toISOString() }), method: method.toUpperCase(), ...address, status: status as number } };
+  const time = timeOf(entry);
+  return { request, response, base: { at, ...(time !== undefined ? { time } : {}), method: method.toUpperCase(), ...address, status: status as number } };
 }
 
 function fromHar(entry: Record<string, unknown>, at: string): Exchange | "unanswered" | string[] {

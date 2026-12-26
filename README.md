@@ -65,6 +65,7 @@ npx apiward check                         # check every API: compliance + your r
 npx apiward serve                         # the checks over HTTP, for other systems
 npx apiward mock openapi.yaml             # a server that answers as the description says
 npx apiward verify traffic.har --spec openapi.yaml   # does the real API do what the description says?
+npx apiward retirement traffic.har        # who still calls the APIs that you deprecated?
 npx apiward cases openapi.yaml            # requests at the limits of the description, to test the API with
 npx apiward mcp                           # MCP server that an AI agent starts: check, diff and explain
 npx apiward check --format sarif          # for GitHub code scanning (also: json, junit)
@@ -104,7 +105,7 @@ Exit codes: `0` clean, `1` rule violations, `2` breaking changes, `3` tool or co
 
 - **[Getting started](docs/getting-started.md)**: your first check, existing APIs, CI
 - **[Flows](docs/flows.md)**: which command, when, from the first draft to the gateway
-- [Breaking changes](docs/breaking-changes.md) · [Upgrading OpenAPI](docs/upgrading.md) · [Writing rules](docs/rules.md) · [CI](docs/ci.md) · [Mocks](docs/mock.md) · [Checking a running API](docs/verify.md) · [Test cases](docs/cases.md) · [Documentation in your pages](docs/embed.md) · [Editors](docs/editors.md) · [AI agents](docs/mcp.md) · [Service](docs/service.md) · [Gateways](docs/gateways.md) · [Leaked credentials](docs/secrets.md) · [Spectral rulesets](docs/from-spectral.md)
+- [Breaking changes](docs/breaking-changes.md) · [Upgrading OpenAPI](docs/upgrading.md) · [Writing rules](docs/rules.md) · [CI](docs/ci.md) · [Mocks](docs/mock.md) · [Checking a running API](docs/verify.md) · [Retiring an API](docs/retirement.md) · [Test cases](docs/cases.md) · [Documentation in your pages](docs/embed.md) · [Editors](docs/editors.md) · [AI agents](docs/mcp.md) · [Service](docs/service.md) · [Gateways](docs/gateways.md) · [Leaked credentials](docs/secrets.md) · [Spectral rulesets](docs/from-spectral.md)
 - Reference: [configuration](docs/configuration.md), [built-in rules and change kinds](docs/reference.md), [GitHub Action](action/README.md)
 
 [All documentation](docs/README.md), including the design and decision records.
