@@ -22,7 +22,7 @@ const MOST_PARTS = 5000;
 /** A step is a schema that is asked about one value. This is only a hint, so it stops there. */
 const MOST_STEPS = 1_000_000;
 /** Of schemas, for one request: thousands can each lead to all of the others. */
-const MOST_LOOKS = 500_000;
+const MOST_LOOKS = 100_000;
 const MOST_FOUND = 20;
 const LONGEST_NAME = 100;
 
