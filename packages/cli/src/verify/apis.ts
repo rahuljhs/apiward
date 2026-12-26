@@ -18,6 +18,9 @@ export interface TrafficSource extends Pick<ApiSpec, "id" | "entry" | "files" | 
 /** Or why its traffic can't be compared: `other` for an API that can never be, or not that way. */
 export async function loadTrafficApi({ id, entry: main, files, format, endpoint }: TrafficSource, host: Host, live = false): Promise<TrafficApi | { readonly failed: string } | { readonly other: string }> {
   const other = { other: `${id} is neither an OpenAPI description nor a GraphQL schema, and only those can be compared with traffic` };
+  const later = { other: `${id} is a GraphQL schema, and --proxy can't compare those yet; record the requests instead, and run "apiward verify traffic.har"` };
+  // Only GraphQL has files, and they don't have to be there yet
+  if (live && files !== undefined) return later;
   const entry = main ?? files?.[0];
   if (entry === undefined) return files === undefined ? other : { failed: "its files weren't found" };
   let content: string;
@@ -28,7 +31,7 @@ export async function loadTrafficApi({ id, entry: main, files, format, endpoint 
   }
   const pack = packOf(entry, content, format);
   if (pack?.traffic === undefined) return other;
-  if (live && pack.id === "graphql") return { other: `${id} is a GraphQL schema, and --proxy can't compare those yet; record the requests instead, and run "apiward verify traffic.har"` };
+  if (live && pack.id === "graphql") return later;
   const graph = main === undefined && files !== undefined && pack.assembleFiles !== undefined ? await pack.assembleFiles(files, host) : await pack.assemble(entry, host);
   const wrong = graph.diagnostics.find((d) => (d.severity ?? "error") === "error");
   const version = pack.version(graph);

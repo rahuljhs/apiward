@@ -191,6 +191,11 @@ describe("apiward verify: recorded GraphQL traffic", () => {
   it("says that a proxy can't compare GraphQL yet, and that a schema can't be read", () => {
     const proxy = run("--proxy", "http://localhost:4000", "--spec", "one.graphql");
     assert.deepEqual([proxy.status, /one\.graphql is a GraphQL schema, and --proxy can't compare those yet; record the requests instead/.test(proxy.err)], [3, true]);
+    // Also before its files are there, as when they are generated
+    put(".apiward.yaml", "extends: []\napis: { shop: { files: [later/*.graphql] } }\n");
+    const later = run("--proxy", "http://localhost:4000");
+    assert.deepEqual([later.status, /shop is a GraphQL schema, and --proxy can't compare those yet[^\n]*, so it is left out/.test(later.err)], [3, true], later.err);
+    rmSync(join(dir, ".apiward.yaml"));
     har(entry(GOOD));
     put("wrong.graphql", "type Query { a Int }");
     const wrong = run("t.har", "--spec", "wrong.graphql");
