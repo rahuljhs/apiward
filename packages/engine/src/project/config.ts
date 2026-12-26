@@ -44,6 +44,8 @@ export interface ApiConfig {
   readonly entry?: string;
   /** Globs, relative to the config file, for file-set formats (GraphQL). */
   readonly files?: readonly string[];
+  /** Where a GraphQL API is called: a path or an address. */
+  readonly endpoint?: string;
   /** Absolute URIs of decK files with the plugins for this API, which `apiward:kong` reads too. */
   readonly kong?: readonly string[];
   readonly status: ApiStatus;
@@ -138,6 +140,7 @@ export function loadConfig(text: string, uri: string, options: { readonly settin
   for (const [id, a] of Object.entries(raw.apis ?? {})) {
     if (a.entry === undefined && a.files === undefined && options.settingsOnly !== true) errors.push(errorAt(doc, ["apis", id], `apis.${id}: needs entry (the main file) or files`));
     if (a.kong !== undefined && a.files !== undefined) errors.push(errorAt(doc, ["apis", id, "kong"], `apis.${id}.kong: only for an API with an entry (OpenAPI)`));
+    if (a.endpoint !== undefined && (a.format === "openapi" || (a.format === undefined && a.entry !== undefined && !/\.(?:graphqls?|gql)$/i.test(a.entry)))) errors.push(errorAt(doc, ["apis", id, "endpoint"], `apis.${id}.endpoint: only for GraphQL; an OpenAPI description has servers`));
     if (a.supersedes !== undefined && !ids.has(a.supersedes)) {
       errors.push(errorAt(doc, ["apis", id, "supersedes"], `apis.${id}.supersedes: unknown API "${a.supersedes}"`));
     }
@@ -151,6 +154,7 @@ export function loadConfig(text: string, uri: string, options: { readonly settin
       ...(a.format !== undefined ? { format: a.format } : {}),
       ...(a.entry !== undefined ? { entry: resolveUri(root, a.entry) } : {}),
       ...(a.files !== undefined ? { files: a.files } : {}),
+      ...(a.endpoint !== undefined ? { endpoint: a.endpoint } : {}),
       ...(a.kong !== undefined ? { kong: a.kong.map((path) => resolveUri(root, path)) } : {}),
       status: a.status ?? "active",
       ...(a.sunset !== undefined ? { sunset: a.sunset } : {}),
@@ -256,6 +260,7 @@ interface RawApi {
   format?: string;
   entry?: string;
   files?: string[];
+  endpoint?: string;
   kong?: string[];
   status?: ApiStatus;
   sunset?: string;

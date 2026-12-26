@@ -104,11 +104,11 @@ export const COMMANDS: Readonly<Record<string, CommandHelp>> = {
   verify: {
     takes: "<recording...> | --proxy <url>",
     short: "Whether a running API does what its contract says",
-    about: "Compares recorded requests and answers with the OpenAPI descriptions in .apiward.yaml: statuses, media types,\nheaders and bodies, wrong requests that were accepted, and what no request covered. A recording is a HAR file,\nor has one request with its answer per line. With --proxy,\nit forwards the requests of your tests to the API, and compares them until it is stopped.",
+    about: "Compares recorded requests and answers with the OpenAPI descriptions in .apiward.yaml: statuses, media types,\nheaders and bodies, wrong requests that were accepted, and what no request covered. With GraphQL schemas, it\ncompares queries, variables and data. A recording is a HAR file, or has one request with its answer per line.\nWith --proxy, it forwards the requests of your tests to the API, and compares them until it is stopped (OpenAPI only).",
     options: [
       ["--spec <file>", "Compare with this description, without a config (repeatable)"],
       API,
-      ["--server <url>", "Where the API was called, if it isn't at the path that the contract says,\nsuch as http://localhost:3000; requests to other addresses are left out"],
+      ["--server <url>", "Where the API was called, if it isn't at the path that the contract says,\nsuch as http://localhost:3000, or http://localhost:3000/query for GraphQL;\nrequests to other addresses are left out"],
       ["--proxy <url>", "Forward requests to the API at this address, without changing them"],
       ["--port <number>", "With --proxy: where it listens (default: 4020)"],
       ["--host <address>", "With --proxy: default 127.0.0.1, which only this computer can reach"],

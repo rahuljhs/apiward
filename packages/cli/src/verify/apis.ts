@@ -10,10 +10,16 @@ export interface TrafficApi {
   readonly check: TrafficCheck;
 }
 
-/** Or why its traffic can't be compared: `other` for an API that isn't HTTP with paths, such as GraphQL. */
-export async function loadTrafficApi({ id, entry, format }: Pick<ApiSpec, "id" | "entry" | "format">, host: Host): Promise<TrafficApi | { readonly failed: string } | { readonly other: string }> {
-  const other = { other: `${id} is not an OpenAPI description, and only those can be compared with traffic` };
-  if (entry === undefined) return other;
+export interface TrafficSource extends Pick<ApiSpec, "id" | "entry" | "files" | "format"> {
+  /** Where a GraphQL API is called. */
+  readonly endpoint?: string;
+}
+
+/** Or why its traffic can't be compared: `other` for an API that can never be, or not that way. */
+export async function loadTrafficApi({ id, entry: main, files, format, endpoint }: TrafficSource, host: Host, live = false): Promise<TrafficApi | { readonly failed: string } | { readonly other: string }> {
+  const other = { other: `${id} is neither an OpenAPI description nor a GraphQL schema, and only those can be compared with traffic` };
+  const entry = main ?? files?.[0];
+  if (entry === undefined) return files === undefined ? other : { failed: "its files weren't found" };
   let content: string;
   try {
     content = await host.readText(entry);
@@ -22,12 +28,13 @@ export async function loadTrafficApi({ id, entry, format }: Pick<ApiSpec, "id" |
   }
   const pack = format !== undefined ? packs.find((p) => p.id === format) : packs.map((p) => ({ p, score: p.detect(entry, content) })).filter((x) => x.score > 0.5).sort((a, b) => b.score - a.score)[0]?.p;
   if (pack?.traffic === undefined) return other;
-  const graph = await pack.assemble(entry, host);
+  if (live && pack.id === "graphql") return { other: `${id} is a GraphQL schema, and --proxy can't compare those yet; record the requests instead, and run "apiward verify traffic.har"` };
+  const graph = main === undefined && files !== undefined && pack.assembleFiles !== undefined ? await pack.assembleFiles(files, host) : await pack.assemble(entry, host);
   const wrong = graph.diagnostics.find((d) => (d.severity ?? "error") === "error");
   const version = pack.version(graph);
   if (wrong !== undefined) return { failed: `${wrong.message}; apiward check shows where` };
   if (version === undefined || !pack.supports(version)) return { failed: "not a version that Apiward can read; apiward check says more" };
-  return { id, version, pack, graph, check: new TrafficCheck(graph, pack.traffic(graph, version)) };
+  return { id, version, pack, graph, check: new TrafficCheck(graph, pack.traffic(graph, version, endpoint === undefined ? {} : { endpoint })) };
 }
 
 /** What a page loads besides its data. */
@@ -53,7 +60,8 @@ export function sortTraffic(exchanges: readonly Exchange[], apis: readonly Traff
         return (server !== undefined ? [server.base] : site.bases).map((base) => ({ api, site, base, own }));
       }),
     )
-    .sort((a, b) => b.base.length - a.base.length);
+    // One that is only for some requests, such as those of GraphQL, comes first
+    .sort((a, b) => b.base.length - a.base.length || Number(b.site.takes !== undefined) - Number(a.site.takes !== undefined));
   /** A path with a server of its own can still be called at that of the others. */
   const hosts = new Map(apis.map((api) => [api, new Set(places.flatMap((p) => (p.api === api ? [...p.own] : [])))]));
   const at = new Map<TrafficApi, Set<string | undefined>>();
@@ -65,11 +73,11 @@ export function sortTraffic(exchanges: readonly Exchange[], apis: readonly Traff
       none++;
       continue;
     }
-    const fits = places.filter(({ api, base }) => (e.origin === undefined || hosts.get(api)?.size === 0 || hosts.get(api)?.has(e.origin) === true) && (e.path === base || e.path.startsWith(`${base}/`)));
+    const below = (base: string) => e.path.slice(base.length) || "/";
+    const fits = places.filter(({ api, site, base }) => (e.origin === undefined || hosts.get(api)?.size === 0 || hosts.get(api)?.has(e.origin) === true) && (e.path === base || e.path.startsWith(`${base}/`)) && site.takes?.(e, below(base), server !== undefined) !== false);
     // Several can have the same paths. The one that names the host comes first
     const owns = (p: (typeof places)[number]) => e.origin !== undefined && p.own.has(e.origin);
     const here = [...fits.filter(owns), ...fits.filter((p) => !owns(p))];
-    const below = (base: string) => e.path.slice(base.length) || "/";
     const hit = here.find(({ api, site, base }) => api.check.add(e, below(base), site));
     if (hit !== undefined) at.set(hit.api, (at.get(hit.api) ?? new Set()).add(e.origin));
     else {

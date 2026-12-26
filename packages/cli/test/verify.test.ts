@@ -125,7 +125,8 @@ describe("apiward verify: recorded traffic", () => {
     assert.deepEqual(found(lines({ ...LIST, url: "http://localhost:3000/v1/orders?limit=5" })).issues, []);
   });
   it("accepts what is wrong now with a baseline, and takes severities, waivers and gates from the config", () => {
-    const config = (more = "") => put(".apiward.yaml", `extends: []\napis: { shop: { entry: api.json }, old: { entry: api.json, status: retired }, g: { files: [none.graphql] } }\n${more}`);
+    const config = (more = "") => put(".apiward.yaml", `extends: []\napis: { shop: { entry: api.json }, old: { entry: api.json, status: retired }, g: { files: [g.graphql] } }\n${more}`);
+    put("g.graphql", "type Query { a: Int }\n");
     config();
     const wrong = lines({ ...LIST, answer: [{ id: "1" }] });
     const project = ["--api", "shop"];
@@ -146,7 +147,7 @@ describe("apiward verify: recorded traffic", () => {
     assert.equal(found(wrong, ...project).status, 1);
     config();
     const all = run("t.jsonl");
-    assert.deepEqual([all.status, /g is not an OpenAPI description, and only those can be compared with traffic, so it is left out/.test(all.err)], [1, true]);
+    assert.deepEqual([all.status, /\ng: no request was for it\n/.test(all.out)], [1, true]);
     rmSync(join(dir, ".apiward.yaml"));
   });
   it("takes the API that names the host, and the servers of a path", () => {
