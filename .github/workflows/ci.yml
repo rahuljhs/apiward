@@ -19,10 +19,10 @@ env:
   VSCODE_VERSION: 1.151.1
 
 jobs:
-  check:
-    name: Typecheck, dependency rules, tests (Node ${{ matrix.node }})
+  static:
+    name: Types, dependencies, documents (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15 # they take 3 to 5; without a limit, one that hangs blocks the merge for 6 hours
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -43,24 +43,61 @@ jobs:
         if: github.event_name == 'pull_request' && matrix.node == 26
         # Not the newest main: what others merged since then would look removed
         run: npm run apiward -- diff --base HEAD^1 --config contracts
-      - run: npm test
 
-  platforms:
-    name: Tests on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15 # they take 3 to 5; without a limit, one that hangs blocks the merge for 6 hours
+  # They keep all cores of a machine busy for 5 to 8 minutes, so each platform has three
+  tests:
+    name: Tests, ${{ matrix.on.name }}, part ${{ matrix.part }} of 3
+    runs-on: ${{ matrix.on.os }}
+    timeout-minutes: 15 # without a limit, one that hangs blocks the merge for 6 hours
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest] # macOS is in weekly.yml: its runners often take too long to start
+        on:
+          - { name: Node 24, os: ubuntu-latest, node: 24 }
+          - { name: Node 26, os: ubuntu-latest, node: 26 }
+          - { name: Windows, os: windows-latest, node: 26 } # macOS is in weekly.yml: its runners often take too long to start
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
+          node-version: ${{ matrix.on.node }}
           cache: npm
       - run: npm ci
-      - run: npm test
+      - run: node scripts/test-part.ts ${{ matrix.part }}/3
+
+  # The rules of main ask for the next two by name. They pass only if all parts did: also after a part that was
+  # cancelled or skipped, because GitHub takes a required check that is skipped for one that passed
+  check:
+    name: Typecheck, dependency rules, tests (Node ${{ matrix.node }})
+    needs: [static, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 26]
+    steps:
+      - run: test "$STATIC $TESTS" = "success success"
+        env:
+          STATIC: ${{ needs.static.result }}
+          TESTS: ${{ needs.tests.result }}
+
+  platforms:
+    name: Tests on ${{ matrix.os }}
+    needs: tests
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    steps:
+      - run: test "$TESTS" = "success"
+        env:
+          TESTS: ${{ needs.tests.result }}
 
   bench:
     name: Performance budgets (NFR-PERF-1/2)
