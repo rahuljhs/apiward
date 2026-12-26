@@ -179,6 +179,18 @@ test("without a project: OpenAPI files get the recommended rules, other files no
   await e.stop();
 });
 
+test("a waiver in a description that can't be used is shown at its place", async () => {
+  const dir = folder({});
+  const e = new Editor();
+  await e.start();
+  const spec = url(dir, "api.yaml");
+  e.open(spec, `openapi: 3.1.0\ninfo: { title: T, version: "1" }\nx-apiward-waive: [{ rule: apiward/servers-defined, reason: x, expire: 2027-01-01 }]\npaths: {}\n`);
+  const found = await e.until(() => e.diagnostics.get(spec)?.find((d) => /ignored waiver/.test(d.message)), "the waiver");
+  assert.match(found.message, /unknown field "expire"; did you mean "expires"\?/);
+  assert.equal(found.range.start.line, 2);
+  await e.stop();
+});
+
 test("go to the definition of a $ref, in this file and another", async () => {
   const text = SPEC.replace('"schemas.yaml#/Pet"', '"#/components/schemas/Pet"') + "components:\n  schemas:\n    Pet: { $ref: \"schemas.yaml#/Pet\" }\n";
   const dir = folder({ "api.yaml": text, "schemas.yaml": SCHEMAS });

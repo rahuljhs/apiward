@@ -33,7 +33,7 @@ import {
 } from "@apiward/engine";
 import { openapiPack, planUpgrade } from "@apiward/format-openapi";
 import { allowBreaking, comparesMandatory, failedRules, gatedExitCode, gateFor, trafficRulesIn, verifyGates } from "./gate.ts";
-import { builtInRules, checkViews, findUnused, host, notesOf, packs, packsOf, prepare, resolveViews, today, VERSION } from "./runner.ts";
+import { builtInRules, checkViews, findUnused, host, notesOf, packs, packsOf, prepare, resolveViews, today, unusableWaivers, VERSION } from "./runner.ts";
 import { isNamespace, renderPack, RulesetError } from "@apiward/format-openapi";
 import { convertFile, displaySource, findRuleset } from "./spectral.ts";
 import { affectedApis } from "./affected.ts";
@@ -45,7 +45,7 @@ import { commandIn, COMMANDS, helpFor, helpForAll } from "./help.ts";
 import { writeFixed } from "./fix.ts";
 import { canMove, formatUpgrade } from "./upgrade.ts";
 import { Inputs, nextChange } from "./watch.ts";
-import { ConfigProblem, discover, displayPath, expandGlobs, findConfig, readConfig, starterConfig, startOf } from "./project.ts";
+import { ConfigProblem, discover, displayPath, expandGlobs, findConfig, readConfig, readOptional, starterConfig, startOf } from "./project.ts";
 
 class UsageError extends Error {}
 
@@ -413,7 +413,8 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
     };
     const project = configPath(opts);
     const notes = project === undefined ? [] : [`${displayPath(pathToFileURL(project).href, cwd)} isn't used when files are named; run "apiward check" without them for the rules of the project, or name the config with --config`];
-    return { result: await check(apis, options), root, notes, warnings: [] };
+    const result = await check(apis, options);
+    return { result, root, notes, warnings: unusableWaivers(result) };
   }
 
   if (opts["no-recommended"]) throw new UsageError("--no-recommended is for files named here without a config; in a project, remove apiward:recommended from extends");
@@ -459,7 +460,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
   );
   // Those about rules in TypeScript are known now
   const own = [...new Set([...before, ...notesOf(views)])];
-  return { result, root: files.length > 0 ? here : config.root, notes: [...own, ...notes], warnings: own.filter((n) => !limits.has(n)), config };
+  return { result, root: files.length > 0 ? here : config.root, notes: [...own, ...notes], warnings: [...own.filter((n) => !limits.has(n)), ...unusableWaivers(result)], config };
 }
 
 async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
@@ -490,7 +491,9 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
           ? junitReport(result, root, config)
           : textReport(result, opts) + gateReport(result, config);
 
-  for (const n of notes) process.stderr.write(`apiward: ${n}\n`);
+  // The report as text has the waivers of the descriptions
+  const unsaid = format === "text" && compared === undefined ? [] : unusableWaivers(result);
+  for (const n of [...notes, ...unsaid]) process.stderr.write(`apiward: ${n}\n`);
   const traffic = [...new Set(result.apis.flatMap((a) => trafficRulesIn(gateFor(config, a.api))))];
   if (traffic.length > 0) process.stderr.write(`apiward: ${traffic.join(", ")} in the gate ${traffic.length === 1 ? "is" : "are"} for apiward verify, so nothing is said about ${traffic.length === 1 ? "it" : "them"} here\n`);
   if (toFile) await writeFile(resolve(cwd, opts.output as string), report);
@@ -686,7 +689,7 @@ async function runVerify(files: string[], opts: CheckFlags): Promise<number> {
     throw err instanceof VerifyProblem ? new UsageError(err.message) : err;
   });
   const { result, traffic, root, notes, judged } = run;
-  for (const n of notes) process.stderr.write(`apiward: ${n}\n`);
+  for (const n of [...notes, ...(format === "text" && !opts["write-baseline"] ? [] : unusableWaivers(result))]) process.stderr.write(`apiward: ${n}\n`);
   if (opts["write-baseline"]) {
     for (const line of await writeBaselines(judged, result)) process.stdout.write(`${line}\n`);
     return result.apis.some((a) => a.toolErrors.length > 0) ? 3 : 0;
@@ -828,12 +831,12 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
     if (config === undefined) throw new UsageError('diff --base needs a project: run "apiward init" first, or pass two files');
     const base = revision(opts.base);
     let acknowledgements: ChangeWaiver[] = [];
-    try {
-      const parsed = parseWaivers(await host.readText(config.waivers), config.waivers);
+    const file = await readOptional(host, config.waivers, config.root);
+    if (file.error !== undefined) process.stderr.write(`apiward: waivers ignored: ${file.error}\n`);
+    if (file.text !== undefined) {
+      const parsed = parseWaivers(file.text, config.waivers);
       acknowledgements = parsed.changes;
       for (const p of parsed.problems) process.stderr.write(`apiward: ignored waiver: ${p.message} (${displayPath(p.source.replace(/ \[\d+\]$/, ""), cwd)})\n`);
-    } catch {
-      // no waivers file
     }
     // An API for agents, by its own rule set
     const forAgents = new Set(opts.descriptions === true ? [] : await apisForAgents(config));
@@ -892,6 +895,8 @@ async function runBaseline(opts: CheckFlags): Promise<number> {
   // Record everything that isn't waived: ignore the old baseline so fixed entries are pruned.
   const views = (await prepare(config, opts.api ?? [])).map((v) => ({ ...v, run: { ...v.run, apis: v.run.apis.map(({ baseline: _old, ...api }) => api) } }));
   const result = await checkViews(views, { host, context: opts.context ?? config.context, order: config.apis.map((a) => a.id) });
+  // What a waiver should accept for a while is recorded for good if the waiver can't be used
+  for (const n of [...notesOf(views), ...unusableWaivers(result)]) process.stderr.write(`apiward: ${n}\n`);
   let failed = false;
   for (const api of result.apis) {
     const target = config.apis.find((a) => a.id === api.api);

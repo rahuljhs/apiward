@@ -113,7 +113,7 @@ A waiver accepts one problem in one place, with a reason. Put it in `.apiward/wa
   expires: 2027-03-31
 ```
 
-`pointer` covers that place and everything inside it. In it, `/` inside a name is written `~1`. `api`, `owner` and `expires` are optional. A problem in one of the API's [`kong` files](kong.md#plugins-in-a-file-of-their-own) also needs `file`, such as `file: kong/plugins.yaml`. An expired waiver stops working and is reported.
+`pointer` covers that place and everything inside it. In it, `/` inside a name is written `~1`. `api`, `owner` and `expires` are optional. A problem in one of the API's [`kong` files](kong.md#plugins-in-a-file-of-their-own) also needs `file`, such as `file: kong/plugins.yaml`. An expired waiver stops working and is reported. So is one that can't be used, for example with a misspelled field or a date that doesn't exist: it accepts nothing until it is corrected.
 
 Or write it next to the problem in the API description:
 
