@@ -146,6 +146,11 @@ describe("graphql parser: errors and diagnostics", () => {
     it(name, () => assert.match(error(text).message, message));
   }
 
+  it("text that is nested too deeply", () => {
+    const [open, close] = ["[".repeat(100_000), "]".repeat(100_000)];
+    for (const text of [`type T { a: ${open}Int${close} }`, `input T { a: Int = ${open}${close} }`, `input T { a: Int = ${"{a:".repeat(100_000)} }`]) assert.match(error(text).message, /Nesting deeper than 1000 levels/);
+  });
+
   it("points at the offending token", () => {
     const d = error("type T {\n  a Int\n}");
     assert.equal("type T {\n  a Int\n}".slice(d.start, d.end), "Int");
