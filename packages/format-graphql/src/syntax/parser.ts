@@ -44,6 +44,9 @@ export const DIRECTIVE_LOCATIONS = new Set([
   "INPUT_FIELD_DEFINITION",
 ]);
 
+/** As for JSON and YAML. */
+const MAX_DEPTH = 1000;
+
 const TYPE_KEYWORDS: Record<string, string> = {
   scalar: "SCALAR",
   type: "OBJECT",
@@ -436,11 +439,12 @@ export class Parser {
     return this.b.str(text, start, this.prevEnd, "plain");
   }
 
-  private typeText(): string {
+  private typeText(depth = 0): string {
     let text: string;
     if (this.peek("[")) {
+      this.nested(depth);
       this.advance();
-      text = `[${this.typeText()}]`;
+      text = `[${this.typeText(depth + 1)}]`;
       this.expect("]");
     } else {
       text = this.expectName("a type").value;
@@ -517,7 +521,12 @@ export class Parser {
 
   // -- values (constant) ---------------------------------------------------
 
-  private parseValue(): Node {
+  /** Deep input must not overflow the stack. */
+  private nested(depth: number): void {
+    if (depth >= MAX_DEPTH) throw new SyntaxError(`Nesting deeper than ${MAX_DEPTH} levels`, this.tok.start, this.tok.end);
+  }
+
+  private parseValue(depth = 0): Node {
     const t = this.tok;
     switch (t.kind) {
       case "int":
@@ -537,19 +546,21 @@ export class Parser {
         return this.b.str(t.value, t.start, t.end, "plain"); // enum value
       case "punct":
         if (t.value === "[") {
+          this.nested(depth);
           this.advance();
           const items: Node[] = [];
-          while (!this.peek("]")) items.push(this.parseValue());
+          while (!this.peek("]")) items.push(this.parseValue(depth + 1));
           const close = this.advance();
           return this.b.arr(items, t.start, close.end);
         }
         if (t.value === "{") {
+          this.nested(depth);
           this.advance();
           const entries: Entry[] = [];
           while (!this.peek("}")) {
             const n = this.expectName("a field name");
             this.expect(":");
-            entries.push(this.b.entry(n.value, n.start, n.end, this.parseValue()));
+            entries.push(this.b.entry(n.value, n.start, n.end, this.parseValue(depth + 1)));
           }
           const close = this.advance();
           return this.b.obj(entries, t.start, close.end);

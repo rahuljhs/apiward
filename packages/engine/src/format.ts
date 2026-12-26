@@ -3,7 +3,7 @@ import type { Host } from "./host.ts";
 import type { ApiDocs } from "./docs.ts";
 import type { ApiTools } from "./tools.ts";
 import type { ApiReferences } from "./trace.ts";
-import type { ApiTraffic } from "./traffic.ts";
+import type { ApiTraffic, TrafficOptions, TrafficRule } from "./traffic.ts";
 import type { ApiMock, MockOptions } from "./mock.ts";
 import type { Severity } from "./issue.ts";
 import type { Document, Node, PointerSegment } from "./model.ts";
@@ -165,7 +165,9 @@ export interface FormatPack {
   /** Answers requests as the API would (ADR 0008). */
   mock?(graph: ApiGraph, version: string, options: MockOptions): ApiMock;
   /** Compares recorded requests and answers with the API (FR-MOCK-9). */
-  traffic?(graph: ApiGraph, version: string): ApiTraffic;
+  traffic?(graph: ApiGraph, version: string, options?: TrafficOptions): ApiTraffic;
+  /** The rules that `traffic` can break. */
+  readonly trafficRules?: readonly TrafficRule[];
   /** What readers of the API want to know (ADR 0010). */
   docs?(graph: ApiGraph, version: string): ApiDocs;
   /** How large the API is as tools of an AI agent; undefined if that takes too long to find out. */
