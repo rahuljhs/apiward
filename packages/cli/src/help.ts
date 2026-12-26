@@ -44,7 +44,7 @@ export const COMMANDS: Readonly<Record<string, CommandHelp>> = {
       TRACE,
       CONTEXT,
       CONFIG,
-      ["--strict-config", "Fail if something in the config does nothing, such as a misspelled rule"],
+      ["--strict-config", "Fail if something in the config or a waiver does nothing, such as a misspelled rule"],
       ["--no-recommended", "Files named here: only the checks of the specification"],
       ["--watch, -w", "Check again whenever a file changes"],
       ["--fix", "Correct what has only one sensible answer, such as a misspelled field"],

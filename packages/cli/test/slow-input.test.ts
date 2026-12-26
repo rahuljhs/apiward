@@ -871,6 +871,15 @@ describe("text made to be slow", () => {
     assert.ok(more.ms - without.ms < Math.max(1500, 7 * without.ms), `${without.ms.toFixed(0)} ms, and ${more.ms.toFixed(0)} ms with the rules`);
   });
 
+  it("one waiver with a very long unknown field, in thousands of places", async () => {
+    const text = `openapi: 3.1.0\ninfo: { title: A, version: "1" }\npaths: {}\nx-one: &a { rule: a/b, reason: x, ? ${"n".repeat(100_000)} : 1 }\nx-apiward-waive: [${Array.from({ length: 9000 }, () => "*a").join(", ")}]\n`;
+    const { apis } = await check([{ id: "a", entry: "mem:///a.yaml" }], { host: new MemoryHost({ "mem:///a.yaml": text }), packs });
+    const problems = apis[0]?.waiverProblems ?? [];
+    assert.equal(problems.length, 21);
+    assert.equal(problems.at(-1)?.message, "and 8980 more like these");
+    assert.ok(JSON.stringify(problems).length < 10_000);
+  });
+
   it("circles of lists that are put together, and callbacks inside each other, for apiward:recommended", async () => {
     const S = (name: string) => ({ $ref: `#/components/schemas/${name}` });
     const circle = (letter: string, size: number, make: (next: object) => object) => Object.fromEntries(Array.from({ length: size }, (_, i) => [`${letter}${i}`, make(S(`${letter}${(i + 1) % size}`))]));

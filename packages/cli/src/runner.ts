@@ -71,6 +71,9 @@ function unusedIn(view: ProjectConfig, apis: ProjectConfig["apis"], run: Project
   ].map((u) => u.note).concat(unusedSets(packSet.own, apis, packs, VERSIONS));
 }
 
+/** Waivers in descriptions that can't be used. Those in the waivers file are in the notes. */
+export const unusableWaivers = (result: CheckResult): string[] => result.apis.flatMap((a) => (a.waiverProblems ?? []).map((p) => `${a.api}: ignored waiver: ${p.message} (${p.source})`));
+
 /** The notes of all views: what is about the project as a whole comes once. */
 export const notesOf = (views: readonly View[]): string[] => [...new Set(views.flatMap((v) => v.run.notes))];
 

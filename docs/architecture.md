@@ -345,7 +345,7 @@ Budgets (NFR-PERF): GitHub spec cold check **< 3 s, < 1 GB**; incremental **< 30
 | Reverse dependency index | Only re-validate APIs affected by a change |
 | Worker threads per API | Parallel checks in monorepos with many APIs |
 
-The `bench/` harness runs the Stripe and GitHub specs (JSON and YAML) in CI and fails on budget breaches or regressions over 10% (NFR-PERF-4). `bench/ui.ts` does the same for the documentation in Chrome.
+The `bench/` harness runs the Stripe and GitHub specs (JSON) in CI and fails on budget breaches. It also shows the time of each stage of `check` and `diff`, without budgets. YAML, and failing on regressions over 10% (NFR-PERF-4), are still to come. `bench/ui.ts` does the same for the documentation in Chrome.
 
 ---
 

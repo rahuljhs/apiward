@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: rahuljhs/apiward/action@v0.52
+      - uses: rahuljhs/apiward/action@v0.53
 ```
 
 The default shallow checkout is enough: the Action fetches the base commit itself.
@@ -53,7 +53,7 @@ The first comment is posted only when something failed or the contract changed, 
 | `comment` | `true` | Write the pull request comment |
 | `annotations` | `true` | Show errors and breaking changes on the changed files (GitHub shows up to 10 errors and 10 warnings per step) |
 | `sarif` | `false` | Upload rule results to code scanning; needs `security-events: write` |
-| `strict-config` | `false` | Fail if something in the config does nothing, such as a misspelled rule. Without it, these are warnings in the log |
+| `strict-config` | `false` | Fail if something in the config or a waiver does nothing, such as a misspelled rule. Without it, these are warnings in the log |
 | `node-version` | `26` | Node to set up. **Later steps in the job use it too.** Empty uses the Node already on the PATH (24 or later; TypeScript rules need 26) |
 | `github-token` | the job's token | Used to fetch the base commit and write the comment |
 

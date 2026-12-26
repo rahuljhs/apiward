@@ -24,7 +24,7 @@ Use the [Apiward Action](../action/README.md). It runs both commands, writes one
 
 ```yaml
 include:
-  - remote: https://raw.githubusercontent.com/rahuljhs/apiward/v0.52/gitlab/apiward.yml
+  - remote: https://raw.githubusercontent.com/rahuljhs/apiward/v0.53/gitlab/apiward.yml
 ```
 
 This adds [a job](../gitlab/apiward.yml) to merge request pipelines. It runs both commands, and the merge request lists what fails under its test results. To change something, such as the image or the stage, add a job named `apiward` with only that to your `.gitlab-ci.yml`.
@@ -158,6 +158,8 @@ A rule with many that are gone may have been corrected, or may have stopped work
 ## Mistakes in the config
 
 Some mistakes in `.apiward.yaml` don't stop a check: a misspelled rule, a rule whose pack isn't extended, or a waiver or baseline that can't be used. `check` warns about them on stderr. The JSON report has them in `configWarnings`, and SARIF in `toolConfigurationNotifications`. JUnit reports leave them out.
+
+A waiver [in an API description](configuration.md#waivers) that can't be used, for example because of a misspelled field, counts as such a mistake too, also when you check a file without a config. In the text report it is below the issues.
 
 ```bash
 npx apiward check --strict-config   # exit code 3 if there are any, with a complete report
