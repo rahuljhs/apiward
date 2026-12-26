@@ -1,12 +1,12 @@
 /** Running a project's rules, shared by the commands and the language server. */
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { builtInIds, check, mergeResults, NEEDS_LIMIT, planApi, satisfies, severityOverrides, TOOLS_LIMIT, TRAFFIC_RULES, tier3Rules, tier3Warnings, unusedRules, unusedSets, viewsOf, type ApiPlan, type BuiltInIds, type CheckOptions, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
+import { builtInIds, check, mergeResults, misplacedEndpoint, NEEDS_LIMIT, planApi, satisfies, severityOverrides, TOOLS_LIMIT, TRAFFIC_RULES, tier3Rules, tier3Warnings, unusedRules, unusedSets, viewsOf, type ApiPlan, type BuiltInIds, type CheckOptions, type CheckResult, type FormatPack, type Host, type ProjectConfig, type Rule, type RuleMeta, type Tier3Module } from "@apiward/engine";
 import { GRAPHQL_EDITION, graphqlPack } from "@apiward/format-graphql";
 import { openapiPack } from "@apiward/format-openapi";
 import { NodeHost } from "./node-host.ts";
 import { checkLock, LOCK_FILE, OPTIONAL_PACKS, resolvePacks, type PackFiles, type PackSet, type ResolvedPack } from "./packs.ts";
-import { ConfigProblem, prepareProject, type ProjectRun } from "./project.ts";
+import { ConfigProblem, prepareProject, readOptional, type ProjectRun } from "./project.ts";
 import { createSandbox, sandboxUnsupported } from "./sandbox/index.ts";
 
 export const packs: readonly FormatPack[] = [openapiPack, graphqlPack];
@@ -18,6 +18,24 @@ export const host = new NodeHost();
 /** Today as YYYY-MM-DD in UTC (waiver expiry); APIWARD_TODAY pins it for tests. */
 export function today(): string {
   return process.env["APIWARD_TODAY"] ?? new Date().toISOString().slice(0, 10);
+}
+
+/** The format that an API has, by what is set or by its file. */
+export function packOf(entry: string, content: string, format?: string): FormatPack | undefined {
+  if (format !== undefined) return packs.find((p) => p.id === format);
+  return packs.map((p) => ({ p, score: p.detect(entry, content) })).filter((x) => x.score > 0.5).sort((a, b) => b.score - a.score)[0]?.p;
+}
+
+/** An `endpoint` for an API whose file turns out not to be GraphQL. */
+async function checkEndpoints(config: ProjectConfig, ids: ReadonlySet<string>): Promise<void> {
+  const errors = [];
+  for (const { id, entry, format, endpoint } of config.apis) {
+    if (endpoint === undefined || entry === undefined || format !== undefined || !ids.has(id)) continue;
+    // One that can't be read is reported where it is needed
+    const { text } = await readOptional(host, entry, config.root);
+    if (text !== undefined && packOf(entry, text)?.id === "openapi") errors.push(misplacedEndpoint(config.doc, id));
+  }
+  if (errors.length > 0) throw new ConfigProblem(errors);
 }
 
 /** The project's own rules, or those of one rule set, with the APIs that use them. */
@@ -38,6 +56,7 @@ export async function prepare(config: ProjectConfig, only: readonly string[], op
     const mine = only.filter((id) => view.apis.some((a) => a.id === id));
     if (only.length > 0 && mine.length === 0) continue;
     const run = await prepareProject(view, host, mine, packs.map((p) => p.id), packSet);
+    await checkEndpoints(view, new Set(run.apis.map((a) => a.id)));
     const apis = (options.all ?? config).apis.filter((a) => a.ruleset === view.ruleset);
     const unused = (loaded: readonly string[]) => unusedIn(view, apis, run, packSet, options.recommended === true, loaded);
     // Rules in TypeScript that packs have get their IDs when they are loaded
