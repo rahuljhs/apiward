@@ -8,7 +8,7 @@ import { schemesFor } from "./security.ts";
 
 export const FORM = "application/x-www-form-urlencoded";
 /** Not looked into, but a required body can't be empty. */
-export const SOME_FILE = "(the mock doesn't look into this)";
+const SOME_FILE = "(the mock doesn't look into this)";
 
 export class FormOf {
   private readonly places: Places;

@@ -188,7 +188,40 @@ describe("cases of a contract", () => {
 
   it("take a parameter with the read-only schema of a property", async () => {
     const { cases } = await only(api({ "/a/{n}": { get: { parameters: [{ name: "n", in: "path", required: true, schema: { type: "integer", readOnly: true } }], responses: ok } } }));
-    assert.ok(cases.has("valid"));
+    assert.ok(cases.has("valid") && cases.has("path/not-found"));
+  });
+
+  it("count characters, not halves of an emoji", async () => {
+    const face = "\u{1f600}";
+    const { cases } = await only(query({ type: "string", maxLength: 5, example: face }));
+    assert.deepEqual(["longest", "too-long"].map((k) => decodeURIComponent(cases.get(`query/q/${k}`)!.request.query)), [`q=${face.repeat(5)}`, `q=${face.repeat(6)}`]);
+    const half = await only(query({ type: "string", example: "\ud83d" }));
+    assert.ok(half.cases.has("valid"));
+    assert.match(half.skipped.at(-1)!.reason, /isn't valid Unicode/);
+  });
+
+  it("send no made-up file, except without credentials", async () => {
+    const parameters = [{ name: "limit", in: "query", type: "integer", maximum: 5 }];
+    const old = (consumes: string[] | undefined) => ({ swagger: "2.0", info: { title: "A", version: "1" }, securityDefinitions: { key: { type: "apiKey", in: "header", name: "X-Key" } }, paths: { "/a": { post: { security: [{ key: [] }], ...(consumes ? { consumes } : {}), parameters: [...parameters, { name: "b", in: "body", required: true, schema: { type: "object", properties: { a: { type: "string" } } } }], responses: ok } } } });
+    const xml = await only(old(["application/xml"]));
+    assert.deepEqual([...xml.cases.keys()].sort(), ["body/media-type", "body/missing", "no-credentials"]);
+    const both = await only(old(["application/json", "application/xml"]));
+    assert.equal(both.cases.has("valid(application/xml)"), false);
+    assert.ok(both.cases.has("query/limit/above-maximum"));
+    const none = await only(old(undefined));
+    assert.equal(none.cases.has("body/media-type"), false, "the contract doesn't name any");
+    const image = await only(api({ "/a": { put: { requestBody: { required: true, content: { "image/png": { schema: { type: "string", format: "binary" } } } }, responses: ok } } }));
+    assert.deepEqual([...image.cases.keys()].sort(), ["body/media-type", "body/missing"]);
+  });
+
+  it("keep the query that is part of a path", async () => {
+    const bucket = { name: "Bucket", in: "path", required: true, schema: { type: "string" } };
+    const mark = { name: "tags", in: "query", required: true, schema: { type: "boolean" } };
+    const { operations } = await casesOf(api({ "/{Bucket}": { get: { parameters: [bucket], responses: ok } }, "/{Bucket}?acl": { get: { parameters: [bucket, { name: "n", in: "query", schema: { type: "integer" } }], responses: ok } }, "/{Bucket}?tags": { get: { parameters: [bucket, mark], responses: ok } } }));
+    const [plain, acl, tags] = operations.map((o) => o.make().cases) as [ContractCase[], ContractCase[], ContractCase[]];
+    assert.equal(plain[0]!.request.query, "");
+    assert.ok(acl.length > 3 && acl.every((c) => /^acl(?:&|$)/.test(c.request.query)));
+    assert.ok(tags.every((c) => /^tags=/.test(c.request.query)), "without it, it is another operation");
   });
 
   it("are the same for the same seed", async () => {

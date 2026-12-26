@@ -88,7 +88,7 @@ To try all of this without an API, start [a mock](mock.md): `npx apiward mock op
 
 ## What it can't do
 
-- In bodies, only the values of JSON and `application/x-www-form-urlencoded` are changed. Uploads have the cases for the whole request, with a small text as the file. For XML and binary bodies, there are no valid requests.
+- In bodies, only the values of JSON and `application/x-www-form-urlencoded` are changed. Uploads have the cases for the whole request, with a small text as the file. For operations that only take XML or a binary body, there are just the cases without the body, without credentials or with another media type.
 - Some values in queries and forms can be written in several ways, and OpenAPI doesn't say which, such as a list with `style: deepObject`. They have no cases.
 - Read-only fields aren't sent. Long bodies only have what is required and the field that is tested.
 - Limits that belong together aren't tried together, such as the largest number of the largest items.

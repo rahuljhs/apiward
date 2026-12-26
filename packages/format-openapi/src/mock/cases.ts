@@ -5,11 +5,12 @@
 import { Effort, FORMATS, type ApiCases, type ApiGraph, type ContractCase, type MockBody, type MockField, type MockPart, type MockRequest, type OperationCases, type PointerSegment, type SchemaAt, type Schemas } from "@apiward/engine";
 import { isJson } from "../rules/util.ts";
 import type { Family } from "../types.ts";
-import { FORM, FormOf, SOME_FILE } from "./form.ts";
+import { FORM, FormOf } from "./form.ts";
 import { pathsIn, pathsOfServers } from "./index.ts";
 import { isObj, pointerText, serverUrl, step, text, type Place, Places } from "./place.ts";
-import { mediaType, RequestCheck, type Parameter } from "./request.ts";
+import { mediaType, RequestCheck, strings, type Parameter } from "./request.ts";
 import { match, template, type Template } from "./route.ts";
+import { pairsOf } from "./read.ts";
 import { missingCredentials, unknownSchemes } from "./security.ts";
 import { originOf } from "./traffic.ts";
 
@@ -121,6 +122,9 @@ class Maker {
   /** What every case needs. */
   private readonly always: readonly string[];
   private inPath: readonly string[] = [];
+  /** Of paths such as `/{Bucket}?acl`: what is always sent, and the names that tell operations apart. */
+  private readonly fixed: string;
+  private readonly marks: ReadonlySet<string>;
   private looked = 0;
   private readonly owners = new Map<string, string | undefined>();
   private readonly operation: Place;
@@ -141,6 +145,8 @@ class Maker {
     this.family = family;
     const path = route.target;
     this.path = path;
+    this.fixed = /\?([^#]*)/.exec(path)?.[1] ?? "";
+    this.marks = new Set(path.split(/[?#]/).slice(1).flatMap((part) => pairsOf(part).map(([name]) => name)));
     this.route = route;
     this.rivals = same.filter((r) => r !== route && canTake(r, route));
     this.always = always;
@@ -159,6 +165,10 @@ class Maker {
     const { left } = this.room;
     try {
       return this.all();
+    } catch (err) {
+      // Half of an emoji can't be written in an address, and descriptions can have one
+      if (!(err instanceof URIError)) throw err;
+      return { cases: this.cases, skipped: [...this.skipped, { name: this.cases.length === 0 ? "all" : "more", reason: "a text in the description isn't valid Unicode" }] };
     } finally {
       this.shared.left -= left - this.room.left;
     }
@@ -262,12 +272,20 @@ class Maker {
     }
     const taken = this.taken(request.path);
     if (taken !== undefined) return void this.skipped.push({ name, reason: taken });
-    const isForm = request.parts !== undefined && (this.family === "2.0" || /^multipart\//i.test(request.headers["content-type"] ?? ""));
-    if (!isForm && request.body === SOME_FILE && expect !== "refused") return void this.skipped.push({ name, reason: `Apiward can't make a body of ${request.headers["content-type"]}` });
+    const isForm = request.parts !== undefined && ((this.family === "2.0" && this.check.body === undefined) || /^multipart\//i.test(request.headers["content-type"] ?? ""));
+    // One with a made-up file would have two mistakes. Credentials come before the body
+    if (!isForm && request.parts !== undefined && name !== NO_CREDENTIALS) return void this.skipped.push({ name, reason: `Apiward can't make a body of ${request.headers["content-type"]}` });
     const { path, query, headers, body } = isForm ? multipart(request, request.parts) : request;
     const files = isForm ? request.parts.filter((p) => p.value === undefined).map((p) => `"${p.name}" must be a file that the API takes`) : [];
     const all = [...this.always, ...needs, ...files];
-    this.cases.push({ name, about, expect, statuses, ...(all.length > 0 ? { needs: all } : {}), request: { path, query, headers, body } });
+    this.cases.push({ name, about, expect, statuses, ...(all.length > 0 ? { needs: all } : {}), request: { path, query: this.withFixed(query), headers, body } });
+  }
+
+  private withFixed(query: string): string {
+    if (this.fixed === "") return query;
+    const sent = new Set(pairsOf(query).map(([name]) => name));
+    const missing = this.fixed.split("&").filter((pair) => pair !== "" && !pair.includes("{") && !sent.has(pairsOf(pair)[0]?.[0] ?? ""));
+    return [...missing, ...(query === "" ? [] : [query])].join("&");
   }
 
   // -------------------------------------------------------------------------
@@ -276,7 +294,7 @@ class Maker {
   private credentials(fields: readonly MockField[], body: MockBody | undefined): void {
     if (!fields.some((f) => f.credential)) return;
     const request = this.form.request(fields.filter((f) => !f.credential), body);
-    const name = "no-credentials";
+    const name = NO_CREDENTIALS;
     if (missingCredentials(this.places, this.operation, request) === undefined) return void this.skipped.push({ name, reason: "the contract also allows requests without them" });
     this.add(name, "Without credentials", "refused", request, { statuses: this.refused("401", "403") }, true);
   }
@@ -320,7 +338,7 @@ class Maker {
     if (p === undefined) return true;
     const found = this.check.valueOf(p, encodeURIComponent(value));
     const schema = this.schemaOf(p);
-    return schema === undefined || this.schemas.validate(schema, found, "input").length === 0;
+    return schema === undefined || this.schemas.validate(schema, found, "input").every((e) => e.keyword === "readOnly" && e.instancePointer.length === 0);
   }
 
   private schemaOf(p: Parameter): Place | undefined {
@@ -335,6 +353,7 @@ class Maker {
     const field = fields.find((f) => f.in === p.in && f.name === p.name);
     if (field === undefined || field.credential) return;
     const name = `${p.in}/${p.name}`;
+    if (this.marks.has(p.name)) return void this.skipped.push({ name, reason: "with another value, it is another operation" });
     const others = fields.filter((f) => f !== field);
     const own = p.in === "path" ? p.name : undefined;
     const bad = { statuses: this.refused(), needs: this.exists(own) };
@@ -375,7 +394,8 @@ class Maker {
     const bad = { statuses: this.refused(), needs: this.exists() };
     if (this.check.body?.required === true) this.add("body/missing", "Without the required body", "refused", this.form.request(fields, undefined), bad);
     else this.add("body/none", "Without the body, which isn't required", "accepted", this.form.request(fields, undefined), { ...bad, statuses: this.accepted() });
-    this.add("body/media-type", "A media type that the operation doesn't take", "refused", this.form.request(fields, { type: "application/x-apiward-unknown", value: "wrong" }), { ...bad, statuses: this.refused("415") });
+    if (this.family === "2.0" && [this.operation, this.places.root].every((p) => strings(p, "consumes") === undefined)) this.skipped.push({ name: "body/media-type", reason: "the contract doesn't say which media types it takes" });
+    else this.add("body/media-type", "A media type that the operation doesn't take", "refused", this.form.request(fields, { type: "application/x-apiward-unknown", value: "wrong" }), { ...bad, statuses: this.refused("415") });
     if (isJson(mediaType(body.type) ?? "")) this.add("body/not-json", "A body that isn't valid JSON", "refused", this.form.request(fields, { ...body, value: "{" }), bad);
   }
 
@@ -542,7 +562,9 @@ class Maker {
       if (multiple !== undefined && multiple > 0) no("not-a-multiple", `a number that isn't a multiple of ${multiple}`, () => round(value + multiple / 2));
     }
     if (typeof value === "string") {
-      const length = (n: number) => Array.from({ length: Math.ceil(n / Math.max(value.length, 1)) }, () => value || "a").join("").slice(0, n);
+      // An emoji counts as one character
+      const characters = value === "" ? ["a"] : [...value];
+      const length = (n: number) => Array.from({ length: n }, (_, i) => characters[i % characters.length]).join("");
       const [from, to] = [least("minLength"), most("maxLength")];
       if (from !== undefined && from > 0) {
         if (from <= LONGEST_TEXT) yes("shortest", `the least length, ${from}`, () => length(from));
@@ -618,6 +640,7 @@ function multipart(request: MockRequest, parts: readonly MockPart[]): MockReques
   return { ...request, headers: { ...request.headers, "content-type": `${type.split(";", 1)[0]}; boundary=${BOUNDARY}` }, body: `${body}--${BOUNDARY}--\r\n` };
 }
 
+const NO_CREDENTIALS = "no-credentials";
 const UNREAD = "nobody can check its value, as OpenAPI doesn't define how it is written";
 const TOO_LARGE = "the requests are too large together";
 /** Hardly a name that an API has. */
