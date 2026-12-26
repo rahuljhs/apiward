@@ -125,7 +125,8 @@ describe("apiward verify: recorded traffic", () => {
     assert.deepEqual(found(lines({ ...LIST, url: "http://localhost:3000/v1/orders?limit=5" })).issues, []);
   });
   it("accepts what is wrong now with a baseline, and takes severities, waivers and gates from the config", () => {
-    const config = (more = "") => put(".apiward.yaml", `extends: []\napis: { shop: { entry: api.json }, old: { entry: api.json, status: retired }, g: { files: [none.graphql] } }\n${more}`);
+    const config = (more = "") => put(".apiward.yaml", `extends: []\napis: { shop: { entry: api.json }, old: { entry: api.json, status: retired }, g: { files: [g.graphql] } }\n${more}`);
+    put("g.graphql", "type Query { a: Int }\n");
     config();
     const wrong = lines({ ...LIST, answer: [{ id: "1" }] });
     const project = ["--api", "shop"];
@@ -146,7 +147,7 @@ describe("apiward verify: recorded traffic", () => {
     assert.equal(found(wrong, ...project).status, 1);
     config();
     const all = run("t.jsonl");
-    assert.deepEqual([all.status, /g is not an OpenAPI description, and only those can be compared with traffic, so it is left out/.test(all.err)], [1, true]);
+    assert.deepEqual([all.status, /\ng: no request was for it\n/.test(all.out)], [1, true]);
     rmSync(join(dir, ".apiward.yaml"));
   });
   it("takes the API that names the host, and the servers of a path", () => {
@@ -275,6 +276,12 @@ describe("apiward verify: recorded traffic", () => {
     assert.equal(JSON.parse(sarif.out).runs[0].results.some((r: { ruleId: string }) => r.ruleId === "traffic/body-valid"), true);
     assert.match(sarif.err, /api\.json: 1 request for 1 of 3 operations/);
     assert.match(run("t.jsonl", "--spec", "api.json", "--format", "junit").out, /<failure type="traffic\/body-valid"/);
+  });
+  it("counts the problems that it doesn't list", () => {
+    const letters = (n: number) => [...String(n).padStart(4, "0")].map((d) => "abcdefghij"[Number(d)]).join("");
+    put("t.jsonl", lines(LIST, ...Array.from({ length: 2005 }, (_, i) => ({ ...LIST, url: `/v1/${letters(i)}` }))));
+    const { out, err } = run("t.jsonl", "--spec", "api.json");
+    assert.match(out, /\n {2}⚠ 5 more problems aren't listed: too many are at the same place\n/, err);
   });
   it("says what can't be read, and never takes it for a pass", () => {
     const fails = (text: string, what: RegExp) => {
@@ -415,6 +422,17 @@ describe("apiward verify --proxy", { skip: process.platform === "win32" ? "a sig
     api.close();
     assert.match(got, /^HTTP\/1\.1 413 /);
     assert.doesNotMatch(err, /can't be reached/);
+  });
+  it("reports what it found also if no request was for an operation of the contract", async () => {
+    const api = createServer((_, res) => void res.writeHead(200, { "content-type": "application/json" }).end("{}"));
+    const proxy = await proxied(await start(api));
+    try {
+      await (await fetch(`${proxy.address}/v1/carts`)).text();
+    } finally {
+      const { status, out, err } = await proxy.stop();
+      api.close();
+      assert.deepEqual([status, /The API has GET \/carts, and the contract doesn't/.test(out), /none of the 1 requests fits an operation; the contract has paths below \/v1\//.test(out)], [3, true, true], out + err);
+    }
   });
   it("says when the API can't be reached, or nothing was compared", async () => {
     const gone = createServer();

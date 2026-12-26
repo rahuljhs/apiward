@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { at, positionAt, similarRules, TRAFFIC_RULES, viewPointer, visible, type ApiPlan, type ApiSpec, type PlannedRule, type ProjectConfig, type Severity, type SeveritySetting } from "@apiward/engine";
-import { asksFor, BREAKING_CHANGES, gateFor, trafficRulesIn, verifyGates } from "./gate.ts";
+import { asksFor, BREAKING_CHANGES, gateFor, trafficRulesFor, trafficRulesIn, verifyGates } from "./gate.ts";
 import type { RuleLayer } from "./packs.ts";
 import { displayPath } from "./project.ts";
 import { builtInRules, host, notesOf, packs, planView, prepare, whyMissing, type Missing, type View } from "./runner.ts";
@@ -228,7 +228,8 @@ function shownApi(view: View, spec: ApiSpec, plan: ApiPlan, path: (uri: string) 
               const known = pack !== undefined && plan.rules !== undefined;
               if (entry === BREAKING_CHANGES) return { entry, checkedBy: "diff", rules: [], applies: known ? pack.diff !== undefined : null };
               if (trafficRulesIn({ ...gate, mandatory: [entry] }).length > 0) {
-                return { entry, checkedBy: "verify", rules: Object.values(TRAFFIC_RULES).map((r) => r.id).filter((id) => asksFor(entry, id, "error")), applies: known ? pack.traffic !== undefined : null };
+                const mine = trafficRulesFor(entry, known ? pack : undefined);
+                return { entry, checkedBy: "verify", rules: mine, applies: known ? mine.length > 0 : null };
               }
               const mine = rules && [...new Set(rules.filter((r) => asksFor(entry, r.id, r.severity)).map((r) => r.id))];
               return { entry, checkedBy: "check", rules: mine, applies: mine && mine.length > 0 };
@@ -332,6 +333,7 @@ function gateText(api: ShownApi): string[] {
   const { gate } = api;
   if (gate === null) return ["  Gate: none, so errors and breaking changes fail"];
   const what = (m: ShownGate["mandatory"][number]): string => {
+    if (m.applies === false && m.checkedBy === "verify") return `apiward verify can't check it for ${nameOf(api)}, so it fails there`;
     if (m.applies === false) return m.checkedBy === "check" ? "none of these rules runs for this API" : `apiward ${m.checkedBy} can't look at ${nameOf(api)}`;
     if (m.checkedBy === "diff") return `not known here: needs an earlier version (apiward diff --base <git-ref>)${gate.requireBase ? "; without one, a precheck of the service fails" : ""}`;
     if (m.checkedBy === "verify") return "not known here: needs recorded traffic (apiward verify)";

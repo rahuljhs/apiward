@@ -107,6 +107,7 @@ describe("graphql parser: lexical grammar", () => {
 
   it("dedents block strings per BlockStringValue", () => {
     assert.equal(blockStringValue("\n    Hello,\n      World!\n\n    Yours,\n      GraphQL.\n  "), "Hello,\n  World!\n\nYours,\n  GraphQL.");
+    assert.deepEqual(["", "\n \n\t\n", "\n\n a\n\n\n  b\n \n", "a"].map(blockStringValue), ["", "", "a\n\n\n b", "a"]);
     const v = value('"""\n  Escaped \\""" triple\n  quote\n"""\ntype T { a: Int }');
     assert.equal(v.types.T.description, 'Escaped """ triple\nquote');
   });
@@ -145,6 +146,11 @@ describe("graphql parser: errors and diagnostics", () => {
   for (const [name, text, message] of cases) {
     it(name, () => assert.match(error(text).message, message));
   }
+
+  it("text that is nested too deeply", () => {
+    const [open, close] = ["[".repeat(100_000), "]".repeat(100_000)];
+    for (const text of [`type T { a: ${open}Int${close} }`, `input T { a: Int = ${open}${close} }`, `input T { a: Int = ${"{a:".repeat(100_000)} }`]) assert.match(error(text).message, /Nesting deeper than 1000 levels/);
+  });
 
   it("points at the offending token", () => {
     const d = error("type T {\n  a Int\n}");

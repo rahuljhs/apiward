@@ -41,6 +41,8 @@ the fix probably goes.
 
 | Fixed in | Issue | Found by |
 |---|---|---|
+| 0.53.0 | A GraphQL description with 200,000 empty lines took 14 seconds to read | The review of #212 |
+| 0.53.0 | A GraphQL schema with thousands of nested lists, in a type or a default value, crashed Apiward instead of being reported | Hostile input tests for #212 |
 | 0.53.0 | `apiward/likely-typo` took 20 seconds for a schema that requires 5,000 names and has 5,000 other properties | A hostile input test for #187 |
 | 0.53.0 | `files: [vendor/shop.graphql]` found no file: folders such as `vendor`, `dist` and `build` were skipped even if the config named them | Trying the GraphQL rules on public schemas |
 | 0.50.1 | `function: casing` with `type: camel` or `pascal` took hours for a name with 60 digits, and so did a regular expression such as `^(a+)+$` in a rule file | The fix for the `pattern` of a schema |

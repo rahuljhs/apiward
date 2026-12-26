@@ -160,11 +160,14 @@ export function schemaModel(graph: ApiGraph): SchemaModel {
   return m;
 }
 
+/** Also has the types that are only extended, as in a subgraph of a federation. The rules report those. */
+export const modelWithExtended = (graph: ApiGraph): SchemaModel => (schemaModel(graph).problems.some((p) => p.unknown !== undefined) ? build(graph, true) : schemaModel(graph));
+
 function str(node: Node | undefined): string | undefined {
   return node !== undefined && node.kind === "scalar" && typeof node.value === "string" ? node.value : undefined;
 }
 
-function build(graph: ApiGraph): SchemaModel {
+function build(graph: ApiGraph, extended = false): SchemaModel {
   const docs = graph.roots ?? (graph.entry ? [graph.entry] : []);
   const types = new Map<string, TypeDef>();
   const directives = new Map<string, DirectiveDef>();
@@ -256,9 +259,10 @@ function build(graph: ApiGraph): SchemaModel {
     const name = str(get(node, "name")) ?? "";
     const kind = kindOf[str(get(node, "kind")) ?? ""] as TypeKind;
     const pointer = ["typeExtensions", index];
-    const target = types.get(name);
     const nameNode = get(node, "name") as Node;
     const loc: Loc = { doc, pointer: [...pointer, "name"], node: nameNode };
+    if (extended && !types.has(name)) types.set(name, emptyType(name, kind, loc, false));
+    const target = types.get(name);
     if (target === undefined || target.kind !== kind || target.builtin) applyBody(emptyType(name, kind, loc, false), doc, node, pointer, written, dup);
     if (target === undefined) {
       problems.push({ rule: "extension-targets", loc, message: `Can't extend ${KIND_WORD[kind]} "${name}": no type with that name is defined`, unknown: { name, kind } });
