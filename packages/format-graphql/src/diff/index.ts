@@ -6,12 +6,15 @@
  *   input:  arguments, input fields, enums accepted as input, executable directives
  */
 import { INSTEAD } from "./advice.ts";
-import type { ChangeCatalog, ChangeDirection, ChangeKind, ChangeSide, DiffInput, RawChange } from "@apiward/engine";
+import { detailsOf, toValue, type ChangeCatalog, type ChangeDirection, type ChangeKind, type ChangeSide, type DiffInput, type RawChange } from "@apiward/engine";
 import { deprecation, schemaModel, type DirectiveDef, type DirectiveUse, type InputValue, type Loc, type SchemaModel, type TypeDef } from "../model.ts";
 import { namedSubtype } from "../rules/index.ts";
 import { isSubtype, parseTypeRef } from "../typeref.ts";
 
-const k = (id: string, classify: ChangeKind["classify"], description: string, why: string): ChangeKind => ({ id, classify, description, why, ...(INSTEAD[id] !== undefined ? { instead: INSTEAD[id] } : {}) });
+/** The kinds with `details`, and their fields. docs/breaking-changes.md has the same list. */
+const DETAILS: Readonly<Record<string, readonly string[]>> = { "default-value-changed": ["default"], "enum-value-added": ["enum"], "enum-value-removed": ["enum"] };
+
+const k = (id: string, classify: ChangeKind["classify"], description: string, why: string): ChangeKind => ({ id, classify, description, why, ...(INSTEAD[id] !== undefined ? { instead: INSTEAD[id] } : {}), ...(DETAILS[id] !== undefined ? { details: DETAILS[id] } : {}) });
 
 export const GRAPHQL_CHANGE_KINDS: readonly ChangeKind[] = [
   k("type-removed", "breaking", "A named type was removed.", "Queries and fragments that mention the type stop validating."),
@@ -106,10 +109,10 @@ function diff(input: DiffInput): RawChange[] {
   const a = schemaModel(input.before);
   const b = schemaModel(input.after);
   const changes: RawChange[] = [];
-  const add = (kind: string, direction: ChangeDirection, subject: string, message: string, before?: Loc, after?: Loc) => {
+  const add = (kind: string, direction: ChangeDirection, subject: string, message: string, before?: Loc, after?: Loc, details: Pick<RawChange, "details"> = {}) => {
     const bs = side(before);
     const as = side(after);
-    changes.push({ kind, direction, subject, message, ...(bs && { before: bs }), ...(as && { after: as }) });
+    changes.push({ kind, direction, subject, message, ...(bs && { before: bs }), ...(as && { after: as }), ...details });
   };
   const subtypeAfter = namedSubtype(b);
   const enumDirsA = enumDirections(a);
@@ -137,12 +140,13 @@ function diff(input: DiffInput): RawChange[] {
     const od = printValue(o.default);
     const nd = printValue(n.default);
     if (od === nd) return;
-    if (od !== undefined && nd !== undefined) add("default-value-changed", "input", subject, `Default of ${subject} changed from ${od} to ${nd}`, o.loc, n.loc);
+    const values = () => detailsOf("default", o.default && toValue(o.default), n.default && toValue(n.default));
+    if (od !== undefined && nd !== undefined) add("default-value-changed", "input", subject, `Default of ${subject} changed from ${od} to ${nd}`, o.loc, n.loc, values());
     else if (od !== undefined) {
       if (n.type.endsWith("!")) add("reference-narrowed", "input", subject, `${subject} lost its default and is now required`, o.loc, n.loc);
-      else add("default-value-changed", "input", subject, `${subject} lost its default (${od})`, o.loc, n.loc);
+      else add("default-value-changed", "input", subject, `${subject} lost its default (${od})`, o.loc, n.loc, values());
     } else if (o.type.endsWith("!")) add("reference-widened", "input", subject, `${subject} now has a default (${nd}) and is no longer required`, o.loc, n.loc);
-    else add("default-value-changed", "input", subject, `${subject} now has a default (${nd})`, o.loc, n.loc);
+    else add("default-value-changed", "input", subject, `${subject} now has a default (${nd})`, o.loc, n.loc, values());
   };
 
   const compareInputValues = (
@@ -214,11 +218,11 @@ function diff(input: DiffInput): RawChange[] {
     const dir = enumDirsB.get(name) ?? enumDirsA.get(name) ?? "none";
     for (const [v, ov] of o.values) {
       const nv = n.values.get(v);
-      if (nv === undefined) add("enum-value-removed", dir, `${name}.${v}`, `Enum value ${name}.${v} was removed`, ov.loc, n.loc);
+      if (nv === undefined) add("enum-value-removed", dir, `${name}.${v}`, `Enum value ${name}.${v} was removed`, ov.loc, n.loc, detailsOf("enum", v, undefined));
       else compareDeprecation(`${name}.${v}`, ov, nv);
     }
     for (const [v, nv] of n.values) {
-      if (!o.values.has(v)) add("enum-value-added", dir, `${name}.${v}`, `Enum value ${name}.${v} was added`, o.loc, nv.loc);
+      if (!o.values.has(v)) add("enum-value-added", dir, `${name}.${v}`, `Enum value ${name}.${v} was added`, o.loc, nv.loc, detailsOf("enum", undefined, v));
     }
     // Union members, interfaces
     for (const m of o.members) {

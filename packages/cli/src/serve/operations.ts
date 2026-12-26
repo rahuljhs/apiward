@@ -378,6 +378,7 @@ function diffReport(result: DiffResult, found: DiffResult = result) {
       ...(c.before !== undefined ? { before: at(c.before) } : {}),
       ...(c.after !== undefined ? { after: at(c.after) } : {}),
       ...(c.text !== undefined ? { text: c.text } : {}),
+      ...(c.details !== undefined ? { details: c.details } : {}),
       ...(c.acknowledged !== undefined ? { accepted: { by: found.changes[i]?.acknowledged === undefined ? "request" : "waiver", reason: c.acknowledged.reason } } : {}),
     })),
   };

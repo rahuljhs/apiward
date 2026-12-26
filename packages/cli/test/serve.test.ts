@@ -136,6 +136,7 @@ describe("apiward serve: without a config", () => {
   it("compares and upgrades", async () => {
     const d = await s.call("/v1/diff", { spec: spec("", 5), base: spec("", 10) });
     assert.deepEqual([d.body.pass, d.body.summary.failing, d.body.changes[0].kind], [false, 1, "constraint-tightened"]);
+    assert.equal(d.body.changes[0].details.field, "maximum");
     follows("DiffResult", d.body);
     const u = await s.call("/v1/upgrade", { spec: readFileSync(join(SAMPLES, "parcels-2.0.yaml"), "utf8"), to: "3.1" });
     assert.deepEqual([u.body.from, u.body.to, Object.keys(u.body.files), u.body.changesForClients], ["2.0", "3.1.0", ["openapi.yaml"], []]);

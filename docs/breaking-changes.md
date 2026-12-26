@@ -64,6 +64,43 @@ The texts of operations, parameters, request bodies, responses, headers and all 
 
 Two things aren't looked at: what only a `$dynamicRef` leads to, and the parameters that all requests of a callback share. If more than 25,000 texts changed, `diff` says so in one line and lists none of them.
 
+## Old and new values for scripts
+
+With `--format json`, many changes have their values under `details`, so that a script doesn't have to read the `message`, whose wording can change:
+
+```json
+{
+  "kind": "constraint-tightened",
+  "message": "The query parameter \"limit\" of GET /books maximum changed from 100 to 50",
+  "details": { "field": "maximum", "before": 100, "after": 50 }
+}
+```
+
+`before` or `after` is missing if there was no value, or there is none any more. A value that is `null` is there as `null`.
+
+| `field` | Kinds of changes | Values |
+|---|---|---|
+| `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `minLength`, `maxLength`, `minItems`, `maxItems`, `minProperties`, `maxProperties`, `minContains`, `maxContains`, `uniqueItems` | `constraint-tightened`, `constraint-loosened` | As in the description |
+| `multipleOf` | `constraint-tightened`, `constraint-loosened`, `constraint-changed` | As in the description |
+| `pattern` | `pattern-added`, `pattern-changed`, `pattern-removed` | As in the description |
+| `format` | `format-added`, `format-changed`, `format-removed`, `number-format-widened`, `number-format-narrowed`, `number-format-described` | As in the description |
+| `default` | `default-changed`, and in GraphQL `default-value-changed` | As in the description. In GraphQL, an enum value is a string |
+| `enum` | `enum-value-added`, `enum-value-removed` | The one value that was added (`after`) or removed (`before`). Each value is a change of its own |
+| `enum` | `enum-added`, `enum-removed` | The whole list. `const` counts as a list with one value |
+| `x-extensible-enum` | `enum-value-removed` | The one value that was removed |
+| `serialization` | `request-parameter-style-changed`, `form-field-style-changed` | `{ "style": "form", "explode": true }`, with the defaults filled in, or `{ "contentType": "application/json" }` |
+| `allowReserved` | `request-parameter-encoding-changed` | As in the description |
+| `status` | `response-status-added`, `response-status-removed`, `response-success-status-removed`, `receiver-status-added`, `receiver-status-removed` | A string such as `"200"`, `"4XX"` or `"default"` |
+| `mediaType` | `media-type-added`, `media-type-removed`, `media-type-parameters-changed` | The name, such as `"application/json"` |
+
+Other kinds have no `details`. These can be without them too, so be ready for that: some limits aren't a single value, such as two patterns in an `allOf` that both apply. Values are also left out, and never cut off, when
+
+- the two are longer than 10,000 characters together, or have more than 10 levels of lists and objects,
+- a number can't be given exactly, such as a whole number above 9,007,199,254,740,991,
+- all values in one comparison are longer than 2,000,000 characters. The first changes in the list, which are the worst, keep theirs.
+
+For Swagger 2.0, `collectionFormat` is given as the `style` and `explode` that mean the same (`tsv` as `tabDelimited`).
+
 ## Very large schemas
 
 A schema can have up to 2,000 parts: its `allOf` members and what they refer to, all together. When there are more, or when very many schemas share such parts or have to be compared each with each other, `diff` doesn't report changes for that API. It says which limit was reached and ends with exit code 3, so that a change is never missed without a word. If you get there, split the schema up, or replace long `allOf` lists with `properties`.

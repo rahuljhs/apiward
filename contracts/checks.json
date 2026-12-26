@@ -1293,6 +1293,25 @@
               }
             }
           },
+          "details": {
+            "type": "object",
+            "description": "The old and the new value, for programs. Only for the kinds of changes that the documentation lists, and not if the values are very large",
+            "required": [
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "description": "What has the values, such as `maximum`, `enum` or `status`"
+              },
+              "before": {
+                "description": "The old value, as JSON; missing if there was none"
+              },
+              "after": {
+                "description": "The new value, as JSON; missing if there is none any more"
+              }
+            }
+          },
           "subject": {
             "type": "string",
             "description": "What it is about; used to accept the change in the waivers file"
@@ -1338,6 +1357,11 @@
             "subject": "GET /orders query limit",
             "why": "Requests that were valid before will be rejected.",
             "instead": "Deprecate first and remove later, or publish a new version",
+            "details": {
+              "field": "maximum",
+              "before": 100,
+              "after": 50
+            },
             "fails": true,
             "before": {
               "file": "openapi.yaml",
@@ -1458,6 +1482,11 @@
                 "subject": "GET /orders query limit",
                 "why": "Requests that were valid before will be rejected.",
                 "instead": "Deprecate first and remove later, or publish a new version",
+                "details": {
+                  "field": "maximum",
+                  "before": 100,
+                  "after": 50
+                },
                 "fails": true,
                 "before": {
                   "file": "openapi.yaml",
@@ -1590,6 +1619,11 @@
                 "subject": "GET /orders query limit",
                 "why": "Requests that were valid before will be rejected.",
                 "instead": "Deprecate first and remove later, or publish a new version",
+                "details": {
+                  "field": "maximum",
+                  "before": 100,
+                  "after": 50
+                },
                 "fails": true,
                 "before": {
                   "file": "openapi.yaml",
@@ -1783,6 +1817,11 @@
                   "subject": "GET /orders query limit",
                   "why": "Requests that were valid before will be rejected.",
                   "instead": "Deprecate first and remove later, or publish a new version",
+                  "details": {
+                    "field": "maximum",
+                    "before": 100,
+                    "after": 50
+                  },
                   "fails": true,
                   "before": {
                     "file": "openapi.yaml",

@@ -16,7 +16,7 @@ const issue = {
   docs,
   ...operation,
 };
-const change = { ...limit, why: "Requests that were valid before will be rejected.", instead: "Deprecate first and remove later, or publish a new version", fails: true, before: place, after: place };
+const change = { ...limit, why: "Requests that were valid before will be rejected.", instead: "Deprecate first and remove later, or publish a new version", details: { field: "maximum", before: 100, after: 50 }, fails: true, before: place, after: place };
 const check = { pass: false, api: { name: "orders", format: "openapi", version: "3.1.0" }, summary: { errors: 0, warnings: 1, infos: 0, accepted: 0 }, problems: [], issues: [issue] };
 const diff = { pass: false, from: "3.1.0", to: "3.1.0", summary: { breaking: 1, risky: 0, safe: 0, accepted: 0, failing: 1 }, problems: [], changes: [change] };
 const verdict = { pass: false, reasons: ["apiward/operation-description failed in 1 place"] };
