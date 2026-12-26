@@ -492,7 +492,7 @@ describe("apiward serve: a batch of prechecks", () => {
 
   it("has a limit for the results together, which gets smaller with more workers", async () => {
     assert.deepEqual([1, 4, 8, 64].map((workers) => mostText(workers) / 1024 / 1024), [16, 16, 8, 1]);
-    const run = { apis: [], waivers: [], acceptedChanges: [], notes: [], recommended: true, optional: [], rules: [], overrides: new Map(), modules: [], packFiles: [] };
+    const run = { apis: [], waivers: [], acceptedChanges: [], notes: [], recommended: true, optional: [], rules: [], overrides: new Map(), overridesFrom: new Map(), modules: [], packFiles: [] };
     const service = await serviceOf([{ run }], undefined, { context: "ci", revision: "r", timeoutMs: 60_000 });
     const batch = async (most: number) => {
       const items: BatchItem[] = [];

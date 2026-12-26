@@ -2042,6 +2042,11 @@
                         "subject": "GET /orders query limit",
                         "why": "Requests that were valid before will be rejected.",
                         "instead": "Deprecate first and remove later, or publish a new version",
+                        "details": {
+                          "field": "maximum",
+                          "before": 100,
+                          "after": 50
+                        },
                         "fails": true,
                         "before": {
                           "file": "openapi.yaml",
