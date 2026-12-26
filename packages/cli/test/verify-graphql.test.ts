@@ -42,7 +42,7 @@ describe("apiward verify: recorded GraphQL traffic", () => {
     assert.match(out, /one\.graphql:9:7 {2}error {2}Order\.by must be User!, and an answer has null without an error that explains it \(entry 2 of t\.har\) {2}traffic\/body-valid/);
     assert.match(out, /one\.graphql:8:10 {2}error {2}Order\.total must be Float, and an answer has a text \(entry 2 of t\.har\)/);
     assert.match(out, /The API accepts a wrong request: the variable "\$n" takes Int, and it got a text; it answered 200 \(entry 2 of t\.har\)/);
-    assert.match(out, /\none\.graphql: 3 requests for 2 of 2 operations\n {2}1 answer has errors\n$/);
+    assert.match(out, /\none\.graphql: 3 requests for 1 of 2 operations\n {2}1 answer has errors\n$/);
     assert.equal(err, "apiward: 1 request isn't for this API, so nothing is said about it\n");
   });
   it("has no values in any report", () => {

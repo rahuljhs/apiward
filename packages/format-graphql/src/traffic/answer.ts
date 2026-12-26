@@ -133,7 +133,7 @@ function kindOf(value: unknown): string {
 export class DataCheck {
   readonly deviations: Deviation[] = [];
   readonly unchecked = new Set<string>();
-  /** The fields of the root type that the answer has. */
+  /** The fields of the root type that the answer has, without those that an error took the place of. `_entities` counts, too. */
   readonly answered = new Set<Field>();
   private readonly schema: Schema;
   private readonly budget: Budget;
@@ -155,7 +155,7 @@ export class DataCheck {
     group.add(selections, true);
     const work: Value[] = [];
     for (const [key, { name, field }] of this.object(data, root, group, errors, work)) {
-      if (field === undefined) continue;
+      if (field === undefined || (data[key] === null && errors.has(key))) continue;
       if (root.fields.get(name) === field || (name === "_entities" && this.schema.isAdded(field))) this.answered.add(field);
     }
     for (let next = work.pop(); next !== undefined; next = work.pop()) this.value(next, work);

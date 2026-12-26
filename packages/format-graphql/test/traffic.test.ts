@@ -170,6 +170,17 @@ describe("GraphQL traffic: errors", () => {
     assert.deepEqual(messages(query, data({ orders: [null] })), [nothing("An item of Query.orders must be Order!")]);
     assert.deepEqual(messages(query, { data: null, errors: [error(["orders"])] }), []);
   });
+  it("doesn't count a field as covered if an error took its place", () => {
+    const covered = (query: string, answer: object) => run(query, answer).summary.operations.covered;
+    const me = { me: { id: "1" } };
+    assert.equal(covered("{ me { id } order(id: 1) { id } }", { data: { ...me, order: null }, errors: [error(["order"])] }), 1);
+    assert.equal(covered("{ me { id } o: order(id: 1) { id } }", { data: { ...me, o: null }, errors: [error(["o"])] }), 1);
+    assert.equal(covered("{ me { id } order(id: 1) { id } }", { data: { ...me, order: null }, errors: [error(["order", "id"])] }), 1);
+    // Null is an answer, too, and so is what has an error only in a part of it
+    assert.equal(covered("{ me { id } order(id: 1) { id } }", { data: { ...me, order: null } }), 2);
+    assert.equal(covered("{ me { id } order(id: 1) { total } }", { data: { ...me, order: { total: null } }, errors: [error(["order", "total"])] }), 2);
+    assert.equal(covered("{ a: order(id: 1) { id } b: order(id: 2) { id } }", { data: { a: null, b: { id: "2" } }, errors: [error(["a"])] }), 1);
+  });
   it("takes no HTTP 200 for a success, and finds answers that aren't GraphQL's", () => {
     const of = (answer: unknown, more: Sent = {}) => messages({ query: "{ me { id } }", ...more }, answer);
     const only = (what: string) => [`body-valid: An answer ${what}`];
