@@ -21,7 +21,7 @@ orders: 7 requests for 2 of 3 operations, with 3 of 5 documented answers
   1 wrong request got an error, as it should
 ```
 
-Each problem is listed once, at its place in the contract, however many requests show it. It works for Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2.
+Each problem is listed once, at its place in the contract, however many requests show it. It works for Swagger 2.0, OpenAPI 3.0, 3.1 and 3.2, and [GraphQL](#graphql).
 
 ## What it reports
 
@@ -49,6 +49,48 @@ rules:
 ```
 
 Waivers work too. With a [gate](configuration.md), a rule has to be in `mandatory` to fail, such as `traffic/*`. That leaves out the two `info` rules, as no recording has every documented answer; name them if they have to pass, too. If one of several APIs has such a gate and got no request, the exit code is 3. `apiward check` can't look at these rules, and says so.
+
+## GraphQL
+
+A recording is also compared with the GraphQL schemas in `.apiward.yaml`, or with one that you name:
+
+```bash
+npx apiward verify traffic.jsonl --spec schema.graphql
+```
+
+```text
+schema.graphql
+  schema.graphql:4:3  info   No request for Query.search  traffic/not-covered
+  schema.graphql:13:7  error  The API accepts a wrong request: NewOrder has no field "cuont"; it answered 200 (line 2 of traffic.jsonl)  traffic/wrong-request-refused
+  schema.graphql:20:11  error  Order.status must be Status!, and an answer has null without an error that explains it (line 1 of traffic.jsonl)  traffic/body-valid
+  schema.graphql:21:10  error  Order.total must be Float, and an answer has a text (line 1 of traffic.jsonl)  traffic/body-valid
+
+✖ 3 errors, 1 info in 1 API
+
+schema.graphql: 3 requests for 2 of 3 operations
+  1 answer has errors
+```
+
+It reads each query, chooses its operation as the GraphQL specification says, and compares:
+
+- **The request:** fields, arguments and variables with the schema: types, enums, required ones, input objects and `@oneOf`. A mistake is only a problem if the API answered with data (`traffic/wrong-request-refused`). If it answered with an error, it did what it should. The same goes for a query that can't be read, or that has several operations and doesn't name one. A field of `Query` or `Mutation` that the schema doesn't have is `traffic/operation-documented`.
+- **The data:** with the fields that the query asks for, through aliases, fragments, `@skip` and `@include` (`traffic/body-valid`). For an interface or a union, the type comes from `__typename`. If the query doesn't ask for it, only what is right for every type is compared.
+- **The errors:** a status of 200 alone is no success. An answer needs `data` or `errors`, in the form that GraphQL has. A `null` where the schema has none is a problem, unless the `path` of an error explains it. An error that the API reports isn't a problem in itself; the report counts the answers that have one.
+
+Custom scalars can have any value. The operations in the report are the fields of `Query` and `Mutation`, and `traffic/not-covered` lists those that no answer had. Messages have names from the query, but no values.
+
+Requests count if their path ends with `/graphql`. If the API is somewhere else, or if there are several GraphQL APIs, name the endpoint of each. With a full address, only requests to that host count if there are any:
+
+```yaml
+# .apiward.yaml
+apis:
+  shop: { files: ["shop/**/*.graphql"], endpoint: /shop/graphql }
+  users: { files: ["users/**/*.graphql"], endpoint: https://users.example.com/query }
+```
+
+With `--spec`, use `--server http://localhost:3000/query`. A request that asks only for fields that the schema doesn't have is taken for one to another API, unless others at the same host fit.
+
+The report counts what can't be compared: batches of several queries, persisted queries without their text, subscriptions, uploads, and answers in several parts (`@defer`). If nothing else is there, the exit code is 3. `--proxy` can't compare GraphQL yet.
 
 ## Recordings
 
@@ -121,4 +163,4 @@ Exit codes: 0 no errors, 1 the API breaks its contract, 3 something couldn't be 
 - Look into multipart forms, XML, event streams and binary bodies. The report counts them.
 - Report `readOnly` fields that a request has, because a server may ignore them.
 - Report fields of an answer that the schema doesn't mention, unless it forbids them.
-- GraphQL.
+- For GraphQL: report directives that the schema doesn't have, variables that aren't used, fragments that can never apply, or a status that doesn't fit the answer.
