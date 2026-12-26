@@ -102,6 +102,8 @@ export const graphqlPack: FormatPack = {
   optional: { agents: () => agentRules },
   diff: graphqlDiff,
   traffic: (graph, _version, options) => trafficGraphql(graph, options),
+  // It has no headers, and its status says little
+  trafficRules: ["operation-documented", "media-type-documented", "body-valid", "wrong-request-refused", "not-covered"],
   concepts: graphqlConcepts,
   resolveName: graphqlResolveName,
 };

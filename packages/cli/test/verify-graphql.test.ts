@@ -263,6 +263,24 @@ describe("apiward verify: recorded GraphQL traffic", () => {
     }
     rmSync(join(dir, ".apiward.yaml"));
   });
+  it("doesn't pass if a gate names a rule that GraphQL has nothing for", () => {
+    har(entry(GOOD), other("https://api.example.com/health", "{}"));
+    const config = (rule: string, own = true) => put(".apiward.yaml", `extends: []\napis:\n  rest: { entry: rest.json }\n  shop: { files: [schema/*.graphql]${own ? `, gate: { mandatory: [${rule}] }` : ""} }\n${own ? "" : `gate: { mandatory: [${rule}] }\n`}`);
+    for (const own of [true, false]) {
+      for (const rule of ["traffic/status-documented", "traffic/header-valid", "traffic/header-documented"]) {
+        config(`traffic/body-valid, ${rule}`, own);
+        const { status, out, err } = run("t.har");
+        assert.deepEqual([status, (out + err).includes(`its gate asks for ${rule}, which apiward verify can't check for GraphQL; use traffic/* for those that it can, or give the API a gate of its own`)], [3, true], out + err);
+        const mandatory = JSON.parse(cli("explain", "--api", "shop", "--format", "json").out).apis?.[0]?.gate.mandatory ?? JSON.parse(cli("explain", "--api", "shop", "--format", "json").out).gate.mandatory;
+        assert.deepEqual(mandatory.map((m: { rules: string[]; applies: boolean }) => [m.rules, m.applies]), [[["traffic/body-valid"], true], [[], false]]);
+      }
+      config("traffic/*", own);
+      assert.equal(run("t.har").status, 0);
+    }
+    const all = JSON.parse(cli("explain", "--api", "shop", "--format", "json").out);
+    assert.deepEqual((all.apis?.[0] ?? all).gate.mandatory[0].rules, ["traffic/operation-documented", "traffic/media-type-documented", "traffic/body-valid", "traffic/wrong-request-refused"]);
+    rmSync(join(dir, ".apiward.yaml"));
+  });
   it("says that a proxy can't compare GraphQL yet, and that a schema can't be read", () => {
     const proxy = run("--proxy", "http://localhost:4000", "--spec", "one.graphql");
     assert.deepEqual([proxy.status, /one\.graphql is a GraphQL schema, and --proxy can't compare those yet; record the requests instead/.test(proxy.err)], [3, true]);

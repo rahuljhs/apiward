@@ -59,5 +59,6 @@ export const openapiPack: FormatPack = {
   references: (graph, version) => referencesOf(graph, family(version), version),
   tools: toolsOf,
   traffic: (graph, version) => trafficOpenApi(graph, family(version)),
+  trafficRules: ["operation-documented", "status-documented", "media-type-documented", "header-documented", "header-valid", "body-valid", "wrong-request-refused", "not-covered"],
   resolveName,
 };

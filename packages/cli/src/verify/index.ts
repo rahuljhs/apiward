@@ -8,7 +8,7 @@ import { listen } from "../mock/listen.ts";
 import { MockProblem } from "../mock/load.ts";
 import { displayPath, readOptional } from "../project.ts";
 import { findUnused, host, notesOf, prepare, today, withProjectRules } from "../runner.ts";
-import { gateFor, trafficRulesIn, verifyGates } from "../gate.ts";
+import { gateFor, trafficRulesFor, trafficRulesIn, verifyGates } from "../gate.ts";
 import { loadRival, loadTrafficApi, sortTraffic, UnclearTraffic, type Rival, type Server, type TrafficApi, type TrafficSource } from "./apis.ts";
 import { readRecording, RecordingProblem } from "./recorded.ts";
 
@@ -35,8 +35,8 @@ export interface Judged {
   /** The file with what was accepted; undefined without a project. */
   readonly baseline?: string;
   readonly accepted?: Baseline;
-  /** Whether rules for traffic are mandatory. */
-  readonly mandatory?: boolean;
+  /** Entries of its gate that are for traffic. */
+  readonly mandatory?: readonly string[];
   /** Whether it fails what no request covered, also when none was for this API. */
   readonly complete?: boolean;
 }
@@ -45,6 +45,9 @@ export interface Verified {
   readonly result: CheckResult;
   readonly traffic: readonly { readonly api: string; readonly summary: TrafficSummary }[];
 }
+
+/** Whether an API can't pass if nothing was compared. */
+const asksForTraffic = ({ mandatory = [], complete }: Pick<Judged, "mandatory" | "complete">) => mandatory.length > 0 || complete === true;
 
 /** `live`: for a proxy, and not for a recording. */
 export async function loadApis(command: VerifyCommand, live = false): Promise<{ readonly apis: readonly Judged[]; readonly rivals: readonly Rival[]; readonly root: string; readonly notes: readonly string[] }> {
@@ -55,7 +58,7 @@ export async function loadApis(command: VerifyCommand, live = false): Promise<{ 
     let api = await loadTrafficApi(spec, host, live);
     if ("other" in api) {
       if (named) throw new VerifyProblem(`${spec.id} ${api.other}`);
-      if (rest.mandatory !== true && rest.complete !== true) return void notes.push(`${spec.id} ${api.other}, so it is left out`);
+      if (!asksForTraffic(rest)) return void notes.push(`${spec.id} ${api.other}, so it is left out`);
       // Its gate asks for what nobody can look at
       api = { failed: `it ${api.other}, so its rules for traffic weren't checked${live ? "; name the other APIs with --api" : ""}` };
     }
@@ -91,7 +94,7 @@ export async function loadApis(command: VerifyCommand, live = false): Promise<{ 
       const { id, severity } = TRAFFIC_RULES["not-covered"];
       const gate = gateFor(view.config, spec.id);
       const complete = gate === undefined ? severityFor(overrides.get(id) ?? severity, command.context) === "error" : gate.mandatory.includes(id);
-      await load(own.endpoint === undefined ? spec : { ...spec, endpoint: own.endpoint }, command.only.length > 0, { overrides, complete, mandatory: trafficRulesIn(gate).length > 0, waivers: run.waivers, baseline: own.baseline.replace(/(?:\.json)?$/, ".traffic.json") });
+      await load(own.endpoint === undefined ? spec : { ...spec, endpoint: own.endpoint }, command.only.length > 0, { overrides, complete, mandatory: trafficRulesIn(gate), waivers: run.waivers, baseline: own.baseline.replace(/(?:\.json)?$/, ".traffic.json") });
     }
   }
   const rivals: Rival[] = [];
@@ -118,7 +121,7 @@ function onlyOneGuess(apis: Judged[], rivals: Rival[], command: VerifyCommand): 
   if (guessed.length === 1 && named && command.server !== undefined) return [];
   const problem = `nothing says which GraphQL requests are for which of ${[...guessed.map(({ api }) => api.id), ...others.map((r) => r.id)].join(", ")}`;
   if (named) throw new VerifyProblem(`${problem}; ${NAME_THEM}, or list the files of one schema there under "files"`);
-  const left = guessed.filter((a) => a.mandatory !== true && a.complete !== true);
+  const left = guessed.filter((a) => !asksForTraffic(a));
   // Their requests are still not for the other APIs
   rivals.push(...guessed.flatMap(({ api }) => ("check" in api ? [{ id: api.id, traffic: api.check.traffic }] : [])));
   // Its gate asks for what nobody looked at
@@ -271,7 +274,7 @@ function nothingFits(exchanges: readonly Exchange[], apis: readonly TrafficApi[]
 export function judge(apis: readonly Judged[], root: string, context: string, failures: readonly string[] = []): Verified {
   const results: CheckResult["apis"][number][] = [];
   const traffic: { api: string; summary: TrafficSummary }[] = [];
-  for (const { api, overrides, waivers, accepted, complete, mandatory } of apis) {
+  for (const { api, overrides, waivers, accepted, complete, mandatory = [] } of apis) {
     if ("failed" in api) {
       results.push({ api: api.id, issues: [], toolErrors: [api.failed], stats: { documents: 0, nodesVisited: 0 } });
       continue;
@@ -283,12 +286,14 @@ export function judge(apis: readonly Judged[], root: string, context: string, fa
     // One without any traffic would be a list of all its operations
     const found = api.check.compared === 0 && complete !== true ? [] : api.check.issues({ api: api.id, format: api.pack.id, root, context, overrides });
     const waived = applyWaivers(found, [...waivers, ...inline.waivers], today(), nameOf, { root });
+    // `traffic/*` is for those that the format has
+    const impossible = mandatory.filter((entry) => trafficRulesFor(entry, api.pack).length === 0);
     results.push({
       api: api.id,
       format: api.pack.id,
       version: api.version,
       issues: accepted === undefined ? waived.issues : applyBaseline(waived.issues, accepted).issues,
-      toolErrors: [...failures, ...(mandatory === true && complete !== true && api.check.compared === 0 ? [`${summary.requests === 0 ? "no request was for it" : "nothing of the requests for it could be compared"}, so its mandatory rules for traffic weren't checked${summary.requests === 0 ? "" : `: ${notCompared([api])}`}`] : [])],
+      toolErrors: [...failures, ...(mandatory.length > 0 && complete !== true && api.check.compared === 0 ? [`${summary.requests === 0 ? "no request was for it" : "nothing of the requests for it could be compared"}, so its mandatory rules for traffic weren't checked${summary.requests === 0 ? "" : `: ${notCompared([api])}`}`] : []), ...(impossible.length > 0 ? [`its gate asks for ${impossible.join(", ")}, which apiward verify can't check for ${api.pack.id === "graphql" ? "GraphQL" : api.pack.id}; use traffic/* for those that it can, or give the API a gate of its own`] : [])],
       stats: { documents: api.graph.documents.size, nodesVisited: 0 },
       ...(waived.expired.length > 0 ? { expiredWaivers: waived.expired } : {}),
       ...(inline.problems.length > 0 ? { waiverProblems: inline.problems } : {}),
