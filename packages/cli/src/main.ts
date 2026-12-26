@@ -96,6 +96,7 @@ async function main(argv: string[]): Promise<number> {
         successor: { type: "boolean" },
         "show-safe": { type: "boolean" },
         descriptions: { type: "boolean" },
+        trace: { type: "boolean" },
         color: { type: "boolean" },
         "no-color": { type: "boolean" },
         help: { type: "boolean", short: "h" },
@@ -213,6 +214,7 @@ interface CheckFlags {
   successor?: boolean;
   "show-safe"?: boolean;
   descriptions?: boolean;
+  trace?: boolean;
 }
 
 /** The config that `--config` names (a file, or the folder it is in), or the closest one. */
@@ -412,6 +414,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
       root,
       today: today(),
       recommended: opts["no-recommended"] !== true,
+      ...(opts.trace === true ? { trace: true } : {}),
     };
     const project = configPath(opts);
     const notes = project === undefined ? [] : [`${displayPath(pathToFileURL(project).href, cwd)} isn't used when files are named; run "apiward check" without them for the rules of the project, or name the config with --config`];
@@ -457,7 +460,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
     views = views.flatMap((v) => [part(v, false), part(v, true)]).filter((v) => v.run.apis.length > 0);
   }
   const context = opts.context ?? config.context;
-  const result = await checkViews(views, { host: from, context, recommended: opts.recommended === true, order: config.apis.map((a) => a.id) }, (view, rules) =>
+  const result = await checkViews(views, { host: from, context, recommended: opts.recommended === true, trace: opts.trace === true, order: config.apis.map((a) => a.id) }, (view, rules) =>
     verifyGates(view.config, view.run, rules, { context, recommended: view.run.recommended || opts.recommended === true }),
   );
   // Those about rules in TypeScript are known now
@@ -468,6 +471,7 @@ async function runProject(files: string[], opts: CheckFlags, from: Host = host, 
 async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
   const format = opts.format ?? "text";
   if (!["text", "json", "sarif", "junit"].includes(format)) throw new UsageError(`unknown format: ${format}`);
+  onlyInJson(opts, format);
   const cwd = process.cwd();
   if (opts.base !== undefined && (files.length > 0 || opts.fix || opts.watch)) throw new UsageError("check --base chooses from the APIs of the project; it can't be combined with files, --fix or --watch");
   if (opts["dry-run"] && !opts.fix) throw new UsageError("--dry-run shows what --fix would change; use them together");
@@ -508,6 +512,11 @@ async function runCheck(files: string[], opts: CheckFlags): Promise<number> {
     return errors.length > 0 || strict ? 3 : 0;
   }
   return failed || strict ? 3 : gatedExitCode(result, config);
+}
+
+/** Without a word, somebody would look for them in the text. */
+function onlyInJson(opts: CheckFlags, format: string): void {
+  if (opts.trace && format !== "json") throw new UsageError("--trace adds to the JSON report; use it with --format json");
 }
 
 async function readEarlier(file: string, command: "check" | "tools"): Promise<Uint8Array> {
@@ -836,6 +845,7 @@ async function apisForAgents(config: ProjectConfig): Promise<string[]> {
 async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
   const format = opts.format ?? "text";
   if (!["text", "json", "markdown", "junit"].includes(format)) throw new UsageError(`unknown format for diff: ${format}`);
+  onlyInJson(opts, format);
   const cwd = process.cwd();
   let diffs: ApiDiff[];
   let gates: ProjectConfig | undefined;
@@ -844,7 +854,7 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
     if (opts.base !== undefined) throw new UsageError("use either two files or --base, not both");
     const [a, b] = files.map((f) => pathToFileURL(resolve(cwd, f)).href) as [string, string];
     const root = pathToFileURL(cwd).href.replace(/\/?$/, "/");
-    diffs = [await diffFiles(packs, host, a, b, opts.successor ? "successor" : "same-version", today(), root, opts.descriptions === true)];
+    diffs = [await diffFiles(packs, host, a, b, opts.successor ? "successor" : "same-version", today(), root, opts.descriptions === true, opts.trace === true)];
   } else {
     if (opts.base === undefined) throw new UsageError("diff needs --base <git-ref> (e.g. origin/main), or two files");
     const config = await loadProject(opts);
@@ -861,7 +871,7 @@ async function runDiff(files: string[], opts: CheckFlags): Promise<number> {
     }
     // An API for agents, by its own rule set
     const forAgents = new Set(opts.descriptions === true ? [] : await apisForAgents(config));
-    diffs = await diffProject(config, packs, host, base, opts.api ?? [], today(), acknowledgements, (id) => opts.descriptions === true || forAgents.has(id));
+    diffs = await diffProject(config, packs, host, base, opts.api ?? [], today(), acknowledgements, (id) => opts.descriptions === true || forAgents.has(id), opts.trace === true);
   }
 
   diffs = diffs.map((d) => (d.result !== undefined && !comparesMandatory(gateFor(gates, d.api)) ? { ...d, result: allowBreaking(d.result) } : d));

@@ -185,7 +185,7 @@ interface FormatPack {
   id: string;                                   // "openapi", "graphql", "asyncapi"
   detect(uri: string, head: Uint8Array): number;// confidence 0–1
   parse(bytes: Uint8Array, uri: string): ParseResult;
-  references(doc: Document): Reference[];       // $ref, `extend type`, proto imports
+  references?(graph, version): ApiReferences;   // optional: operations and every $ref, for `--trace`
   assemble(api: ApiSpec, host: Host): ApiGraph; // entry + refs, or a file set
   version(graph: ApiGraph): string;
   types: SemanticTypeTree;                      // format types + shared-concept mapping
