@@ -109,27 +109,31 @@ const QUERY = /[?&](?:amp;|#38;)?(access_?token|auth_?token|api_?token|refresh_?
 /** What these have can also be a hash. */
 const VAGUE = /^(?:token|secret|password)$/i;
 
-/** Most values have none of these, and nothing else is looked for in them. */
-const ANY = /AKIA|gh[pousr]_|github_pat_|gl[a-z]{2,6}-|xox|xapp-|xwfp-|hooks\.slack|_live_|npm_|pypi-|AIza|SG\.|_v1_|shp|hv[sbr]\.|hf_|sk-|AccountKey=|PRIVATE KEY|eyJ|bearer|basic|:\/\/|[?&](?:amp;|#38;)?[a-z_-]{5,13}=/i;
+/** Most values have none of these. Then only a password in a URL is looked for: thousands of values have a URL and nothing else. */
+const ANY = /AKIA|gh[pousr]_|github_pat_|gl[a-z]{2,6}-|xox|xapp-|xwfp-|hooks\.slack|_live_|npm_|pypi-|AIza|SG\.|_v1_|shp|hv[sbr]\.|hf_|sk-|AccountKey=|PRIVATE KEY|eyJ|bearer|basic|[?&](?:amp;|#38;)?[a-z_-]{5,13}=/i;
 
 /** The credentials in a text, each place once: what is known best comes first. */
 export function findSecrets(text: string): readonly SecretHit[] {
-  if (text.length < 12 || !ANY.test(text)) return [];
+  if (text.length < 12) return [];
+  const isUrlOnly = !ANY.test(text);
+  if (isUrlOnly && !text.includes("://")) return [];
   const hits: SecretHit[] = [];
   const add = (rule: SecretRule, kind: string, start: number, end: number): void => {
     hits.push({ rule, kind, start, end });
   };
-  const isSigned = signedParts(text);
-  for (const { kind, pattern } of KNOWN) for (const m of text.matchAll(pattern)) if (!isMadeUp(m[1] as string) && !(kind === AWS && SIGNER.test(text.slice(Math.max(0, m.index - 16), m.index)) && isSigned(m.index))) add("known-token", kind, m.index, m.index + m[0].length);
-  for (const m of text.matchAll(PRIVATE_KEY)) if (hasKeyMaterial(text.slice(m.index + m[0].length, m.index + m[0].length + MOST_OF_A_KEY))) add("private-key", "a private key", m.index, m.index + m[0].length);
-  for (const m of text.matchAll(JWT)) if (isRealJwt(m[1] as string, m[2] as string, m[3] as string)) add("jwt", "a signed JSON Web Token (JWT)", m.index, m.index + m[0].length);
-  for (const m of text.matchAll(BASIC)) {
-    const kind = kindOfBasic(m[1] as string);
-    if (kind !== undefined) add("authorization-header", kind, m.index, m.index + m[0].length);
+  if (!isUrlOnly) {
+    const isSigned = signedParts(text);
+    for (const { kind, pattern } of KNOWN) for (const m of text.matchAll(pattern)) if (!isMadeUp(m[1] as string) && !(kind === AWS && SIGNER.test(text.slice(Math.max(0, m.index - 16), m.index)) && isSigned(m.index))) add("known-token", kind, m.index, m.index + m[0].length);
+    for (const m of text.matchAll(PRIVATE_KEY)) if (hasKeyMaterial(text.slice(m.index + m[0].length, m.index + m[0].length + MOST_OF_A_KEY))) add("private-key", "a private key", m.index, m.index + m[0].length);
+    for (const m of text.matchAll(JWT)) if (isRealJwt(m[1] as string, m[2] as string, m[3] as string)) add("jwt", "a signed JSON Web Token (JWT)", m.index, m.index + m[0].length);
+    for (const m of text.matchAll(BASIC)) {
+      const kind = kindOfBasic(m[1] as string);
+      if (kind !== undefined) add("authorization-header", kind, m.index, m.index + m[0].length);
+    }
+    for (const m of text.matchAll(BEARER)) if (isRandom(m[1] as string)) add("authorization-header", "a bearer token", m.index, m.index + m[0].length);
   }
-  for (const m of text.matchAll(BEARER)) if (isRandom(m[1] as string)) add("authorization-header", "a bearer token", m.index, m.index + m[0].length);
   for (const m of text.matchAll(USER)) if (isPassword(m[2] as string, m[1] as string)) add("url-credentials", "a password in a URL", m.index, m.index + m[0].length);
-  for (const m of text.matchAll(QUERY)) if (isRandom(m[2] as string) || (!VAGUE.test(m[1] as string) && isHexKey(m[2] as string))) add("url-credentials", "a token in the query of a URL", m.index, m.index + m[0].length);
+  if (!isUrlOnly) for (const m of text.matchAll(QUERY)) if (isRandom(m[2] as string) || (!VAGUE.test(m[1] as string) && isHexKey(m[2] as string))) add("url-credentials", "a token in the query of a URL", m.index, m.index + m[0].length);
   if (hits.length < 2) return hits;
   // `Bearer ghp_…` is one credential: the first in the list above says more about it. Sorted, each only has to be compared with its neighbour
   const order = new Map(hits.map((h, i) => [h, i]));
