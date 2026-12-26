@@ -291,7 +291,8 @@ class Parser {
           }
         }
         if (entries.length >= 8) {
-          keys = new Set(entries.map((e) => e.key));
+          keys = new Set();
+          for (const entry of entries) keys.add(entry.key);
           keys.add(key);
         }
       }

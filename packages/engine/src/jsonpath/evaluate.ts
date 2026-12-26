@@ -100,21 +100,46 @@ function child(parent: Item, node: Node, seg: PointerSegment): Item {
   return { node, path: { parent: parent.path, seg }, key: seg, ...(parent.doc ? { doc: parent.doc } : {}) };
 }
 
-/** Children as written. */
-function written(item: Item): Item[] {
+/** Visit children as written, in document order. */
+function forEachWritten(item: Item, skipRef: boolean, visit: (item: Item) => void): void {
   const n = item.node;
-  if (n.kind === "object") return n.entries.map((e) => child(item, e.value, e.key));
-  if (n.kind === "array") return n.items.map((v, i) => child(item, v, i));
-  return [];
+  if (n.kind === "object") {
+    for (const e of n.entries) if (!(skipRef && e.key === "$ref")) visit(child(item, e.value, e.key));
+  } else if (n.kind === "array") {
+    for (let i = 0; i < n.items.length; i++) visit(child(item, n.items[i] as Node, i));
+  }
+}
+
+/** Children as written. */
+function written(item: Item, skipRef = false): Item[] {
+  const out: Item[] = [];
+  forEachWritten(item, skipRef, (child) => out.push(child));
+  return out;
 }
 
 /** Children, seen through a reference: the target's, plus any written next to `$ref`. */
 function children(item: Item, env: Env): Item[] {
   const t = target(item, env);
   if (t === undefined) return written(item);
-  const beside = written(item).filter((c) => c.key !== "$ref");
+  const beside = written(item, true);
   const own = new Set(beside.map((c) => c.key));
   return [...beside, ...written(t).filter((c) => !own.has(c.key as PointerSegment))];
+}
+
+/** Push non-scalar descendants in reverse so the stack visits them in document order. */
+function pushDescendants(stack: Item[], item: Item, skipRef: boolean): void {
+  const n = item.node;
+  if (n.kind === "object") {
+    for (let i = n.entries.length - 1; i >= 0; i--) {
+      const e = n.entries[i] as (typeof n.entries)[number];
+      if (!(skipRef && e.key === "$ref") && e.value.kind !== "scalar") stack.push(child(item, e.value, e.key));
+    }
+  } else if (n.kind === "array") {
+    for (let i = n.items.length - 1; i >= 0; i--) {
+      const value = n.items[i] as Node;
+      if (value.kind !== "scalar") stack.push(child(item, value, i));
+    }
+  }
 }
 
 /** Evaluate a query to a nodelist. */
@@ -134,10 +159,10 @@ function run(query: JsonPathQuery, env: Env, current: Item): Item[] {
             seen.add(d.node);
           }
           const t = target(d, env);
-          const kids = t === undefined ? written(d) : written(d).filter((c) => c.key !== "$ref");
-          applySelectors(segment.selectors, d, kids, env, out);
+          const skipRef = t !== undefined;
+          applySelectors(segment.selectors, d, undefined, env, out, true, skipRef);
           if (t !== undefined) stack.push(t); // after what is written here
-          for (let i = kids.length - 1; i >= 0; i--) if (kids[i]!.node.kind !== "scalar") stack.push(kids[i]!);
+          pushDescendants(stack, d, skipRef);
         }
       } else {
         applySelectors(segment.selectors, item, undefined, env, out);
@@ -149,9 +174,14 @@ function run(query: JsonPathQuery, env: Env, current: Item): Item[] {
 }
 
 /** `kids`: the children to select from; by default all of them, seen through references. */
-function applySelectors(selectors: readonly Selector[], item: Item, kids: readonly Item[] | undefined, env: Env, out: Item[]): void {
+function applySelectors(selectors: readonly Selector[], item: Item, kids: readonly Item[] | undefined, env: Env, out: Item[], localOnly = false, skipRef = false): void {
   for (const sel of selectors) {
     if (sel.kind === "name") {
+      if (localOnly) {
+        if (!(skipRef && sel.name === "$ref") && item.node.kind === "object")
+          for (const e of item.node.entries) if (e.key === sel.name) out.push(child(item, e.value, e.key));
+        continue;
+      }
       const e = getEntry(item.node, sel.name);
       if (e !== undefined) out.push(child(item, e.value, e.key));
       else if (kids === undefined) {
@@ -162,14 +192,19 @@ function applySelectors(selectors: readonly Selector[], item: Item, kids: readon
       continue;
     }
     if (sel.kind === "wildcard") {
-      for (const c of kids ?? children(item, env)) out.push(c);
+      if (kids !== undefined) for (const c of kids) out.push(c);
+      else if (localOnly) forEachWritten(item, skipRef, (c) => out.push(c));
+      else for (const c of children(item, env)) out.push(c);
       continue;
     }
     if (sel.kind === "filter") {
-      for (const c of kids ?? children(item, env)) if (test(sel.expr, env, c)) out.push(c);
+      const add = (c: Item) => { if (test(sel.expr, env, c)) out.push(c); };
+      if (kids !== undefined) for (const c of kids) add(c);
+      else if (localOnly) forEachWritten(item, skipRef, add);
+      else for (const c of children(item, env)) add(c);
       continue;
     }
-    const arr = kids === undefined ? (target(item, env) ?? item) : item;
+    const arr = kids === undefined && !localOnly ? (target(item, env) ?? item) : item;
     const n = arr.node;
     if (n.kind !== "array") continue;
     const len = n.items.length;
