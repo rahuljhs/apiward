@@ -26,7 +26,14 @@ export interface OperationCases {
 }
 
 export interface ApiCases {
-  /** Where the API is, from its servers: "" or "/v1". */
-  readonly base: string;
-  readonly operations: readonly { readonly id?: string; readonly method: string; readonly path: string; make(): OperationCases }[];
+  readonly operations: readonly {
+    readonly id?: string;
+    readonly method: string;
+    readonly path: string;
+    /** Where it is, from the servers: "" or "/v1". Operations can have their own. */
+    readonly base: string;
+    make(): OperationCases;
+  }[];
+  /** What the cases can't take into account, such as references that lead nowhere. */
+  readonly problems: readonly { readonly uri: string; readonly message: string }[];
 }

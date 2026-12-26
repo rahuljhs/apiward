@@ -201,26 +201,50 @@ export class RequestCheck {
   inParameters(request: MockRequest, path: ReadonlyMap<string, string>): Found {
     const out: MockIssue[] = [];
     const unchecked: string[] = [];
-    const query = new Sent(pairsOf(request.query).filter(([name]) => !PREFERENCES.includes(name)));
-    const cookies = new Sent(pairsOf(request.headers["cookie"] ?? "", ";"));
-    const type = mediaType(request.headers["content-type"]);
-    const form = this.family === "2.0" && type === "application/x-www-form-urlencoded" ? new Sent(pairsOf(request.body)) : undefined;
+    const reader = this.reader(request, path);
     for (const p of this.parameters) {
-      if (p.in === "body" || (p.in === "formData" && form === undefined && request.body !== "")) continue; // files and such aren't looked into
-      const sent = p.in === "path" ? path.get(p.name) : p.in === "header" ? headerOf(request.headers, p.name) : undefined;
-      const pairs = p.in === "query" ? query : p.in === "cookie" ? cookies : p.in === "formData" ? (form ?? NOTHING) : undefined;
-      const read = p.in === "querystring" ? this.wholeQuery(p, request.query) : pairs !== undefined ? this.pairs(p, pairs) : sent === undefined ? "missing" : this.single(p, sent);
+      const read = reader(p);
+      if (read === undefined) continue;
       const where = { in: p.in, name: p.name };
       const label = p.in === "querystring" ? "The query" : p.in === "formData" ? `Form field "${p.name}"` : p.in === "header" ? `Header "${p.name}"` : p.in === "cookie" ? `Cookie "${p.name}"` : `${p.in === "path" ? "Path" : "Query"} parameter "${p.name}"`;
       if (read === "missing") {
         if (flag(p.place, "required")) out.push({ ruleId: "mock/parameter-required", severity: "error", message: `${label} is required`, ...where });
       } else if (read !== "unchecked") for (const e of read.errors) {
+        // `readOnly` is about properties. A parameter can share the schema of one
+        if (e.keyword === "readOnly" && e.instancePointer.length === 0) continue;
         if (e.unchecked === true) unchecked.push(about(label, e));
         else out.push({ ruleId: "mock/parameter-valid", severity: "error", message: about(label, e), ...where, ...at(e) });
       }
       if (out.length >= MOST_ISSUES) break;
     }
     return { issues: out.slice(0, MOST_ISSUES), unchecked };
+  }
+
+  /** Whether nobody can tell what the value of a parameter is: OpenAPI doesn't define each way to write one. */
+  isUnread(p: Parameter, request: MockRequest, path: ReadonlyMap<string, string>): boolean {
+    const read = this.reader(request, path)(p);
+    return read === undefined || read === "unchecked";
+  }
+
+  /** The same for a form: one such field is enough. */
+  isUnreadForm(request: MockRequest): boolean {
+    const chosen = this.mediaFor(mediaType(request.headers["content-type"]));
+    const schema = chosen && step(chosen.place, "schema");
+    return chosen !== undefined && schema !== undefined && this.form(chosen.place, schema, pairsOf(request.body)) === undefined;
+  }
+
+  /** Reads the parameters of a request. Undefined for those that aren't looked into, such as files. */
+  private reader(request: MockRequest, path: ReadonlyMap<string, string>): (p: Parameter) => Read | "missing" | "unchecked" | undefined {
+    const query = new Sent(pairsOf(request.query).filter(([name]) => !PREFERENCES.includes(name)));
+    const cookies = new Sent(pairsOf(request.headers["cookie"] ?? "", ";"));
+    const type = mediaType(request.headers["content-type"]);
+    const form = this.family === "2.0" && type === "application/x-www-form-urlencoded" ? new Sent(pairsOf(request.body)) : undefined;
+    return (p) => {
+      if (p.in === "body" || (p.in === "formData" && form === undefined && request.body !== "")) return undefined;
+      const sent = p.in === "path" ? path.get(p.name) : p.in === "header" ? headerOf(request.headers, p.name) : undefined;
+      const pairs = p.in === "query" ? query : p.in === "cookie" ? cookies : p.in === "formData" ? (form ?? NOTHING) : undefined;
+      return p.in === "querystring" ? this.wholeQuery(p, request.query) : pairs !== undefined ? this.pairs(p, pairs) : sent === undefined ? "missing" : this.single(p, sent);
+    };
   }
 
   private schemaOf(p: Parameter): Place | undefined {

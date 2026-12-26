@@ -1,5 +1,5 @@
 /** `apiward cases`: requests at the limits of a contract, one per line. It sends nothing. */
-import type { ApiCases, ApiSpec, FormatPack, Host } from "@apiward/engine";
+import { visible, type ApiCases, type ApiSpec, type FormatPack, type Host } from "@apiward/engine";
 import { pickPack } from "./diff.ts";
 
 export interface MadeCases {
@@ -16,6 +16,7 @@ export interface MadeCases {
 }
 
 type Operation = ApiCases["operations"][number];
+const SHOWN = 10;
 const nameOf = (o: Operation) => o.id ?? `${o.method} ${o.path}`;
 
 export async function makeCases(apis: readonly Pick<ApiSpec, "id" | "entry" | "format">[], packs: readonly FormatPack[], host: Host, options: { readonly seed: number; readonly operations?: readonly string[] | undefined }): Promise<MadeCases> {
@@ -49,21 +50,23 @@ export async function makeCases(apis: readonly Pick<ApiSpec, "id" | "entry" | "f
       none("not an OpenAPI description that Apiward can read; apiward check says more", true);
       continue;
     }
-    const { base, operations } = pack.cases(graph, version, options.seed);
+    const { operations, problems } = pack.cases(graph, version, options.seed);
     if (operations.length === 0) none("it has no operations", false);
+    for (const { message } of problems.slice(0, SHOWN)) none(message, false);
+    if (problems.length > SHOWN) none(`${problems.length - SHOWN} more such problems; apiward check shows them`, false);
     for (const o of operations) {
       const names = [...(o.id !== undefined ? [o.id] : []), `${o.method} ${o.path}`];
       for (const n of names) known.add(n);
-      const hit = names.find((n) => wanted?.has(n));
-      if (wanted !== undefined && hit === undefined) continue;
-      if (hit !== undefined) found.add(hit);
+      const hits = names.filter((n) => wanted?.has(n));
+      if (wanted !== undefined && hits.length === 0) continue;
+      for (const n of hits) found.add(n);
       const made = o.make();
       for (const { name, about, expect, statuses, needs, request } of made.cases) {
         counts[expect]++;
         const { path, query, headers, body } = request;
         lines.push(JSON.stringify({
           case: `${nameOf(o)}/${name}`, api, operation: nameOf(o), about, expect, statuses, ...(needs !== undefined ? { needs } : {}),
-          request: { method: o.method, url: `${base}${path}${query === "" ? "" : `?${query}`}`, headers, ...(body !== "" ? { body } : {}) },
+          request: { method: o.method, url: `${o.base}${path}${query === "" ? "" : `?${query}`}`, headers, ...(body !== "" ? { body } : {}) },
         }));
       }
       for (const { name, reason } of made.skipped) skipped.push({ name: `${nameOf(o)}/${name}`, reason });
@@ -71,8 +74,6 @@ export async function makeCases(apis: readonly Pick<ApiSpec, "id" | "entry" | "f
   }
   return { lines: lines.map((l) => `${l}\n`).join(""), counts, skipped, notes, unknown: [...(wanted ?? [])].filter((n) => !found.has(n)), known: [...known] };
 }
-
-const SHOWN = 10;
 
 /** For people, beside the cases. */
 export function casesReport({ counts, skipped, notes }: MadeCases, all: boolean): string {
@@ -83,5 +84,5 @@ export function casesReport({ counts, skipped, notes }: MadeCases, all: boolean)
     lines.push(`${skipped.length} left out:`, ...(all ? skipped : skipped.slice(0, SHOWN)).map(({ name, reason }) => `  ${name}: ${reason}`));
     if (!all && skipped.length > SHOWN) lines.push(`  and ${skipped.length - SHOWN} more (--all to list)`);
   }
-  return lines.map((l) => `${l}\n`).join("");
+  return lines.map((l) => `${visible(l)}\n`).join("");
 }
