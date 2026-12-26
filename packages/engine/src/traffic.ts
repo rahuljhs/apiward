@@ -66,6 +66,8 @@ export interface Compared {
   readonly failed?: boolean;
   /** Nothing of it could be compared. `unchecked` says why. */
   readonly skipped?: boolean;
+  /** Why it shows nothing about any operation, though nothing is wrong with it: such as an answer that only has errors. */
+  readonly empty?: string;
   /** Nothing in the request is only in this contract, so it could be for another API. */
   readonly unsure?: boolean;
 }
@@ -170,6 +172,8 @@ export class TrafficCheck {
   matched = 0;
   /** The same, with those for operations that only the API has. */
   compared = 0;
+  /** Requests that show nothing about any operation, by the reason. */
+  readonly empty = new Map<string, number>();
 
   constructor(graph: ApiGraph, traffic: ApiTraffic) {
     this.graph = graph;
@@ -184,14 +188,15 @@ export class TrafficCheck {
     const result = site.compare(exchange, path);
     if (!("deviations" in result)) return false;
     if (!known && result.unsure === true && result.deviations.length > 0) return "held";
-    if (result.skipped !== true) this.matched++;
+    if (result.skipped !== true && result.empty === undefined) this.matched++;
     this.count(result, exchange);
     return result.unsure === true ? "unsure" : "sure";
   }
 
   private count(result: Compared, exchange: Exchange): void {
     this.requests++;
-    if (result.skipped !== true) this.compared++;
+    if (result.empty !== undefined) this.empty.set(result.empty, (this.empty.get(result.empty) ?? 0) + 1);
+    else if (result.skipped !== true) this.compared++;
     if (result.refused) this.refused++;
     if (result.failed === true) this.failed++;
     for (const { label } of result.operations) {

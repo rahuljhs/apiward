@@ -251,9 +251,12 @@ export async function verifyRecordings(command: VerifyCommand, files: readonly s
 const untouched = (a: TrafficApi) => a.check.matched === 0;
 const basesIn = (apis: readonly TrafficApi[]) => [...new Set(apis.flatMap((a) => a.check.traffic.sites.flatMap((s) => (s.takes !== undefined ? [] : s.bases.map((b) => `${b}/`)))))].slice(0, 5).join(", ");
 
+/** What the requests are that show nothing about the APIs. */
+const notCompared = (apis: readonly TrafficApi[]) => apis.flatMap(({ check }) => [...check.empty, ...Object.entries(check.summary().unchecked)]).slice(0, 5).map(([what, n]) => `${n.toLocaleString("en-US")} ${n === 1 ? one(what) : what}`).join(", ");
+
 function nothingFits(exchanges: readonly Exchange[], apis: readonly TrafficApi[], server: Server | undefined): string {
-  const skipped = apis.flatMap((a) => Object.entries(a.check.summary().unchecked));
-  if (skipped.length > 0) return `nothing was compared: the requests that fit are ${skipped.slice(0, 5).map(([what, n]) => `${n.toLocaleString("en-US")} ${n === 1 ? one(what) : what}`).join(", ")}`;
+  const skipped = notCompared(apis);
+  if (skipped !== "") return `nothing was compared: the requests that fit are ${skipped}`;
   // Those of GraphQL have one address, and not paths below it
   const endpoints = [...new Set(apis.flatMap((a) => (a.check.traffic.sites.some((s) => s.takes !== undefined) ? [a.check.traffic.guessed ?? a.check.traffic.sites.flatMap((s) => s.bases.map((b) => b || "/")).join(", ")] : [])))].slice(0, 5).join(", ");
   const below = basesIn(apis);
@@ -284,7 +287,7 @@ export function judge(apis: readonly Judged[], root: string, context: string, fa
       format: api.pack.id,
       version: api.version,
       issues: accepted === undefined ? waived.issues : applyBaseline(waived.issues, accepted).issues,
-      toolErrors: [...failures, ...(mandatory === true && complete !== true && api.check.compared === 0 ? [`${summary.requests === 0 ? "no request was for it" : "nothing of the requests for it could be compared"}, so its mandatory rules for traffic weren't checked`] : [])],
+      toolErrors: [...failures, ...(mandatory === true && complete !== true && api.check.compared === 0 ? [`${summary.requests === 0 ? "no request was for it" : "nothing of the requests for it could be compared"}, so its mandatory rules for traffic weren't checked${summary.requests === 0 ? "" : `: ${notCompared([api])}`}`] : [])],
       stats: { documents: api.graph.documents.size, nodesVisited: 0 },
       ...(waived.expired.length > 0 ? { expiredWaivers: waived.expired } : {}),
       ...(inline.problems.length > 0 ? { waiverProblems: inline.problems } : {}),
@@ -320,7 +323,7 @@ export async function writeBaselines(judged: readonly Judged[], result: CheckRes
 const count = (n: number, word: string) => `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
 
 /** What wasn't looked into, if it was one. */
-const one = (what: string) => what.replace(/^bodies/, "body").replace(/^(persisted )?queries, whose text/, "$1query, whose text").replace(/^batches/, "batch").replace(/^subscriptions/, "subscription").replace(/^queries that are/, "query that is").replace(/^requests that take/, "request that takes").replace(/^answers without a result, such as redirects/, "answer without a result, such as a redirect").replace(/^errors that don't come/, "error that doesn't come");
+const one = (what: string) => what.replace(/^bodies/, "body").replace(/^(persisted )?queries, whose text/, "$1query, whose text").replace(/^batches/, "batch").replace(/^subscriptions/, "subscription").replace(/^queries that are/, "query that is").replace(/^requests that take/, "request that takes").replace(/^answers without a result, such as redirects/, "answer without a result, such as a redirect").replace(/^answers that have/, "answer that has").replace(/^answers without an operation/, "answer without an operation").replace(/^errors that don't come/, "error that doesn't come");
 
 /** How much was checked, for people. */
 export function trafficText(traffic: Verified["traffic"]): string {

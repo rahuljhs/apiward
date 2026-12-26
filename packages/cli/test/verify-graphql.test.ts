@@ -186,6 +186,18 @@ describe("apiward verify: recorded GraphQL traffic", () => {
     }
     rmSync(join(dir, ".apiward.yaml"));
   });
+  it("doesn't pass if no answer has data of an operation, and says why", () => {
+    const expired = [{ message: "token expired" }];
+    const typename = entry({ query: "{ __typename }", data: { __typename: "Query" } });
+    har(entry({ ...GOOD, data: undefined, errors: expired }), entry({ query: "{ me { name } }", data: { me: null }, errors: expired }), typename);
+    const { status, err } = run("t.har", "--spec", "one.graphql");
+    assert.deepEqual([status, /nothing was compared: the requests that fit are 2 answers that have errors and no data, 1 answer without an operation of the contract/.test(err)], [3, true], err);
+    put(".apiward.yaml", "extends: []\napis: { rest: { entry: rest.json }, shop: { entry: one.graphql, gate: { mandatory: [traffic/*] } } }\n");
+    har(other("https://api.example.com/health", "{}"), entry({ ...GOOD, data: undefined, errors: expired }));
+    const gated = run("t.har");
+    assert.deepEqual([gated.status, /nothing of the requests for it could be compared, so its mandatory rules for traffic weren't checked: 1 answer that has errors and no data/.test(gated.out + gated.err)], [3, true], gated.out + gated.err);
+    rmSync(join(dir, ".apiward.yaml"));
+  });
   it("doesn't pass if all answers are redirects or errors of a gateway", () => {
     for (const [status, text] of [[302, /3 answers without a result, such as redirects/], [502, /3 errors that don't come from GraphQL/]] as const) {
       const failed = { request: entry(GOOD).request, response: { status, headers: [{ name: "content-type", value: "text/html" }], content: { size: 4, mimeType: "text/html", text: "<h1>" } } };
