@@ -263,6 +263,16 @@ describe("apiward verify: recorded GraphQL traffic", () => {
     }
     rmSync(join(dir, ".apiward.yaml"));
   });
+  it("starts with --proxy if the gate of all APIs only has rules that GraphQL can't have", () => {
+    for (const shop of ["files: [schema/*.graphql]", "entry: later.graphql"]) {
+      put(".apiward.yaml", `extends: []\napis:\n  shop: { ${shop} }\ngate: { mandatory: [traffic/status-documented] }\n`);
+      // Without another API there is nothing to start for, and it says why
+      const { err } = run("--proxy", "http://localhost:4000", "--port", "0");
+      assert.match(err, /traffic\/status-documented can't be checked for shop: GraphQL has nothing for it/);
+      assert.match(err, /shop is a GraphQL schema, and --proxy can't compare those yet[^\n]*, so it is left out/);
+    }
+    rmSync(join(dir, ".apiward.yaml"));
+  });
   it("reports what it found also if no request was for an operation of the contract", () => {
     const viewer = { query: "{ viewer { login } }", data: { viewer: { login: "x" } } };
     har(entry({ ...viewer, url: "http://localhost:4000/graphql" }), other("http://localhost:4000/app.css", "a", "GET", "text/css"));

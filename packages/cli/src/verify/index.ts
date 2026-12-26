@@ -59,6 +59,13 @@ export async function loadApis(command: VerifyCommand, live = false): Promise<{ 
   /** `isShared`: the gate is for several APIs, and not of this one. */
   const load = async (spec: TrafficSource, named: boolean, { isShared = false, ...rest }: Omit<Judged, "api"> & { readonly isShared?: boolean }) => {
     let api = await loadTrafficApi(spec, host, live);
+    // As in `check`, a rule that the format doesn't have is nothing that all APIs can break. An API's own gate must mean it
+    if (isShared && "pack" in api && api.pack !== undefined) {
+      const { pack } = api;
+      const [possible, impossible] = [true, false].map((is) => (rest.mandatory ?? []).filter((entry) => trafficRulesFor(entry, pack).length > 0 === is)) as [string[], string[]];
+      if (impossible.length > 0) notes.push(`${impossible.join(", ")} can't be checked for ${spec.id}: ${formatName(pack.id)} has nothing for ${impossible.length === 1 ? "it" : "them"}`);
+      rest = { ...rest, mandatory: possible };
+    }
     if ("other" in api) {
       if (named) throw new VerifyProblem(`${spec.id} ${api.other}`);
       if (!asksForTraffic(rest)) return void notes.push(`${spec.id} ${api.other}, so it is left out`);
@@ -69,13 +76,6 @@ export async function loadApis(command: VerifyCommand, live = false): Promise<{ 
       const { problems } = api.check.traffic;
       notes.push(...problems.slice(0, 10).map((p) => `${displayPath(p.uri, cwd)}: ${p.message}`));
       if (problems.length > 10) notes.push(`${api.id} has ${problems.length - 10} more such problems; apiward check shows them`);
-    }
-    // As in `check`, a rule that the format doesn't have is nothing that all APIs can break. An API's own gate must mean it
-    if ("check" in api && isShared) {
-      const { pack } = api;
-      const [possible, impossible] = [true, false].map((is) => (rest.mandatory ?? []).filter((entry) => trafficRulesFor(entry, pack).length > 0 === is)) as [string[], string[]];
-      if (impossible.length > 0) notes.push(`${impossible.join(", ")} can't be checked for ${spec.id}: ${formatName(pack.id)} has nothing for ${impossible.length === 1 ? "it" : "them"}`);
-      rest = { ...rest, mandatory: possible };
     }
     // Before anything runs: a mistake in it would lose the report of a long test run
     const accepted = command.renews === true ? undefined : await readBaseline(spec.id, rest.baseline);

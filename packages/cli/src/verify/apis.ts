@@ -16,9 +16,9 @@ export interface TrafficSource extends Pick<ApiSpec, "id" | "entry" | "files" | 
 }
 
 /** Or why its traffic can't be compared: `other` for an API that can never be, or not that way. It goes on after its name. */
-export async function loadTrafficApi({ id, entry: main, files, format, endpoint }: TrafficSource, host: Host, live = false): Promise<TrafficApi | { readonly failed: string } | { readonly other: string }> {
+export async function loadTrafficApi({ id, entry: main, files, format, endpoint }: TrafficSource, host: Host, live = false): Promise<TrafficApi | { readonly failed: string } | { readonly other: string; readonly pack?: FormatPack }> {
   const other = { other: "is neither an OpenAPI description nor a GraphQL schema, and only those can be compared with traffic" };
-  const later = { other: 'is a GraphQL schema, and --proxy can\'t compare those yet; record the requests instead, and run "apiward verify traffic.har"' };
+  const later = { pack: packs.find((p) => p.id === "graphql") as FormatPack, other: 'is a GraphQL schema, and --proxy can\'t compare those yet; record the requests instead, and run "apiward verify traffic.har"' };
   // Only GraphQL has files, and they don't have to be there yet
   if (live && files !== undefined) return later;
   const entry = main ?? files?.[0];
