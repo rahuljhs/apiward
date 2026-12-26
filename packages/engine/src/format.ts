@@ -4,6 +4,7 @@ import type { ApiDocs } from "./docs.ts";
 import type { ApiTools } from "./tools.ts";
 import type { ApiReferences } from "./trace.ts";
 import type { ApiTraffic, TrafficOptions, TrafficRule } from "./traffic.ts";
+import type { ApiCases } from "./cases.ts";
 import type { ApiMock, MockOptions } from "./mock.ts";
 import type { Severity } from "./issue.ts";
 import type { Document, Node, PointerSegment } from "./model.ts";
@@ -164,6 +165,8 @@ export interface FormatPack {
   references?(graph: ApiGraph, version: string): ApiReferences;
   /** Answers requests as the API would (ADR 0008). */
   mock?(graph: ApiGraph, version: string, options: MockOptions): ApiMock;
+  /** Requests at the limits of the contract, to test an implementation with. The same seed gives the same ones. */
+  cases?(graph: ApiGraph, version: string, seed: number): ApiCases;
   /** Compares recorded requests and answers with the API (FR-MOCK-9). */
   traffic?(graph: ApiGraph, version: string, options?: TrafficOptions): ApiTraffic;
   /** The rules that `traffic` can break. */

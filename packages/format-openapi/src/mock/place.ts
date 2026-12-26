@@ -18,7 +18,8 @@ export class Places {
   private readonly graph: ApiGraph;
   private readonly family: Family;
   private readonly values = new Map<string, unknown>();
-  private readonly targets = new Map<string, Place | undefined>();
+  /** By the document and the text of the reference. */
+  private readonly targets = new Map<string, Map<string, Place | undefined>>();
 
   constructor(graph: ApiGraph, family: Family) {
     this.graph = graph;
@@ -53,11 +54,15 @@ export class Places {
     const node = doc === undefined || pointer === undefined || !this.withIds ? undefined : at(doc.root, pointer);
     // Below an `$id`, the same text can mean something else in each schema
     const byId = doc !== undefined && node !== undefined && isOpenApiGraph(this.graph) && this.graph.byId(doc, splitRef(ref).uriPart, node) !== undefined;
-    const key = `${from} ${ref} ${byId ? encodePointer(pointer ?? []) : ""}`;
-    if (this.targets.has(key)) return this.targets.get(key);
+    // Without a text for both, which would be made and compared for each of thousands of references
+    const targets = this.targets.get(from) ?? new Map<string, Place | undefined>();
+    this.targets.set(from, targets);
+    const key = byId ? `${ref} ${encodePointer(pointer ?? [])}` : ref;
+    const known = targets.get(key);
+    if (known !== undefined || targets.has(key)) return known;
     const target = doc === undefined ? undefined : this.graph.resolve(doc, ref, node);
     const place = target === undefined ? undefined : this.placeOf(target);
-    this.targets.set(key, place);
+    targets.set(key, place);
     return place;
   }
 

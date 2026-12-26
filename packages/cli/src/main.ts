@@ -78,6 +78,7 @@ async function main(argv: string[]): Promise<number> {
         spec: { type: "string", multiple: true },
         server: { type: "string" },
         proxy: { type: "string" },
+        operation: { type: "string", multiple: true },
         "write-baseline": { type: "boolean" },
         to: { type: "string" },
         port: { type: "string" },
@@ -134,6 +135,8 @@ async function main(argv: string[]): Promise<number> {
       return runDiff(rest, values);
     case "tools":
       return runTools(rest, values);
+    case "cases":
+      return runCases(rest, values);
     case "verify":
       return runVerify(rest, values);
     case "upgrade":
@@ -204,6 +207,7 @@ interface CheckFlags {
   timeout?: string;
   "max-body"?: string;
   "max-batch"?: string;
+  operation?: string[];
   workers?: string;
   seed?: string;
   "invalid-status"?: string;
@@ -675,6 +679,17 @@ async function runExplainApi(rule: string | undefined, names: readonly string[],
   return code;
 }
 
+/** The files, or the APIs of the config. */
+async function namedApis(files: readonly string[], opts: CheckFlags): Promise<(Pick<ApiSpec, "id" | "entry" | "format"> & { readonly maxToolCharacters?: number })[]> {
+  const cwd = process.cwd();
+  if (files.length > 0) return files.map((f) => ({ id: displayPath(pathToFileURL(resolve(cwd, f)).href, cwd), entry: pathToFileURL(resolve(cwd, f)).href }));
+  const config = await loadProject(opts);
+  if (config === undefined) throw new UsageError('no .apiward.yaml found here or in a parent folder; pass files, or run "apiward init"');
+  const unknown = opts.api?.find((id) => !config.apis.some((a) => a.id === id));
+  if (unknown !== undefined) throw new UsageError(`no API "${unknown}" in ${displayPath(config.uri, cwd)}`);
+  return config.apis.filter((a) => opts.api === undefined || opts.api.includes(a.id));
+}
+
 /** How large each API is as tools of an AI agent. */
 async function runTools(files: string[], opts: CheckFlags): Promise<number> {
   const format = opts.format ?? "text";
@@ -682,15 +697,7 @@ async function runTools(files: string[], opts: CheckFlags): Promise<number> {
   if (files.length > 0 && opts.api !== undefined) throw new UsageError("--api selects APIs from .apiward.yaml; don't combine it with file arguments");
   const cwd = process.cwd();
   const max = opts["max-characters"] === undefined ? undefined : numbers(opts)("max-characters", 0, 1, Number.MAX_SAFE_INTEGER);
-  let apis: (Pick<ApiSpec, "id" | "entry" | "format"> & { readonly maxToolCharacters?: number })[];
-  if (files.length > 0) apis = files.map((f) => ({ id: displayPath(pathToFileURL(resolve(cwd, f)).href, cwd), entry: pathToFileURL(resolve(cwd, f)).href }));
-  else {
-    const config = await loadProject(opts);
-    if (config === undefined) throw new UsageError('no .apiward.yaml found here or in a parent folder; pass files, or run "apiward init"');
-    const unknown = opts.api?.find((id) => !config.apis.some((a) => a.id === id));
-    if (unknown !== undefined) throw new UsageError(`no API "${unknown}" in ${displayPath(config.uri, cwd)}`);
-    apis = config.apis.filter((a) => opts.api === undefined || opts.api.includes(a.id));
-  }
+  const apis = await namedApis(files, opts);
   const { measureTools, parseSizes, toolsReport, withEarlier, withLimit } = await import("./tools.ts");
   // Before the rest, as --output can name the same file
   const earlier = opts.compare === undefined ? undefined : parseSizes(await readEarlier(opts.compare, "tools"));
@@ -701,6 +708,24 @@ async function runTools(files: string[], opts: CheckFlags): Promise<number> {
   if (opts.output !== undefined) await writeFile(resolve(cwd, opts.output), out);
   else process.stdout.write(out);
   return sizes.some((s) => s.failed) ? 3 : sizes.some((s) => s.overLimit) ? 1 : 0;
+}
+
+/** Requests at the limits of a contract. They go to stdout alone, so that they can be piped. */
+async function runCases(files: string[], opts: CheckFlags): Promise<number> {
+  if (files.length > 0 && opts.api !== undefined) throw new UsageError("--api selects APIs from .apiward.yaml; don't combine it with file arguments");
+  const cwd = process.cwd();
+  const seed = numbers(opts)("seed", 1, 0, Number.MAX_SAFE_INTEGER);
+  const { casesReport, makeCases } = await import("./cases.ts");
+  const made = await makeCases(await namedApis(files, opts), packs, host, { seed, operations: opts.operation });
+  if (made.unknown.length > 0 && !made.notes.some((n) => n.failed)) {
+    const name = made.unknown[0] as string;
+    const near = closest(name, made.known);
+    throw new UsageError(visible(`there is no operation "${name}"; ${near.length > 0 ? `did you mean ${near.join(" or ")}?` : 'use its operationId, or method and path such as "GET /orders"'}`));
+  }
+  if (opts.output !== undefined) await writeFile(resolve(cwd, opts.output), made.lines);
+  else process.stdout.write(made.lines);
+  process.stderr.write(casesReport(made, opts.all === true));
+  return made.notes.some((n) => n.failed) ? 3 : 0;
 }
 
 /** Whether an API does what its contract says. */

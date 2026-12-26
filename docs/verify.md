@@ -2,7 +2,7 @@
 
 `apiward check` finds mistakes in a contract, and [`apiward mock`](mock.md) checks clients against it. `apiward verify` checks the third side: the real API. A contract can pass every rule and still be wrong about the server, and generated clients and AI agents only have the contract.
 
-It compares requests and answers that already happen, such as those of your integration tests, so there are no extra tests to write.
+It compares requests and answers that already happen, such as those of your integration tests, so there are no extra tests to write. For what your tests leave out, [`apiward cases`](cases.md) makes requests at the limits of the contract.
 
 ```bash
 npx apiward verify traffic.har                                   # a recording, and the APIs in .apiward.yaml

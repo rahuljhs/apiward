@@ -7,6 +7,7 @@ export { applyChanges, closest, editFor, fixesFor, isClearTypo, type FixChange, 
 export { fixAll, likelyFix, safeFix, type Fixed, type FixedFile, type FixRun } from "./fix-all.ts";
 export { isMade, planValue, rewrite, type Made, type Plan, type PlanEntry, type PlanItem, type Rewritten } from "./rewrite.ts";
 export * from "./engine.ts";
+export * from "./cases.ts";
 export * from "./mock.ts";
 export * from "./docs.ts";
 export * from "./names.ts";

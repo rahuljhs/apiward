@@ -6,7 +6,7 @@ import { flag, isObj, step, text, type Place, type Places } from "./place.ts";
 import { mediaType, strings, type Parameter, type RequestCheck } from "./request.ts";
 import { schemesFor } from "./security.ts";
 
-const FORM = "application/x-www-form-urlencoded";
+export const FORM = "application/x-www-form-urlencoded";
 /** Not looked into, but a required body can't be empty. */
 const SOME_FILE = "(the mock doesn't look into this)";
 
@@ -56,6 +56,18 @@ export class FormOf {
       known.add(keyOf(field));
     }
     return { fields, bodies: this.bodies(), responses };
+  }
+
+  /** What the body of this media type is made from. */
+  sampleOf(type: string): unknown {
+    const media = this.check.body?.media.find((m) => m.type === type)?.place;
+    return media && this.value(media, step(media, "schema"));
+  }
+
+  /** A body of `application/x-www-form-urlencoded`. */
+  formText(type: string, value: unknown): string {
+    const media = this.check.body?.media.find((m) => m.type === type)?.place;
+    return media === undefined ? "" : written(this.pairsOf(media, value));
   }
 
   private value(owner: Place, schema: Place | undefined): unknown {
@@ -126,7 +138,7 @@ export class FormOf {
       else if (where === "querystring") query.push(value);
       else if (where === "query" || where === "cookie" || where === "formData") {
         const list = where === "query" ? query : where === "cookie" ? cookies : form;
-        list.push(...(p === undefined ? [[name, [value]] satisfies Written] : this.pairs(p, value)).map((pair) => written([pair])));
+        for (const pair of p === undefined ? [[name, [value]] satisfies Written] : this.pairs(p, value)) list.push(written([pair]));
       }
     }
     if (cookies.length > 0) headers["cookie"] = cookies.join("; ");
