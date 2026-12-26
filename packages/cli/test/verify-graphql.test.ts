@@ -263,6 +263,33 @@ describe("apiward verify: recorded GraphQL traffic", () => {
     }
     rmSync(join(dir, ".apiward.yaml"));
   });
+  it("reports what it found also if no request was for an operation of the contract", () => {
+    const viewer = { query: "{ viewer { login } }", data: { viewer: { login: "x" } } };
+    har(entry({ ...viewer, url: "http://localhost:4000/graphql" }), other("http://localhost:4000/app.css", "a", "GET", "text/css"));
+    const { status, out, err } = run("t.har", "--spec", "one.graphql", "--server", "http://localhost:4000/graphql");
+    assert.deepEqual([status, /The API has Query\.viewer, and the contract doesn't/.test(out), /none of the 2 requests fits an operation at http:\/\/localhost:4000\/graphql/.test(out + err), /1 request isn't for this API/.test(err)], [3, true, true, true], out + err);
+    // Of several APIs, too
+    put(".apiward.yaml", "extends: []\napis: { rest: { entry: rest.json }, shop: { entry: one.graphql, endpoint: 'http://localhost:4000/graphql', gate: { mandatory: [traffic/body-valid] } } }\n");
+    har(entry({ ...viewer, url: "http://localhost:4000/graphql" }), other("http://localhost:4000/health", "{}"));
+    const both = run("t.har");
+    assert.deepEqual([both.status, /The API has Query\.viewer/.test(both.out), /no request was for an operation that it has, so its mandatory rules for traffic weren't checked/.test(both.out + both.err)], [3, true, true], both.out + both.err);
+    rmSync(join(dir, ".apiward.yaml"));
+  });
+  it("says all that it knows if nothing was compared", () => {
+    put(".apiward.yaml", "extends: []\napis: { rest: { entry: rest.json }, shop: { files: [schema/*.graphql] }, gone: { entry: gone.json } }\n");
+    const batch = entry(GOOD);
+    batch.request.postData.text = "[]";
+    har(batch, other("http://localhost:4000/app.css", "a", "GET", "text/css"), { request: batch.request, response: { status: 0, headers: [], content: {} } });
+    const { status, err } = run("t.har");
+    assert.deepEqual([status, /nothing was compared: the requests that fit are 1 batch of several queries/.test(err), /gone: file not found/.test(err), /1 request isn't for this API or the others/.test(err), /1 request has no answer in the recording/.test(err)], [3, true, true, true, true], err);
+    const written = run("t.har", "--api", "shop", "--write-baseline");
+    assert.equal(written.status, 3);
+    har(batch, other("https://api.example.com/health", "{}"));
+    put(".apiward.yaml", "extends: []\napis: { rest: { entry: rest.json }, shop: { files: [schema/*.graphql] } }\n");
+    assert.match(run("t.har", "--write-baseline").out, /shop: nothing was compared, so its baseline isn't written/);
+    rmSync(join(dir, ".apiward"), { recursive: true });
+    rmSync(join(dir, ".apiward.yaml"));
+  });
   it("doesn't pass if a gate names a rule that GraphQL has nothing for", () => {
     har(entry(GOOD), other("https://api.example.com/health", "{}"));
     const config = (rule: string, own = true) => put(".apiward.yaml", `extends: []\napis:\n  rest: { entry: rest.json }\n  shop: { files: [schema/*.graphql]${own ? `, gate: { mandatory: [${rule}] }` : ""} }\n${own ? "" : `gate: { mandatory: [${rule}] }\n`}`);

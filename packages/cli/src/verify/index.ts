@@ -222,8 +222,10 @@ export async function verifyProxy(command: VerifyCommand, proxy: ProxyCommand): 
   tell("Ctrl-C to stop, and to see the report");
   await stopped(() => {});
   if (all === 0) throw new VerifyProblem(`there were no ${lost > 0 ? "answers" : "requests"}, so nothing was compared`);
-  if (crashed === 0 && usable.every(untouched)) throw new VerifyProblem(`none of the ${all.toLocaleString("en-US")} requests fits an operation; the contract has paths below ${basesIn(usable)}. If the API is at another one, name it: --server ${origin}`);
-  return { ...judge(apis, root, command.context, crashed === 0 ? [] : [`${count(crashed, "request")} couldn't be compared because of an internal error, which is above`]), root, notes: [
+  const nothing = crashed === 0 && usable.every(untouched) ? [`none of the ${all.toLocaleString("en-US")} requests fits an operation; the contract has paths below ${basesIn(usable)}. If the API is at another one, name it: --server ${origin}`] : [];
+  const failures = [...nothing, ...(crashed === 0 ? [] : [`${count(crashed, "request")} couldn't be compared because of an internal error, which is above`])];
+  if (nothing.length > 0 && !usable.some(hasFindings)) throw new VerifyProblem(nothing.join());
+  return { ...judge(apis, root, command.context, (api) => (nothing.length === 0 || hasFindings(api) ? failures : [])), root, notes: [
     ...(left > 0 ? [`${left.toLocaleString("en-US")} of the ${all.toLocaleString("en-US")} requests ${left === 1 ? "wasn't" : "weren't"} for an operation that the contract or the API has, so nothing is said about ${left === 1 ? "it" : "them"}`] : []),
     ...(lost > 0 ? [`${count(lost, "request")} got no complete answer, so ${lost === 1 ? "it wasn't" : "they weren't"} compared`] : []),
   ], judged: apis };
@@ -240,19 +242,23 @@ export async function verifyRecordings(command: VerifyCommand, files: readonly s
     left = sortTraffic(exchanges, usable, server, false, rivals);
   } catch (err) {
     if (!(err instanceof UnclearTraffic)) throw err;
-    throw new VerifyProblem(`nothing says which GraphQL requests are for which of ${err.ids.join(", ")}: some fit ${err.ids.length === 2 ? "both" : "all of them"}; give each an "endpoint" of its own in .apiward.yaml, such as /shop/graphql, or name one with --api and its address with --server, such as http://localhost:3000/shop/graphql`);
+    throw new VerifyProblem([`nothing says which GraphQL requests are for which of ${err.ids.join(", ")}: some fit ${err.ids.length === 2 ? "both" : "all of them"}; give each an "endpoint" of its own in .apiward.yaml, such as /shop/graphql, or name one with --api and its address with --server, such as http://localhost:3000/shop/graphql`, ...loaded].join("\n  "));
   }
-  if (usable.length > 0 && usable.every(untouched)) throw new VerifyProblem([nothingFits(exchanges, usable, server), ...loaded].join("\n  "));
   const either = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
   const notes = [
     ...loaded,
     ...(left > 0 ? [`${either(left, "request isn't for this API", "requests aren't for this API")}${usable.length > 1 ? " or the others" : ""}, so nothing is said about ${left === 1 ? "it" : "them"}`] : []),
     ...(unanswered > 0 ? [`${either(unanswered, "request has", "requests have")} no answer in the recording`] : []),
   ];
-  return { ...judge(apis, root, command.context), root, notes, judged: apis };
+  const nothing = usable.length > 0 && usable.every(untouched) ? [nothingFits(exchanges, usable, server)] : [];
+  // There is no report that could have them
+  if (nothing.length > 0 && !usable.some(hasFindings)) throw new VerifyProblem([...nothing, ...apis.flatMap(({ api }) => ("failed" in api ? [`${api.id}: ${api.failed}`] : [])), ...notes].join("\n  "));
+  return { ...judge(apis, root, command.context, (api) => (hasFindings(api) ? nothing : [])), root, notes, judged: apis };
 }
 
 const untouched = (a: TrafficApi) => a.check.matched === 0;
+/** Also of an API that has none of the operations that were asked for. */
+const hasFindings = (a: TrafficApi) => a.check.compared > 0;
 const basesIn = (apis: readonly TrafficApi[]) => [...new Set(apis.flatMap((a) => a.check.traffic.sites.flatMap((s) => (s.takes !== undefined ? [] : s.bases.map((b) => `${b}/`)))))].slice(0, 5).join(", ");
 
 /** What the requests are that show nothing about the APIs. */
@@ -260,7 +266,7 @@ const notCompared = (apis: readonly TrafficApi[]) => apis.flatMap(({ check }) =>
 
 function nothingFits(exchanges: readonly Exchange[], apis: readonly TrafficApi[], server: Server | undefined): string {
   const skipped = notCompared(apis);
-  if (skipped !== "") return `nothing was compared: the requests that fit are ${skipped}`;
+  if (skipped !== "" && !apis.some(hasFindings)) return `nothing was compared: the requests that fit are ${skipped}`;
   // Those of GraphQL have one address, and not paths below it
   const endpoints = [...new Set(apis.flatMap((a) => (a.check.traffic.sites.some((s) => s.takes !== undefined) ? [a.check.traffic.guessed ?? a.check.traffic.sites.flatMap((s) => s.bases.map((b) => b || "/")).join(", ")] : [])))].slice(0, 5).join(", ");
   const below = basesIn(apis);
@@ -271,7 +277,7 @@ function nothingFits(exchanges: readonly Exchange[], apis: readonly TrafficApi[]
 }
 
 /** The issues of all APIs, with what was accepted. */
-export function judge(apis: readonly Judged[], root: string, context: string, failures: readonly string[] = []): Verified {
+export function judge(apis: readonly Judged[], root: string, context: string, failures: (api: TrafficApi) => readonly string[] = () => []): Verified {
   const results: CheckResult["apis"][number][] = [];
   const traffic: { api: string; summary: TrafficSummary }[] = [];
   for (const { api, overrides, waivers, accepted, complete, mandatory = [] } of apis) {
@@ -286,6 +292,7 @@ export function judge(apis: readonly Judged[], root: string, context: string, fa
     // One without any traffic would be a list of all its operations
     const found = api.check.compared === 0 && complete !== true ? [] : api.check.issues({ api: api.id, format: api.pack.id, root, context, overrides });
     const waived = applyWaivers(found, [...waivers, ...inline.waivers], today(), nameOf, { root });
+    const why = untouched(api) && complete !== true ? (summary.requests === 0 ? "no request was for it" : hasFindings(api) ? "no request was for an operation that it has" : "nothing of the requests for it could be compared") : undefined;
     // `traffic/*` is for those that the format has
     const impossible = mandatory.filter((entry) => trafficRulesFor(entry, api.pack).length === 0);
     results.push({
@@ -293,7 +300,11 @@ export function judge(apis: readonly Judged[], root: string, context: string, fa
       format: api.pack.id,
       version: api.version,
       issues: accepted === undefined ? waived.issues : applyBaseline(waived.issues, accepted).issues,
-      toolErrors: [...failures, ...(mandatory.length > 0 && complete !== true && api.check.compared === 0 ? [`${summary.requests === 0 ? "no request was for it" : "nothing of the requests for it could be compared"}, so its mandatory rules for traffic weren't checked${summary.requests === 0 ? "" : `: ${notCompared([api])}`}`] : []), ...(impossible.length > 0 ? [`its gate asks for ${impossible.join(", ")}, which apiward verify can't check for ${api.pack.id === "graphql" ? "GraphQL" : api.pack.id}; use traffic/* for those that it can, or give the API a gate of its own`] : [])],
+      toolErrors: [
+        ...failures(api),
+        ...(mandatory.length > 0 && why !== undefined ? [`${why}, so its mandatory rules for traffic weren't checked${summary.requests === 0 || hasFindings(api) ? "" : `: ${notCompared([api])}`}`] : []),
+        ...(impossible.length > 0 ? [`its gate asks for ${impossible.join(", ")}, which apiward verify can't check for ${api.pack.id === "graphql" ? "GraphQL" : api.pack.id}; use traffic/* for those that it can, or give the API a gate of its own`] : []),
+      ],
       stats: { documents: api.graph.documents.size, nodesVisited: 0 },
       ...(waived.expired.length > 0 ? { expiredWaivers: waived.expired } : {}),
       ...(inline.problems.length > 0 ? { waiverProblems: inline.problems } : {}),
@@ -316,7 +327,11 @@ async function readBaseline(api: string, uri: string | undefined): Promise<Basel
 export async function writeBaselines(judged: readonly Judged[], result: CheckResult): Promise<string[]> {
   const out: string[] = [];
   for (const { api, baseline } of judged) {
-    if ("failed" in api || baseline === undefined || api.check.compared === 0) continue;
+    if ("failed" in api || baseline === undefined) continue;
+    if (!hasFindings(api)) {
+      out.push(`- ${api.id}: nothing was compared, so its baseline isn't written`);
+      continue;
+    }
     const issues = result.issues.filter((i) => i.api === api.id && i.suppressed?.kind !== "waiver" && i.ruleId !== "traffic/not-covered");
     const path = fileURLToPath(baseline);
     await mkdir(dirname(path), { recursive: true });
