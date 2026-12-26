@@ -290,14 +290,15 @@ describe("apiward verify: recorded GraphQL traffic", () => {
     rmSync(join(dir, ".apiward"), { recursive: true });
     rmSync(join(dir, ".apiward.yaml"));
   });
-  it("doesn't pass if a gate names a rule that GraphQL has nothing for", () => {
+  it("doesn't pass if its own gate names a rule that GraphQL has nothing for, and says so if that of all does", () => {
     har(entry(GOOD), other("https://api.example.com/health", "{}"));
     const config = (rule: string, own = true) => put(".apiward.yaml", `extends: []\napis:\n  rest: { entry: rest.json }\n  shop: { files: [schema/*.graphql]${own ? `, gate: { mandatory: [${rule}] }` : ""} }\n${own ? "" : `gate: { mandatory: [${rule}] }\n`}`);
     for (const own of [true, false]) {
       for (const rule of ["traffic/status-documented", "traffic/header-valid", "traffic/header-documented"]) {
         config(`traffic/body-valid, ${rule}`, own);
         const { status, out, err } = run("t.har");
-        assert.deepEqual([status, (out + err).includes(`its gate asks for ${rule}, which apiward verify can't check for GraphQL; use traffic/* for those that it can, or give the API a gate of its own`)], [3, true], out + err);
+        const said = own ? `its gate asks for ${rule}, which apiward verify can't check for GraphQL; use traffic/* for those that it can` : `${rule} can't be checked for shop: GraphQL has nothing for it`;
+        assert.deepEqual([status, (out + err).includes(said)], [own ? 3 : 0, true], out + err);
         const mandatory = JSON.parse(cli("explain", "--api", "shop", "--format", "json").out).apis?.[0]?.gate.mandatory ?? JSON.parse(cli("explain", "--api", "shop", "--format", "json").out).gate.mandatory;
         assert.deepEqual(mandatory.map((m: { rules: string[]; applies: boolean }) => [m.rules, m.applies]), [[["traffic/body-valid"], true], [[], false]]);
       }

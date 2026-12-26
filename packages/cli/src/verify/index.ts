@@ -46,6 +46,8 @@ export interface Verified {
   readonly traffic: readonly { readonly api: string; readonly summary: TrafficSummary }[];
 }
 
+const formatName = (id: string) => (id === "graphql" ? "GraphQL" : id === "openapi" ? "OpenAPI" : id);
+
 /** Whether an API can't pass if nothing was compared. */
 const asksForTraffic = ({ mandatory = [], complete }: Pick<Judged, "mandatory" | "complete">) => mandatory.length > 0 || complete === true;
 
@@ -54,7 +56,8 @@ export async function loadApis(command: VerifyCommand, live = false): Promise<{ 
   const cwd = process.cwd();
   const notes: string[] = [];
   const apis: Judged[] = [];
-  const load = async (spec: TrafficSource, named: boolean, rest: Omit<Judged, "api">) => {
+  /** `isShared`: the gate is for several APIs, and not of this one. */
+  const load = async (spec: TrafficSource, named: boolean, { isShared = false, ...rest }: Omit<Judged, "api"> & { readonly isShared?: boolean }) => {
     let api = await loadTrafficApi(spec, host, live);
     if ("other" in api) {
       if (named) throw new VerifyProblem(`${spec.id} ${api.other}`);
@@ -66,6 +69,13 @@ export async function loadApis(command: VerifyCommand, live = false): Promise<{ 
       const { problems } = api.check.traffic;
       notes.push(...problems.slice(0, 10).map((p) => `${displayPath(p.uri, cwd)}: ${p.message}`));
       if (problems.length > 10) notes.push(`${api.id} has ${problems.length - 10} more such problems; apiward check shows them`);
+    }
+    // As in `check`, a rule that the format doesn't have is nothing that all APIs can break. An API's own gate must mean it
+    if ("check" in api && isShared) {
+      const { pack } = api;
+      const [possible, impossible] = [true, false].map((is) => (rest.mandatory ?? []).filter((entry) => trafficRulesFor(entry, pack).length > 0 === is)) as [string[], string[]];
+      if (impossible.length > 0) notes.push(`${impossible.join(", ")} can't be checked for ${spec.id}: ${formatName(pack.id)} has nothing for ${impossible.length === 1 ? "it" : "them"}`);
+      rest = { ...rest, mandatory: possible };
     }
     // Before anything runs: a mistake in it would lose the report of a long test run
     const accepted = command.renews === true ? undefined : await readBaseline(spec.id, rest.baseline);
@@ -94,7 +104,7 @@ export async function loadApis(command: VerifyCommand, live = false): Promise<{ 
       const { id, severity } = TRAFFIC_RULES["not-covered"];
       const gate = gateFor(view.config, spec.id);
       const complete = gate === undefined ? severityFor(overrides.get(id) ?? severity, command.context) === "error" : gate.mandatory.includes(id);
-      await load(own.endpoint === undefined ? spec : { ...spec, endpoint: own.endpoint }, command.only.length > 0, { overrides, complete, mandatory: trafficRulesIn(gate), waivers: run.waivers, baseline: own.baseline.replace(/(?:\.json)?$/, ".traffic.json") });
+      await load(own.endpoint === undefined ? spec : { ...spec, endpoint: own.endpoint }, command.only.length > 0, { isShared: own.gate === undefined, overrides, complete, mandatory: trafficRulesIn(gate), waivers: run.waivers, baseline: own.baseline.replace(/(?:\.json)?$/, ".traffic.json") });
     }
   }
   const rivals: Rival[] = [];
@@ -303,7 +313,7 @@ export function judge(apis: readonly Judged[], root: string, context: string, fa
       toolErrors: [
         ...failures(api),
         ...(mandatory.length > 0 && why !== undefined ? [`${why}, so its mandatory rules for traffic weren't checked${summary.requests === 0 || hasFindings(api) ? "" : `: ${notCompared([api])}`}`] : []),
-        ...(impossible.length > 0 ? [`its gate asks for ${impossible.join(", ")}, which apiward verify can't check for ${api.pack.id === "graphql" ? "GraphQL" : api.pack.id}; use traffic/* for those that it can, or give the API a gate of its own`] : []),
+        ...(impossible.length > 0 ? [`its gate asks for ${impossible.join(", ")}, which apiward verify can't check for ${formatName(api.pack.id)}; use traffic/* for those that it can`] : []),
       ],
       stats: { documents: api.graph.documents.size, nodesVisited: 0 },
       ...(waived.expired.length > 0 ? { expiredWaivers: waived.expired } : {}),
