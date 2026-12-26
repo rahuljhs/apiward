@@ -92,6 +92,7 @@ async function main(argv: string[]): Promise<number> {
         drop: { type: "string", multiple: true },
         uploads: { type: "string" },
         docs: { type: "boolean" },
+        metrics: { type: "boolean" },
         keep: { type: "string" },
         successor: { type: "boolean" },
         "show-safe": { type: "boolean" },
@@ -210,6 +211,7 @@ interface CheckFlags {
   drop?: string[];
   uploads?: string;
   docs?: boolean;
+  metrics?: boolean;
   keep?: string;
   successor?: boolean;
   "show-safe"?: boolean;
@@ -308,6 +310,7 @@ async function runServe(opts: CheckFlags): Promise<number> {
     ...(opts.context !== undefined ? { context: opts.context } : {}),
     ...(token !== undefined ? { token } : {}),
     ...(opts.docs === true ? { docs: true } : {}),
+    ...(opts.metrics === true ? { metrics: true } : {}),
   }).catch((err: unknown) => {
     throw err instanceof ServeProblem ? new UsageError(err.message) : err;
   });

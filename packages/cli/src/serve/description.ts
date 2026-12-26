@@ -281,7 +281,7 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   "400": "The request can't be read",
   "401": "The token is missing or wrong",
   "403": "The token lacks a scope. Or no token is needed, and the service then only answers to localhost",
-  "404": "There is no such rule set",
+  "404": "There is no such rule set, or the service has no metrics",
   "413": "The request is too large",
   "415": "Another content type is needed",
   "422": "The text is not an API description that can be used",
@@ -416,6 +416,9 @@ export function describeService(version: string, auth: boolean | OAuthInfo, most
         get: { ...open, operationId: "listRules", tags: ["Service"], summary: "List the rules", description: "The rules in use. They come from files, so there is no way to change them here. Without `limit`, all of them at once.", parameters: [rulesetQuery, query("limit", { type: "integer", minimum: 1, maximum: MOST_RULES }, "How many rules to answer with at most"), query("after", { type: "string", minLength: 1 }, "Only the rules after this ID: `next` of the answer before")], responses: { "200": { description: "The rules", content: body("RuleList") }, ...problems("400", "401", "403", "404") } },
       },
       "/health": HEALTH,
+      "/metrics": {
+        get: { ...open, operationId: "getMetrics", tags: ["Service"], summary: "Ask how it is doing", description: "Numbers for Prometheus and programs that read its format: requests, their duration, workers and the state of the rules. Only with `apiward serve --metrics`; otherwise it is 404.", responses: { "200": { description: "The numbers at the moment", content: { "text/plain": { schema: { type: "string", description: "One number on each line, in version 0.0.4 of the text format of Prometheus" }, examples: { queued: { summary: "Two requests wait", value: "# HELP apiward_requests_queued Requests that wait for a worker.\n# TYPE apiward_requests_queued gauge\napiward_requests_queued 2\n" } } } } }, ...problems("401", "403", "404") } },
+      },
       "/openapi.json": {
         get: { operationId: "getDescription", tags: ["Service"], summary: "Get this description", description: "It needs no token.", security: [], responses: { "200": { description: "The description of this service", content: { "application/json": { schema: { type: "object", description: "An OpenAPI document" } } } }, ...problems("403") } },
       },

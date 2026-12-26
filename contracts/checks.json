@@ -855,6 +855,44 @@
         }
       }
     },
+    "/metrics": {
+      "get": {
+        "operationId": "getMetrics",
+        "tags": [
+          "Service"
+        ],
+        "summary": "Ask how it is doing",
+        "description": "Numbers for Prometheus and programs that read its format: requests, their duration, workers and the state of the rules. Only with `apiward serve --metrics`; otherwise it is 404.",
+        "responses": {
+          "200": {
+            "description": "The numbers at the moment",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "description": "One number on each line, in version 0.0.4 of the text format of Prometheus"
+                },
+                "examples": {
+                  "queued": {
+                    "summary": "Two requests wait",
+                    "value": "# HELP apiward_requests_queued Requests that wait for a worker.\n# TYPE apiward_requests_queued gauge\napiward_requests_queued 2\n"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          }
+        }
+      }
+    },
     "/openapi.json": {
       "get": {
         "operationId": "getDescription",
@@ -3152,7 +3190,7 @@
         }
       },
       "Problem404": {
-        "description": "There is no such rule set",
+        "description": "There is no such rule set, or the service has no metrics",
         "content": {
           "application/problem+json": {
             "schema": {

@@ -80,6 +80,13 @@ rules:
     then: { field: summary, function: truthy }
 `;
 
+/** Everything for each part, again and again, for a description that asks for it. Each level takes many times longer. */
+const slowRule = (levels: number) => {
+  const all = Array.from({ length: levels }).reduce<string>((inner) => `count($..*[?${inner}]) > 0`, "count($..*) > 0");
+  return `extends: []\nrules:\n  acme/slow: { given: "$.info[?$.info['x-slow'] == true && ${all}]", then: { function: truthy }, message: "Slow" }\n`;
+};
+const slow = spec().replace("info: {", "info: { x-slow: true,");
+
 describe("apiward serve: without a config", () => {
   let s: Awaited<ReturnType<typeof start>>;
   before(async () => void (s = await start()));
@@ -394,12 +401,6 @@ describe("apiward serve: the report of a precheck", () => {
 });
 
 describe("apiward serve: a batch of prechecks", () => {
-  /** Everything for each part, again and again, for a description that asks for it. Each level takes many times longer. */
-  const slowRule = (levels: number) => {
-    const all = Array.from({ length: levels }).reduce<string>((inner) => `count($..*[?${inner}]) > 0`, "count($..*) > 0");
-    return `extends: []\nrules:\n  acme/slow: { given: "$.info[?$.info['x-slow'] == true && ${all}]", then: { function: truthy }, message: "Slow" }\n`;
-  };
-  const slow = spec().replace("info: {", "info: { x-slow: true,");
   const outcomes = (body: Json) => body.results.map((r: Json) => r.problem?.code ?? r.pass);
   /** For a request that isn't in the contract, and must not be. The answer is. */
   const callWrongly = async (url: string, body: unknown) => {
@@ -530,6 +531,112 @@ describe("apiward serve: a batch of prechecks", () => {
     const s = await start({}, [], { APIWARD_TOKEN: "secret-1" });
     assert.equal((await s.call("/v1/precheck/batch", { items: [{ spec: spec() }] })).status, 401);
     assert.equal((await s.call("/v1/precheck/batch", { items: [{ spec: spec() }] }, { authorization: "Bearer secret-1" })).status, 200);
+  });
+});
+
+describe("apiward serve --metrics", () => {
+  /** Reads the format strictly: each value once, below the type of its name, and nothing else. */
+  const read = async (url: string, headers: Record<string, string> = {}) => {
+    const res = await fetch(`${url}/metrics`, { headers });
+    const text = await res.text();
+    assert.equal(res.status, 200, text);
+    contract.check({ method: "GET", target: "/metrics", status: 200, type: res.headers.get("content-type"), body: text });
+    assert.equal(res.headers.get("content-type"), "text/plain; version=0.0.4; charset=utf-8");
+    assert.ok(text.endsWith("\n"));
+    const values = new Map<string, number>();
+    const types = new Map<string, string>();
+    for (const line of text.slice(0, -1).split("\n")) {
+      const comment = /^# (HELP|TYPE) ([a-z_]+) (.+)$/.exec(line);
+      if (comment !== null) {
+        if (comment[1] === "TYPE") types.set(comment[2]!, comment[3]!);
+        continue;
+      }
+      const [, name = "", of = "", value] = /^([a-z_]+)(\{(?:[a-z]+="(?:[^"\\\n]|\\.)*",?)+\})? (\d+(?:\.\d+)?(?:e[+-]?\d+)?)$/.exec(line) ?? assert.fail(line);
+      assert.equal([...types.keys()].at(-1), types.get(name) === undefined ? name.replace(/_(?:bucket|sum|count)$/, "") : name, line);
+      assert.ok(!values.has(name + of), `twice: ${line}`);
+      values.set(name + of, Number(value));
+    }
+    return { text, values, get: (key: string) => values.get(key) };
+  };
+  const times = (operation: string, status: string | number) => `apiward_http_request_duration_seconds_count{operation="${operation}",status="${status}"}`;
+
+  it("is only there if it is turned on", async () => {
+    const s = await start();
+    const r = await s.call("/metrics");
+    assert.deepEqual([r.status, r.body.code], [404, "NOT_FOUND"]);
+    assert.match(r.body.detail, /--metrics/);
+  });
+
+  it("asks for the token", async () => {
+    const s = await start({}, ["--metrics"], { APIWARD_TOKEN: "secret-1" });
+    assert.equal((await s.call("/metrics")).status, 401);
+    assert.equal((await read(s.url, { authorization: "Bearer secret-1" })).get(times("metrics", 401)), 1);
+  });
+
+  it("counts requests by operation and status, and problems by code, with nothing of the requests", async () => {
+    const s = await start({}, ["--metrics", "--max-body", "1"]);
+    await s.call("/v1/check?api=private-name", spec());
+    await s.call("/v1/check", { spec: spec(), private_field: 1 });
+    await s.call("/v1/precheck/batch", { items: [{ api: "private-name", spec: spec() }] });
+    await s.call("/v1/private-path");
+    await fetch(`${s.url}/v1/constructor`, { method: "POST" });
+    await fetch(`${s.url}/v1/check`, { method: "POST", headers: { "content-type": "application/yaml" }, body: "x".repeat(1024 * 1024 + 1) }).catch(() => {});
+    await s.call("/health");
+    const { text, get, values } = await read(s.url);
+    assert.deepEqual([times("check", 200), times("check", 400), times("precheck/batch", 200), times("other", 404), times("health", 200)].map(get), [1, 1, 1, 2, 1]);
+    assert.deepEqual(["UNKNOWN_FIELD", "NOT_FOUND", "TOO_LARGE"].map((code) => get(`apiward_problems_total{code="${code}"}`)), [1, 2, 1]);
+    assert.doesNotMatch(text, /private|constructor|Orders|listOrders/);
+    // Each bucket has the ones before it, and the last one has all
+    const buckets = [...values].filter(([k]) => k.startsWith('apiward_http_request_duration_seconds_bucket{operation="check",status="200"')).map(([, v]) => v);
+    assert.deepEqual(buckets, [...buckets].sort((a, b) => a - b));
+    assert.equal(buckets.at(-1), 1);
+    assert.deepEqual(["apiward_requests_active", "apiward_requests_queued", "apiward_request_bytes_held", "apiward_rules_up_to_date"].map(get), [0, 0, 0, 1]);
+    assert.ok(get("process_resident_memory_bytes")! > 1e6);
+    assert.doesNotMatch(s.output(), /\/metrics|\/health/, "asked every few seconds, so they aren't in the log");
+  });
+
+  it("shows what waits, what was stopped, and whom nobody waited for", async () => {
+    const s = await start({ ".apiward.yaml": slowRule(9) }, ["--metrics", "--workers", "1", "--timeout", "3"]);
+    const left = new AbortController();
+    const stopped = s.call("/v1/check", slow);
+    const until = async (key: string, value: number) => {
+      for (let i = 0; ; i++) {
+        const now = await read(s.url);
+        if (now.get(key) === value) return now;
+        assert.ok(i < 300, `${key} is ${now.get(key)}, not ${value}`);
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    };
+    await until("apiward_requests_active", 1);
+    const waits = fetch(`${s.url}/v1/check`, { method: "POST", headers: { "content-type": "application/yaml" }, body: slow, signal: left.signal }).catch(() => undefined);
+    const busy = await until("apiward_requests_queued", 1);
+    assert.deepEqual(["apiward_workers", "apiward_workers_max"].map(busy.get), [1, 1]);
+    assert.ok(busy.get("apiward_request_bytes_held")! > 0);
+    left.abort();
+    await waits;
+    const gone = await until(times("check", "cancelled"), 1);
+    assert.equal(gone.get("apiward_requests_queued"), 0);
+    assert.equal(gone.get('apiward_problems_total{code="BUSY"}'), undefined, "a client that leaves isn't a problem of the service");
+    assert.equal((await stopped).status, 504);
+    const after = await read(s.url);
+    assert.deepEqual(['apiward_worker_stops_total{reason="timeout"}', 'apiward_problems_total{code="TIMEOUT"}', "apiward_requests_active"].map(after.get), [1, 1, 0]);
+  });
+
+  it("follows the rules", async () => {
+    const s = await start({ ".apiward.yaml": "extends: []\n" }, ["--metrics"]);
+    const revision = (text: string) => /apiward_rules_info\{revision="([^"]+)"\} 1/.exec(text)?.[1];
+    const first = await read(s.url);
+    assert.equal(revision(first.text), (await s.call("/v1/rules")).body.revision);
+    s.write(".apiward.yaml", "extends: [nonsense]\n");
+    await s.until(/the new rules have a mistake/);
+    const wrong = await read(s.url);
+    assert.deepEqual([wrong.get("apiward_rules_up_to_date"), wrong.get('apiward_rules_reloads_total{result="failure"}'), revision(wrong.text)], [0, 1, revision(first.text)]);
+    s.write(".apiward.yaml", "extends: [apiward:recommended]\n");
+    await s.until(/Rules loaded again/);
+    const right = await read(s.url);
+    assert.deepEqual([right.get("apiward_rules_up_to_date"), right.get('apiward_rules_reloads_total{result="success"}')], [1, 1]);
+    assert.notEqual(revision(right.text), revision(first.text));
+    assert.ok(right.get("apiward_rules_loaded_timestamp_seconds")! >= first.get("apiward_rules_loaded_timestamp_seconds")!);
   });
 });
 

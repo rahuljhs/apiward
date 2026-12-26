@@ -68,8 +68,9 @@ export function contractOf(doc: Json) {
         const schema = response.content[media ?? ""]?.schema;
         assert.ok(schema !== undefined, `${what}: the contract doesn't have ${media}`);
         if (method !== "HEAD") {
-          fits(schema, body, what);
-          assert.deepEqual(unknown(JSON.parse(body), parts(schema)), [], `${what}: fields that the contract doesn't have`);
+          const value = /[/+]json$/.test(media ?? "") ? body : JSON.stringify(body); // a text is itself the value
+          fits(schema, value, what);
+          assert.deepEqual(unknown(JSON.parse(value), parts(schema)), [], `${what}: fields that the contract doesn't have`);
         }
       }
       if (status >= 300) return;
