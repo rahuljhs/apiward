@@ -594,7 +594,7 @@ async function runWatch(files: string[], opts: CheckFlags): Promise<never> {
 function configErrors(problem: ConfigProblem): string {
   return problem.errors
     .map((e) => {
-      const path = displayPath(e.uri, process.cwd());
+      const path = visible(displayPath(e.uri, process.cwd()));
       return `apiward: ${e.start ? `${path}:${e.start.line}:${e.start.column}` : path}: ${e.message.split("\n").map(visible).join("\n")}\n`;
     })
     .join("");
