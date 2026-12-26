@@ -90,7 +90,7 @@ function compare(schema: Schema, operations: ReadonlyMap<Field, TrafficOperation
     const wrong = done ? checked.deviations.map((d) => ({ ...d, detail: `; it answered ${status}` })) : [];
     const root = schema.root(asked.operation.type);
     const check = new DataCheck(schema, budget, asked);
-    if (data !== undefined && root !== undefined) check.run(data, root, asked.operation.selections, answer.errors);
+    if (data !== undefined && root !== undefined) check.run(data, root, asked.operation.selections, answer);
     const compared: Compared = {
       operations: [...check.answered].flatMap((f) => operations.get(f) ?? []),
       refused: checked.deviations.length > 0 && failed && !done,

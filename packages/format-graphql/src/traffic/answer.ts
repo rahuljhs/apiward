@@ -17,6 +17,8 @@ export interface Answer {
   /** Undefined if it has none, or none that can be compared. */
   readonly data?: Record_;
   readonly errors: Paths;
+  /** An error doesn't say where it was, so it can be the reason for any null. */
+  readonly unplaced?: boolean;
   /** It says that something went wrong, as GraphQL does. */
   readonly failed: boolean;
 }
@@ -47,6 +49,7 @@ export function readAnswer({ status, answerHeaders, answerBody: body }: Exchange
   const deviations: Deviation[] = [];
   const say = (message: string) => void (sure && deviations.push({ rule: "body-valid", place, message: `An answer ${message}` }));
   const errors: Paths = new Map();
+  let unplaced = false;
   if (Object.hasOwn(value, "errors")) {
     if (!Array.isArray(listed)) say('has "errors" that aren\'t a list');
     else if (listed.length === 0) say('has "errors" without an error in it');
@@ -55,9 +58,11 @@ export function readAnswer({ status, answerHeaders, answerBody: body }: Exchange
       for (const e of listed) {
         if (!isRecord(e) || typeof e["message"] !== "string") say('has an error without a "message"');
         const path = isRecord(e) ? e["path"] : undefined;
-        if (path === undefined || path === null) continue;
-        if (!Array.isArray(path) || !path.every((p) => typeof p === "string" || Number.isInteger(p))) say('has an error whose "path" isn\'t a list of names and numbers');
-        else {
+        if (path === undefined || path === null) unplaced = true;
+        else if (!Array.isArray(path) || !path.every((p) => typeof p === "string" || Number.isInteger(p))) {
+          unplaced = true;
+          say('has an error whose "path" isn\'t a list of names and numbers');
+        } else {
           budget.spend(path.length);
           let at = errors;
           for (const p of path as (string | number)[]) {
@@ -72,7 +77,7 @@ export function readAnswer({ status, answerHeaders, answerBody: body }: Exchange
   const some = Array.isArray(listed) && listed.length > 0;
   if (data !== undefined && data !== null && !isRecord(data)) say('has "data" that isn\'t an object');
   else if (data === null && !some) say('has null as "data", and no error that explains it');
-  return { deviations, errors, failed: status >= 400 || some, ...(isRecord(data) ? { data } : {}) };
+  return { deviations, errors, unplaced, failed: status >= 400 || some, ...(isRecord(data) ? { data } : {}) };
 }
 
 /** One name in an answer, with everything that the request asks for below it. */
@@ -150,12 +155,12 @@ export class DataCheck {
   }
 
   /** A list of work and not a function that calls itself: fragments can make an answer as deep as someone likes. */
-  run(data: Record_, root: TypeDef, selections: Selections, errors: Paths): void {
+  run(data: Record_, root: TypeDef, selections: Selections, { errors, unplaced }: Pick<Answer, "errors" | "unplaced">): void {
     const group = new Group();
     group.add(selections, true);
     const work: Value[] = [];
     for (const [key, { name, field }] of this.object(data, root, group, errors, work)) {
-      if (field === undefined || (data[key] === null && errors.has(key))) continue;
+      if (field === undefined || (data[key] === null && (unplaced === true || errors.has(key)))) continue;
       if (root.fields.get(name) === field || (name === "_entities" && this.schema.isAdded(field))) this.answered.add(field);
     }
     for (let next = work.pop(); next !== undefined; next = work.pop()) this.value(next, work);

@@ -186,6 +186,9 @@ describe("GraphQL traffic: errors", () => {
     assert.equal(covered("{ me { id } order(id: 1) { id } }", { data: { ...me, order: null }, errors: [error(["order", "id"])] }), 1);
     const open = (answer: object) => run("{ me { id } }", answer).open.map((i) => i.message).filter((m) => m.includes("Query.me"));
     assert.deepEqual(open({ data: { me: null }, errors: [error(["me"])] }), ["No request for Query.me got data"]);
+    // One that doesn't say where it was can be the reason for each null
+    assert.equal(covered("{ me { id } }", { data: { me: null }, errors: [error()] }), 0);
+    assert.equal(covered("{ me { id } order(id: 1) { id } }", { data: { ...me, order: null }, errors: [error()] }), 1);
     // Null is an answer, too, and so is what has an error only in a part of it
     assert.equal(covered("{ me { id } order(id: 1) { id } }", { data: { ...me, order: null } }), 2);
     assert.equal(covered("{ me { id } order(id: 1) { total } }", { data: { ...me, order: { total: null } }, errors: [error(["order", "total"])] }), 2);
@@ -349,7 +352,17 @@ describe("GraphQL traffic: requests", () => {
     assert.deepEqual(of("$n: Int", "first: $m"), ['the variable "$m" isn\'t declared']);
     assert.deepEqual(of("$n: Order", "first: 1"), ['the variable "$n" is Order, which can\'t be sent']);
     assert.deepEqual(of("$n: Ghost", "first: 1"), ['the variable "$n" is Ghost, which the contract doesn\'t have']);
-    assert.deepEqual(of("$f: Filter", "filter: $f", { f: { and: [{ status: "secret" }], page: { size: 1.5 }, x: 1 } }), ['Filter has no field "x"', "Filter.status takes Status, which is one of OPEN, DONE, and it got another value", "Page.size takes Int, and it got a number with a fraction"]);
+    assert.deepEqual(of("$f: Filter", "filter: $f", { f: { and: [{ status: "secret" }], page: { size: 1.5 }, x: 1 } }), ["Filter got a field that the contract doesn't have", "Filter.status takes Status, which is one of OPEN, DONE, and it got another value", "Page.size takes Int, and it got a number with a fraction"]);
+  });
+  it("never shows the names of what somebody sent, and says it once", () => {
+    const sent = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`anna${i}@example.com`, true]));
+    for (const type of ["Filter", "Filter!"]) {
+      for (const f of [sent, { and: [sent] }]) {
+        const found = messages({ query: `query($f: ${type}) { orders(filter: $f) { id } }`, variables: { f } }, data({ orders: [] }));
+        assert.ok(found.length > 0 && found.every((m) => !m.includes("anna")), found.join("\n"));
+        assert.equal(found.filter((m) => m.includes("Filter got a field that the contract doesn't have")).length, 1, found.join("\n"));
+      }
+    }
   });
   it("names what it got, and a range only for numbers", () => {
     const of = (query: string, variables?: unknown) => messages({ query, variables }, data(query.includes("search") ? { search: null } : { order: null })).map((m) => m.replace("wrong-request-refused: The API accepts a wrong request: ", "").replace("; it answered 200", ""));
