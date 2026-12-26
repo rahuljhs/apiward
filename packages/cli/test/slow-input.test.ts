@@ -2,7 +2,7 @@ import { graphqlPack } from "@apiward/format-graphql";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseRange } from "../../engine/src/project/semver.ts";
-import { builtInIds, unusedRules, check, closest, compileSchema, diffApis, fromValue, isClearTypo, MemoryHost, parseJson } from "@apiward/engine";
+import { builtInIds, unusedRules, check, closest, compileRules, compileSchema, diffApis, fromValue, isClearTypo, MemoryHost, parseJson } from "@apiward/engine";
 import { findPrefixes, openapiPack, upgradeOpenApi } from "@apiward/format-openapi";
 import { endlessCircles } from "../../format-openapi/src/kong/circular.ts";
 import { normalizeTemplate } from "../../format-openapi/src/diff/catalog.ts";
@@ -869,6 +869,41 @@ describe("text made to be slow", () => {
     const without = await time([]);
     const more = (await time(["agents"])) - without;
     assert.ok(more < 3000, `${more.toFixed(0)} ms more than without the pack (${without.toFixed(0)} ms)`);
+  });
+
+  it("long texts that are nearly credentials, for apiward:secrets and a rule with secret", async () => {
+    const starts = ["ghp_", "ghs_1_eyJ", "ghs_a_eyJa.", "github_pat_", "glpat-", "glpat-a.", "xoxb-", "xoxb-123456789-", "xoxe.xoxp-1-", "xapp-1-A1234567-", "sk_live_", "npm_", "pypi-", "AIza", "SG.", "SG.aaaaaaaaaaaaaaaaaaaa.", "dop_v1_", "shpat_", "hvs.", "hf_", "hf_oauth_", "sk-", "sk-ant-api03-", "T3Blbk" + "FJ", "sk-aaaaaaaaaaaaaaaaT3Blbk" + "FJ", "AccountKey=", "hooks.slack.com/services/T1234567/", "eyJ", "eyJhbGciOiJ9.", "eyJhbGciOiJ9.eyJhbGciOiJ9.", "Bearer ", "bearer a", "Basic ", "Basic QWxhZGRpbjpv", "://", "://a:", "://a:b", "a:b@", "?token=", "&api_key=a1", "-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA ", "-----BEGIN A B C ", "\\n", "%3D", "=", "A", "a1", ".", "-", "_"];
+    const { rules } = compileRules({ "acme/a": { secret: "acme_[a-z0-9]{32}" }, "acme/b": { secret: "^(a+)+$" } }, { baseUri: "mem:///c.yaml" });
+    for (const start of starts) {
+      const text = start.repeat(Math.ceil(MB / start.length));
+      const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1", description: text }, paths: {}, [`x-${text}`]: { a: 1 } }) });
+      const began = performance.now();
+      const result = await check([{ id: "a", entry: "mem:///a.json" }], { host, packs, optional: ["secrets"], rules });
+      assert.ok(performance.now() - began < 3000, `${start}: ${(performance.now() - began).toFixed(0)} ms`);
+      assert.deepEqual(result.issues.filter((i) => i.ruleId === "apiward/rule-crashed"), [], start);
+    }
+  });
+
+  it("thousands of references to the same values, and credentials below very long names, for apiward:secrets", async () => {
+    const many = 5000;
+    const token = "ghp_" + "k3Vx9QmT2bLr7YwN" + "c5HsJ8dFg4ZpR6uKa1Ee";
+    const ref = { $ref: "#/components/schemas/s" };
+    const schemas = { s: { description: "x ".repeat(MB / 2), default: token, properties: Object.fromEntries(Array.from({ length: many }, (_, i) => [`p${i}`, ref])) } };
+    const paths = Object.fromEntries(Array.from({ length: many }, (_, i) => [`/a${i}`, { get: { responses: { 200: { description: "OK", content: { "application/json": { schema: ref } } } } } }]));
+    let below: object = Object.fromEntries(Array.from({ length: many }, (_, i) => [`n${i}`, token]));
+    for (let i = 0; i < 10; i++) below = { [`${i}${"y".repeat(MB / 1000)}`]: below };
+    const host = new MemoryHost({ "mem:///a.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths, components: { schemas } }), "mem:///b.json": JSON.stringify({ openapi: "3.1.0", info: { title: "A", version: "1" }, paths: {}, "x-a": below }) });
+    const time = async (entry: string, optional: string[]) => {
+      const start = performance.now();
+      const { issues } = await check([{ id: "a", entry }], { host, packs, optional });
+      return { ms: performance.now() - start, found: issues.filter((i) => i.ruleId.startsWith("secrets/")).length };
+    };
+    for (const [entry, found] of [["mem:///a.json", 1], ["mem:///b.json", many]] as const) {
+      const without = await time(entry, []);
+      const run = await time(entry, ["secrets"]);
+      assert.equal(run.found, found);
+      assert.ok(run.ms - without.ms < 1500, `${entry}: ${run.ms.toFixed(0)} ms, ${without.ms.toFixed(0)} without`);
+    }
   });
 
   it("changed descriptions: a long one that became thousands, and schemas that all meet each other", async () => {

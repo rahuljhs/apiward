@@ -23,6 +23,13 @@ the fix probably goes.
 - **Impact:** a file of several megabytes that is made for this keeps `diff` or `serve` busy for seconds. Real descriptions don't have such chains.
 - **Fix:** not looked into yet. It is in the normal comparison (`packages/format-openapi/src/diff/schema.ts`), as it is the same without `--descriptions`.
 
+### Thousands of findings below a very long name take minutes
+
+- **Found by:** a hostile input test for #226.
+- **Repro:** an OpenAPI 3.1 schema whose name has 100,000 characters, with 5,000 properties of `type: nope`. The file has less than a megabyte, and `check` takes about a minute. With a name of 10 characters it takes a tenth of a second.
+- **Impact:** a file that is made for this keeps `check` busy, and `serve` until its time limit. Real descriptions don't have such names.
+- **Fix:** each finding has the whole pointer, which is written and read again for its fingerprint (`Reporter` in `packages/engine/src/engine.ts`). A limit on the length of all pointers together would stop it, or a fingerprint that goes on from the one of the parent.
+
 ## Fixed
 
 | Fixed in | Issue | Found by |
