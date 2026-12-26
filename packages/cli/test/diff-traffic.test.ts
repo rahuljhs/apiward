@@ -106,7 +106,7 @@ describe("apiward diff --traffic", () => {
   it("knows that a file has no properties", () => {
     const file = { type: "string", format: "binary" };
     const paths = { "/a": { get: { responses: { 200: { description: "", content: { "application/pdf": { schema: file } } }, ...answers(ref("A"), 201) } } } };
-    const r = observed(api(paths, { A: object({ x: text }) }), api(paths, { A: object({}) }), lines({ url: "/a", answer: "%PDF", answerHeaders: { "content-type": "application/pdf" } }));
+    const r = observed(api(paths, { A: object({ x: text }) }), api(paths, { A: object({}) }), lines({ url: "/a", answer: "%PDF", answerHeaders: { "content-type": "application/pdf" } }, { url: "/a", status: 201, answer: {} }));
     assert.equal((Object.entries(r).find(([k]) => k.endsWith(" x"))?.[1] as { status: string }).status, "not-seen");
   });
 
@@ -197,6 +197,87 @@ describe("apiward diff --traffic", () => {
     const total = (id: string) => apis.find((x) => x.api === id)?.result.changes.find((c) => c.subject.endsWith("total"))?.observed?.status;
     assert.deepEqual([total("a"), total("b")], ["seen", "unobserved"]);
     assert.equal(apis.find((x) => x.api === "s")?.result.changes[0]?.observed?.status, "unknown");
+    rmSync(join(dir, ".apiward.yaml"));
+  });
+
+  /** The status and the counts of the only change with this end. */
+  const one = (r: Record<string, unknown>, end: string) => {
+    const [, o] = Object.entries(r).find(([k]) => k.endsWith(end)) ?? [];
+    assert.ok(o !== undefined, `${end} in ${Object.keys(r).join("\n")}`);
+    const { status, count, of, around } = o as { status: string; count: number; of?: number; around?: true };
+    return [status, count, of, ...(around ? ["around"] : [])];
+  };
+
+  it("counts each answer once when several statuses or media types share a place", () => {
+    const Error = (more: Json) => ({ description: "", content: json(object(more)) });
+    const shared = (more: Json) => api({ "/a": { get: { responses: Object.fromEntries([400, 404, 500].map((s) => [s, { $ref: "#/components/responses/Error" }])) } } }, {}, { components: { responses: { Error: Error(more) } } });
+    const v2 = (more: Json) => ({ swagger: "2.0", info: { title: "A", version: "1" }, produces: ["application/json", "application/xml"], paths: { "/a": { get: { responses: { 200: { description: "", schema: object(more) } } } } } });
+    const t = put("t.jsonl", lines({ url: "/a", status: 400, answer: { x: "1" } }, { url: "/a", status: 404, answer: { x: "1" } }));
+    assert.match(run(put("old.json", shared({ x: text })), put("new.json", shared({})), "--traffic", t).out, /seen in 2 of 2 answers/);
+    put("t.jsonl", lines({ url: "/a", answer: { x: "1" }, answerHeaders: { "content-type": "application/json" } }));
+    assert.match(run(put("old.json", v2({ x: text })), put("new.json", v2({})), "--traffic", t).out, /seen in 1 of 1 answer\n/);
+  });
+
+  it("doesn't take what it can't read for unused", () => {
+    const at = (content: Json, parameters: Json[] = []) => api({ "/a": { get: { parameters, responses: { 200: { description: "", content } } }, patch: { requestBody: { content: { "application/merge-patch+json": { schema: object({}) } } }, responses: { 204: { description: "" } } } } });
+    const filter = (more: Json) => [{ name: "filter", in: "query", content: json(object(more)) }];
+    assert.equal(one(observed(at({}, filter({ x: text })), at({}, filter({})), lines({ url: `/a?filter=${encodeURIComponent('{"x":"1"}')}` })), "x")[0], "unknown");
+    const hal = (more: Json) => ({ "application/hal+json": { schema: object(more) } });
+    assert.equal(one(observed(at(hal({ x: text })), at(hal({})), lines({ url: "/a", answer: { x: "1" } , answerHeaders: { "content-type": "application/json" } })), "x")[0], "unknown");
+    const patch = (more: Json) => api({ "/a": { patch: { requestBody: { content: { "application/merge-patch+json": { schema: object(more) } } }, responses: { 204: { description: "" } } } } });
+    assert.equal(one(observed(patch({ x: text }), patch({}), lines({ url: "/a", method: "PATCH", headers: { "content-type": "application/json" }, body: { x: "1" }, status: 204 })), "x")[0], "unknown");
+    const rows = (more: Json) => ({ ...api({ "/a": { get: { responses: { 200: { description: "", content: { "application/jsonl": { itemSchema: ref("Row") } } } } } } }, { Row: object(more) }), openapi: "3.2.0" });
+    assert.equal(one(observed(rows({ x: text }), rows({}), lines({ url: "/a", answer: '{"x":"1"}\n{"x":"2"}', answerHeaders: { "content-type": "application/jsonl" } })), "x")[0], "unknown");
+  });
+
+  it("says nothing about answers and objects that weren't there", () => {
+    const only = (more: Json) => api({ "/a": { get: { responses: { ...answers(object({ address: object(more) })), 500: { description: "" } } } } });
+    const [old, now] = [only({ x: text }), only({})];
+    const x = "address/x";
+    assert.deepEqual(one(observed(old, now, lines({ url: "/a", status: 500 }, { url: "/a", status: 500 })), x), ["unobserved", 0, undefined]);
+    assert.deepEqual(one(observed(old, now, lines({ url: "/a", answer: {} }, { url: "/a", answer: {} })), x), ["unobserved", 0, undefined]);
+    assert.deepEqual(one(observed(old, now, lines({ url: "/a", answer: {} }, { url: "/a", answer: { address: {} } })), x), ["not-seen", 0, 1]);
+  });
+
+  it("keeps requests, answers and callbacks with the same schema apart", () => {
+    const of = (more: Json) => api({ "/a": { get: { responses: answers(ref("Order")) }, post: { requestBody: { content: json(ref("Order")) }, responses: { 204: { description: "" } }, callbacks: { done: { "{$request.body#/url}": { post: { requestBody: { content: json(ref("Event")) }, responses: { 204: { description: "" } } } } } } } } }, { Order: object({ owner: ref("Owner") }), Owner: object(more), Event: object({ data: ref("Data") }), Data: object(more) });
+    const r = observed(of({ x: text }), of({}), lines({ url: "/a", method: "POST", body: {}, status: 204 }));
+    assert.deepEqual((r["optional-property-removed response schema Owner x"] as Json)["status"], "unobserved");
+    const data = Object.entries(r).filter(([k]) => /schema Data x$/.test(k));
+    assert.ok(data.length > 0, Object.keys(r).join("\n"));
+    for (const [k, o] of data) assert.equal((o as Json)["status"], "unknown", k);
+  });
+
+  it("doesn't say that all requests are hit when only some can be", () => {
+    const of = (more: Json) => api({ "/a": { post: { requestBody: { content: json(object({ y: "additionalProperties" in more ? text : { type: ["string", "null"] } }, more)) }, responses: { 204: { description: "" } } } } });
+    const r = observed(of({}), of({ additionalProperties: false }), lines({ url: "/a", method: "POST", body: { y: "1" }, status: 204 }));
+    const found = Object.entries(r).filter(([k]) => /^(?:additional-properties-restricted|nullable-removed|type-narrowed) /.test(k));
+    assert.equal(found.length, 2, Object.keys(r).join("\n"));
+    for (const [k, o] of found) assert.equal((o as Json)["around"], true, k);
+    assert.match(run("old.json", "new.json", "--traffic", "t.jsonl").out, /recorded: {2}what it belongs to was seen in 1/);
+  });
+
+  it("sorts requests with all APIs of the project, also those that aren't compared or are gone", () => {
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=test@example.invalid", "-c", "user.name=test", ...args], { cwd: dir, stdio: "ignore" });
+    const at = (host: string, more: Json) => api({ "/users": { get: { responses: answers(object(more)) } } }, {}, { servers: [{ url: `https://${host}.example.com` }] });
+    git("init", "-q");
+    put("a.json", at("a", { x: text }));
+    put("b.json", at("b", { x: text }));
+    put("s.graphql", "type Query { a: Int, b: Int }\n");
+    put(".apiward.yaml", "apis:\n  a: { entry: a.json }\n  b: { entry: b.json }\n  s: { entry: s.graphql }\n");
+    git("add", ".apiward.yaml", "a.json", "b.json", "s.graphql");
+    git("commit", "-qm", "all");
+    put("a.json", at("a", {}));
+    put("s.graphql", "type Query { a: Int }\n");
+    put("t.jsonl", lines({ url: "https://b.example.com/users", answer: { x: "1" } }));
+    assert.match(run("--base", "HEAD", "--api", "a", "--traffic", "t.jsonl").out, /recorded: {2}no traffic for it/);
+    put(".apiward.yaml", "apis:\n  a: { entry: a.json }\n  s: { entry: s.graphql }\n");
+    const gone = run("--base", "HEAD", "--traffic", "t.jsonl");
+    assert.match(gone.out, /API "b" was removed.*\n +recorded: {2}seen in 1 request\n/);
+    assert.equal(gone.err, "");
+    // Nothing is said about how many requests a GraphQL API got
+    assert.match(gone.out, /Query\.b.*\n +recorded: {2}unknown: Apiward can't map recorded GraphQL/);
+    assert.equal(gone.out.match(/no request was for it/g)?.length, 1);
     rmSync(join(dir, ".apiward.yaml"));
   });
 });

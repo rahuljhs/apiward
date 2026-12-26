@@ -103,7 +103,7 @@ export const COMMANDS: Readonly<Record<string, CommandHelp>> = {
       CONFIG,
     ],
     examples: [["apiward diff --base origin/main", "The project's APIs, before a merge"], ["apiward diff old.yaml new.yaml --format markdown", "Two files, as a changelog"]],
-    exit: "0 nothing breaks · 2 breaking changes · 3 tool, input or config error",
+    exit: "0 nothing breaks · 2 breaking changes · 3 tool, input or config error, or no recorded request fits",
     guide: "breaking-changes.md",
   },
   verify: {

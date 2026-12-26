@@ -9,7 +9,7 @@ import { nothingFits, readRecordings, serverFrom, VerifyProblem } from "./index.
 const nothingKnown = (reason: string): ApiUsage => ({
   add: () => {},
   observed: ({ direction }) => unknownUse(reason, direction === "output" ? "answers" : "requests"),
-  summary: () => ({ requests: 0, operations: { covered: 0, all: 0 } }),
+  summary: () => undefined,
 });
 
 export interface Observation {
@@ -22,21 +22,25 @@ export async function observeRecordings(files: readonly string[], bases: readonl
   const { exchanges, unanswered } = await readRecordings(files);
   const usage = new Map<BaseApi, ApiUsage>();
   const apis: TrafficApi[] = [];
+  // GraphQL APIs: their requests aren't for the others
+  const rivals: Rival[] = [];
   for (const base of bases) {
-    const { id, pack, graph } = base;
+    const { id, pack, graph, endpoint } = base;
     const version = pack.version(graph);
-    const traffic = version === undefined || !pack.supports(version) ? undefined : pack.traffic?.(graph, version);
+    const traffic = version === undefined || !pack.supports(version) ? undefined : pack.traffic?.(graph, version, endpoint === undefined ? {} : { endpoint });
     const counts = traffic?.usage?.();
     usage.set(base, counts ?? nothingKnown(traffic === undefined ? "the old description can't be compared with traffic" : "Apiward can't map recorded GraphQL to changes yet"));
-    if (version === undefined || traffic === undefined || counts === undefined) continue;
+    if (version === undefined || traffic === undefined) continue;
+    if (counts === undefined) {
+      rivals.push({ id, traffic });
+      continue;
+    }
     const check = new TrafficCheck(graph, traffic);
     check.usage = counts;
     apis.push({ id, version, pack, graph, check });
   }
-  // Their requests aren't for the others
-  const rivals: Rival[] = [];
   for (const { id, entry, files: own, format, endpoint, status } of options.config?.apis ?? []) {
-    if (status === "retired") continue;
+    if (status === "retired" || bases.some((b) => b.id === id)) continue;
     const rival = await loadRival({ id, ...(entry !== undefined ? { entry } : {}), ...(own !== undefined ? { files: own } : {}), ...(format !== undefined ? { format } : {}), ...(endpoint !== undefined ? { endpoint } : {}) }, host);
     if (rival !== undefined) rivals.push(rival);
   }
@@ -48,7 +52,7 @@ export async function observeRecordings(files: readonly string[], bases: readonl
   return {
     usage,
     notes: [
-      ...(left > 0 ? [`${some(left, "isn't", "aren't")} for an operation that the old version has, so nothing is said about ${left === 1 ? "it" : "them"}`] : []),
+      ...(left > 0 && apis.length > 0 ? [`${some(left, "isn't", "aren't")} for an operation that ${bases.length > 1 ? "an old version" : "the old version"} has${rivals.length > 0 ? ", or for GraphQL" : ""}, so nothing is said about ${left === 1 ? "it" : "them"}`] : []),
       ...(unanswered > 0 ? [`${some(unanswered, "has", "have")} no answer, so ${unanswered === 1 ? "it isn't" : "they aren't"} counted`] : []),
     ],
   };

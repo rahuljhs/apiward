@@ -3,7 +3,7 @@ import type { ApiGraph, Diagnostic, FormatPack } from "../format.ts";
 import { encodePointer, positionAt, type Document, type Position } from "../model.ts";
 import { Tracer, type Trace } from "../trace.ts";
 import { MOST_DETAILS, sizeOfDetails, type ChangeDetails } from "./details.ts";
-import type { ApiUsage, Observed } from "./observed.ts";
+import { unknownUse, type ApiUsage, type Observed } from "./observed.ts";
 import { markOf } from "./place.ts";
 import { classify, type ChangeClass, type ChangeDirection, type ChangedText, type ChangeKind, type ChangeSide, type RawChange } from "./types.ts";
 
@@ -273,6 +273,9 @@ export const API_REMOVED: ChangeKind = {
  */
 export function removedApi(api: string, uri: string, retired: boolean, options: DiffOptions = {}): DiffResult {
   const ack = findAck({ kind: API_REMOVED.id, subject: api }, options);
+  const summary = options.usage?.summary();
+  const requests = summary?.requests ?? 0;
+  const observed: Observed | undefined = options.usage === undefined ? undefined : summary === undefined ? unknownUse("nobody can tell which requests were for it") : { status: requests > 0 ? "seen" : "unobserved", in: "requests", count: requests };
   const change: Change = {
     kind: API_REMOVED.id,
     class: "breaking",
@@ -282,6 +285,7 @@ export function removedApi(api: string, uri: string, retired: boolean, options: 
     why: API_REMOVED.why,
     ...(retired ? {} : { instead: API_REMOVED.instead as string }),
     before: { uri, pointer: "", start: { line: 1, column: 1 } },
+    ...(observed !== undefined ? { observed } : {}),
     ...(ack ? { acknowledged: acknowledged(ack) } : {}),
     fails: !retired && ack === undefined,
   };

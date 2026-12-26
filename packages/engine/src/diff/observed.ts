@@ -37,7 +37,8 @@ export interface ApiUsage {
   add(result: Compared, exchange: Exchange): void;
   /** `names`: the operations that the change is about. Undefined if there is nothing to look for, as when something was added to the API. */
   observed(change: RawChange, names: readonly string[]): Observed | undefined;
-  summary(): UsageSummary;
+  /** Undefined if nobody can tell which requests were for it. */
+  summary(): UsageSummary | undefined;
 }
 
 export const unknownUse = (reason: string, where: Observed["in"] = "requests"): Observed => ({ status: "unknown", in: where, count: 0, reason });
