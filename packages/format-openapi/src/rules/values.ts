@@ -1,6 +1,6 @@
 /** Checks values that a description gives, such as examples and defaults, against their schemas. */
 import {
-  compileSchema,
+  schemaCompiler,
   Effort,
   encodePointer,
   get,
@@ -73,12 +73,14 @@ function makeValidators(graph: ApiGraph, family: Family): ValidatorAt {
     return docValues.get(uri);
   };
 
+  const compile = schemaCompiler({ dialect, baseUri: "apiward:examples", retrieve, anchor, skipBadPatterns: true, ...(refer !== undefined ? { refer } : {}) });
+
   /** Validator for the schema at (doc, pointer), with $refs resolved in document context. */
   return (doc, pointer) => {
     const key = `${doc.uri}#${encodePointer(pointer)}`;
     let v = validators.get(key);
     if (v === undefined) {
-      v = compileSchema({ $ref: key }, { dialect, baseUri: "apiward:examples", retrieve, anchor, skipBadPatterns: true, ...(refer !== undefined ? { refer } : {}) });
+      v = compile({ $ref: key });
       validators.set(key, v);
     }
     return v;

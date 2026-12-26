@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fromValue, positionAt, type Document } from "../src/model.ts";
-import { compileSchema, validateValue, type CompileOptions, type SchemaError } from "../src/schema/index.ts";
+import { compileSchema, schemaCompiler, validateValue, type CompileOptions, type SchemaError } from "../src/schema/index.ts";
 import { parseJson } from "../src/syntax/json.ts";
 
 const OPTS: CompileOptions = { dialect: "2020-12", baseUri: "mem:///schema.json" };
@@ -15,6 +15,20 @@ function messages(errors: SchemaError[]): string[] {
 function check(schema: unknown, value: unknown, options: CompileOptions = OPTS): string[] {
   return messages(validateValue(schema, value, options));
 }
+
+describe("schemaCompiler", () => {
+  it("gives the same as a compiler for each schema, also for recursive ones and those with an $id", () => {
+    const doc = { a: { type: "object", properties: { next: { $ref: "#/a" }, n: { type: "integer" }, t: { $ref: "t" } } }, b: { $id: "https://x.example/s", $defs: { t: { $anchor: "t", type: "string" } }, properties: { t: { $ref: "#t" } } }, t: { $id: "mem:///t", type: "boolean" } };
+    const options: CompileOptions = { dialect: "2020-12", baseUri: "apiward:values", retrieve: (uri) => (uri === "mem:///doc" ? doc : undefined) };
+    const compile = schemaCompiler(options);
+    const value = fromValue({ next: { next: { n: "x" } }, n: 1.5, t: 1 });
+    for (const place of ["a", "b", "a/properties/next", "b", "a", "gone"]) {
+      const schema = { $ref: `mem:///doc#/${place}` };
+      assert.deepEqual(messages(compile(schema).validate(value)), messages(compileSchema(schema, options).validate(value)), place);
+    }
+    assert.equal(compile({ $ref: "mem:///doc#/a" }).validate(value).length, 3);
+  });
+});
 
 describe("messages", () => {
   it("tells problems in the order of the schema, however many properties an object has", () => {

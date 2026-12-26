@@ -363,7 +363,16 @@ function addProp(ann: Ann | null, key: string): void {
 // ---------------------------------------------------------------------------
 
 export function compileSchema(schema: unknown, options: CompileOptions): CompiledSchema {
+  return compiledBy(new Compiler(options), schema);
+}
+
+/** For many schemas that refer to the same ones, such as those of all examples of a description: what they share is compiled once. */
+export function schemaCompiler(options: CompileOptions): (schema: unknown) => CompiledSchema {
   const compiler = new Compiler(options);
+  return (schema) => compiledBy(compiler, schema);
+}
+
+function compiledBy(compiler: Compiler, schema: unknown): CompiledSchema {
   const root = compiler.addRoot(schema);
   return {
     validate(instance, opts) {
