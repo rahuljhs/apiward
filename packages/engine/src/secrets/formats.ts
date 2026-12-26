@@ -107,16 +107,40 @@ const BEARER = new RegExp(`${ALNUM}Bearer${SPACE}((?:[A-Za-z0-9._~+/-]|${ENCODED
 const BASIC = new RegExp(`${ALNUM}Basic${SPACE}((?:[A-Za-z0-9+/]|${ENCODED}){8,}={0,2})`, "gi");
 /** RFC 3986, 3.2.1. The host can be a placeholder, or be left out. The digest of a container image comes after its name and tag: `docker://node:20@sha256:…`. */
 const USER = /:\/\/([^\s/?#:@"'<>`\\]{0,200}):([^\s/?#@"'<>`\\]{1,200})@(?=[A-Za-z0-9[${<%/_(:])(?!sha(?:256|512):)/g;
-/** In HTML, `&` is `&amp;`. */
-const QUERY = new RegExp(`[?&](?:amp;|#38;)?(access_?token|auth_?token|api_?token|refresh_?token|private_?token|token|api[_-]?key|client_?secret|secret|password)=((?:[A-Za-z0-9._~+/-]|${ENCODED}){20,})`, "gi");
+/** In HTML, `&` is `&amp;`. After a login, a token can come after `#`. */
+const QUERY = new RegExp(`[?&#](?:amp;|#38;)?(access_?token|auth_?token|api_?token|refresh_?token|private_?token|token|api[_-]?key|client_?secret|secret|password)=((?:[A-Za-z0-9._~+/-]|${ENCODED}){20,})`, "gi");
 /** What these have can also be a hash. */
 const VAGUE = /^(?:token|secret|password)$/i;
 
 /** Most values have none of these. Then only a password in a URL is looked for: thousands of values have a URL and nothing else. */
-const ANY = /AKIA|gh[pousr]_|github_pat_|gl[a-z]{2,6}-|xox|xapp-|xwfp-|hooks\.slack|_live_|npm_|pypi-|AIza|SG\.|_v1_|shp|hv[sbr]\.|hf_|sk-|AccountKey=|PRIVATE KEY|\.e[wy]|bearer|basic|[?&](?:amp;|#38;)?[a-z_-]{5,13}=/i;
+const ANY = /AKIA|gh[pousr]_|github_pat_|gl[a-z]{2,6}-|xox|xapp-|xwfp-|hooks\.slack|_live_|npm_|pypi-|AIza|SG\.|_v1_|shp|hv[sbr]\.|hf_|sk-|AccountKey=|PRIVATE KEY|\.e[wy]|bearer|basic|[?&#](?:amp;|#38;)?[a-z_-]{5,13}=/i;
+
+/** JSON in a text: PHP writes `\/` for `/`, and Go `\u0026` for `&`. Printable ASCII, with any number of backslashes. */
+const ESCAPED = /(?<!\\)\\+(?:\/|u00([2-6][0-9a-f]|7[0-9a-e]))/gi;
 
 /** The credentials in a text, each place once: what is known best comes first. */
 export function findSecrets(text: string): readonly SecretHit[] {
+  if (!text.includes("\\")) return findIn(text);
+  /** Where each escape ends: in the text without them, and how much longer the text is up to there. */
+  const ends: { readonly at: number; readonly more: number }[] = [];
+  let more = 0;
+  const plain = text.replace(ESCAPED, (escape, code: string | undefined, start: number) => {
+    const at = start - more + 1;
+    more += escape.length - 1;
+    ends.push({ at, more });
+    return code === undefined ? "/" : String.fromCharCode(Number.parseInt(code, 16));
+  });
+  if (more === 0) return findIn(text);
+  let next = 0;
+  const original = (at: number): number => {
+    while (next < ends.length && (ends[next] as { at: number }).at <= at) next++;
+    return at + (ends[next - 1]?.more ?? 0);
+  };
+  // In the order of the text, and none is inside another
+  return findIn(plain).map((h) => ({ ...h, start: original(h.start), end: original(h.end) }));
+}
+
+function findIn(text: string): readonly SecretHit[] {
   if (text.length < 12) return [];
   const isUrlOnly = !ANY.test(text);
   if (isUrlOnly && !text.includes("://")) return [];

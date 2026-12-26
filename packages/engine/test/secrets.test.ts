@@ -271,6 +271,9 @@ describe("every kind, however it is written", () => {
     "in JSON in a text": (t) => JSON.stringify({ a: 1, value: t, b: [t.length] }),
     "in JSON in JSON": (t) => JSON.stringify({ body: JSON.stringify({ value: t }) }),
     "folded by YAML": (t) => `One\n${t}\nand more`.replaceAll("\n", " "),
+    "in JSON of PHP": (t) => JSON.stringify({ a: "b/c", value: t }).replaceAll("/", "\\/"),
+    "in JSON of PHP in JSON": (t) => JSON.stringify({ body: JSON.stringify({ a: "b/c", value: t }).replaceAll("/", "\\/") }),
+    "in JSON of Go": (t) => JSON.stringify({ a: "<b>", value: `<b>${t}</b>` }).replaceAll("&", "\\u0026").replaceAll("<", "\\u003c").replaceAll(">", "\\u003e"),
     "in a curl command": (t) => `curl -X POST https://a.example.com/v1 \\\n  -H 'X-Value: ${t}' \\\n  -d '{}'`,
     "in HTML": (t) => `<p>Use <code>${t.replaceAll("&", "&amp;")}</code></p>`,
   };
@@ -280,6 +283,7 @@ describe("every kind, however it is written", () => {
     "Bearer in a header": (v) => `Authorization: Bearer ${v}`,
     "Bearer in a URL": (v) => `Bearer%20${encodeURIComponent(v)}`,
     "query": (v) => `https://a.example.com/x?page=1&access_token=${encodeURIComponent(v)}`,
+    "after a login": (v) => `https://a.example.com/x#access_token=${encodeURIComponent(v)}`,
     "query, not at the end": (v) => `https://a.example.com/x?api_key=${encodeURIComponent(v)}&page=1`,
   };
   const PASSWORD_AT: Readonly<Record<string, (value: string) => string>> = {
@@ -301,6 +305,18 @@ describe("every kind, however it is written", () => {
     }
   }
 
+  it("knows the place of one after escapes", () => {
+    const token = "ghp_" + random(36);
+    const link = `postgres://anna:${"k3x9" + random(4)}@db/a`;
+    for (const escape of [(t: string) => t.replaceAll("/", "\\/"), (t: string) => t.replaceAll("/", "\\\\\\/"), (t: string) => t.replaceAll("/", "\\u002f").replaceAll("@", "\\u0040")]) {
+      const text = `a/b ${escape(`x/y/${link}`)} and ${escape("c/")}${token}${escape("/d")} ${escape("/")}`;
+      const found = findSecrets(text).map((h) => text.slice(h.start, h.end));
+      assert.equal(found.length, 2);
+      assert.ok(found[0] === escape(link).slice(escape("postgres").length, escape(link.slice(0, link.indexOf("@") + 1)).length), "the URL");
+      assert.ok(found[1] === token, "the token");
+    }
+  });
+
   it("finds what is one", () => {
     const wrong = new Wrong();
     const expect = (what: string, rule: string, text: string) => {
@@ -320,7 +336,7 @@ describe("every kind, however it is written", () => {
       expect("JWT", "jwt", jwt({ sub: "u-82" }));
       for (const [place, text] of each(TOKEN_AT, jwt({ sub: "u-82", exp: 1 }))) expect(`JWT in ${place}`, "jwt", text);
       const tokens = { "letters and digits": "k7" + random(30) + "4Zq9b", "Base64": "k7" + random(10) + "/3+x" + random(16) + "+9a/Z2k", "with separators": "k7" + random(12) + "-4x_" + random(12) + "-9aZ2k" };
-      for (const [what, value] of Object.entries(tokens)) for (const [place, text] of each(TOKEN_AT, value)) expect(`${what} in ${place}`, place.startsWith("query") ? "url-credentials" : "authorization-header", text);
+      for (const [what, value] of Object.entries(tokens)) for (const [place, text] of each(TOKEN_AT, value)) expect(`${what} in ${place}`, (place.startsWith("query") || place === "after a login") ? "url-credentials" : "authorization-header", text);
       const passwords = { "short": "vK8" + random(5) + "2q", "with symbols": "vK8#" + random(5, ALL) + "/2q", "with @ and :": "k3@" + random(5) + ":9Zq", "only letters": "vKqmZr" + "TwLpXs", "in groups": "vK8q-" + "m2Zr-" + "T4wL" };
       for (const [what, value] of Object.entries(passwords)) for (const [place, text] of each(PASSWORD_AT, value)) expect(`${what} in ${place}`, place.startsWith("Basic") ? "authorization-header" : "url-credentials", text);
     }

@@ -967,6 +967,8 @@ describe("text made to be slow", () => {
       ["a password of letters", `Basic ${base64(`anna:${"vKqmZrTwLp".repeat(MB / 20)}`)}`],
       ["an ID in signed URLs, and without one at the end", `https://a.com/?AWSAccessKeyId=${id}&Signature=a `.repeat(MB / 60) + `AccessKeyId=${id}`],
       ["a key after many placeholders", `${"-----BEGIN PRIVATE " + "KEY-----"}\n...\n`.repeat(MB / 30) + ["-----BEGIN PRIVATE ", "KEY-----"].join("") + "\n" + "k7VbQ2mXz9".repeat(8)],
+      ...["\\", "\\/", "\\u0026", "\\u002", "\\\\\\/:", ":\\/\\/a:"].map((escape): [string, string] => [`escapes such as ${escape}`, escape.repeat(MB / escape.length)]),
+      ["credentials between escapes", `\\/${id} `.repeat(MB / 23)],
       ["an encoded token", `?access_token=${"k7%2Fb9%2B".repeat(MB / 10)}`],
       ["a token before full stops", `Bearer k7Vb2QmXz94Tq8LwRc1N${".".repeat(MB)}`],
       ["a readable name", `glagent-${"config-for-prod2_".repeat(MB / 17)}`],

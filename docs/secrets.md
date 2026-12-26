@@ -66,7 +66,7 @@ A signed JSON Web Token. The one that jwt.io shows, and tokens whose content say
 
 ### `secrets/url-credentials`
 
-A password in a URL (`postgres://anna:…@db`), or a random token in its query (`?access_token=…`). A token of only hexadecimal digits is reported after a name such as `api_key`, `client_secret` or `access_token`, but not after `token`, `secret` or `password`, where it can be a hash. Passwords such as `password`, `secret`, `changeme` or `postgres123` aren't reported.
+A password in a URL (`postgres://anna:…@db`), or a random token in its query (`?access_token=…`, also after `#`). A token of only hexadecimal digits is reported after a name such as `api_key`, `client_secret` or `access_token`, but not after `token`, `secret` or `password`, where it can be a hash. Passwords such as `password`, `secret`, `changeme` or `postgres123` aren't reported.
 
 Here and after `Basic`, these passwords are left out too, as they can't be told from made-up ones:
 
@@ -75,10 +75,11 @@ Here and after `Basic`, these passwords are left out too, as they can't be told 
 - those with a word such as `pass`, `test` or `root`, unless enough that is random is left without it
 - those of words and numbers with something between them, such as `CLIENT_KEY` or `correct-horse-2026`
 - those with fewer than 8 characters, and the name of the user with or without a number
+- in a URL, those with an `@` that isn't written as `%40`; after `Basic`, those with letters such as `ü`, also in the name of the user
 
 ## What it doesn't read
 
-Credentials are found in a sentence, in Markdown, HTML and JSON in a text, also with escapes such as `\n`, and in URLs with `%2F` and the like. These are rare, and not looked for:
+Credentials are found in a sentence, in Markdown, HTML and JSON in a text, also with escapes such as `\n`, `\/` and `\u0026`, and in URLs with `%2F` and the like. These are rare, and not looked for:
 
 - a whole URL in the query of another one (`?next=postgres%3A%2F%2F…`), and private keys with `%0A`
 - values in Base64, except after `Basic`
