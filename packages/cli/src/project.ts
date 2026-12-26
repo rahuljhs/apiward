@@ -17,7 +17,6 @@ import {
   resolveUri,
   discoverApis,
   viewPointer,
-  unusedCompanions,
   unusedFields,
   type CustomRule,
   type DiscoveredApi,
@@ -180,8 +179,6 @@ export async function prepareProject(
     apis.push(spec);
   }
   if (errors.length > 0) throw new ConfigProblem(errors);
-  const used = { optional: packSet?.optional ?? [], rules: [...byId.values()], overrides };
-  notes.push(...unusedCompanions(config, used, apis));
 
   let waivers: Waiver[] = [];
   let acceptedChanges: ChangeWaiver[] = [];
@@ -201,7 +198,9 @@ export async function prepareProject(
     notes,
     limits: packSet?.notes ?? [],
     recommended: packSet?.recommended ?? config.extends.includes("apiward:recommended"),
-    ...used,
+    optional: packSet?.optional ?? [],
+    rules: [...byId.values()],
+    overrides,
     overridesFrom,
     modules,
     packFiles: [...new Set([...(packSet?.layers ?? []).map((l) => l.uri), ...(packSet?.files ?? [])])],

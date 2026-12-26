@@ -7,6 +7,7 @@ import {
   MemoryHost,
   readsCompanions,
   type ApiSpec,
+  type CheckOptions,
   type CheckResult, type Issue,
   type DiffResult,
   type FormatPack,
@@ -17,7 +18,7 @@ import {
 import { compareWithGateway, planUpgrade } from "@apiward/format-openapi";
 import { loadGraph } from "../diff.ts";
 import { allowBreaking, BREAKING_CHANGES, comparesMandatory, failedRules, gatedExitCode, gateFor, trafficRulesIn } from "../gate.ts";
-import { packs, today, VERSION, withProjectRules } from "../runner.ts";
+import { packs, today, VERSION, VERSIONS, withProjectRules } from "../runner.ts";
 import { RequestProblem, type Code } from "./problem.ts";
 import type { Rules, Service } from "./rules.ts";
 
@@ -81,7 +82,7 @@ export async function perform(operation: Exclude<Operation, "rules/test" | "prec
   const name = text("api");
   const rules = rulesFor(service, name, text("ruleset"));
   const used = { revision: rules.revision, ruleset: rules.ruleset ?? null };
-  const spec = withPlugins(await readSource(request["spec"], "spec"), request["kong"], rules, name);
+  const spec = await withPlugins(await readSource(request["spec"], "spec"), request["kong"], rules, name);
   const given = request["base"] === undefined || request["base"] === null ? undefined : await readSource(request["base"], "base");
   if (given !== undefined && given.pack !== spec.pack) throw new RequestProblem(422, "FORMATS_DIFFER", `"base" is ${given.pack.id} and "spec" is ${spec.pack.id}, so they can't be compared`);
 
@@ -224,16 +225,16 @@ export async function readSource(value: unknown, field: string): Promise<Source>
 }
 
 /** The description with the decK files that were sent as `kong`. */
-function withPlugins(source: Source, value: unknown, rules: Rules, api: string | undefined): Source {
+async function withPlugins(source: Source, value: unknown, rules: Rules, api: string | undefined): Promise<Source> {
   // The service has the names of an API's plugin files, and not what is in them
   const own = rules.run.apis.find((a) => a.id === api);
-  const isRead = readsCompanions(rules.run, own);
+  const isRead = ((value !== undefined && value !== null) || own?.companions !== undefined) && (await readsCompanions(specOf(source, api, rules), optionsOf(source, rules, rules.run.rules), VERSIONS));
   const configured = isRead ? (own?.companions ?? []).map((uri) => pathOf(uri, rules.config?.root)) : [];
   if (value === undefined || value === null) return { ...source, missing: configured };
   const shape = '"kong" must be the text of a decK file, or { "files": { "plugins.yaml": "…" } }';
-  // Ignoring it would pass what nobody looked at
-  if (!isRead) throw bad("RULESET_NOT_ALLOWED", `"kong" needs rules with apiward:kong or apiward:secrets in extends, or a rule with "secret"${rules.ruleset === undefined ? '; name a rule set that has one in "ruleset"' : `, and the rule set "${rules.ruleset}" has none`}`);
   if (source.entry === undefined) throw new RequestProblem(422, "DESCRIPTION_NOT_SUPPORTED", '"kong" is only for OpenAPI and Swagger descriptions');
+  // Ignoring it would pass what nobody looked at
+  if (!isRead) throw bad("RULESET_NOT_ALLOWED", `"kong" needs rules with apiward:kong or apiward:secrets in extends, or a rule with "secret", that run for this description${rules.ruleset === undefined ? '; name a rule set that has one in "ruleset"' : `, and the rule set "${rules.ruleset}" has none`}`);
   if (value === "" || (typeof value !== "string" && !isRecord(value))) throw bad("INVALID_FIELD", shape);
   const extra = typeof value === "string" ? undefined : Object.keys(value).find((k) => k !== "files");
   if (extra !== undefined) throw bad("UNKNOWN_FIELD", `unknown field "${extra}" in "kong"; ${shape}`);
@@ -285,11 +286,16 @@ async function checkSource(source: Source, name: string | undefined, rules: Rule
 
 /** `all`: the rules of the project, with the ones in TypeScript started. */
 export async function checkWith(source: Source, name: string | undefined, rules: Rules, all: readonly Rule[]): Promise<CheckResult> {
-  const { run } = rules;
-  const { companions: _sentWithTheRequest, ...own } = run.apis.find((a) => a.id === name) ?? { id: "" };
-  const api: ApiSpec = { ...own, id: name ?? "api", format: source.pack.id, ...(source.files !== undefined ? { files: source.files } : { entry: source.entry as string }), ...(source.companions !== undefined ? { companions: source.companions } : {}) };
-  return check([api], { host: source.host, packs, context: rules.context, root: ROOT, rules: all, overrides: run.overrides, waivers: run.waivers, today: today(), recommended: run.recommended, optional: run.optional });
+  return check([specOf(source, name, rules)], optionsOf(source, rules, all));
 }
+
+function specOf(source: Source, name: string | undefined, rules: Rules): ApiSpec {
+  const { companions: _sentWithTheRequest, ...own } = rules.run.apis.find((a) => a.id === name) ?? { id: "" };
+  return { ...own, id: name ?? "api", format: source.pack.id, ...(source.files !== undefined ? { files: source.files } : { entry: source.entry as string }), ...(source.companions !== undefined ? { companions: source.companions } : {}) };
+}
+
+const optionsOf = (source: Source, { run, context }: Rules, rules: readonly Rule[]): CheckOptions =>
+  ({ host: source.host, packs, context, root: ROOT, rules, overrides: run.overrides, waivers: run.waivers, today: today(), recommended: run.recommended, optional: run.optional });
 
 export function checkReport(result: CheckResult, config: ProjectConfig | undefined) {
   const [api] = result.apis;

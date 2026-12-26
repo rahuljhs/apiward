@@ -104,7 +104,7 @@ export async function explainApis(config: ProjectConfig, options: ExplainOptions
     }
   };
   // Nothing is written: this only reads
-  const views = await prepare(config, options.names, { readOnly: true });
+  const views = await prepare(config, options.names, { readOnly: true, context: options.context });
   const found = new Map<string, ShownApi>();
   for (const view of views) {
     const plans = await planView(view, { host, context: options.context }, (v, rules) => verifyGates(v.config, v.run, rules, { context: options.context, recommended: v.run.recommended }));

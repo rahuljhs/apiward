@@ -261,6 +261,21 @@ export async function planApi(api: ApiSpec, options: CheckOptions): Promise<ApiP
   return { api: api.id, format: pack.id, version, rules: planRules(pack, version, api, options) };
 }
 
+/**
+ * Whether a rule that runs for the API looks at its `companions`. What `planApi` says, for each of `versions`; only if
+ * it depends on the version, the API is read. True if that can't be told, such as for an API without a file.
+ */
+export async function readsCompanions(api: ApiSpec, options: CheckOptions, versions: readonly string[]): Promise<boolean> {
+  const isRead = (rules: readonly PlannedRule[]) => rules.some((r) => r.rule.readsCompanions === true && r.notFor === undefined && r.severity !== "off");
+  // Only formats with an entry file have companions
+  const pack = options.packs.find((p) => (api.format !== undefined ? p.id === api.format : p.assembleFiles === undefined));
+  const found = new Set(versions.filter((v) => pack?.supports(v)).map((v) => isRead(planRules(pack as FormatPack, v, api, options))));
+  if (found.size < 2 || api.entry === undefined) return found.has(true);
+  const { companions: _notNeeded, ...alone } = api;
+  const { rules } = await planApi(alone, options);
+  return rules === undefined || isRead(rules);
+}
+
 export async function checkApi(api: ApiSpec, options: CheckOptions): Promise<ApiResult> {
   const opened = await openApi(api, options);
   if ("stopped" in opened) return opened.stopped;

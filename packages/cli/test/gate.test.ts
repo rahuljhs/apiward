@@ -133,7 +133,8 @@ describe("gate: the service", () => {
 
   it("reads decK files for leaked credentials too, without apiward:kong", async () => {
     const token = "ghp_" + "k3Vx9QmT2bLr7YwN" + "c5HsJ8dFg4ZpR6uKa1Ee";
-    const api = 'openapi: 3.0.3\ninfo: { title: Orders, version: "1" }\npaths: {}\n';
+    const written = (version: string) => `openapi: ${version}\ninfo: { title: Orders, version: "1" }\npaths: {}\n`;
+    const api = written("3.0.3");
     const plugins = `plugins: [{ name: x, config: { key: ${token}, own: acme_t5r8k2m9 } }]\n`;
     const own = '{ acme/token: { secret: "acme_[a-z0-9]{8}" } }';
     for (const [set, inApi, rule] of [["extends: [apiward:secrets]", "", "secrets/known-token"], [`rules: ${own}`, "", "acme/token"], ["extends: []", `, rules: ${own}`, "acme/token"]] as const) {
@@ -151,13 +152,19 @@ describe("gate: the service", () => {
       assert.deepEqual([sent.status, sent.body.notChecked, sent.body.issues.map((i: any) => `${i.file} ${i.rule}`)], [200, [], [`plugins.yaml ${rule}`]]);
     }
     // One that doesn't run reads nothing
-    for (const rules of ['{ acme/token: { secret: "acme_[a-z0-9]{8}", severity: off } }', '{ acme/token: { secret: "acme_[a-z0-9]{8}", formats: [graphql] } }']) {
-      const config = `extends: []\nrules: ${rules}\napis: { orders: { entry: openapi.yaml, kong: [plugins.yaml] } }\n`;
+    for (const more of ["severity: off", "formats: [graphql]", 'versions: ["3.1"]', "severity: { dev: error, nightly: off }"]) {
+      const config = `context: nightly\nextends: []\nrules: { acme/token: { secret: "acme_[a-z0-9]{8}", ${more} } }\napis: { orders: { entry: openapi.yaml, kong: [plugins.yaml] } }\n`;
       const dir = folder(config);
       writeFileSync(join(dir, "openapi.yaml"), api);
       writeFileSync(join(dir, "plugins.yaml"), plugins);
       assert.match(run(dir, "check").err, /apis\.orders\.kong does nothing without apiward:kong in extends/);
-      assert.equal((await (await serve(config)).call("/v1/check", { api: "orders", spec: api, kong: plugins })).status, 400);
+      const s = await serve(config);
+      assert.equal((await s.call("/v1/check", { api: "orders", spec: api, kong: plugins })).status, 400, more);
+      assert.deepEqual((await s.call("/v1/check", { api: "orders", spec: api })).body.notChecked, [], more);
+      // It does for another version, or in another context
+      const other = await s.call("/v1/check", { api: "orders", spec: written("3.1.0"), kong: plugins });
+      assert.equal(other.status, more.startsWith("versions") ? 200 : 400, more);
+      if (more.includes("nightly")) assert.doesNotMatch(run(dir, "check", "--context", "dev").err, /does nothing/);
     }
   });
 
@@ -183,7 +190,7 @@ describe("gate: the service", () => {
       assert.equal(r.status, status);
       assert.match(r.body.detail, message);
     };
-    await refused({ spec: api, kong: "plugins: []" }, 400, /"kong" needs rules with apiward:kong or apiward:secrets in extends, or a rule with "secret"; name a rule set/);
+    await refused({ spec: api, kong: "plugins: []" }, 400, /"kong" needs rules with apiward:kong or apiward:secrets in extends, or a rule with "secret", that run for this description; name a rule set/);
     await refused({ ruleset: "kong", spec: api, kong: { "plugins.yaml": "" } }, 400, /"kong" must be the text of a decK file/);
     await refused({ ruleset: "kong", spec: api, kong: { files: { "openapi.yaml": "plugins: []" } } }, 400, /"openapi\.yaml" is in "spec" and in "kong"/);
     await refused({ ruleset: "kong", spec: "type Query { a: Int }", kong: "plugins: []" }, 422, /only for OpenAPI/);

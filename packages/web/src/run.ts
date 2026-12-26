@@ -404,7 +404,7 @@ export async function run(input: RunInput, packs: readonly FormatPack[], toolVer
         apis.push(spec);
         groups[all.findIndex((v) => v.apis.includes(api))]?.apis.push(spec);
       }
-      groups.forEach((group, i) => notes.push(...unusedCompanions(all[i] as (typeof all)[number], group, group.apis)));
+      for (const [i, { apis: mine, ...settings }] of groups.entries()) notes.push(...(await unusedCompanions(all[i] as (typeof all)[number], mine, { host, packs, context, ...settings }, VERSIONS)));
       views = groups.flatMap((group, i) => { const view = all[i]; return view === undefined ? [] : [{ view, group }]; });
       const waiverText = memory.get(config.waivers);
       if (waiverText !== undefined) {

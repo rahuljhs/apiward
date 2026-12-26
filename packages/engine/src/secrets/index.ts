@@ -16,6 +16,7 @@ const rule = (name: SecretRule, severity: "error" | "warn", why: string, howToFi
   const meta: RuleMeta = { id: `secrets/${name}`, category: "security", severity, why, howToFix, docs: `${DOCS}#secrets${name}` };
   return {
     meta,
+    readsCompanions: true,
     create: (ctx) => {
       hideNames(ctx.graph);
       return {
