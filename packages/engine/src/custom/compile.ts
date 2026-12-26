@@ -1,10 +1,11 @@
 import type { Category } from "../issue.ts";
+import { OWN_SECRET, ownSecretRule } from "../secrets/index.ts";
 import { at, toValue, type Document, type Node, type PointerSegment } from "../model.ts";
 import type { RuleContext, RuleMeta, RuleVisitors, SeveritySetting } from "../rules.ts";
 import { patternProblems } from "../jsonpath/index.ts";
 import { Effort } from "../schema/index.ts";
 import { SELECT_STEPS } from "../schema/match.ts";
-import { RULE_FUNCTIONS, type Aggregate, type RuleFunction } from "./functions.ts";
+import { RULE_FUNCTIONS, toRegExp, type Aggregate, type RuleFunction } from "./functions.ts";
 import { applyField, followedView, givenWarnings, parseField, parseGiven, passesFilters, resolveLocated, rootsOf, selectPath, type Field, type Given } from "./select.ts";
 import type { RuleCompileOptions, RuleCompileResult, RuleDefinitionError, CustomRule, FunctionResult, Located, RuleTests } from "./types.ts";
 
@@ -16,7 +17,7 @@ const LOCKED = /^(?:oas\d(?:\.\d)?|swagger2|asyncapi\d|graphql|arazzo\d|proto)\/
 const ID = /^[a-z0-9][a-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 const RULE_KEYS = new Set([
-  "category", "formats", "versions", "severity", "message", "why", "howToFix", "description", "docs", "given", "then", "resolved", "fix", "examples", "tests", "recommended",
+  "category", "formats", "versions", "severity", "message", "why", "howToFix", "description", "docs", "given", "then", "resolved", "fix", "examples", "tests", "recommended", "secret",
 ]);
 const THEN_KEYS = new Set(["field", "function", "args", "functionOptions"]);
 
@@ -139,9 +140,14 @@ function compileOne(
     else fail([k], `unknown field "${k}"`);
   }
 
+  // A credential of one's own takes the place of given and then: it is looked for in all values
+  const secret = d["secret"] === undefined ? undefined : secretOf(d, fail);
+
   // given
   let given: Given | undefined;
-  if (d["given"] === undefined) fail([], 'missing "given" (what to check: a JSONPath such as $.paths[*], or { type: Operation })');
+  if (d["secret"] !== undefined) {
+    // It has none
+  } else if (d["given"] === undefined) fail([], 'missing "given" (what to check: a JSONPath such as $.paths[*], or { type: Operation })');
   else {
     const g = parseGiven(d["given"]);
     if (typeof g === "string") fail(["given"], g);
@@ -154,7 +160,9 @@ function compileOne(
   // then
   const thens: Then[] = [];
   const rawThen = d["then"];
-  if (rawThen === undefined) fail([], 'missing "then" (which function to apply, e.g. { function: truthy })');
+  if (d["secret"] !== undefined) {
+    // It has none
+  } else if (rawThen === undefined) fail([], 'missing "then" (which function to apply, e.g. { function: truthy })');
   else {
     const list = Array.isArray(rawThen) ? rawThen : [rawThen];
     if (list.length === 0) fail(["then"], '"then" must not be empty');
@@ -189,10 +197,10 @@ function compileOne(
   }
 
   // message and metadata
-  const message = d["message"];
+  const message = d["message"] ?? (secret !== undefined ? `This looks like a credential (${id})` : undefined);
   if (typeof message !== "string" || message.trim() === "") fail([], 'missing "message" (what the issue says, e.g. "{{property}} must be kebab-case")');
 
-  const category = d["category"] ?? "design";
+  const category = d["category"] ?? (d["secret"] !== undefined ? "security" : "design");
   if (typeof category !== "string" || !CATEGORIES.includes(category as Category)) {
     fail(["category"], `category must be one of ${CATEGORIES.join(", ")}${category === "syntax" ? " (syntax is reserved for parsers)" : ""}`);
   }
@@ -220,22 +228,23 @@ function compileOne(
   if (d["resolved"] !== undefined && typeof d["resolved"] !== "boolean") fail(["resolved"], '"resolved" must be true or false');
 
   const tests = parseTests(d["tests"], fail);
-  if (before.failed || given === undefined) return undefined;
+  if (before.failed || (given === undefined && secret === undefined)) return undefined;
 
   const description = typeof d["description"] === "string" ? d["description"] : "";
   const meta: RuleMeta = {
     id,
     category: category as Category,
     severity: severity as SeveritySetting,
-    why: typeof d["why"] === "string" ? d["why"] : description,
-    ...(typeof d["howToFix"] === "string" ? { howToFix: d["howToFix"] } : {}),
-    docs: typeof d["docs"] === "string" ? d["docs"] : "",
+    why: typeof d["why"] === "string" ? d["why"] : description !== "" || secret === undefined ? description : OWN_SECRET.why,
+    ...(typeof d["howToFix"] === "string" ? { howToFix: d["howToFix"] } : secret !== undefined ? { howToFix: OWN_SECRET.howToFix } : {}),
+    docs: typeof d["docs"] === "string" ? d["docs"] : secret !== undefined ? OWN_SECRET.docs : "",
     ...(formats ? { formats } : {}),
     ...(versions !== undefined ? { versions: versions as string[] } : {}),
   };
   const resolved = d["resolved"] !== false;
   const template = message as string;
   const g = given;
+  const create = secret !== undefined ? ownSecretRule(meta, secret, template).create : (ctx: RuleContext) => buildVisitors(ctx, g as Given, thens, template, description, resolved);
 
   return {
     tier: 1,
@@ -243,8 +252,20 @@ function compileOne(
     source: options.baseUri,
     ...(tests ? { tests } : {}),
     meta,
-    create: (ctx) => buildVisitors(ctx, g, thens, template, description, resolved),
+    create,
   };
+}
+
+/** The expression of `secret: "acme_[a-z0-9]{32}"`. */
+function secretOf(d: Record<string, unknown>, fail: (path: readonly PointerSegment[], message: string) => void): RegExp | undefined {
+  for (const k of ["given", "then", "resolved"]) if (d[k] !== undefined) fail([k], `"${k}" can't be used with "secret", which looks at every value`);
+  // `{{value}}` would print what was found
+  if (typeof d["message"] === "string" && /\{\{/.test(d["message"])) fail(["message"], 'the "message" of a rule with "secret" is shown as it is, so that it can\'t print the credential; leave out {{…}}');
+  const re = toRegExp(d["secret"], "secret");
+  if (typeof re === "string") fail(["secret"], re);
+  else if (re.test("")) fail(["secret"], '"secret" matches an empty text, and so everything');
+  else return re;
+  return undefined;
 }
 
 function parseTests(raw: unknown, fail: (path: readonly PointerSegment[], message: string) => void): RuleTests | undefined {

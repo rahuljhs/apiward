@@ -1,0 +1,217 @@
+/**
+ * `apiward:secrets` and rules with `secret`. Every credential here is made when the test runs, from a prefix and random
+ * characters: a whole one in this file would look like a leak to others that search for them.
+ */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { graphqlPack } from "@apiward/format-graphql";
+import { openapiPack } from "@apiward/format-openapi";
+import { check, compileRules, createBaseline, formatJson, formatJunit, formatSarif, formatText, MemoryHost, parseJson, secretRules, type Issue } from "../src/index.ts";
+import { findSecrets } from "../src/secrets/formats.ts";
+
+const LOWER = "abcdefghijklmnopqrstuvwxyz";
+const DIGITS = "0123456789";
+const ALL = LOWER + LOWER.toUpperCase() + DIGITS;
+let seed = 7;
+const random = (length: number, chars = ALL) => Array.from({ length }, () => chars[(seed = (seed * 48271) % 2147483647) % chars.length]).join("");
+const base64 = (text: string) => Buffer.from(text).toString("base64");
+const url64 = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+const jwt = (claims: object, header: object = { alg: "HS256", typ: "JWT" }) => [url64(header), url64(claims), random(43)].join(".");
+const key = (label: string, body = [1, 2, 3, 4].map(() => random(64)).join("\n")) => ["-----BEGIN ", label, "PRIVATE KEY-----\n", body, "\n-----END ", label, "PRIVATE KEY-----"].join("");
+const kinds = (text: string) => findSecrets(text).map((h) => `${h.rule}: ${h.kind}`);
+
+const KNOWN: Readonly<Record<string, () => string>> = {
+  "an AWS access key ID": () => "AKIA" + random(16, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"),
+  "a GitHub personal access token (ghp_…)": () => "ghp_" + random(36),
+  "a GitHub personal access token (github_pat_…)": () => "github_pat_" + random(22) + "_" + random(59),
+  "a GitHub OAuth": () => "gho_" + random(36),
+  "a GitHub App user": () => "ghu_" + random(36),
+  "a GitHub App refresh": () => "ghr_" + random(76),
+  "a GitHub App installation token (ghs_…)": () => "ghs_" + random(36),
+  "a GitLab access": () => "glpat-" + random(20),
+  "a GitLab deploy": () => "gldt-" + random(20),
+  "a GitLab job": () => "glcbt-" + "64_" + random(20),
+  "a GitLab OAuth application": () => "gloas-" + random(64, "abcdef" + DIGITS),
+  "a Slack bot": () => "xoxb-" + random(12, DIGITS) + "-" + random(13, DIGITS) + "-" + random(24),
+  "a Slack app-level": () => "xapp-1-A" + random(10, "BCDEFGH" + DIGITS) + "-" + random(13, DIGITS) + "-" + random(64, "abcdef" + DIGITS),
+  "a Slack webhook": () => "https://hooks.slack" + ".com/services/T" + random(8, "ABCDEFGH" + DIGITS) + "/B" + random(8, "ABCDEFGH" + DIGITS) + "/" + random(24),
+  "a Stripe live secret": () => "sk_" + "live_" + random(24),
+  "a Stripe live restricted": () => "rk_" + "live_" + random(99),
+  "an npm": () => "npm_" + random(36),
+  "a PyPI": () => "pypi-" + random(120),
+  "a Google": () => "AIza" + random(35),
+  "a SendGrid": () => "SG." + random(22) + "." + random(43),
+  "a DigitalOcean": () => "dop_v1_" + random(64, "abcdef" + DIGITS),
+  "a Shopify": () => "shpat_" + random(32, "abcdef" + DIGITS),
+  "a HashiCorp": () => "hvs." + random(24),
+  "a Hugging Face": () => "hf_" + random(34),
+  "an Anthropic": () => "sk-ant-" + "api03-" + random(95),
+  "an OpenAI": () => "sk-proj-" + random(40) + "T3Blbk" + "FJ" + random(40),
+  "an Azure": () => "DefaultEndpointsProtocol=https;AccountName=shop;AccountKey=" + random(86) + "==",
+};
+
+describe("what a credential is", () => {
+  it("tokens with a known prefix, alone, in a sentence, after an escape and in a URL", () => {
+    for (const [name, make] of Object.entries(KNOWN)) {
+      // Not only one: with some random text a rule could be wrong now and then
+      for (let i = 0; i < 50; i++) {
+        const token = make();
+        for (const text of [token, `Use ${token}, or ask us.`, `curl -H 'X: a'\\n${token}`, `{"a":"${token}"}`]) {
+          const found = kinds(text);
+          assert.equal(found.length, 1, `${name} ${i}: ${found}`);
+          assert.ok(found[0]?.startsWith(`known-token: ${name}`), `${name}: ${found}`);
+        }
+      }
+    }
+    assert.match(kinds(`https://a.example.com/?key%3D${"ghp_" + random(36)}`)[0] ?? "", /ghp_/);
+    // The new form, with the number of the app and a JWT
+    assert.deepEqual(kinds("ghs_" + "123456_" + jwt({ iss: "github" })), ["known-token: a GitHub App installation token (ghs_…)"]);
+  });
+
+  it("private keys, signed JWTs, Authorization values and passwords in URLs", () => {
+    for (const label of ["", "RSA ", "EC ", "OPENSSH ", "ENCRYPTED "]) assert.deepEqual(kinds(key(label)), ["private-key: a private key"], label);
+    assert.deepEqual(kinds(key("").replaceAll("\n", "\\n")), ["private-key: a private key"]);
+    assert.deepEqual(kinds(jwt({ sub: "u-82", exp: 1 })), ["jwt: a signed JSON Web Token (JWT)"]);
+    assert.deepEqual(kinds(`Authorization: Bearer ${jwt({ sub: "u-82" })}`), ["jwt: a signed JSON Web Token (JWT)"]);
+    assert.deepEqual(kinds(`curl -H "authorization: bearer ${"k7" + random(30)}"`), ["authorization-header: a bearer token"]);
+    assert.deepEqual(kinds(`Bearer ${"ghp_" + random(36)}`), ["known-token: a GitHub personal access token (ghp_…)"]);
+    assert.deepEqual(kinds(`Basic ${base64("anna:" + "vK8#" + "mq2Zr")}`), ["authorization-header: a user name and password for Basic authentication"]);
+    assert.match(kinds(`Basic ${base64(`${"sk_" + "live_" + random(24)}:`)}`)[0] ?? "", /a Stripe live secret key .*Basic/);
+    assert.deepEqual(kinds("postgres://anna:" + "vK8mq2Zr" + "@db.shop.internal:5432/a"), ["url-credentials: a password in a URL"]);
+    assert.deepEqual(kinds("redis://:" + "vK8mq2Zr" + "@cache:6379"), ["url-credentials: a password in a URL"]);
+    assert.deepEqual(kinds(`https://a.com/x?page=1&api_key=${"a1B2" + random(24)}`), ["url-credentials: a token in the query of a URL"]);
+  });
+
+  it("not placeholders, words, what vendors have in their documentation, hashes, IDs and keys for tests", () => {
+    const none = [
+      "AKIAIOSFODNN7" + "EXAMPLE", "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "ghp_" + "1234567890".repeat(4), "ghp_" + "yourtokenhere".repeat(3), "sk_" + "live_...", "sk_" + "live_" + "a".repeat(24),
+      "sk_" + "test_" + random(24), "pk_" + "test_" + random(24), "pk_" + "live_" + random(24), "ASIA" + random(16, "ABCDEFGH234567"), "npm_config_registry_of_the_whole_company_x",
+      "X-Amz-Credential=" + "AKIA" + random(16, "ABCDEFGH234567") + "%2F20260101", "hvs.CvmS4c0DPTvHv5" + "eJgXWMJg9r", "^ghp_[A-Za-z0-9]{36}$",
+      "Bearer <token>", "Bearer YOUR_API_KEY", "Bearer ${TOKEN}", "Bearer ***", "Bearer authentication-with-a-token", "Bearer 7c9e6679-7425-40de-944b-e07fc1f90ae7", "Bearer 9e107d9d372bb6826bd81d3542a419d6",
+      "Bearer " + "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592", "basic authentication is required", "Basic " + base64("Aladdin:open sesame"), "Basic " + base64("user:password"), "Basic " + base64("demo:p@55w0rd"), "Basic information",
+      jwt({ sub: "1234567890", name: "John Doe", iat: 1516239022 }), jwt({ iss: "joe" }), jwt({ iss: "https://id.example.com" }), jwt({ sub: "u" }, { alg: "none" }), "eyJhbGciOi...",
+      "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----", key("", "MIIEvQIBADANBg..."), key("PUBLIC ").replaceAll("PRIVATE ", ""),
+      "https://user:password@example.com", "https://{user}:{password}@example.com", "https://<user>:<password>@a.com", "postgres://postgres:postgres@localhost", "https://a.com:8080/@scope", "mailto:anna@example.com", "http://$USER:$PASSWORD@a.com",
+      "https://a.com?token=abc", "https://a.com?access_token=YOUR_ACCESS_TOKEN_GOES_HERE", "https://a.com?token=" + "a1b2c3d4e5f6".repeat(3).slice(0, 32), "https://a.com?sort=" + random(30),
+      "sha256-" + base64(random(32)), "sha512-" + base64(random(64)),
+    ];
+    for (const text of none) assert.deepEqual(kinds(text), [], text.slice(0, 40));
+  });
+});
+
+const TOKEN = KNOWN["a GitHub personal access token (ghp_…)"]!();
+const PASSWORD = "vK8mq2" + "ZrT4";
+const run = async (files: Record<string, string>, options: Partial<Parameters<typeof check>[1]> & { companions?: string[]; graphql?: boolean } = {}) => {
+  const { companions, graphql, ...more } = options;
+  const named = Object.fromEntries(Object.entries(files).map(([k, v]) => [`mem:///${k}`, v]));
+  const [entry] = Object.keys(named);
+  const api = graphql ? { id: "a", files: Object.keys(named) } : { id: "a", entry: entry as string, ...(companions ? { companions: companions.map((c) => `mem:///${c}`) } : {}) };
+  return check([api], { host: new MemoryHost(named), packs: [openapiPack, graphqlPack], optional: ["secrets"], root: "mem:///", ...more });
+};
+const at = (issues: readonly Issue[]) => issues.filter((i) => i.category === "security").map((i) => `${i.ruleId} ${i.location.uri.slice(7)}#${i.location.pointer} ${i.location.range.start.line}`);
+const yaml = (more: string) => `openapi: 3.1.0\ninfo: { title: A, version: "1" }\n${more}`;
+
+describe("apiward:secrets", () => {
+  it("looks at every value of every file, once, however many refer to it", async () => {
+    const result = await run({
+      "a.yaml": yaml(`servers: [{ url: "https://anna:${PASSWORD}@a.com" }]
+x-internal: { deep: [{ key: ${TOKEN} }] }
+paths:
+  /a:
+    get:
+      parameters: [{ name: Authorization2, in: header, example: "Bearer k7${random(30)}", schema: { type: string, default: ${TOKEN}, enum: [${TOKEN}] } }]
+      responses: { "200": { $ref: "b.yaml#/r" }, "201": { $ref: "b.yaml#/r" } }
+components: { schemas: { S: &s { const: ${TOKEN} }, T: *s } }
+`),
+      "b.yaml": `r:\n  description: |\n    Hello\n    use ${TOKEN}\nunused: { a: ${TOKEN} }\n`,
+    });
+    assert.deepEqual(at(result.issues), [
+      "secrets/url-credentials a.yaml#/servers/0/url 3",
+      "secrets/known-token a.yaml#/x-internal/deep/0/key 4",
+      "secrets/authorization-header a.yaml#/paths/~1a/get/parameters/0/example 8",
+      "secrets/known-token a.yaml#/paths/~1a/get/parameters/0/schema/default 8",
+      "secrets/known-token a.yaml#/paths/~1a/get/parameters/0/schema/enum/0 8",
+      "secrets/known-token a.yaml#/components/schemas/S/const 10",
+      "secrets/known-token b.yaml#/r/description 4",
+      "secrets/known-token b.yaml#/unused/a 5",
+    ]);
+  });
+
+  it("looks at Swagger 2.0, GraphQL and files of Kong", async () => {
+    const swagger = await run({ "a.yaml": `swagger: "2.0"\ninfo: { title: A, version: "1", description: "${TOKEN}" }\npaths: {}\n` });
+    assert.deepEqual(at(swagger.issues), ["secrets/known-token a.yaml#/info/description 2"]);
+    const kong = await run({ "a.yaml": yaml("paths: {}\n"), "k.yaml": `plugins: [{ name: x, config: { key: ${TOKEN} } }]\n` }, { companions: ["k.yaml"] });
+    assert.deepEqual(at(kong.issues), ["secrets/known-token k.yaml#/plugins/0/config/key 1"]);
+    const graphql = await run(
+      { "a.graphql": `"Try ${TOKEN}"\ntype Query { a(b: String = "${TOKEN}"): Int @deprecated(reason: "${TOKEN}") }\n`, "b.graphql": `directive @d(u: String) on OBJECT\ntype B @d(u: "https://anna:${PASSWORD}@a.com") { a: Int }\n` },
+      { graphql: true },
+    );
+    assert.deepEqual(at(graphql.issues), [
+      "secrets/known-token a.graphql#/types/Query/description 1",
+      "secrets/known-token a.graphql#/types/Query/fields/a/args/b/default 2",
+      "secrets/known-token a.graphql#/types/Query/fields/a/directives/0/args/reason 2",
+      "secrets/url-credentials b.graphql#/types/B/directives/0/args/u 2",
+    ]);
+  });
+
+  it("never has the value in a report, a baseline or a fingerprint, also when it is a name", async () => {
+    const description = (token: string, password: string) => yaml(`paths: {}\nx-a: { ${token}: { deep: ${token}, other: "https://anna:${password}@a.com" } }\nx-b: "${token} ${token}"\n`);
+    const result = await run({ "a.yaml": description(TOKEN, PASSWORD) });
+    assert.deepEqual(at(result.issues), ["secrets/known-token a.yaml#/x-a 4", "secrets/known-token a.yaml#/x-a 4", "secrets/url-credentials a.yaml#/x-a 4", "secrets/known-token a.yaml#/x-b 5"]);
+    const shown = [formatText(result, { color: false } as never), formatJson(result), formatSarif(result, { toolVersion: "1" }), formatJunit(result, {} as never), createBaseline("a", result.issues)];
+    for (const text of shown) for (const secret of [TOKEN, TOKEN.slice(4, 14), PASSWORD]) assert.ok(!text.includes(secret), text.replaceAll(secret, "(the value)"));
+    // The same place with another value is the same finding: the fingerprint says nothing about the value
+    const other = await run({ "a.yaml": description("ghp_" + random(36), "wL3np9" + "XsQ7") });
+    assert.deepEqual(other.issues.map((i) => i.fingerprint), result.issues.map((i) => i.fingerprint));
+  });
+
+  it("says nothing about the value when a rule crashes", () => {
+    const { doc } = parseJson(JSON.stringify({ a: TOKEN }), "mem:///a.json");
+    for (const rule of [...secretRules(), ...compileRules({ "acme/a": { secret: "ghp_" } }, { baseUri: "mem:///c.yaml" }).rules]) {
+      if (!["secrets/known-token", "acme/a"].includes(rule.meta.id)) continue;
+      const visitors = rule.create({ graph: { documents: new Map([["a", doc]]) }, reportAt: () => { throw new TypeError(`bad ${TOKEN}`); } } as never);
+      assert.throws(() => visitors.end?.(), (err: Error) => err.message === "the search for credentials failed (TypeError)" && err.cause === undefined);
+    }
+  });
+
+  it("is off unless it is asked for, and each rule can be turned off", async () => {
+    const files = { "a.yaml": yaml(`paths: {}\nx-a: ${TOKEN}\n`) };
+    assert.deepEqual(at((await run(files, { optional: [], recommended: true })).issues), []);
+    assert.deepEqual(at((await run(files, { overrides: new Map([["secrets/known-token", "off"]]) })).issues), []);
+  });
+});
+
+describe("a rule with secret", () => {
+  const compile = (rule: object) => compileRules({ "acme/token": rule }, { baseUri: "mem:///c.yaml" });
+  const own = "acme_" + random(20, LOWER + DIGITS);
+
+  it("finds tokens of one's own in every value, and doesn't show them", async () => {
+    const { rules, errors } = compile({ secret: "acme_[a-z0-9]{20}" });
+    assert.deepEqual(errors, []);
+    assert.deepEqual([rules[0]?.meta.severity, rules[0]?.meta.category], ["warn", "security"]);
+    const result = await run({ "a.yaml": yaml(`paths: {}\nx-a: { b: "is ${own}", ${own}: { c: ${own} } }\n`) }, { rules, optional: [] });
+    assert.deepEqual(at(result.issues), ["acme/token a.yaml#/x-a 4", "acme/token a.yaml#/x-a 4", "acme/token a.yaml#/x-a/b 4"].sort((a, b) => (a.endsWith("/b 4") ? -1 : b.endsWith("/b 4") ? 1 : 0)));
+    assert.ok(!JSON.stringify(result).includes(own));
+    const named = compile({ secret: "/ACME_[a-z0-9]{20}/i", message: "An Acme token", severity: "error" }).rules;
+    assert.deepEqual((await run({ "a.yaml": yaml(`paths: {}\nx-a: ${own}\n`) }, { rules: named, optional: [] })).issues.map((i) => `${i.severity} ${i.message}`), ["error An Acme token"]);
+  });
+
+  it("says what is wrong with its definition", () => {
+    const message = (rule: object) => compile(rule).errors.map((e) => e.message).join("; ");
+    assert.match(message({ secret: "(" }), /"secret" is not a valid regular expression/);
+    assert.match(message({ secret: 5 }), /"secret" must be a regular expression/);
+    assert.match(message({ secret: "[a-z]*" }), /matches an empty text/);
+    assert.match(message({ secret: "a", given: "$" }), /"given" can't be used with "secret"/);
+    assert.match(message({ secret: "a", message: "Found {{value}}" }), /shown as it is/);
+    assert.equal(message({ secret: "a" }), "");
+  });
+
+  it("says so when an expression takes too long, without the value", async () => {
+    const { rules } = compile({ secret: "(a+)+\\1$" });
+    const text = "a".repeat(5000) + "!";
+    const result = await run({ "a.yaml": yaml(`paths: {}\nx-a: ${text}\n`) }, { rules, optional: [] });
+    // Also for some names, as the expression refers to a group
+    assert.ok(result.issues.some((i) => i.location.pointer === "/x-a"));
+    for (const i of result.issues) assert.equal(i.message, "This can't be checked for acme/token, because its regular expression takes too long for it");
+  });
+});
