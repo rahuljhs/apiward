@@ -46,7 +46,8 @@ describe("custom rules see through $ref", () => {
   });
   it("taking the first of a name that is there twice", async () => {
     const twice = { "api.json": '{"openapi":"3.0.3","info":{"title":"a","version":"1","x":{"n":1,"n":2}},"paths":{}}' };
-    for (const given of ["$..n", "$.info.x.n"]) assert.equal((await run(twice, { given, then: { function: "undefined" } })).length, 1, given);
+    // Two at the same place would be one finding, so this counts them
+    for (const given of ["$.info[?count(@..n) == 1]", "$.info[?count(@.n) == 1]"]) assert.equal((await run(twice, { given, then: { function: "undefined" } })).length, 1, given);
   });
   it("and end on recursive schemas", async () => {
     assert.deepEqual(await run(split, { given: "$..[?@.type == 'string']", then: { function: "undefined" } }), ["api.json#/components/schemas/Node/properties/v"]);
