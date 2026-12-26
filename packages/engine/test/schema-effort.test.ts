@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { compileSchema, Effort, fromValue, isUnchecked, Schemas } from "../src/index.ts";
+import { cpuTime } from "./cpu-time.ts";
 
 const compile = (schema: object) => compileSchema(schema, { dialect: "2020-12", baseUri: "mem:///s", skipBadPatterns: true });
 /** Each refers twice to the next one. */
@@ -8,9 +9,9 @@ const levels = (each: (next: object) => object, last: object, n = 40) => ({ $ref
 const validate = (schema: object, value: unknown, steps = 1_000_000) => {
   const compiled = compile(schema);
   const node = fromValue(value);
-  const start = performance.now();
+  const start = cpuTime();
   const errors = compiled.validate(node, { effort: new Effort(steps) });
-  const ms = performance.now() - start;
+  const ms = cpuTime() - start;
   assert.ok(ms < 1500, `${ms.toFixed(0)} ms`);
   return { messages: errors.filter((e) => e.unchecked !== true).map((e) => e.message), unchecked: errors.at(-1)?.unchecked === true };
 };
@@ -90,10 +91,10 @@ describe("generated values", () => {
       return { uri, pointer, value: pointer.reduce<any>((v, k) => v?.[k], root) };
     } });
     const at = (name: "S" | "Hard") => ({ uri: "mem:///s", pointer: [name], value: root[name] });
-    const start = performance.now();
+    const start = cpuTime();
     assert.equal(isUnchecked(schemas.generate(at("Hard"), { seed: 1 }).errors), true);
     const { value, errors } = schemas.generate(at("S"), { seed: 1 });
     assert.deepEqual([typeof value, isUnchecked(errors)], ["string", true]);
-    assert.ok(performance.now() - start < 3000);
+    assert.ok(cpuTime() - start < 3000);
   });
 });

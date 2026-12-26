@@ -5,6 +5,7 @@ import { curlOf } from "../src/curl.ts";
 import { refusalOf } from "../src/refusal.ts";
 import { withRemote } from "../src/remote.ts";
 import { openSession, type MockAsk, type MockSend } from "../src/session.ts";
+import { cpuTime } from "../../engine/test/cpu-time.ts";
 
 const real = globalThis.fetch;
 afterEach(() => void (globalThis.fetch = real));
@@ -74,9 +75,9 @@ describe("requests to a server", () => {
 
   it("are checked in linear time", () => {
     const n = 200_000;
-    const start = performance.now();
+    const start = cpuTime();
     for (const part of [" ", ".", "/", "%2f", "\t", ";", "%"]) refusalOf("https://a.test", { target: `/${part.repeat(n)}x` });
-    assert.ok(performance.now() - start < 2000);
+    assert.ok(cpuTime() - start < 2000);
   });
 
   it("don't follow a redirect", async () => {
