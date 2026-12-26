@@ -280,4 +280,66 @@ describe("apiward diff --traffic", () => {
     assert.equal(gone.out.match(/no request was for it/g)?.length, 1);
     rmSync(join(dir, ".apiward.yaml"));
   });
+
+  it("counts what doesn't have a thing that became required", () => {
+    const of = (required: boolean) => api({ "/a": { get: { parameters: [{ name: "team", in: "query", required, schema: text }], responses: { 204: { description: "" } } }, post: { requestBody: { required, content: json(object({ x: text }, required ? { required: ["x"] } : {})) }, responses: { 204: { description: "" } } } } });
+    const r = observed(of(false), of(true), lines({ url: "/a", status: 204 }, { url: "/a?team=1", status: 204 }, { url: "/a", method: "POST", status: 204, body: "" }, { url: "/a", method: "POST", status: 204, body: { x: "1" } }));
+    assert.deepEqual(r["request-parameter-became-required GET /a query team"], { status: "seen", in: "requests", count: 1, of: 2, missing: true });
+    assert.deepEqual(Object.entries(r).find(([k]) => k.startsWith("request-body-became-required"))?.[1], { status: "seen", in: "requests", count: 1, of: 2, missing: true });
+    assert.deepEqual(Object.entries(r).find(([k]) => k.startsWith("property-became-required"))?.[1], { status: "not-seen", in: "requests", count: 0, of: 1, missing: true });
+    const { out } = run("old.json", "new.json", "--traffic", "t.jsonl");
+    assert.match(out, /recorded: {2}missing in 1 of 2 requests/);
+    assert.match(out, /recorded: {2}missing in 0 of 1 request/);
+  });
+
+  it("is unknown when bodies or their media types are left out", () => {
+    const of = (more: boolean) => api({ "/a": { get: { responses: { 200: { description: "", content: { ...json(object({})), ...(more ? { "text/csv": { schema: text } } : {}) } } } }, post: { ...(more ? { requestBody: { content: json(object({})) } } : {}), responses: { 204: { description: "" } } } } });
+    const r = observed(of(true), of(false), lines({ url: "/a", answer: "a,b" }, { url: "/a", method: "POST", body: null, status: 204 }));
+    assert.equal(one(r, "text/csv")[0], "unknown");
+    assert.equal((Object.entries(r).find(([k]) => k.startsWith("request-body-removed"))?.[1] as Json)["status"], "unknown");
+  });
+
+  it("is unknown for what can be behind a discriminator or a parameter that isn't read", () => {
+    const pets = (more: Json) => api({ "/pets": { get: { responses: answers({ type: "array", items: ref("Pet") }) } }, "/dogs": { get: { responses: answers(ref("Dog")) } } }, { Pet: object({ kind: text }, { discriminator: { propertyName: "kind" }, required: ["kind"] }), Dog: { allOf: [ref("Pet"), object(more)] } });
+    const dogs = lines({ url: "/dogs", answer: { kind: "Dog" } }, { url: "/pets", answer: [{ kind: "Dog", tail: "long" }] });
+    assert.equal(one(observed(pets({ tail: text }), pets({}), dogs), "tail")[0], "unknown");
+    const filter = (more: Json) => api({ "/a": { get: { parameters: [{ name: "filter", in: "query", style: "deepObject", explode: true, schema: object({ a: text, ...more }) }], responses: { 204: { description: "" } } } } });
+    assert.equal(one(observed(filter({ x: text }), filter({}), lines({ url: "/a?filter[a]=1", status: 204 }, { url: "/a?filter[x][gt]=5", status: 204 })), "x")[0], "unknown");
+  });
+
+  it("keeps apart what was seen in one media type, and not in the other", () => {
+    const of = (type: unknown) => api({ "/a": { post: { requestBody: { content: { ...json(object({ y: { type } })), "application/vnd.a+json": { schema: object({ y: { type } }) } } }, responses: { 204: { description: "" } } } } });
+    const t = put("t.jsonl", lines({ url: "/a", method: "POST", headers: { "content-type": "application/vnd.a+json" }, body: { y: "1" }, status: 204 }));
+    assert.match(run(put("old.json", of(["string", "null"])), put("new.json", of("string")), "--traffic", t).out, /recorded: {2}what it belongs to was seen in 1 of 1 request\n/);
+  });
+
+  it("knows retired APIs, those at one address, and recordings that are only for GraphQL", () => {
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=test@example.invalid", "-c", "user.name=test", ...args], { cwd: dir, stdio: "ignore" });
+    const users = (more: Json) => api({ "/users": { get: { responses: answers(object(more)) } } });
+    const commit = (config: string) => {
+      put("a.json", users({ x: text }));
+      put("b.json", users({ x: text }));
+      put("s.graphql", "type Query { a: Int, b: Int }\n");
+      put(".apiward.yaml", config);
+      git("add", ".apiward.yaml", "a.json", "b.json", "s.graphql");
+      git("commit", "-qm", "all", "--allow-empty");
+      put("a.json", users({}));
+      put("b.json", users({}));
+      put("s.graphql", "type Query { a: Int }\n");
+    };
+    git("init", "-q");
+    const status = (r: { out: string }, id: string) => (JSON.parse(r.out) as { apis: { api: string; result: { changes: Change[] } }[] }).apis.find((x) => x.api === id)?.result.changes[0]?.observed?.status;
+    commit("apis:\n  a: { entry: a.json, status: retired }\n  b: { entry: b.json }\n");
+    put("t.jsonl", lines({ url: "/users", answer: { x: "1" } }));
+    const old = run("--base", "HEAD", "--traffic", "t.jsonl", "--format", "json");
+    assert.deepEqual([status(old, "a"), status(old, "b")], ["unknown", "seen"]);
+    commit("apis:\n  a: { entry: a.json }\n  b: { entry: b.json }\n  s: { entry: s.graphql }\n");
+    const two = run("--base", "HEAD", "--traffic", "t.jsonl", "--format", "json");
+    assert.deepEqual([status(two, "a"), status(two, "b")], ["seen", "unknown"]);
+    put("t.jsonl", lines({ url: "/graphql", method: "POST", body: { query: "{ b }" }, answer: { data: { b: 1 } } }));
+    const graphql = run("--base", "HEAD", "--api", "s", "--traffic", "t.jsonl", "--format", "json");
+    assert.equal(graphql.status, 2, graphql.err);
+    assert.equal(status(graphql, "s"), "unknown");
+    rmSync(join(dir, ".apiward.yaml"));
+  });
 });

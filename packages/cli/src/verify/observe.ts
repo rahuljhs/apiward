@@ -1,5 +1,5 @@
 /** What recorded traffic uses of APIs as they were, for `apiward diff --traffic`. */
-import { TrafficCheck, unknownUse, type ApiUsage, type ProjectConfig } from "@apiward/engine";
+import { TrafficCheck, unknownUse, type ApiUsage, type Exchange, type ProjectConfig } from "@apiward/engine";
 import type { BaseApi } from "../diff.ts";
 import { host } from "../runner.ts";
 import { loadRival, sortTraffic, type Rival, type TrafficApi } from "./apis.ts";
@@ -24,7 +24,11 @@ export async function observeRecordings(files: readonly string[], bases: readonl
   const apis: TrafficApi[] = [];
   // GraphQL APIs: their requests aren't for the others
   const rivals: Rival[] = [];
-  for (const base of bases) {
+  /** APIs that others could have taken requests from. */
+  const unclear = new Set<TrafficApi>();
+  const retired = new Set<TrafficApi>();
+  // With the same address, a retired API gets what is left
+  for (const base of [...bases].sort((a, b) => Number(a.retired === true) - Number(b.retired === true))) {
     const { id, pack, graph, endpoint } = base;
     const version = pack.version(graph);
     const traffic = version === undefined || !pack.supports(version) ? undefined : pack.traffic?.(graph, version, endpoint === undefined ? {} : { endpoint });
@@ -37,17 +41,36 @@ export async function observeRecordings(files: readonly string[], bases: readonl
     }
     const check = new TrafficCheck(graph, traffic);
     check.usage = counts;
-    apis.push({ id, version, pack, graph, check });
+    const api: TrafficApi = { id, version, pack, graph, check };
+    apis.push(api);
+    if (base.retired === true) retired.add(api);
+    usage.set(base, {
+      add: (result, exchange) => counts.add(result, exchange),
+      summary: () => counts.summary(),
+      observed(change, names) {
+        const seen = counts.observed(change, names);
+        return seen !== undefined && seen.count === 0 && unclear.has(api) ? unknownUse("another API has the same address, so nobody can tell which requests were for it", seen.in) : seen;
+      },
+    });
   }
   for (const { id, entry, files: own, format, endpoint, status } of options.config?.apis ?? []) {
     if (status === "retired" || bases.some((b) => b.id === id)) continue;
     const rival = await loadRival({ id, ...(entry !== undefined ? { entry } : {}), ...(own !== undefined ? { files: own } : {}), ...(format !== undefined ? { format } : {}), ...(endpoint !== undefined ? { endpoint } : {}) }, host);
     if (rival !== undefined) rivals.push(rival);
   }
-  const others = sortTraffic(exchanges, apis, server, false, rivals);
+  let claimed = 0;
+  const same = new Map<Exchange, Set<TrafficApi>>();
+  const others = sortTraffic(exchanges, apis, server, false, rivals, {
+    either: (e, api) => void (same.get(e) ?? same.set(e, new Set()).get(e) as Set<TrafficApi>).add(api),
+    rival: () => void claimed++,
+  });
+  for (const all of same.values()) {
+    const active = [...all].filter((api) => !retired.has(api));
+    for (const api of all) if (active.length !== 1 || api !== active[0]) unclear.add(api);
+  }
   const left = apis.reduce((n, { check }) => n + check.compared - check.matched, others);
   // Otherwise a wrong address would look like an API that nobody uses
-  if (apis.length > 0 && apis.every((a) => a.check.matched === 0)) throw new VerifyProblem(nothingFits(exchanges, apis, server));
+  if (claimed === 0 && apis.length > 0 && apis.every((a) => a.check.matched === 0)) throw new VerifyProblem(nothingFits(exchanges, apis, server));
   const some = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} recorded ${n === 1 ? `request ${one}` : `requests ${many}`}`;
   return {
     usage,

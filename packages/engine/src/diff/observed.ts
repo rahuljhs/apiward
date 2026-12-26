@@ -17,6 +17,8 @@ export interface Observed {
   readonly of?: number;
   /** The count is for what the change is in, such as the operation that gets a new parameter: the old version doesn't have the thing itself. */
   readonly around?: true;
+  /** The count is of those without it: something became required, which only they notice. */
+  readonly missing?: true;
   /** If several operations use what changed: how many of them have traffic. */
   readonly operations?: { readonly covered: number; readonly all: number };
   /** Why it is unknown. */
@@ -59,10 +61,12 @@ export function observedText(all: readonly (Observed | undefined)[]): string | u
   const covered = operations === undefined || operations.covered === operations.all ? "" : `; ${number(operations.covered)} of its ${number(operations.all)} operations ${operations.covered === 1 ? "has" : "have"} traffic`;
   if (count > 0) {
     const how = total > 0 ? `${number(count)} of ${some(total, what)}` : some(count, what);
-    return `${first.around ? `what it belongs to was seen in ${how}` : `seen in ${how}`}${covered}`;
+    const seen = known.filter((o) => o.count > 0);
+    return `${seen.some((o) => o.missing) ? "missing" : seen.some((o) => o.around) ? "what it belongs to was seen" : "seen"} in ${how}${covered}`;
   }
   const unknown = known.find((o) => o.status === "unknown");
   if (unknown !== undefined) return `unknown: ${unknown.reason}`;
+  if (known.some((o) => o.missing)) return `missing in 0 of ${some(total, what)}${covered}`;
   if (known.some((o) => o.status === "not-seen")) return `not seen${total > 0 ? ` in ${some(total, what)} that could have it` : ""}${covered}`;
   return "no traffic for it, so nothing is known";
 }
