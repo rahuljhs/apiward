@@ -4,12 +4,12 @@
   "title": "Apiward",
   "description": "Checks OpenAPI and GraphQL files: mistakes, your own rules, and changes that break clients.",
   "repository": { "url": "https://github.com/rahuljhs/apiward", "source": "github" },
-  "version": "0.55.0",
+  "version": "0.56.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "apiward",
-      "version": "0.55.0",
+      "version": "0.56.0",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "packageArguments": [
