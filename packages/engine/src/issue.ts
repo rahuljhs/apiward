@@ -78,20 +78,19 @@ function cmp(a: string, b: string): number {
 export function fingerprint(parts: readonly string[]): string {
   // 64-bit FNV-1a in two 32-bit halves (hi:lo); same output as the BigInt version, no BigInt allocation.
   // prime = 2^40 + 0x1b3, so x * prime mod 2^64 = x * 0x1b3 + ((lo << 8) << 32).
-  let hi = 0xcbf29ce4;
-  let lo = 0x84222325;
-  const step = (byte: number) => {
-    lo ^= byte;
-    const t = (lo >>> 0) * 0x1b3;
-    const carry = Math.floor(t / 4294967296);
-    hi = (Math.imul(hi, 0x1b3) + carry + (lo << 8)) >>> 0;
-    lo = t >>> 0;
-  };
+  // In one loop, with both halves as 32-bit integers: a pointer can be long, and each finding has one.
+  let hi = 0xcbf29ce4 | 0;
+  let lo = 0x84222325 | 0;
   for (const part of parts) {
-    for (let i = 0; i < part.length; i++) step(part.charCodeAt(i));
-    step(0x1f); // separator
+    for (let i = 0; i <= part.length; i++) {
+      lo ^= i < part.length ? part.charCodeAt(i) : 0x1f; // separator
+      const t = (lo >>> 0) * 0x1b3;
+      hi = (Math.imul(hi, 0x1b3) + Math.floor(t / 4294967296) + (lo << 8)) | 0;
+      lo = t | 0;
+    }
   }
-  return hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
+  const hex = (half: number) => (half >>> 0).toString(16).padStart(8, "0");
+  return hex(hi) + hex(lo);
 }
 
 export interface Advice {

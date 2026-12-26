@@ -97,6 +97,8 @@ interface Part {
 
 /** For the memory that one takes. */
 const STEPS_OF_PART = 20;
+/** For following a fragment: it is remembered in several places. */
+const STEPS_OF_FRAGMENT = 10;
 
 /** Selections that apply together. Each fragment is in it once, however often it is spread. */
 class Group {
@@ -303,6 +305,7 @@ export class DataCheck {
           const before = visited.get(s.name);
           if (before === true || (before === false && !below.sure)) continue;
           visited.set(s.name, below.sure);
+          this.budget.spend(STEPS_OF_FRAGMENT);
         }
         work.push(below);
       }
