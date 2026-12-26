@@ -3,6 +3,7 @@ import type { ApiGraph } from "./format.ts";
 import { compareIssues, fingerprint, type Issue } from "./issue.ts";
 import { at, decodePointer, encodePointer, positionAt, type Node, type PointerSegment } from "./model.ts";
 import { severityFor, type RuleMeta, type SeveritySetting } from "./rules.ts";
+import { visible } from "./visible.ts";
 
 /** A request with its answer. */
 export interface Exchange {
@@ -114,9 +115,6 @@ interface Collected {
   count: number;
 }
 
-/** Names and media types from a recording can have codes that a terminal follows. */
-const shown = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
-
 /** At one place. A schema with free names can give a problem for each of them. */
 const MOST_ALIKE = 2000;
 
@@ -150,7 +148,7 @@ export class TrafficCheck {
     const answers = this.covered.get(result.operation.label) ?? new Set();
     this.covered.set(result.operation.label, answers);
     if (result.answer !== undefined) answers.add(result.answer);
-    for (const what of result.unchecked.map(shown)) this.unchecked.set(what, (this.unchecked.get(what) ?? 0) + 1);
+    for (const what of result.unchecked.map(visible)) this.unchecked.set(what, (this.unchecked.get(what) ?? 0) + 1);
     for (const d of result.deviations) this.collect(d, exchange);
     return true;
   }
@@ -169,7 +167,7 @@ export class TrafficCheck {
   }
 
   private collect(as: Deviation, exchange: Exchange): void {
-    const d: Deviation = { ...as, message: shown(as.message), ...(as.detail !== undefined ? { detail: shown(as.detail) } : {}) };
+    const d: Deviation = { ...as, message: visible(as.message), ...(as.detail !== undefined ? { detail: visible(as.detail) } : {}) };
     const group = JSON.stringify([d.rule, d.place.uri, d.place.pointer]);
     const key = JSON.stringify([group, d.message]);
     const same = this.found.get(key);
