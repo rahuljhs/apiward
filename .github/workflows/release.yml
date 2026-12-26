@@ -224,6 +224,8 @@ jobs:
             echo "Install: \`npm i -D apiward@$VERSION\` · image \`ghcr.io/rahuljhs/apiward:$VERSION\`${last:+ · [all changes](https://github.com/$GH_REPO/compare/$last...v$VERSION)}"
           } > ../notes.md
           cat ../notes.md >> "$GITHUB_STEP_SUMMARY"
+      # GitHub answers 403 if main has other workflow files by now than the commit. Then set the tags v1.2.3 and v1.2 on
+      # that commit by hand, make the release with "gh release create v1.2.3 --verify-tag", and use "Re-run failed jobs"
       - name: Create the release and its tag
         run: |
           case "$VERSION" in *-*) pre=--prerelease ;; *) pre= ;; esac
@@ -234,7 +236,10 @@ jobs:
         if: ${{ !contains(needs.build.outputs.version, '-') }}
         run: |
           line="v${VERSION%.*}"
-          if gh api "repos/$GH_REPO/git/ref/tags/$line" >/dev/null 2>&1; then
+          at="$(gh api "repos/$GH_REPO/git/ref/tags/$line" --jq .object.sha 2>/dev/null || true)"
+          if [ "$at" = "$GITHUB_SHA" ]; then
+            echo "$line is there already" # set by hand, see "Create the release and its tag"
+          elif gh api "repos/$GH_REPO/git/ref/tags/$line" >/dev/null 2>&1; then
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$line" -f sha="$GITHUB_SHA" -F force=true
           else
             gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$line" -f sha="$GITHUB_SHA"
