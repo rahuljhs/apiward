@@ -261,9 +261,26 @@ interface Details {
 
 /** The values that a keyword has in the two versions, as they are written: a `minLength` of 0 is 0, also if it is no limit. */
 function valuesOf(b: View, a: View, key: string): Details {
-  // Two patterns that both apply aren't one value
-  if (TEXT.has(key) && [b, a].some((v) => new Set((v.setting.get(key) ?? []).map((x) => toValue(x.node))).size > 1)) return {};
+  // Two patterns that both apply aren't one value, and neither are two divisors
+  if ((TEXT.has(key) || key === "multipleOf") && [b, a].some((v) => new Set((v.setting.get(key) ?? []).map((x) => toValue(x.node))).size > 1)) return {};
   return detailsOf(key, scalar(b, key), scalar(a, key));
+}
+
+/** Lists with `.inf` or 1e400 in them, which JSON writes as null. */
+const infinite = new WeakMap<Node, boolean>();
+
+function hasInfinite(node: Node): boolean {
+  let known = infinite.get(node);
+  if (known === undefined) {
+    known = false;
+    const left = [node];
+    for (let n = left.pop(); n !== undefined && !known; n = left.pop()) {
+      if (n.kind === "scalar") known = typeof n.value === "number" && !Number.isFinite(n.value);
+      else for (const child of n.kind === "array" ? n.items : n.entries.map((e) => e.value)) left.push(child);
+    }
+    infinite.set(node, known);
+  }
+  return known;
 }
 
 /** What is known about the schemas of an API. */
@@ -1197,8 +1214,9 @@ export class SchemaDiffer {
   private readonly newValues = new Map<string, Details>();
 
   /** The value that an enum lost or got, or the whole list. */
-  private enumDetails(side: "before" | "after", text: string): Details {
+  private enumDetails(side: "before" | "after", text: string, view: View): Details {
     if (text.length > MOST_DETAIL) return {};
+    if (text.includes("null") && [...all(view, "enum"), ...all(view, "const")].some(({ node }) => hasInfinite(node))) return {};
     const known = side === "before" ? this.oldValues : this.newValues;
     let details = known.get(text);
     if (details === undefined) {
@@ -1291,10 +1309,10 @@ export class SchemaDiffer {
     if (be !== undefined && ae !== undefined) {
       const as = new Set(ae);
       const bs = new Set(be);
-      for (const v of be) if (!as.has(v)) add("enum-value-removed", `no longer allows the value ${v}`, "enum", this.enumDetails("before", v));
-      for (const v of ae) if (!bs.has(v)) add("enum-value-added", `now allows the value ${v}`, "enum", this.enumDetails("after", v));
-    } else if (be === undefined && ae !== undefined) add("enum-added", `is now restricted to ${ae.join(", ")}`, "enum", this.enumDetails("after", `[${ae.join()}]`));
-    else if (be !== undefined && ae === undefined) add("enum-removed", `is no longer restricted to ${be.join(", ")}`, "enum", this.enumDetails("before", `[${be.join()}]`));
+      for (const v of be) if (!as.has(v)) add("enum-value-removed", `no longer allows the value ${v}`, "enum", this.enumDetails("before", v, bv));
+      for (const v of ae) if (!bs.has(v)) add("enum-value-added", `now allows the value ${v}`, "enum", this.enumDetails("after", v, av));
+    } else if (be === undefined && ae !== undefined) add("enum-added", `is now restricted to ${ae.join(", ")}`, "enum", this.enumDetails("after", `[${ae.join()}]`, av));
+    else if (be !== undefined && ae === undefined) add("enum-removed", `is no longer restricted to ${be.join(", ")}`, "enum", this.enumDetails("before", `[${be.join()}]`, bv));
 
     // Constraints
     const counted = first(bv, "contains") !== undefined && first(av, "contains") !== undefined;

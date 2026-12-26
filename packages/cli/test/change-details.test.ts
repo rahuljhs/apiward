@@ -147,6 +147,7 @@ describe("the old and new value of a change", () => {
   it("none where there is no single value, or it can't be given as it is", async () => {
     const without = async (before: Json, after: Json, kind: string) => assert.deepEqual(await schemas(before, after), [[kind, undefined]]);
     await without({ type: "string", allOf: [{ pattern: "a" }, { pattern: "b" }] }, { type: "string", pattern: "a" }, "pattern-changed");
+    await without({ type: "integer", allOf: [{ multipleOf: 2 }, { multipleOf: 3 }] }, { type: "integer", multipleOf: 4 }, "constraint-tightened");
     await without({ default: "a" }, { default: "a".repeat(10_001) }, "default-changed");
     await without({ enum: ["a"] }, { enum: ["a", "b".repeat(10_001)] }, "enum-value-added");
     await without({ type: "integer" }, { type: "integer", maximum: 2 ** 60 }, "constraint-tightened");
@@ -155,6 +156,11 @@ describe("the old and new value of a change", () => {
     assert.deepEqual(await schemas({}, { default: deep(9) }), [["default-changed", { field: "default", after: deep(9) }]]);
     const yaml = (value: string) => `openapi: 3.1.0\ninfo: { title: A, version: "1" }\npaths: { /a: { get: { parameters: [{ name: p, in: query, schema: { default: ${value} } }], responses: { "204": { description: OK } } } } }\n`;
     assert.deepEqual(brief(await compare(yaml("1"), yaml(".inf"))), [["default-changed", undefined]]);
+    // JSON has null for it, which would be a wrong value
+    const allowed = (values: string) => yaml(`1, enum: [${values}]`);
+    assert.deepEqual(brief(await compare(allowed("1, .inf"), allowed("1"))), [["enum-value-removed", undefined]]);
+    assert.deepEqual(brief(await compare(allowed("1"), allowed("1, [1e400]"))), [["enum-value-added", undefined]]);
+    assert.deepEqual(brief(await compare(allowed("1, null"), allowed("1"))), [["enum-value-removed", { field: "enum", before: null }]]);
   });
 
   it("don't change how a shared schema is reported and accepted", async () => {
