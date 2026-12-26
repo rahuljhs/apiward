@@ -129,6 +129,22 @@ export const COMMANDS: Readonly<Record<string, CommandHelp>> = {
     exit: "0 no errors · 1 the API breaks its contract · 3 tool, input or config error",
     guide: "verify.md",
   },
+  cases: {
+    takes: "[files...]",
+    short: "Requests to test an API with, made from its contract",
+    about: "Makes requests at the limits of an OpenAPI description: valid ones, some that break one thing, and some that\nthe contract doesn't define. Each is a line of JSON with what to expect. It sends nothing: your tests do.",
+    options: [
+      API,
+      ["--operation <name>", 'Only this operation: its operationId, or such as "GET /orders" (repeatable)'],
+      ["--seed <number>", "Other generated data; the same seed gives the same cases (default: 1)"],
+      TO_FILE,
+      ["--all", "List everything that there is no case for (normally the first 10)"],
+      CONFIG,
+    ],
+    examples: [["apiward cases openapi.yaml --operation createOrder --output cases.jsonl", "One operation, into a file"]],
+    exit: "0 cases were made · 3 tool, input or config error",
+    guide: "cases.md",
+  },
   tools: {
     takes: "[files...]",
     short: "How large the APIs are as tools for an AI agent",
