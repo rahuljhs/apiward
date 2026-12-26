@@ -151,6 +151,19 @@ describe("apiward verify: recorded GraphQL traffic", () => {
     har(entry({ ...GOOD, url: strange }), viewer);
     assert.deepEqual(issuesOf(run("t.har", "--spec", "one.graphql", "--format", "json").out).map((i) => i.ruleId), ["traffic/operation-documented"]);
   });
+  it("gives a request to the GraphQL API before an OpenAPI one whose paths fit, too", () => {
+    const config = (server: string, endpoint: string) => {
+      put("any.json", { openapi: "3.1.0", info: { title: "A", version: "1" }, servers: [{ url: server }], paths: { "/{collection}": { parameters: [{ name: "collection", in: "path", required: true, schema: { type: "string" } }], post: { responses: { 201: { description: "" } } } } } });
+      put(".apiward.yaml", `extends: []\napis:\n  any: { entry: any.json }\n  shop: { files: [schema/*.graphql]${endpoint} }\n`);
+    };
+    for (const [server, endpoint, url] of [["https://api.example.com", ", endpoint: /graphql", "https://api.example.com/graphql"], ["https://api.example.com/api", "", "https://api.example.com/api/graphql"]] as const) {
+      config(server, endpoint);
+      har(entry({ ...GOOD, url }));
+      const { out, err } = run("t.har", "--format", "json");
+      assert.deepEqual([issuesOf(out), JSON.parse(out).traffic.map((t: { api: string; summary: { requests: number } }) => [t.api, t.summary.requests])], [[], [["any", 0], ["shop", 1]]], err);
+    }
+    rmSync(join(dir, ".apiward.yaml"));
+  });
   it("doesn't pass if all answers are redirects or errors of a gateway", () => {
     for (const [status, text] of [[302, /3 answers without a result, such as redirects/], [502, /3 errors that don't come from GraphQL/]] as const) {
       const failed = { request: entry(GOOD).request, response: { status, headers: [{ name: "content-type", value: "text/html" }], content: { size: 4, mimeType: "text/html", text: "<h1>" } } };

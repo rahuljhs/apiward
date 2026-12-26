@@ -97,8 +97,7 @@ export function sortTraffic(exchanges: readonly Exchange[], apis: readonly Traff
         return (server !== undefined ? [server.base] : site.bases).map((base) => ({ api, site, base, own }));
       }),
     )
-    // One that is only for some requests, such as those of GraphQL, comes first
-    .sort((a, b) => b.base.length - a.base.length || Number(b.site.takes !== undefined) - Number(a.site.takes !== undefined));
+    .sort((a, b) => b.base.length - a.base.length);
   /** A path with a server of its own can still be called at that of the others. */
   const hosts = new Map<TrafficApi | Rival, Set<string>>();
   for (const { api, own } of [...places, ...others]) hosts.set(api, new Set([...(hosts.get(api) ?? []), ...own]));
@@ -125,8 +124,9 @@ export function sortTraffic(exchanges: readonly Exchange[], apis: readonly Traff
     if (unclear.size > 1 && [...unclear].some((api) => "check" in api)) throw new UnclearTraffic([...unclear].map((api) => api.id));
     const fits = places.filter((p) => (p.site.takes === undefined ? reaches(p) : chosen.includes(p)));
     const foreign = chosen.length > 0 && !chosen.some((p) => "check" in p.api);
-    // Several can have the same paths. The one that names the host comes first
-    const here = [...fits.filter(owns), ...fits.filter((p) => !owns(p))];
+    // Several can have the same paths. One that is only for some requests, such as those of GraphQL, comes first, and then the one that names the host
+    const rank = (p: (typeof places)[number]) => (p.site.takes !== undefined ? 2 : owns(p) ? 1 : 0);
+    const here = fits.sort((a, b) => rank(b) - rank(a));
     const found = { fit: "" as string | false };
     const hit = here.find(({ api, site, base }) => (found.fit = api.check.add(e, below(base), site)) !== false);
     if (hit !== undefined) {
